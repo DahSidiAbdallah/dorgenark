@@ -58,6 +58,14 @@ If it stops, `install.log` says why; running `Install.bat` again continues
 where it stopped. If an antivirus removes the compiler, restore it and run
 it again. To uninstall, delete the folder (your saves are in `disc\mc0`).
 
+### Undub (optional)
+
+To play with the Japanese voices and movies, you also need your own image of
+the Japanese Director's Cut (SCPS-17013). After `Install.bat`, double-click
+`Install-Undub.bat` and choose that image (or drop it onto the file). It copies
+the voices and movies, about 3 GB, into the folder. Then turn the undub on in
+the game: F1 > Settings > Language.
+
 ## Controls
 
 The game window takes a keyboard or a gamepad (PlayStation layout).
@@ -96,10 +104,9 @@ See [docs/OPTIONS.md](docs/OPTIONS.md) for each one.
 
 **In progress**
 
-- Xbox buttons in the game's text, and sharp letters (the game's font
-  traced into smooth outlines above 1x)
-- Save anywhere (R1 + Triangle), new options (weapon growth, minimap and
-  compass size) and a notice when a new version is out
+- Xbox buttons in the game's text
+- New options (weapon growth, minimap and compass size) and a notice when a
+  new version is out
 - Fixes: the free camera getting the game stuck, a choppy walk in the later
   parts of Salgin
 - Improving performance: the heaviest battles and some bosses still drop
@@ -113,7 +120,6 @@ See [docs/OPTIONS.md](docs/OPTIONS.md) for each one.
 **Planned**
 
 - Turning the camera with the mouse
-- Save anywhere loading at the exact spot, not at the area's transporter
 - Faster Factory scenes, as with the transporters
 
 ## More

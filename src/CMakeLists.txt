@@ -77,7 +77,6 @@ add_executable(roguegalaxy
     draw_distance.cpp
     ee_fpu.cpp
     flip_pacing.cpp
-    font_trace.cpp
     free_camera.cpp
     movie_audio.cpp
     quick_scenes.cpp
@@ -89,13 +88,13 @@ add_executable(roguegalaxy
     loading_screen.cpp
     map_chests.cpp
     opening.cpp
+    voice_language.cpp
     widescreen.cpp
     hud_size.cpp
-    save_anywhere.cpp
+    inventory.cpp
     update_check.cpp
     scene_timing.cpp
     settings_pages.cpp
-    sharp_letters.cpp
     shop_prices.cpp
     step_fixes.cpp
     stick_response.cpp
