@@ -86,6 +86,8 @@ struct SdlGpuStats {
     // Places where GS semantics are approximated rather than reproduced. Each
     // one is a known gap; a nonzero count says how much a scene depends on it.
     uint64_t inexactBlends = 0u;
+    // Source-alpha blends past one drawn as two (kFragFlagUpToOne/PastOne).
+    uint64_t splitBlendFactors = 0u;
     // Blends whose source factor exceeds 1.0 because the GS divides alpha by
     // 128, not 255. A fixed-point colour attachment clamps blend factors to
     // [0,1], so these saturate; a floating-point render target would carry them.

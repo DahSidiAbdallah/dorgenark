@@ -95,6 +95,12 @@ inline constexpr uint32_t kFragFlagLinear = 1u << 5u;
 // the GS would, at the native pixel's sample point. The target's scale sits
 // at kFragTargetScaleShift.
 inline constexpr uint32_t kFragFlagNativeGrid = 1u << 6u;
+// A source-alpha blend whose factor passes one (texture alpha times vertex
+// alpha above 0x80: Rogue Galaxy's menu letters, made white that way), split
+// in two draws a fixed-point blend can each carry: the pixels weighted up to
+// one as usual, and those past it as f*Cs - (f-1)*Cd (Rogue Galaxy: added).
+inline constexpr uint32_t kFragFlagUpToOne = 1u << 7u;
+inline constexpr uint32_t kFragFlagPastOne = 1u << 8u;
 inline constexpr uint32_t kFragTargetScaleShift = 24u;
 
 struct GsPipelineKey {

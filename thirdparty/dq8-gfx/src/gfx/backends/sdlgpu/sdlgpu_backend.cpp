@@ -2248,6 +2248,17 @@ struct SdlGpuBackend::Impl {
             }
         }
 
+        // Texture alpha times vertex alpha past 0x80 weighs a source-alpha
+        // blend past one, which the attachment would clamp at one: split it.
+        bool pastOne = false;
+        if (scaleAlpha && state.prim.tme && context.tex0.tcc && blend.operation == SDL_GPU_BLENDOP_ADD &&
+            blend.sourceFactor == SDL_GPU_BLENDFACTOR_SRC_ALPHA &&
+            blend.destinationFactor == SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA)
+            for (uint8_t index = 0u; index < batch.vertexCount && !pastOne; ++index)
+                pastOne = batch.vertices[index].a > 0x80u;
+        if (pastOne)
+            ++stats.splitBlendFactors;
+
         draw.pipeline.colorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         draw.pipeline.depthFormat = device.depthFormat();
         draw.pipeline.hasDepth = depth != nullptr ? 1u : 0u;
@@ -2530,7 +2541,7 @@ struct SdlGpuBackend::Impl {
             }
         }
 
-        draw.fragmentUniforms.control[0] = control;
+        draw.fragmentUniforms.control[0] = control | (pastOne ? kFragFlagUpToOne : 0u);
         draw.fragmentUniforms.control[1] = static_cast<uint32_t>(test.alphaTest);
         draw.fragmentUniforms.control[2] = context.tex0.tfx;
         draw.fragmentUniforms.control[3] = static_cast<uint32_t>(clampState.wrapU) |
@@ -2615,13 +2626,50 @@ struct SdlGpuBackend::Impl {
             alphaDraw.snapshot = false;
         }
 
+        DrawBatch pastOneDraw;
+        if (pastOne) {
+            pastOneDraw = draw;
+            pastOneDraw.pipeline.sourceFactor = static_cast<uint8_t>(SDL_GPU_BLENDFACTOR_ONE);
+            pastOneDraw.pipeline.destinationFactor = static_cast<uint8_t>(SDL_GPU_BLENDFACTOR_SRC_ALPHA);
+            pastOneDraw.pipeline.blendOperation = static_cast<uint8_t>(SDL_GPU_BLENDOP_SUBTRACT);
+            pastOneDraw.fragmentUniforms.control[0] = control | kFragFlagPastOne;
+            pastOneDraw.overwritten = {};
+            pastOneDraw.snapshot = false;
+        }
+
         // Merge into the open batch when nothing about the state changed. The
         // frontend hands over one primitive at a time, so without this every
         // triangle would be its own draw call. A colour/alpha pair grows as a
         // pair.
         const size_t open = batches.size();
         bool pushedNew = false;
-        if (alphaPass && open >= 2u && batches[open - 2u].sameStateAs(draw) &&
+        if (pastOne) {
+            // Colour up to one, colour past it, then (with an alpha pass) alpha.
+            const size_t count = alphaPass ? 3u : 2u;
+            bool merged = open >= count && batches[open - count].sameStateAs(draw) &&
+                          batches[open - count + 1u].sameStateAs(pastOneDraw) &&
+                          (!alphaPass || batches[open - 1u].sameStateAs(alphaDraw));
+            if (merged) {
+                for (size_t index = open - count; index < open; ++index) {
+                    batches[index].vertexCount += addedVertices;
+                    batches[index].written.merge(draw.written);
+                    batches[index].writtenPages |= draw.writtenPages;
+                }
+                notePending(draw.color, draw.writtenPages);
+            } else {
+                pushedNew = true;
+                notePending(draw.color, draw.writtenPages);
+                noteSampled(draw);
+                for (DrawBatch *part : {&draw, &pastOneDraw, alphaPass ? &alphaDraw : nullptr}) {
+                    if (!part)
+                        continue;
+                    part->firstVertex = firstVertex;
+                    part->vertexCount = addedVertices;
+                    batches.push_back(*part);
+                    ++stats.batches;
+                }
+            }
+        } else if (alphaPass && open >= 2u && batches[open - 2u].sameStateAs(draw) &&
             batches[open - 1u].sameStateAs(alphaDraw)) {
             for (size_t index = open - 2u; index < open; ++index) {
                 batches[index].vertexCount += addedVertices;
@@ -2652,7 +2700,8 @@ struct SdlGpuBackend::Impl {
         // What the next primitive may reuse (submitSameState). A scissor
         // past the buffer decides per vertex whether the surface widens.
         const bool widens = static_cast<uint32_t>(context.scissor.x1) + 1u > bufferPixels && bufferPixels != 0u;
-        last.valid = !feedbackRecorded && !draw.feedback && !draw.destination && !draw.source && !clearsWhole &&
+        last.valid = !pastOne && !feedbackRecorded && !draw.feedback && !draw.destination && !draw.source &&
+                     !clearsWhole &&
                      !widens &&
                      (!state.prim.tme || plainTexture);
         if (last.valid) {

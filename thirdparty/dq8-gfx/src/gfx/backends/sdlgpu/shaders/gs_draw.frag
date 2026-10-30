@@ -60,6 +60,9 @@ const uint FLAG_FGE = 1u << 3u;
 const uint FLAG_ATE = 1u << 4u;
 const uint FLAG_LINEAR = 1u << 5u;
 const uint FLAG_NATIVE_GRID = 1u << 6u;
+// A blend factor past one, split in two draws (kFragFlagUpToOne/PastOne).
+const uint FLAG_UP_TO_ONE = 1u << 7u;
+const uint FLAG_PAST_ONE = 1u << 8u;
 
 const uint WRAP_REPEAT = 0u;
 const uint WRAP_CLAMP = 1u;
@@ -352,7 +355,17 @@ void main() {
 #if defined(DQ8_FRAMEBUFFER_FETCH) || defined(DQ8_DESTINATION_COPY)
     outColor = blendPixel(color);
 #else
-    outColor = vec4(color.rgb, min(color.a * params.misc.x, 1.0));
+    const float factor = color.a * params.misc.x;
+    if ((params.control.x & FLAG_UP_TO_ONE) != 0u && factor > 1.0)
+        discard;
+    if ((params.control.x & FLAG_PAST_ONE) != 0u) {
+        // Cd + f*(Cs - Cd) = f*Cs - (f-1)*Cd, with ONE / SRC_ALPHA / SUBTRACT.
+        if (factor <= 1.0)
+            discard;
+        outColor = vec4(min(color.rgb * factor, vec3(1.0)), factor - 1.0);
+        return;
+    }
+    outColor = vec4(color.rgb, min(factor, 1.0));
     // FBA: the stored alpha gets its top bit (CT24 stores none). Rogue
     // Galaxy: added; it draws a weapon with alpha 0 and FBA into a layer,
     // then copies only the layer's pixels whose alpha is set. Only an exact
