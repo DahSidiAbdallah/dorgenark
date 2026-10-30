@@ -414,6 +414,14 @@ void drawBar(uint8_t *rdram, const Screen &screen, int index, const Row &row)
 
 void highlight(uint8_t *rdram, const Screen &screen, int index, const Row &row)
 {
+    if (row.kind == Kind::Number && row.names)
+    {
+        // Named choices are two buttons: the first lit for the first name,
+        // the second for any other; left and right go through them.
+        shade(rdram, screen, index * 2, value(row) == 0);
+        shade(rdram, screen, index * 2 + 1, value(row) != 0);
+        return;
+    }
     if (row.kind == Kind::Number)
     {
         drawBar(rdram, screen, index, row);
@@ -519,16 +527,20 @@ void showPage(uint8_t *rdram, const Screen &screen, int page)
         writeLabel(rdram, screen, index, row);
         if (number)
         {
+            writeGuest(rdram, screen.sprites[index * 2], g_saved.buttons[index * 2]);
+            writeGuest(rdram, screen.sprites[index * 2 + 1], g_saved.buttons[index * 2 + 1]);
             // No word: Low and High read as a quality setting.
             clearWord(rdram, screen, index * 2);
             clearWord(rdram, screen, index * 2 + 1);
         }
         else
         {
-            copyWord(rdram, screen, kOnChoice, index * 2);
-            copyWord(rdram, screen, kOnChoice + 1, index * 2 + 1);
+            // The buttons back to their own shape first: a word is placed
+            // from its button, which a slider before may have stretched.
             writeGuest(rdram, screen.sprites[index * 2], g_saved.buttons[index * 2]);
             writeGuest(rdram, screen.sprites[index * 2 + 1], g_saved.buttons[index * 2 + 1]);
+            copyWord(rdram, screen, kOnChoice, index * 2);
+            copyWord(rdram, screen, kOnChoice + 1, index * 2 + 1);
         }
         setHidden(rdram, screen, index * 2, false);
         setHidden(rdram, screen, index * 2 + 1, false);
@@ -680,7 +692,7 @@ void keepCursorOnSlider(uint8_t *rdram)
     int16_t row = 0, column = 0;
     if (g_page != 0 && findScreen(rdram, screen) && readGuest(rdram, screen.grid + 0x16u, row) &&
         readGuest(rdram, screen.grid + 0x14u, column) && column != 0 && row >= 0 && row < kPages[g_page].count &&
-        kPages[g_page].rows[row].kind == Kind::Number)
+        kPages[g_page].rows[row].kind == Kind::Number && !kPages[g_page].rows[row].names)
     {
         placeCursor(rdram, screen, 0, row);
     }
