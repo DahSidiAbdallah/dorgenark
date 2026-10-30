@@ -89,7 +89,7 @@ struct Row
 // The F1 menu's Display > Borders, in its order, and its named choices.
 constexpr const char *kSidesNames[] = {"Black", "Blurred", "Image"};
 constexpr const char *kWalkNames[] = {"Hold", "Toggle"};
-constexpr const char *kPromptNames[] = {"Auto", "Xbox", "PlayStation"};
+constexpr const char *kPromptNames[] = {"Xbox", "PlayStation"};
 
 constexpr Row kSwitches[] = {
     {"widescreen", "Widescreen", Kind::Switch, ""},
@@ -126,7 +126,6 @@ constexpr Row kScenes[] = {
     {"sides", "Borders", Kind::Number, "", kSidesNames},
     {"minimap_size", "Minimap Size", Kind::Number, "%"},
     {"compass_size", "Compass Size", Kind::Number, "%"},
-    {"button_prompts", "Prompts", Kind::Number, "", kPromptNames},
 };
 
 constexpr Row kGameplay[] = {
@@ -135,6 +134,10 @@ constexpr Row kGameplay[] = {
     {"always_drop", "Always Drop Items", Kind::Switch, ""},
     {"drop_amount", "Items per Drop", Kind::Number, "x"},
     {"walk_mode", "L2 Walk", Kind::Number, "", kWalkNames},
+    // Button prompts (0 auto, 1 Xbox, 2 PlayStation) as two rows of two
+    // buttons: whether they follow the controller, and which they show.
+    {"button_prompts_auto", "Prompts Follow Pad", Kind::Switch, ""},
+    {"button_prompts_style", "Prompts", Kind::Number, "", kPromptNames},
 };
 
 struct Page
@@ -182,10 +185,18 @@ std::deque<Change> g_changes;
 
 // Our strings in guest memory: a row's name each, and an empty one.
 uint32_t g_text = 0u;
+// Text on a button: an entry (and the -1 that ends its list) and its string,
+// for each button.
+uint32_t g_choiceText = 0u;
+uint32_t g_choiceString = 0u;
+constexpr uint32_t kChoiceStringBytes = 16u;
+// A widget's flag that centres its texts on their x.
+constexpr int16_t kCentreText = 0x1000;
 
 // The screen's widgets and grid, as found in guest memory.
 struct Screen
 {
+    uint32_t labels = 0u;
     uint32_t texts = 0u;
     uint32_t rowBar = 0u;
     uint32_t hand = 0u;
@@ -207,6 +218,8 @@ struct Saved
     int16_t v[kChoices] = {};
     // Each button's sprite as the game laid it out: x, y, w, h, u, v, ...
     int16_t buttons[kChoices][8] = {};
+    // Each button's own texts (none on the game's page).
+    uint32_t choiceTexts[kChoices] = {};
     int16_t lastRow = 0;
 };
 Saved g_saved;
@@ -292,6 +305,7 @@ bool findScreen(const uint8_t *rdram, Screen &screen)
         return false;
     }
     const uint32_t labels = findWidget(rdram, layout, kLabels);
+    screen.labels = labels;
     screen.rowBar = findWidget(rdram, layout, kRowBar);
     screen.hand = findWidget(rdram, layout, kHand);
     screen.grid = findGrid(rdram);
@@ -320,8 +334,27 @@ bool sameScreen(const Screen &a, const Screen &b)
     return a.texts == b.texts && a.grid == b.grid && std::equal(std::begin(a.choices), std::end(a.choices), b.choices);
 }
 
+int storedValue(const char *key)
+{
+    std::lock_guard lock(g_valuesMutex);
+    const auto found = g_values.find(key);
+    return found != g_values.end() ? found->second : 0;
+}
+
+// The last style picked, for when the prompts stop following the controller.
+int g_promptStyle = 1;
+
 int value(const Row &row)
 {
+    if (std::strcmp(row.key, "button_prompts_auto") == 0)
+    {
+        return storedValue("button_prompts") == 0 ? 1 : 0;
+    }
+    if (std::strcmp(row.key, "button_prompts_style") == 0)
+    {
+        const int prompts = storedValue("button_prompts");
+        return (prompts == 0 ? g_promptStyle : prompts) == 2 ? 1 : 0;
+    }
     if (std::strcmp(row.key, "free_camera") == 0)
     {
         return rg::freecamera::enabled() ? 1 : 0;
@@ -331,8 +364,32 @@ int value(const Row &row)
     return found != g_values.end() ? found->second : 0;
 }
 
+void change(const Row &row, int newValue);
+
+// The two prompt rows set the one option behind them.
+bool changePrompts(const Row &row, int newValue)
+{
+    static const Row prompts{"button_prompts", "", Kind::Number, ""};
+    if (std::strcmp(row.key, "button_prompts_auto") == 0)
+    {
+        change(prompts, newValue != 0 ? 0 : g_promptStyle);
+        return true;
+    }
+    if (std::strcmp(row.key, "button_prompts_style") == 0)
+    {
+        g_promptStyle = newValue != 0 ? 2 : 1;
+        change(prompts, g_promptStyle);
+        return true;
+    }
+    return false;
+}
+
 void change(const Row &row, int newValue)
 {
+    if (changePrompts(row, newValue))
+    {
+        return;
+    }
     {
         std::lock_guard lock(g_valuesMutex);
         g_values[row.key] = newValue;
@@ -353,11 +410,18 @@ void writeString(uint8_t *rdram, uint32_t address, const char *text)
     std::memcpy(rdram + (address & 0x1FFFFFFFu), buffer, sizeof(buffer));
 }
 
+int nameCount(const Row &row);
+
 void writeLabel(uint8_t *rdram, const Screen &screen, int index, const Row &row)
 {
     const uint32_t string = g_text + static_cast<uint32_t>(index) * kTextBytes;
     char text[kTextBytes];
-    if (row.names)
+    if (row.names && nameCount(row) == 2)
+    {
+        // The two names are on the buttons.
+        std::snprintf(text, sizeof(text), "%s", row.label);
+    }
+    else if (row.names)
     {
         std::snprintf(text, sizeof(text), "%s <%s>", row.label, row.names[value(row)]);
     }
@@ -416,10 +480,10 @@ void highlight(uint8_t *rdram, const Screen &screen, int index, const Row &row)
 {
     if (row.kind == Kind::Number && row.names)
     {
-        // Named choices are two buttons: the first lit for the first name,
-        // the second for any other; left and right go through them.
-        shade(rdram, screen, index * 2, value(row) == 0);
-        shade(rdram, screen, index * 2 + 1, value(row) != 0);
+        // Two names: the picked one lit. More: < and >, neither picked.
+        const bool two = nameCount(row) == 2;
+        shade(rdram, screen, index * 2, two && value(row) == 0);
+        shade(rdram, screen, index * 2 + 1, two && value(row) == 1);
         return;
     }
     if (row.kind == Kind::Number)
@@ -459,6 +523,7 @@ void save(const uint8_t *rdram, const Screen &screen)
         readGuest(rdram, screen.choices[choice] + kWidgetColour, g_saved.colours[choice]);
         readGuest(rdram, screen.sprites[choice] + kSpriteV, g_saved.v[choice]);
         readGuest(rdram, screen.sprites[choice], g_saved.buttons[choice]);
+        readGuest(rdram, screen.choices[choice] + kWidgetTexts, g_saved.choiceTexts[choice]);
     }
     readGuest(rdram, screen.grid + 0xEu, g_saved.lastRow);
     g_saved.valid = true;
@@ -478,6 +543,7 @@ void restore(uint8_t *rdram, const Screen &screen)
         writeGuest(rdram, screen.choices[choice] + kWidgetColour, g_saved.colours[choice]);
         writeGuest(rdram, screen.sprites[choice] + kSpriteV, g_saved.v[choice]);
         writeGuest(rdram, screen.sprites[choice], g_saved.buttons[choice]);
+        writeGuest(rdram, screen.choices[choice] + kWidgetTexts, g_saved.choiceTexts[choice]);
     }
     writeGuest(rdram, screen.grid + 0xEu, g_saved.lastRow);
 }
@@ -488,12 +554,63 @@ void copyWord(uint8_t *rdram, const Screen &screen, int from, int to)
 {
     int16_t word[kSpriteBytes / 2];
     std::memcpy(word, g_saved.words[from], sizeof(word));
-    int16_t fromButton[2] = {}, toButton[2] = {};
-    readGuest(rdram, g_saved.screen.sprites[from], fromButton);
-    readGuest(rdram, screen.sprites[to], toButton);
+    // Both buttons as the game laid them out: a slider on the page before
+    // may have stretched either.
+    const int16_t *fromButton = g_saved.buttons[from];
+    const int16_t *toButton = g_saved.buttons[to];
     word[0] = static_cast<int16_t>(toButton[0] + word[0] - fromButton[0]);
     word[1] = static_cast<int16_t>(toButton[1] + word[1] - fromButton[1]);
     writeGuest(rdram, screen.sprites[to] + kSpriteBytes, word);
+}
+
+// How many names a named number has (its range from 0).
+int nameCount(const Row &row)
+{
+    std::lock_guard lock(g_valuesMutex);
+    return g_ranges[row.key].maximum + 1;
+}
+
+// Text on a button, in the row name's font and colour, centred on it; or none.
+void labelButton(uint8_t *rdram, const Screen &screen, int index, int choice, const char *text)
+{
+    int16_t flags = 0;
+    readGuest(rdram, screen.choices[choice] + kWidgetFlags, flags);
+    if (!text || g_choiceText == 0u)
+    {
+        writeGuest(rdram, screen.choices[choice] + kWidgetTexts, g_saved.choiceTexts[choice]);
+        writeGuest(rdram, screen.choices[choice] + kWidgetFlags, static_cast<int16_t>(flags & ~kCentreText));
+        return;
+    }
+    const uint32_t entry = g_choiceText + static_cast<uint32_t>(choice) * 2u * kTextStride;
+    const uint32_t string = g_choiceString + static_cast<uint32_t>(choice) * kChoiceStringBytes;
+    char copy[kChoiceStringBytes] = {};
+    std::snprintf(copy, sizeof(copy), "%s", text);
+    std::memcpy(rdram + (string & 0x1FFFFFFFu), copy, sizeof(copy));
+    // The row name's entry: its y, its wrap flags and its colour.
+    const uint32_t name = screen.texts + static_cast<uint32_t>(index) * kTextStride;
+    int16_t nameY = 0;
+    uint16_t nameFlags = 0;
+    uint32_t colour = 0xFFFFFFFFu;
+    readGuest(rdram, name + 2u, nameY);
+    readGuest(rdram, name + 8u, nameFlags);
+    readGuest(rdram, name + 0xCu, colour);
+    float labelsAt[2] = {}, buttonAt[2] = {};
+    readGuest(rdram, screen.labels + kWidgetPos, labelsAt);
+    readGuest(rdram, screen.choices[choice] + kWidgetPos, buttonAt);
+    const int16_t *button = g_saved.buttons[choice];
+    uint8_t item[kTextStride] = {};
+    const int16_t x = static_cast<int16_t>(button[0] + button[2] / 2);
+    const int16_t y = static_cast<int16_t>(nameY + static_cast<int>(labelsAt[1] - buttonAt[1]));
+    std::memcpy(item + 0, &x, 2);
+    std::memcpy(item + 2, &y, 2);
+    std::memcpy(item + 4, &string, 4);
+    std::memcpy(item + 8, &nameFlags, 2);
+    std::memcpy(item + 0xC, &colour, 4);
+    std::memcpy(rdram + (entry & 0x1FFFFFFFu), item, sizeof(item));
+    const int16_t end = -1;
+    std::memcpy(rdram + ((entry + kTextStride) & 0x1FFFFFFFu), &end, sizeof(end));
+    writeGuest(rdram, screen.choices[choice] + kWidgetTexts, entry);
+    writeGuest(rdram, screen.choices[choice] + kWidgetFlags, static_cast<int16_t>(flags | kCentreText));
 }
 
 // A choice's button alone: its word in place (the screen is known by it)
@@ -520,6 +637,8 @@ void showPage(uint8_t *rdram, const Screen &screen, int page)
             writeGuest(rdram, screen.texts + static_cast<uint32_t>(index) * kTextStride + kTextString, empty);
             setHidden(rdram, screen, index * 2, true);
             setHidden(rdram, screen, index * 2 + 1, true);
+            labelButton(rdram, screen, index, index * 2, nullptr);
+            labelButton(rdram, screen, index, index * 2 + 1, nullptr);
             continue;
         }
         const Row &row = shown.rows[index];
@@ -544,6 +663,10 @@ void showPage(uint8_t *rdram, const Screen &screen, int page)
         }
         setHidden(rdram, screen, index * 2, false);
         setHidden(rdram, screen, index * 2 + 1, false);
+        const bool named = number && row.names;
+        const bool two = named && nameCount(row) == 2;
+        labelButton(rdram, screen, index, index * 2, named ? (two ? row.names[0] : "<") : nullptr);
+        labelButton(rdram, screen, index, index * 2 + 1, named ? (two ? row.names[1] : ">") : nullptr);
         highlight(rdram, screen, index, row);
     }
     writeGuest(rdram, screen.grid + 0xEu, static_cast<int16_t>(shown.count - 1));
@@ -808,6 +931,8 @@ void closeState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void install(PS2Runtime &runtime)
 {
     g_text = runtime.guestCalloc(kRows + 1, kTextBytes);
+    g_choiceText = runtime.guestCalloc(kChoices * 2, kTextStride);
+    g_choiceString = runtime.guestCalloc(kChoices, kChoiceStringBytes);
     const bool complete =
         g_text != 0u && rg::timing::hookFunction(runtime, kOptionsSetItem, &setItem, g_setItem) &&
         rg::timing::hookFunction(runtime, kOptionsRefresh, &refresh, g_refresh) &&

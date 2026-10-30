@@ -728,6 +728,13 @@ struct SdlGpuBackend::Impl {
             opaqueSpriteBounds(batch, *color, gsDecodeTest(state.context.test), true)
                 .contains(color->wholeRegion()))
             return false;
+        // A vertex alpha past 0x80 may weigh the blend past one, which the
+        // full path splits (kFragFlagUpToOne/PastOne): the letters after
+        // their outline share its state but not its alpha.
+        if (last.textured && state.context.tex0.tcc)
+            for (uint8_t index = 0u; index < batch.vertexCount; ++index)
+                if (batch.vertices[index].a > 0x80u)
+                    return false;
         const size_t open = batches.size();
         const size_t span = last.alphaPass ? 2u : 1u;
         if (open < span)

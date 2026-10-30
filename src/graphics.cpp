@@ -780,6 +780,8 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     }
     // And Display > Borders: Black, Blurred, Image.
     rg::settingspages::setRange("sides", 0, 2, 1, 0);
+    // The game's Settings pages show Button prompts as two rows.
+    rg::settingspages::setRange("button_prompts_style", 0, 1, 1, 0);
     host.setGameOption = &applyGameOption;
     host.gameOptionState = [](const std::string &key) { return key == "free_camera" && rg::freecamera::enabled(); };
     host.setGameNumber = &applyGameNumber;
