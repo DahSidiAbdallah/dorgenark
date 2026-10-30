@@ -120,6 +120,13 @@ constexpr Row kScenes[] = {
     {"compass_size", "Compass Size", Kind::Number, "%"},
 };
 
+constexpr Row kGameplay[] = {
+    {"keep_items", "Items Never Run Out", Kind::Switch, ""},
+    {"full_action_gauge", "Full Action Gauge", Kind::Switch, ""},
+    {"always_drop", "Always Drop Items", Kind::Switch, ""},
+    {"drop_amount", "Items per Drop", Kind::Number, "x"},
+};
+
 struct Page
 {
     const Row *rows;
@@ -131,6 +138,7 @@ constexpr Page kPages[] = {
     {kSwitches, static_cast<int>(std::size(kSwitches))},
     {kNumbers, static_cast<int>(std::size(kNumbers))},
     {kScenes, static_cast<int>(std::size(kScenes))},
+    {kGameplay, static_cast<int>(std::size(kGameplay))},
 };
 constexpr int kPageCount = static_cast<int>(std::size(kPages));
 static_assert(std::size(kSwitches) <= kRows && std::size(kNumbers) <= kRows && std::size(kScenes) <= kRows,

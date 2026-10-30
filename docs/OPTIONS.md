@@ -66,6 +66,15 @@
 | Shop prices | 10% to 200%. |
 | Action gauge speed | 25% to 400%. |
 
+**Gameplay**
+
+| Option | |
+|---|---|
+| Items never run out | Using an item, in battle, the menus, the Revelation Flow or the Factory, leaves as many as before. Getting items still adds to them; selling keeps them too. |
+| Full action gauge | The party's action gauge stays full in battle. |
+| Enemies always drop | Every item an enemy can leave drops (three kinds a battle at most, as the game does). |
+| Items per drop | x1 to x10: how many of an item each drop gives; the results screen shows the number given. |
+
 **Developers**
 
 | Option | |

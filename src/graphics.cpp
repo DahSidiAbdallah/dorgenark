@@ -16,6 +16,7 @@
 #include "depth_reads.h"
 #include "flip_pacing.h"
 #include "battle_rates.h"
+#include "keep_items.h"
 #include "button_glyphs.h"
 #include "update_check.h"
 #include "camera_view.h"
@@ -241,6 +242,12 @@ void applyGameOption(const std::string &key, bool on)
         rg::quickscenes::setEnabled(rg::quickscenes::Scene::Transporter, on);
     else if (key == "fast_revelation")
         rg::quickscenes::setEnabled(rg::quickscenes::Scene::Revelation, on);
+    else if (key == "keep_items")
+        rg::keepitems::setEnabled(on);
+    else if (key == "full_action_gauge")
+        rg::battlerates::setFullActionGauge(on);
+    else if (key == "always_drop")
+        rg::battlerates::setAlwaysDrop(on);
 }
 
 void applyGameNumber(const std::string &key, int value)
@@ -270,6 +277,8 @@ void applyGameNumber(const std::string &key, int value)
         rg::shopprices::setPercent(value);
     else if (key == "action_gauge")
         rg::battlerates::setActionGauge(value);
+    else if (key == "drop_amount")
+        rg::battlerates::setDropAmount(value);
 }
 
 // F9 and F10 presses, counted as SDL queues their key-down events. pump()
@@ -654,6 +663,22 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"action_gauge", "Action gauge speed",
          "How fast the party's action gauge fills again in battle, against the game's (100%).",
          false, 25, 400, 100, "%d%%", 25},
+        {"keep_items", "Items never run out",
+         "Using an item leaves as many as before: potions in battle and the menus, items put into the Revelation "
+         "Flow and materials the Factory uses. Getting items still adds to them. Selling one keeps it too.",
+         false},
+        {"full_action_gauge", "Full action gauge",
+         "The party's action gauge stays full in battle: attacks cost nothing from it. The enemies' gauges are "
+         "as they are.",
+         false},
+        {"always_drop", "Enemies always drop",
+         "Each defeated enemy leaves every item it can, instead of each at its own chance. A battle still gives "
+         "three kinds of items at most, as the game does.",
+         false},
+        {"drop_amount", "Items per drop",
+         "How many of an item a drop gives, 1 being the game's; the results screen shows the number given. "
+         "Each item's own limit still applies.",
+         false, 1, 10, 1, "x%d", 1},
         {"dev_tools", "Developer tools",
          "The tools the developers left in the game, switched off for release. Main menu: R3 shows every item's "
          "icon, R1 + R3 a list of them, and Cross gives one of the one picked. Help pages and info list: R1 + "
@@ -666,6 +691,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"sixty_fps", "Camera and view"},
         {"skip_opening", "Convenience"},
         {"encounter_rate", "Battles and rewards"},
+        {"keep_items", "Gameplay"},
         {"dev_tools", "Developers"},
     };
     // The game's own Settings screen shows them on pages of its own.

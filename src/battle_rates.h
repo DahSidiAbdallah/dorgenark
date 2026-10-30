@@ -40,6 +40,17 @@ class PS2Runtime;
 // for what the character is doing times the step. `action_gauge` scales the
 // step for the members of the party fighting (in the battle bench, the only
 // ones it ran for).
+//
+// `full_action_gauge` keeps it full: CharaActionGaugeSpend (0x3ABCA0), which
+// takes an attack's cost (100, 115 or 35 of the 1000 at +0x1C4) through the
+// gauge's setter, has it put back for the members of the party fighting.
+//
+// `always_drop` makes every item an enemy lists drop (the draw 0), and
+// `drop_amount` gives that many of each: InvAddItemCore (0x3C6540, a3 the
+// count) from the drop's calls (returning to 0x3A2A7C, or 0x3A2AA4 for the
+// storage when the bag is full), and the results' count of the item (+0xFA
+// of its entry in the results block, 99 at most) raised to match, so the
+// results screen shows what was given.
 namespace rg::battlerates
 {
 
@@ -53,5 +64,9 @@ void setMoney(int percent);
 void setActionGauge(int percent);
 void setItemDrops(int percent);
 void setWeaponGrowth(int percent);
+void setFullActionGauge(bool on);
+void setAlwaysDrop(bool on);
+// How many of each dropped item, 1 to 10.
+void setDropAmount(int amount);
 
 } // namespace rg::battlerates

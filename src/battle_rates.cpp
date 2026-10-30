@@ -46,6 +46,20 @@ constexpr uint32_t kWeaponAddGrowth = 0x003D3640u;
 constexpr uint32_t kWeaponAddAttr = 0x003D3290u;
 constexpr uint32_t kWeaponGrowthReturn = 0x003A2DDCu;
 constexpr uint32_t kWeaponAttrReturn = 0x003A2EE8u;
+// CharaActionGaugeSpend(chara, kind), and the gauge it takes from.
+constexpr uint32_t kActionGaugeSpend = 0x003ABCA0u;
+constexpr uint32_t kActionGauge = 0x1C4u;
+// InvAddItemCore(inventory, id, place, count, ...), its calls for a drop
+// (the bag, then the storage when the bag is full), and the results' items:
+// how many kinds, then an entry of an id and a count (99 at most) each.
+constexpr uint32_t kInvAddItem = 0x003C6540u;
+constexpr uint32_t kDropBagReturn = 0x003A2A7Cu;
+constexpr uint32_t kDropStorageReturn = 0x003A2AA4u;
+constexpr uint32_t kResultsItemKinds = 0xF6u;
+constexpr uint32_t kResultsItems = 0xF8u;
+constexpr int16_t kResultsItemCap = 99;
+// BattleCalcResults keeps its argument in s4 while it hands out the drops.
+constexpr int kResultsReg = 20;
 
 PS2Runtime::RecompiledFunction g_encounterDistTick = nullptr;
 PS2Runtime::RecompiledFunction g_battleCalcResults = nullptr;
@@ -54,6 +68,11 @@ PS2Runtime::RecompiledFunction g_actionGaugeRegen = nullptr;
 PS2Runtime::RecompiledFunction g_randFloat = nullptr;
 PS2Runtime::RecompiledFunction g_weaponAddGrowth = nullptr;
 PS2Runtime::RecompiledFunction g_weaponAddAttr = nullptr;
+PS2Runtime::RecompiledFunction g_actionGaugeSpend = nullptr;
+PS2Runtime::RecompiledFunction g_invAddItem = nullptr;
+std::atomic<bool> g_fullActionGauge{false};
+std::atomic<bool> g_alwaysDrop{false};
+std::atomic<int> g_dropAmount{1};
 std::atomic<int> g_encounterRate{100};
 std::atomic<int> g_experience{100};
 std::atomic<int> g_money{100};
@@ -135,11 +154,50 @@ void randFloat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t returnPc = getRegU32(ctx, 31);
     g_randFloat(rdram, ctx, runtime);
+    if (returnPc != kItemDropReturn)
+    {
+        return;
+    }
     const int percent = g_itemDrops.load(std::memory_order_relaxed);
-    if (returnPc == kItemDropReturn && percent != 100)
+    if (g_alwaysDrop.load(std::memory_order_relaxed))
+    {
+        ctx->f[0] = 0.0f;
+    }
+    else if (percent != 100)
     {
         ctx->f[0] = percent > 0 ? ctx->f[0] * 100.0f / static_cast<float>(percent) : 1.0f;
     }
+}
+
+// A dropped item, given `drop_amount` times over; the results' entry for it,
+// which the game has just raised by 1, raised by the rest.
+void invAddItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t returnPc = getRegU32(ctx, 31);
+    const int amount = g_dropAmount.load(std::memory_order_relaxed);
+    if (amount > 1 && (returnPc == kDropBagReturn || returnPc == kDropStorageReturn))
+    {
+        ctx->r[7] = _mm_set_epi64x(_mm_extract_epi64(ctx->r[7], 1), amount);
+        uint32_t block = 0u;
+        int16_t kinds = 0;
+        const int16_t id = static_cast<int16_t>(getRegU32(ctx, 5));
+        if (returnPc == kDropBagReturn && readGuest(rdram, getRegU32(ctx, kResultsReg) + kResultsBlock, block) &&
+            block != 0u && readGuest(rdram, block + kResultsItemKinds, kinds))
+        {
+            for (int16_t i = 0; i < kinds && i < 3; ++i)
+            {
+                const uint32_t entry = block + kResultsItems + 4u * static_cast<uint32_t>(i);
+                int16_t entryId = -1, count = 0;
+                if (readGuest(rdram, entry, entryId) && entryId == id && readGuest(rdram, entry + 2u, count))
+                {
+                    count = static_cast<int16_t>(std::min<int>(count + amount - 1, kResultsItemCap));
+                    std::memcpy(rdram + ((entry + 2u) & 0x1FFFFFFFu), &count, sizeof(count));
+                    break;
+                }
+            }
+        }
+    }
+    g_invAddItem(rdram, ctx, runtime);
 }
 
 // A weapon's growth from a won battle (the call returning to `from`), its
@@ -197,6 +255,20 @@ void actionGaugeRegen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_actionGaugeRegen(rdram, ctx, runtime);
 }
 
+// An attack's cost, put back.
+void actionGaugeSpend(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t chara = getRegU32(ctx, 4);
+    float gauge = 0.0f;
+    const bool keep = g_fullActionGauge.load(std::memory_order_relaxed) && inParty(rdram, chara) &&
+                      readGuest(rdram, chara + kActionGauge, gauge);
+    g_actionGaugeSpend(rdram, ctx, runtime);
+    if (keep)
+    {
+        std::memcpy(rdram + ((chara + kActionGauge) & 0x1FFFFFFFu), &gauge, sizeof(gauge));
+    }
+}
+
 void setFrom(const char *name, void (*set)(int))
 {
     if (const char *value = std::getenv(name))
@@ -215,6 +287,9 @@ void install(PS2Runtime &runtime)
     setFrom("RG_ACTION_GAUGE", &setActionGauge);
     setFrom("RG_ITEM_DROPS", &setItemDrops);
     setFrom("RG_WEAPON_GROWTH", &setWeaponGrowth);
+    setFrom("RG_DROP_AMOUNT", &setDropAmount);
+    setFrom("RG_FULL_ACTION_GAUGE", [](int on) { setFullActionGauge(on != 0); });
+    setFrom("RG_ALWAYS_DROP", [](int on) { setAlwaysDrop(on != 0); });
     const bool complete =
         rg::timing::hookFunction(runtime, kEncounterDistTick, &encounterDistTick, g_encounterDistTick) &&
         rg::timing::hookFunction(runtime, kBattleCalcResults, &battleCalcResults, g_battleCalcResults) &&
@@ -222,7 +297,9 @@ void install(PS2Runtime &runtime)
         rg::timing::hookFunction(runtime, kActionGaugeRegen, &actionGaugeRegen, g_actionGaugeRegen) &&
         rg::timing::hookFunction(runtime, kRandFloat, &randFloat, g_randFloat) &&
         rg::timing::hookFunction(runtime, kWeaponAddGrowth, &weaponAddGrowth, g_weaponAddGrowth) &&
-        rg::timing::hookFunction(runtime, kWeaponAddAttr, &weaponAddAttr, g_weaponAddAttr);
+        rg::timing::hookFunction(runtime, kWeaponAddAttr, &weaponAddAttr, g_weaponAddAttr) &&
+        rg::timing::hookFunction(runtime, kActionGaugeSpend, &actionGaugeSpend, g_actionGaugeSpend) &&
+        rg::timing::hookFunction(runtime, kInvAddItem, &invAddItem, g_invAddItem);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] battle rates: some hooks are missing, see above\n");
@@ -257,6 +334,21 @@ void setItemDrops(int percent)
 void setWeaponGrowth(int percent)
 {
     g_weaponGrowth.store(std::max(percent, 0), std::memory_order_relaxed);
+}
+
+void setFullActionGauge(bool on)
+{
+    g_fullActionGauge.store(on, std::memory_order_relaxed);
+}
+
+void setAlwaysDrop(bool on)
+{
+    g_alwaysDrop.store(on, std::memory_order_relaxed);
+}
+
+void setDropAmount(int amount)
+{
+    g_dropAmount.store(std::clamp(amount, 1, 10), std::memory_order_relaxed);
 }
 
 } // namespace rg::battlerates

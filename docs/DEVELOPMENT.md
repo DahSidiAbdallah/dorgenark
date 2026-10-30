@@ -100,6 +100,10 @@ thread contexts) and a thread's call chain read from the dump with
 | `RG_BATTLE_MONEY=N` | The defeated enemies' money, percent of the game's (the menu's "Money from battles") |
 | `RG_ITEM_DROPS=N` | The chance of each item defeated enemies leave, percent of the game's (the menu's "Item drops") |
 | `RG_WEAPON_GROWTH=N` | What a won battle adds to each weapon's gauge and then attributes, percent of the game's 1, in whole steps (the menu's "Weapon growth") |
+| `RG_KEEP_ITEMS=1` | Item counts never fall (the menu's "Items never run out") |
+| `RG_FULL_ACTION_GAUGE=1` | The party's action gauge stays full in battle (the menu's "Full action gauge") |
+| `RG_ALWAYS_DROP=1` | Every item an enemy lists drops (the menu's "Enemies always drop") |
+| `RG_DROP_AMOUNT=N` | How many of an item each drop gives, 1 to 10 (the menu's "Items per drop") |
 | `RG_SHOP_PRICES=N` | What shops ask for their items, percent of the game's (the menu's "Shop prices") |
 | `RG_ACTION_GAUGE=N` | How fast the party's action gauge fills, percent of the game's (the menu's "Action gauge speed") |
 | `RG_FREE_CAMERA=1` | Starts with the free camera on (the menu's "Free camera"; `src/free_camera.h`) |
