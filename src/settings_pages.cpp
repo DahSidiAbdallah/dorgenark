@@ -480,10 +480,9 @@ void highlight(uint8_t *rdram, const Screen &screen, int index, const Row &row)
 {
     if (row.kind == Kind::Number && row.names)
     {
-        // Two names: the picked one lit. More: < and >, neither picked.
-        const bool two = nameCount(row) == 2;
-        shade(rdram, screen, index * 2, two && value(row) == 0);
-        shade(rdram, screen, index * 2 + 1, two && value(row) == 1);
+        // The first button lit for the first name, the second for any other.
+        shade(rdram, screen, index * 2, value(row) == 0);
+        shade(rdram, screen, index * 2 + 1, value(row) != 0);
         return;
     }
     if (row.kind == Kind::Number)
@@ -665,8 +664,8 @@ void showPage(uint8_t *rdram, const Screen &screen, int page)
         setHidden(rdram, screen, index * 2 + 1, false);
         const bool named = number && row.names;
         const bool two = named && nameCount(row) == 2;
-        labelButton(rdram, screen, index, index * 2, named ? (two ? row.names[0] : "<") : nullptr);
-        labelButton(rdram, screen, index, index * 2 + 1, named ? (two ? row.names[1] : ">") : nullptr);
+        labelButton(rdram, screen, index, index * 2, two ? row.names[0] : nullptr);
+        labelButton(rdram, screen, index, index * 2 + 1, two ? row.names[1] : nullptr);
         highlight(rdram, screen, index, row);
     }
     writeGuest(rdram, screen.grid + 0xEu, static_cast<int16_t>(shown.count - 1));
@@ -778,7 +777,8 @@ void stepRow(uint8_t *rdram, uint32_t buttons, uint32_t fresh)
     Screen screen;
     int16_t row = 0;
     if (g_page == 0 || direction == 0u || !findScreen(rdram, screen) || !readGuest(rdram, screen.grid + 0x16u, row) ||
-        row < 0 || row >= kPages[g_page].count || kPages[g_page].rows[row].kind != Kind::Number)
+        row < 0 || row >= kPages[g_page].count || kPages[g_page].rows[row].kind != Kind::Number ||
+        kPages[g_page].rows[row].names)
     {
         return;
     }
@@ -868,6 +868,22 @@ void setItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (row.kind == Kind::Switch)
         {
             change(row, column == 0 ? 1 : 0);
+        }
+        else if (row.names && nameCount(row) == 2)
+        {
+            // Two names: Cross picks the one under the cursor.
+            change(row, column == 0 ? 0 : 1);
+        }
+        else if (row.names)
+        {
+            // More (Borders): Cross on the left goes back one, on the right on.
+            Range range;
+            {
+                std::lock_guard lock(g_valuesMutex);
+                range = g_ranges[row.key];
+            }
+            change(row, std::clamp(value(row) + (column == 0 ? -1 : 1), range.minimum, range.maximum));
+            writeLabel(rdram, screen, index, row);
         }
         // A slider moves with left and right (stepRow), not Cross.
         highlight(rdram, screen, index, row);

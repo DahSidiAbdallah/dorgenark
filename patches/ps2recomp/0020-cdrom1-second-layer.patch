@@ -1,0 +1,28 @@
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
+@@ -132,9 +132,11 @@
+         return resolveWithBase(getConfiguredHostRoot(), pathStr.substr(prefixLength));
+     }
+ 
+-    if (lower.rfind("cdrom0:", 0) == 0 || lower.rfind("cdrom:", 0) == 0)
+-    {
+-        const std::size_t prefixLength = (lower.rfind("cdrom0:", 0) == 0) ? 7 : 6;
++    // cdrom1: too, a DVD's second layer (Rogue Galaxy opens the Factory's
++    // overlay there); the extracted disc holds both layers' files.
++    if (lower.rfind("cdrom0:", 0) == 0 || lower.rfind("cdrom1:", 0) == 0 || lower.rfind("cdrom:", 0) == 0)
++    {
++        const std::size_t prefixLength = (lower.rfind("cdrom:", 0) == 0) ? 6 : 7;
+         return resolveWithBase(getConfiguredCdRoot(), pathStr.substr(prefixLength));
+     }
+ 
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+@@ -85,7 +85,7 @@
+     {
+         path = normalizePathSeparators(std::move(path));
+         std::string lower = toLowerAscii(path);
+-        if (lower.rfind("cdrom0:", 0) == 0)
++        if (lower.rfind("cdrom0:", 0) == 0 || lower.rfind("cdrom1:", 0) == 0)
+         {
+             path = path.substr(7);
+         }
