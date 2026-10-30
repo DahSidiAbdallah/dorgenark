@@ -5,8 +5,9 @@
 class PS2Runtime;
 
 // Three more pages in the game's own System > Settings, turned with L1 and
-// R1: the F1 menu's switches (On / Off), its numbers (Low takes a step off,
-// High adds one; Display > Borders among them, Low and High going through
+// R1: the F1 menu's switches (On / Off), its numbers (shown "<value>", the
+// left button takes a step off and the right adds one, both plain buttons
+// that neither look picked; Display > Borders among them, going through
 // Black, Blurred and Image) and its quick scenes (On / Off), each change
 // kept in settings.ini as the F1 menu's own are.
 //
@@ -23,8 +24,9 @@ class PS2Runtime;
 // read the cursor (MenuOptionsSelectState, 0x34FE70) and close it.
 //
 // Turning a page writes those fields: our strings (in memory of the
-// runtime's) for the names, the On and Off words (row 3's pieces) or the Low
-// and High ones (row 0's) for the choices, the rows past the page's hidden and
+// runtime's) for the names, the On and Off words (row 3's pieces) for a
+// switch's choices or, for a number's, a word drawn at no size (the screen
+// is known by the word after each button, so it stays), the rows past the page's hidden and
 // out of the cursor's reach. While a page of ours is up, the screen's own
 // functions that would read or set the game's settings (MenuOptionsSetItem,
 // MenuOptionLoadValue, MenuOptionsRefresh) act on ours instead, and the

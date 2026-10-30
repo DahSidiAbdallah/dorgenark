@@ -52,7 +52,6 @@ constexpr uint32_t kSpriteV = 0xAu;
 // words' picture. The game's page has Low and High on row 0, On and Off
 // on row 3.
 constexpr uint32_t kSpriteBytes = 0x20u;
-constexpr int kLowChoice = 0;
 constexpr int kOnChoice = 6;
 constexpr uint32_t kTextString = 0x4u;
 constexpr uint32_t kTextStride = 0x10u;
@@ -100,8 +99,8 @@ constexpr Row kSwitches[] = {
 };
 constexpr Row kNumbers[] = {
     {"field_of_view", "Field of View", Kind::Number, ""},
-    {"camera_distance", "Camera Distance", Kind::Number, "%"},
-    {"draw_distance", "Draw Distance", Kind::Number, "%"},
+    {"camera_distance", "Camera Dist.", Kind::Number, "%"},
+    {"draw_distance", "Draw Dist.", Kind::Number, "%"},
     {"encounter_rate", "Encounters", Kind::Number, "%"},
     {"battle_experience", "Experience", Kind::Number, "%"},
     {"battle_money", "Money", Kind::Number, "%"},
@@ -353,7 +352,8 @@ void writeLabel(uint8_t *rdram, const Screen &screen, int index, const Row &row)
     }
     else if (row.kind == Kind::Number)
     {
-        std::snprintf(text, sizeof(text), "%s: %d%s", row.label, value(row), row.suffix);
+        // The buttons beside it lower and raise it, as the arrows say.
+        std::snprintf(text, sizeof(text), "%s <%d%s>", row.label, value(row), row.suffix);
     }
     else
     {
@@ -375,9 +375,9 @@ void shade(uint8_t *rdram, const Screen &screen, int choice, bool picked)
 
 void highlight(uint8_t *rdram, const Screen &screen, int index, const Row &row)
 {
-    // A number's Low and High both stand ready.
-    const bool on = row.kind == Kind::Number || value(row) != 0;
-    const bool off = row.kind == Kind::Number || value(row) == 0;
+    // A number's two buttons are neither picked: they only lower and raise it.
+    const bool on = row.kind != Kind::Number && value(row) != 0;
+    const bool off = row.kind != Kind::Number && value(row) == 0;
     shade(rdram, screen, index * 2, on);
     shade(rdram, screen, index * 2 + 1, off);
 }
@@ -443,6 +443,19 @@ void copyWord(uint8_t *rdram, const Screen &screen, int from, int to)
     writeGuest(rdram, screen.sprites[to] + kSpriteBytes, word);
 }
 
+// A choice's button alone: its word in place (the screen is known by it)
+// but drawn at no size, on screen or from the picture.
+void clearWord(uint8_t *rdram, const Screen &screen, int choice)
+{
+    copyWord(rdram, screen, kOnChoice, choice);
+    int16_t word[kSpriteBytes / 2];
+    if (readGuest(rdram, screen.sprites[choice] + kSpriteBytes, word))
+    {
+        word[2] = word[3] = word[6] = word[7] = 0;
+        writeGuest(rdram, screen.sprites[choice] + kSpriteBytes, word);
+    }
+}
+
 void showPage(uint8_t *rdram, const Screen &screen, int page)
 {
     const Page &shown = kPages[page];
@@ -459,8 +472,17 @@ void showPage(uint8_t *rdram, const Screen &screen, int page)
         const Row &row = shown.rows[index];
         const bool number = row.kind == Kind::Number;
         writeLabel(rdram, screen, index, row);
-        copyWord(rdram, screen, number ? kLowChoice : kOnChoice, index * 2);
-        copyWord(rdram, screen, number ? kLowChoice + 1 : kOnChoice + 1, index * 2 + 1);
+        if (number)
+        {
+            // No word: Low and High read as a quality setting.
+            clearWord(rdram, screen, index * 2);
+            clearWord(rdram, screen, index * 2 + 1);
+        }
+        else
+        {
+            copyWord(rdram, screen, kOnChoice, index * 2);
+            copyWord(rdram, screen, kOnChoice + 1, index * 2 + 1);
+        }
         setHidden(rdram, screen, index * 2, false);
         setHidden(rdram, screen, index * 2 + 1, false);
         highlight(rdram, screen, index, row);
