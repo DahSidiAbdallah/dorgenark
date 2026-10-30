@@ -134,6 +134,9 @@ public:
     // Picks the Controls page's controller or keyboard tab.
     void showBindings(bool keyboard);
     void notify(std::string text, Icon icon = Icon::Info, double seconds = 3.0);
+    // A line kept at the screen's foot until set empty, for what a game
+    // screen cannot say itself (Rogue Galaxy: added).
+    void setHint(std::string text);
     void setUserPaused(bool paused);
     void setFastForward(bool on);
     // Waits for the next key or controller input and binds it.
@@ -265,6 +268,8 @@ private:
     double m_pendingScaleSince = 0.0;
 
     std::vector<Toast> m_toasts;
+    std::string m_hint;
+    void drawHint();
     std::vector<std::pair<SDL_JoystickID, std::string>> m_controllerNames;
 
     double m_rateStart = 0.0;

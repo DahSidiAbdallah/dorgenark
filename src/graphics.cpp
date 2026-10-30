@@ -110,6 +110,8 @@ void followQuickScenes()
 // the controller driving it, 1 always an Xbox controller's, 2 always the
 // PlayStation's.
 std::atomic<int> g_buttonPrompts{0};
+// Whether the game's text shows an Xbox controller's buttons right now.
+std::atomic<bool> g_xboxPrompts{false};
 
 // What a controller calls the button a PlayStation button is bound to, as a
 // picture the game's text can show: an Xbox pad's (or a pad SDL does not
@@ -216,6 +218,7 @@ void updateButtonGlyphs(dq8::gfx::SdlGpuBackend &backend)
             }
         }
     }
+    g_xboxPrompts.store(glyphs[4] == rg::buttons::Glyph::LB, std::memory_order_relaxed);
     rg::buttons::setGlyphs(glyphs);
 }
 
@@ -458,10 +461,20 @@ bool pump(void *userData)
                            dq8::ui::Icon::Camera);
         }
     }
-    // The game's Settings screen opened: how to reach the pages after its own.
-    if (rg::settingspages::takeOpened() && g_menu)
+    // While the game's Settings screen is up: how to reach the pages after
+    // its own, named as the buttons in the game's text are.
+    if (g_menu)
     {
-        g_menu->notify("L1 / R1: more settings pages (Game, Gameplay, Display)", dq8::ui::Icon::Info);
+        static bool hinted = false;
+        const bool up = rg::settingspages::screenUp();
+        if (up != hinted || up)
+        {
+            hinted = up;
+            const bool xbox = g_xboxPrompts.load(std::memory_order_relaxed);
+            g_menu->setHint(up ? std::string(xbox ? "LB / RB" : "L1 / R1") +
+                                     "  More settings: Gameplay, Display and the recompilation's options"
+                               : std::string());
+        }
     }
     // Items the bag had no room for, sent to the storage.
     if (const unsigned sent = rg::inventory::takeSentToStorage(); sent != 0u && g_menu)

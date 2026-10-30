@@ -2250,8 +2250,10 @@ struct SdlGpuBackend::Impl {
 
         // Texture alpha times vertex alpha past 0x80 weighs a source-alpha
         // blend past one, which the attachment would clamp at one: split it.
+        // DQ8_GFX_NO_BLEND_SPLIT=1: clamp them at one, as before the split.
+        static const bool noSplit = std::getenv("DQ8_GFX_NO_BLEND_SPLIT") != nullptr;
         bool pastOne = false;
-        if (scaleAlpha && state.prim.tme && context.tex0.tcc && blend.operation == SDL_GPU_BLENDOP_ADD &&
+        if (!noSplit && scaleAlpha && state.prim.tme && context.tex0.tcc && blend.operation == SDL_GPU_BLENDOP_ADD &&
             blend.sourceFactor == SDL_GPU_BLENDFACTOR_SRC_ALPHA &&
             blend.destinationFactor == SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA)
             for (uint8_t index = 0u; index < batch.vertexCount && !pastOne; ++index)
@@ -2541,6 +2543,9 @@ struct SdlGpuBackend::Impl {
             }
         }
 
+        static const bool roundedAlpha = std::getenv("DQ8_GFX_ROUNDED_ALPHA") != nullptr;
+        if (roundedAlpha)
+            control |= kFragFlagRoundedAlpha;
         draw.fragmentUniforms.control[0] = control | (pastOne ? kFragFlagUpToOne : 0u);
         draw.fragmentUniforms.control[1] = static_cast<uint32_t>(test.alphaTest);
         draw.fragmentUniforms.control[2] = context.tex0.tfx;

@@ -101,6 +101,9 @@ inline constexpr uint32_t kFragFlagNativeGrid = 1u << 6u;
 // one as usual, and those past it as f*Cs - (f-1)*Cd (Rogue Galaxy: added).
 inline constexpr uint32_t kFragFlagUpToOne = 1u << 7u;
 inline constexpr uint32_t kFragFlagPastOne = 1u << 8u;
+// The modulated alpha rounded instead of truncated as the GS does
+// (DQ8_GFX_ROUNDED_ALPHA=1), for comparisons.
+inline constexpr uint32_t kFragFlagRoundedAlpha = 1u << 9u;
 inline constexpr uint32_t kFragTargetScaleShift = 24u;
 
 struct GsPipelineKey {

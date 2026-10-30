@@ -184,7 +184,7 @@ bool Overlay::wantsFrames() {
     // Queued input has to be consumed by a frame, or it replays later.
     const bool scriptWaiting = std::any_of(m_script.begin(), m_script.end(),
                                            [](const ScriptStep &step) { return !step.done && step.seconds >= 0.0; });
-    return m_menuOpen || m_capture.active || !m_toasts.empty() || m_settings.showFps || m_statsOpen ||
+    return m_menuOpen || m_capture.active || !m_toasts.empty() || !m_hint.empty() || m_settings.showFps || m_statsOpen ||
            pausing() || scriptWaiting || !m_context->InputEventsQueue.empty();
 }
 
@@ -561,6 +561,7 @@ void Overlay::drawFrame() {
     drawSpeedBadge();
     drawPauseBanner();
     drawToasts();
+    drawHint();
     updateCursor();
     saveIfDirty(false);
 }
@@ -940,6 +941,29 @@ void Overlay::drawToasts() {
         ImGui::End();
         ImGui::PopStyleVar(2);
     }
+}
+
+void Overlay::setHint(std::string text) {
+    m_hint = std::move(text);
+}
+
+void Overlay::drawHint() {
+    if (m_hint.empty() || m_menuOpen)
+        return;
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y - em(1.2f)),
+                            ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(1.0f), em(0.5f)));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::Begin("##hint", nullptr, flags)) {
+        decorateWindow(1.0f);
+        ImGui::TextUnformatted(m_hint.c_str());
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
 }
 
 void Overlay::updateCursor() {

@@ -63,6 +63,8 @@ const uint FLAG_NATIVE_GRID = 1u << 6u;
 // A blend factor past one, split in two draws (kFragFlagUpToOne/PastOne).
 const uint FLAG_UP_TO_ONE = 1u << 7u;
 const uint FLAG_PAST_ONE = 1u << 8u;
+// The modulated alpha rounded as before, for comparisons (DQ8_GFX_ROUNDED_ALPHA).
+const uint FLAG_ROUNDED_ALPHA = 1u << 9u;
 
 const uint WRAP_REPEAT = 0u;
 const uint WRAP_CLAMP = 1u;
@@ -261,7 +263,19 @@ vec4 applyTextureFunction(vec4 texel, vec4 vertexColor) {
         result.a = useTextureAlpha ? texel.a : vertexColor.a;
     } else {
         result.rgb = texel.rgb * vertexColor.rgb * TFX_SCALE;
-        result.a = useTextureAlpha ? texel.a * vertexColor.a * TFX_SCALE : vertexColor.a;
+        // The alpha on integers as the GS has it, At * Av >> 7: rounded, a
+        // faint texel under a faint vertex alpha came out 1 instead of 0 and
+        // passed an alpha test of A >= 1, writing depth where nothing shows
+        // (Rogue Galaxy: added; the transporter's beam hid the trees behind it).
+        if (useTextureAlpha && (params.control.x & FLAG_ROUNDED_ALPHA) != 0u) {
+            result.a = texel.a * vertexColor.a * TFX_SCALE;
+        } else if (useTextureAlpha) {
+            const uint at = uint(round(texel.a * 255.0));
+            const uint av = uint(round(vertexColor.a * 255.0));
+            result.a = float(min((at * av) >> 7u, 255u)) / 255.0;
+        } else {
+            result.a = vertexColor.a;
+        }
     }
     return clamp(result, 0.0, 1.0);
 }

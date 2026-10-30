@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -62,6 +63,11 @@ constexpr uint32_t kPadButtons = 0x4u;
 constexpr uint32_t kPadLock = 0x24Cu;
 constexpr uint32_t kButtonL1 = 0x4u;
 constexpr uint32_t kButtonR1 = 0x8u;
+constexpr uint32_t kButtonRight = 0x2000u;
+constexpr uint32_t kButtonLeft = 0x8000u;
+// A number's slider: held, it steps again after this, then this often.
+constexpr auto kRepeatDelay = std::chrono::milliseconds(400);
+constexpr auto kRepeatEvery = std::chrono::milliseconds(70);
 constexpr uint32_t kTextBytes = 48u;
 
 enum class Kind
@@ -165,8 +171,9 @@ PS2Runtime::RecompiledFunction g_loadValue = nullptr;
 
 // The F1 menu is up: what the pages show and keep is its.
 std::atomic<bool> g_enabled{false};
-// The screen opened with our pages to turn, for the menu to say so.
-std::atomic<bool> g_opened{false};
+// When the screen last read the cursor (selectState runs each frame it is up),
+// for the menu to say how its pages turn.
+std::atomic<int64_t> g_selectedAt{0};
 std::mutex g_valuesMutex;
 std::map<std::string, int> g_values;
 std::map<std::string, Range> g_ranges;
@@ -198,6 +205,8 @@ struct Saved
     int16_t flags[kChoices] = {};
     float colours[kChoices][4] = {};
     int16_t v[kChoices] = {};
+    // Each button's sprite as the game laid it out: x, y, w, h, u, v, ...
+    int16_t buttons[kChoices][8] = {};
     int16_t lastRow = 0;
 };
 Saved g_saved;
@@ -375,11 +384,43 @@ void shade(uint8_t *rdram, const Screen &screen, int choice, bool picked)
     writeGuest(rdram, screen.sprites[choice] + kSpriteV, static_cast<int16_t>(picked ? 0 : kLowerHalf));
 }
 
+// A number's two buttons as one slider: the first stretched over both as its
+// track, the second over it as far as the value goes.
+void drawBar(uint8_t *rdram, const Screen &screen, int index, const Row &row)
+{
+    Range range;
+    {
+        std::lock_guard lock(g_valuesMutex);
+        range = g_ranges[row.key];
+    }
+    const int16_t *first = g_saved.buttons[index * 2];
+    const int16_t *second = g_saved.buttons[index * 2 + 1];
+    const int width = second[0] + second[2] - first[0];
+    const float fraction = range.maximum > range.minimum
+                               ? std::clamp(static_cast<float>(value(row) - range.minimum) /
+                                                static_cast<float>(range.maximum - range.minimum),
+                                            0.0f, 1.0f)
+                               : 0.0f;
+    int16_t track[8], fill[8];
+    std::memcpy(track, first, sizeof(track));
+    std::memcpy(fill, first, sizeof(fill));
+    track[2] = static_cast<int16_t>(width);
+    fill[2] = static_cast<int16_t>(std::max(first[3] / 2, static_cast<int>(fraction * static_cast<float>(width))));
+    writeGuest(rdram, screen.sprites[index * 2], track);
+    writeGuest(rdram, screen.sprites[index * 2 + 1], fill);
+    shade(rdram, screen, index * 2, false);
+    shade(rdram, screen, index * 2 + 1, true);
+}
+
 void highlight(uint8_t *rdram, const Screen &screen, int index, const Row &row)
 {
-    // A number's two buttons are neither picked: they only lower and raise it.
-    const bool on = row.kind != Kind::Number && value(row) != 0;
-    const bool off = row.kind != Kind::Number && value(row) == 0;
+    if (row.kind == Kind::Number)
+    {
+        drawBar(rdram, screen, index, row);
+        return;
+    }
+    const bool on = value(row) != 0;
+    const bool off = value(row) == 0;
     shade(rdram, screen, index * 2, on);
     shade(rdram, screen, index * 2 + 1, off);
 }
@@ -409,6 +450,7 @@ void save(const uint8_t *rdram, const Screen &screen)
         readGuest(rdram, screen.choices[choice] + kWidgetFlags, g_saved.flags[choice]);
         readGuest(rdram, screen.choices[choice] + kWidgetColour, g_saved.colours[choice]);
         readGuest(rdram, screen.sprites[choice] + kSpriteV, g_saved.v[choice]);
+        readGuest(rdram, screen.sprites[choice], g_saved.buttons[choice]);
     }
     readGuest(rdram, screen.grid + 0xEu, g_saved.lastRow);
     g_saved.valid = true;
@@ -427,6 +469,7 @@ void restore(uint8_t *rdram, const Screen &screen)
         writeGuest(rdram, screen.choices[choice] + kWidgetFlags, g_saved.flags[choice]);
         writeGuest(rdram, screen.choices[choice] + kWidgetColour, g_saved.colours[choice]);
         writeGuest(rdram, screen.sprites[choice] + kSpriteV, g_saved.v[choice]);
+        writeGuest(rdram, screen.sprites[choice], g_saved.buttons[choice]);
     }
     writeGuest(rdram, screen.grid + 0xEu, g_saved.lastRow);
 }
@@ -484,6 +527,8 @@ void showPage(uint8_t *rdram, const Screen &screen, int page)
         {
             copyWord(rdram, screen, kOnChoice, index * 2);
             copyWord(rdram, screen, kOnChoice + 1, index * 2 + 1);
+            writeGuest(rdram, screen.sprites[index * 2], g_saved.buttons[index * 2]);
+            writeGuest(rdram, screen.sprites[index * 2 + 1], g_saved.buttons[index * 2 + 1]);
         }
         setHidden(rdram, screen, index * 2, false);
         setHidden(rdram, screen, index * 2 + 1, false);
@@ -589,8 +634,61 @@ void returnOne(R5900Context *ctx)
     ctx->pc = getRegU32(ctx, 31);
 }
 
+// A slider's left and right: a step each press, and on while held.
+void stepRow(uint8_t *rdram, uint32_t buttons, uint32_t fresh)
+{
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point heldSince, lastStep;
+    const uint32_t direction = buttons & (kButtonLeft | kButtonRight);
+    Screen screen;
+    int16_t row = 0;
+    if (g_page == 0 || direction == 0u || !findScreen(rdram, screen) || !readGuest(rdram, screen.grid + 0x16u, row) ||
+        row < 0 || row >= kPages[g_page].count || kPages[g_page].rows[row].kind != Kind::Number)
+    {
+        return;
+    }
+    const Clock::time_point now = Clock::now();
+    if (fresh & direction)
+    {
+        heldSince = now;
+    }
+    else if (now - heldSince < kRepeatDelay || now - lastStep < kRepeatEvery)
+    {
+        return;
+    }
+    lastStep = now;
+    const Row &shown = kPages[g_page].rows[row];
+    Range range;
+    {
+        std::lock_guard lock(g_valuesMutex);
+        range = g_ranges[shown.key];
+    }
+    const int next = std::clamp(value(shown) + ((direction & kButtonLeft) ? -range.step : range.step),
+                                range.minimum, range.maximum);
+    if (next != value(shown))
+    {
+        change(shown, next);
+        writeLabel(rdram, screen, row, shown);
+        highlight(rdram, screen, row, shown);
+    }
+}
+
+// On a slider the cursor stays at its start: left and right move the value.
+void keepCursorOnSlider(uint8_t *rdram)
+{
+    Screen screen;
+    int16_t row = 0, column = 0;
+    if (g_page != 0 && findScreen(rdram, screen) && readGuest(rdram, screen.grid + 0x16u, row) &&
+        readGuest(rdram, screen.grid + 0x14u, column) && column != 0 && row >= 0 && row < kPages[g_page].count &&
+        kPages[g_page].rows[row].kind == Kind::Number)
+    {
+        placeCursor(rdram, screen, 0, row);
+    }
+}
+
 void selectState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    g_selectedAt.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
     uint32_t buttons = 0u, locked = 0u;
     readGuest(rdram, kPad1 + kPadButtons, buttons);
     readGuest(rdram, kPad1 + kPadLock, locked);
@@ -610,7 +708,12 @@ void selectState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         turnPage(rdram, -1);
     }
+    else if (locked == 0u && g_enabled.load(std::memory_order_relaxed))
+    {
+        stepRow(rdram, buttons, fresh);
+    }
     g_selectState(rdram, ctx, runtime);
+    keepCursorOnSlider(rdram);
 }
 
 void setItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -631,21 +734,7 @@ void setItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             change(row, column == 0 ? 1 : 0);
         }
-        else
-        {
-            Range range;
-            {
-                std::lock_guard lock(g_valuesMutex);
-                range = g_ranges[row.key];
-            }
-            const int next = std::clamp(value(row) + (column == 0 ? -range.step : range.step), range.minimum,
-                                        range.maximum);
-            if (next != value(row))
-            {
-                change(row, next);
-            }
-            writeLabel(rdram, screen, index, row);
-        }
+        // A slider moves with left and right (stepRow), not Cross.
         highlight(rdram, screen, index, row);
     }
     returnOne(ctx);
@@ -692,10 +781,6 @@ void openState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (getRegU32(ctx, 5) != 0u)
     {
         backToGame(rdram);
-        if (g_enabled.load(std::memory_order_relaxed))
-        {
-            g_opened.store(true, std::memory_order_relaxed);
-        }
     }
     g_openState(rdram, ctx, runtime);
 }
@@ -760,9 +845,11 @@ bool takeChange(Change &change)
     return true;
 }
 
-bool takeOpened()
+bool screenUp()
 {
-    return g_opened.exchange(false, std::memory_order_relaxed);
+    const auto at = std::chrono::steady_clock::duration(g_selectedAt.load(std::memory_order_relaxed));
+    return g_enabled.load(std::memory_order_relaxed) &&
+           std::chrono::steady_clock::now().time_since_epoch() - at < std::chrono::milliseconds(250);
 }
 
 } // namespace rg::settingspages
