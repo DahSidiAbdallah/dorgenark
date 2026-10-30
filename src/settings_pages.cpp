@@ -56,11 +56,9 @@ constexpr int kOnChoice = 6;
 constexpr uint32_t kTextString = 0x4u;
 constexpr uint32_t kTextStride = 0x10u;
 constexpr int16_t kLowerHalf = 0x1A;
-// Pad 1: this frame's buttons, the last frame's, and the lock that makes the
-// game read none.
+// Pad 1: this frame's buttons and the lock that makes the game read none.
 constexpr uint32_t kPad1 = 0x004B2570u;
 constexpr uint32_t kPadButtons = 0x4u;
-constexpr uint32_t kPadLastButtons = 0x5Cu;
 constexpr uint32_t kPadLock = 0x24Cu;
 constexpr uint32_t kButtonL1 = 0x4u;
 constexpr uint32_t kButtonR1 = 0x8u;
@@ -82,8 +80,10 @@ struct Row
     const char *const *names = nullptr;
 };
 
-// The F1 menu's Display > Borders, in its order.
+// The F1 menu's Display > Borders, in its order, and its named choices.
 constexpr const char *kSidesNames[] = {"Black", "Blurred", "Image"};
+constexpr const char *kWalkNames[] = {"Hold", "Toggle"};
+constexpr const char *kPromptNames[] = {"Auto", "Xbox", "PlayStation"};
 
 constexpr Row kSwitches[] = {
     {"widescreen", "Widescreen", Kind::Switch, ""},
@@ -120,6 +120,7 @@ constexpr Row kScenes[] = {
     {"sides", "Borders", Kind::Number, "", kSidesNames},
     {"minimap_size", "Minimap Size", Kind::Number, "%"},
     {"compass_size", "Compass Size", Kind::Number, "%"},
+    {"button_prompts", "Prompts", Kind::Number, "", kPromptNames},
 };
 
 constexpr Row kGameplay[] = {
@@ -127,8 +128,7 @@ constexpr Row kGameplay[] = {
     {"full_action_gauge", "Full Action Gauge", Kind::Switch, ""},
     {"always_drop", "Always Drop Items", Kind::Switch, ""},
     {"drop_amount", "Items per Drop", Kind::Number, "x"},
-    {"walk", "Walk with L2", Kind::Switch, ""},
-    {"walk_toggles", "L2 Walk Toggles", Kind::Switch, ""},
+    {"walk_mode", "L2 Walk", Kind::Number, "", kWalkNames},
 };
 
 struct Page
@@ -165,6 +165,8 @@ PS2Runtime::RecompiledFunction g_loadValue = nullptr;
 
 // The F1 menu is up: what the pages show and keep is its.
 std::atomic<bool> g_enabled{false};
+// The screen opened with our pages to turn, for the menu to say so.
+std::atomic<bool> g_opened{false};
 std::mutex g_valuesMutex;
 std::map<std::string, int> g_values;
 std::map<std::string, Range> g_ranges;
@@ -348,7 +350,7 @@ void writeLabel(uint8_t *rdram, const Screen &screen, int index, const Row &row)
     char text[kTextBytes];
     if (row.names)
     {
-        std::snprintf(text, sizeof(text), "%s: %s", row.label, row.names[value(row)]);
+        std::snprintf(text, sizeof(text), "%s <%s>", row.label, row.names[value(row)]);
     }
     else if (row.kind == Kind::Number)
     {
@@ -589,13 +591,17 @@ void returnOne(R5900Context *ctx)
 
 void selectState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    uint32_t buttons = 0u, last = 0u, locked = 0u;
+    uint32_t buttons = 0u, locked = 0u;
     readGuest(rdram, kPad1 + kPadButtons, buttons);
-    readGuest(rdram, kPad1 + kPadLastButtons, last);
     readGuest(rdram, kPad1 + kPadLock, locked);
+    // Pressed since our last look, not the pad's last frame: at 60 fps the
+    // screen steps twice on one read, and a press would turn two pages.
+    static uint32_t last = 0u;
+    const uint32_t fresh = buttons & ~last;
+    last = buttons;
     // Without the F1 menu the screen stays the game's: nothing would read
     // the options' values in, or take a change out.
-    const uint32_t pressed = locked != 0u || !g_enabled.load(std::memory_order_relaxed) ? 0u : buttons & ~last;
+    const uint32_t pressed = locked != 0u || !g_enabled.load(std::memory_order_relaxed) ? 0u : fresh;
     if (pressed & kButtonR1)
     {
         turnPage(rdram, 1);
@@ -686,6 +692,10 @@ void openState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (getRegU32(ctx, 5) != 0u)
     {
         backToGame(rdram);
+        if (g_enabled.load(std::memory_order_relaxed))
+        {
+            g_opened.store(true, std::memory_order_relaxed);
+        }
     }
     g_openState(rdram, ctx, runtime);
 }
@@ -748,6 +758,11 @@ bool takeChange(Change &change)
     change = std::move(g_changes.front());
     g_changes.pop_front();
     return true;
+}
+
+bool takeOpened()
+{
+    return g_opened.exchange(false, std::memory_order_relaxed);
 }
 
 } // namespace rg::settingspages

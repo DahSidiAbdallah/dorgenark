@@ -37,7 +37,7 @@
 | Camera distance | 70% to 160% of the game's. |
 | Faster camera rotation | The camera turns twice as fast. |
 | Draw distance | 100% to 400% of the game's, from the next map loaded. |
-| Controller's buttons | The buttons in the game's text follow an Xbox controller: A, B, X, Y, LB, RB, LT and RT, as bound in Controls. On by default. |
+| Button prompts | Auto, Xbox or PlayStation: the buttons shown in the game's text. Auto follows the controller in use. |
 | Sharp letters | Above 1x, the game's letters are traced into smooth outlines, with a round black border or a solid shadow, instead of enlarged pixels; the Xbox buttons and the ® are drawn sharp too. On by default. |
 | Free camera (F6) | The party stands still and the controller moves the camera. Start or F6 to leave. |
 
@@ -77,8 +77,7 @@
 | Full action gauge | The party's action gauge stays full in battle. |
 | Enemies always drop | Every item an enemy can leave drops (three kinds a battle at most, as the game does). |
 | Items per drop | x1 to x10: how many of an item each drop gives; the results screen shows the number given. |
-| Walk with L2 | In the field, Jaster walks while L2 is held, as with a light tilt of the stick (the keyboard too). |
-| L2 walk toggles | One press of L2 starts walking, the next goes back to running. |
+| L2 walk | Hold or Toggle. In the field any tilt of the stick runs, and Jaster walks only with L2 (Left Shift): while it is held, or from one press to the next. |
 
 **Language** (its own page in Settings)
 

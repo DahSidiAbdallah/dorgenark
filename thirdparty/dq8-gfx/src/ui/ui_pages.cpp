@@ -415,6 +415,31 @@ void Overlay::drawGamePage(bool language) {
         if (!table)
             continue;
         settingRow(option.label.c_str(), option.help.empty() ? nullptr : option.help.c_str());
+        if (option.number() && !option.choices.empty()) {
+            const int value = gameNumber(option);
+            int next = value;
+            ImGui::PushID(option.key.c_str());
+            for (int index = 0; index < static_cast<int>(option.choices.size()); ++index) {
+                if (index > 0)
+                    ImGui::SameLine();
+                const bool picked = index == value;
+                if (picked)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                if (ImGui::Button(option.choices[static_cast<size_t>(index)].c_str()))
+                    next = index;
+                if (picked)
+                    ImGui::PopStyleColor();
+            }
+            ImGui::PopID();
+            if (next != value) {
+                m_settings.gameNumbers[option.key] = next;
+                m_settings.gameOptions.erase(option.key);
+                if (m_host.setGameNumber)
+                    m_host.setGameNumber(option.key, next);
+                markDirty();
+            }
+            continue;
+        }
         if (option.number()) {
             const int value = gameNumber(option);
             int next = value;

@@ -1,6 +1,8 @@
 #include "field_pace.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -22,18 +24,19 @@ constexpr uint32_t kInBattle = 0x004821B8u;
 constexpr uint32_t kPad1Buttons = 0x004B2574u;
 constexpr uint32_t kButtonL2 = 0x1u;
 // How far a walk tilts the stick, of a full push: below where the game runs.
+// The X read's return keeps it in f21.
 constexpr float kWalkTilt = 0.35f;
 
 PS2Runtime::RecompiledFunction g_stickX = nullptr;
 PS2Runtime::RecompiledFunction g_stickY = nullptr;
 
-std::atomic<bool> g_walkOn{false};
 std::atomic<bool> g_walkToggles{false};
 
 // The game thread's alone: the buttons last frame, whether walking is
-// toggled on, and whether this frame walks.
+// toggled on, and whether this frame is in the field and walks.
 uint32_t g_lastButtons = 0u;
 bool g_walkLatched = false;
+bool g_field = false;
 bool g_walking = false;
 
 template <typename T>
@@ -57,10 +60,10 @@ void readButtons(const uint8_t *rdram)
     readGuest(rdram, kInBattle, battle);
     const uint32_t pressed = buttons & ~g_lastButtons;
     g_lastButtons = buttons;
-    const bool walkOn = g_walkOn.load(std::memory_order_relaxed);
-    const bool toggles = walkOn && g_walkToggles.load(std::memory_order_relaxed);
+    const bool toggles = g_walkToggles.load(std::memory_order_relaxed);
     g_walkLatched = toggles && (g_walkLatched != ((pressed & kButtonL2) != 0u));
-    g_walking = battle == 0u && walkOn && (toggles ? g_walkLatched : (buttons & kButtonL2) != 0u);
+    g_field = battle == 0u;
+    g_walking = g_field && (toggles ? g_walkLatched : (buttons & kButtonL2) != 0u);
 }
 
 void stickX(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -71,19 +74,21 @@ void stickX(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         readButtons(rdram);
     }
     g_stickX(rdram, ctx, runtime);
-    if (player && g_walking)
-    {
-        ctx->f[0] *= kWalkTilt;
-    }
 }
 
 void stickY(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const bool player = getRegU32(ctx, 31) == kPlayerStickYReturn;
     g_stickY(rdram, ctx, runtime);
-    if (player && g_walking)
+    // The X its caller keeps in f21 (0x1FC85C), and this Y: in the field the
+    // stick's tilt becomes a walk's or at least a full push, its direction kept.
+    const float x = ctx->f[21], y = ctx->f[0];
+    const float length = std::sqrt(x * x + y * y);
+    if (player && g_field && length > 0.001f)
     {
-        ctx->f[0] *= kWalkTilt;
+        const float scale = (g_walking ? kWalkTilt : std::max(length, 1.0f)) / length;
+        ctx->f[21] = x * scale;
+        ctx->f[0] = y * scale;
     }
 }
 
@@ -99,7 +104,6 @@ void setFrom(const char *name, void (*set)(int))
 
 void install(PS2Runtime &runtime)
 {
-    setFrom("RG_WALK", [](int on) { setWalk(on != 0); });
     setFrom("RG_WALK_TOGGLES", [](int on) { setWalkToggles(on != 0); });
     const bool complete =
         rg::timing::hookFunction(runtime, kStickX, &stickX, g_stickX) &&
@@ -108,11 +112,6 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] field pace: some hooks are missing, see above\n");
     }
-}
-
-void setWalk(bool on)
-{
-    g_walkOn.store(on, std::memory_order_relaxed);
 }
 
 void setWalkToggles(bool on)

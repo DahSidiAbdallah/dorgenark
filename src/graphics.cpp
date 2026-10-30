@@ -106,9 +106,10 @@ void followQuickScenes()
     }
 }
 
-// The game's text shows the buttons of the controller driving it (the menu's
-// "Controller's buttons").
-std::atomic<bool> g_controllerButtons{true};
+// The buttons the game's text shows (the menu's "Button prompts"): 0 those of
+// the controller driving it, 1 always an Xbox controller's, 2 always the
+// PlayStation's.
+std::atomic<int> g_buttonPrompts{0};
 
 // What a controller calls the button a PlayStation button is bound to, as a
 // picture the game's text can show: an Xbox pad's (or a pad SDL does not
@@ -174,7 +175,8 @@ void updateButtonGlyphs(dq8::gfx::SdlGpuBackend &backend)
         return;
     last = now;
     rg::buttons::Glyphs glyphs{};
-    if (g_controllerButtons.load(std::memory_order_relaxed))
+    const int prompts = g_buttonPrompts.load(std::memory_order_relaxed);
+    if (prompts != 2)
     {
         dq8::gfx::SdlPadInput &pad = backend.padInput();
         bool active = false;
@@ -187,6 +189,13 @@ void updateButtonGlyphs(dq8::gfx::SdlGpuBackend &backend)
                 type = controller.type;
                 break;
             }
+        }
+        // Always Xbox: with the keyboard or a PlayStation pad too, named as
+        // an Xbox pad bound the same way.
+        if (prompts == 1)
+        {
+            active = true;
+            type = SDL_GAMEPAD_TYPE_XBOXONE;
         }
         if (active && xboxLike(type))
         {
@@ -219,8 +228,6 @@ void applyGameOption(const std::string &key, bool on)
         rg::timing::setSixtyFpsPreferred(on);
     else if (key == "widescreen")
         rg::widescreen::setEnabled(on);
-    else if (key == "controller_buttons")
-        g_controllerButtons.store(on, std::memory_order_relaxed);
     else if (key == "check_updates")
         rg::updates::setEnabled(on);
     else if (key == "skip_opening")
@@ -259,10 +266,6 @@ void applyGameOption(const std::string &key, bool on)
         rg::battlerates::setFullActionGauge(on);
     else if (key == "always_drop")
         rg::battlerates::setAlwaysDrop(on);
-    else if (key == "walk")
-        rg::fieldpace::setWalk(on);
-    else if (key == "walk_toggles")
-        rg::fieldpace::setWalkToggles(on);
 }
 
 void applyGameNumber(const std::string &key, int value)
@@ -294,6 +297,10 @@ void applyGameNumber(const std::string &key, int value)
         rg::battlerates::setActionGauge(value);
     else if (key == "drop_amount")
         rg::battlerates::setDropAmount(value);
+    else if (key == "walk_mode")
+        rg::fieldpace::setWalkToggles(value == 1);
+    else if (key == "button_prompts")
+        g_buttonPrompts.store(std::clamp(value, 0, 2), std::memory_order_relaxed);
 }
 
 // F9 and F10 presses, counted as SDL queues their key-down events. pump()
@@ -450,6 +457,11 @@ bool pump(void *userData)
             g_menu->notify(freeCamera ? "Free camera on: Start or F6 to leave" : "Free camera off",
                            dq8::ui::Icon::Camera);
         }
+    }
+    // The game's Settings screen opened: how to reach the pages after its own.
+    if (rg::settingspages::takeOpened() && g_menu)
+    {
+        g_menu->notify("L1 / R1: more settings pages (Game, Gameplay, Display)", dq8::ui::Icon::Info);
     }
     // Items the bag had no room for, sent to the storage.
     if (const unsigned sent = rg::inventory::takeSentToStorage(); sent != 0u && g_menu)
@@ -622,11 +634,12 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "point and tilts it (R2 held, nearer and farther). Turn it off, or press F6, to play again. Off at every "
          "start.",
          false, 0, 0, 0, "", 1, false},
-        {"controller_buttons", "Controller's buttons",
-         "The buttons shown in the game's text follow the controller in use: an Xbox controller's A, B, X, Y, LB, "
-         "RB, LT and RT, as each button is bound in Controls. Off, or with a PlayStation or Nintendo controller "
-         "or the keyboard, the game's PlayStation buttons.",
-         true},
+        {"button_prompts", "Button prompts",
+         "The buttons shown in the game's text. Auto: those of the controller in use, an Xbox controller's A, B, "
+         "X, Y, LB, RB, LT and RT as each button is bound in Controls, and the PlayStation's with a PlayStation "
+         "or Nintendo controller or the keyboard. Xbox: always an Xbox controller's. PlayStation: always the "
+         "game's own.",
+         false, 0, 2, 0, "", 1, true, false, false, {"Auto", "Xbox", "PlayStation"}},
         {"sharp_letters", "Sharp letters",
          "Above 1x, the game's letters are traced into smooth outlines and drawn at the internal resolution, "
          "with a round black border, instead of enlarged as blocks. Each new letter is made the first time it "
@@ -717,13 +730,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "How many of an item a drop gives, 1 being the game's; the results screen shows the number given. "
          "Each item's own limit still applies.",
          false, 1, 10, 1, "x%d", 1},
-        {"walk", "Walk with L2",
-         "In the field, L2 makes the party's leader walk, as a light tilt of the stick does, with the keyboard "
-         "too. Nothing changes in battle.",
-         false},
-        {"walk_toggles", "L2 walk toggles",
-         "Pressing L2 once starts walking and again goes back to running, instead of walking while L2 is held.",
-         false},
+        {"walk_mode", "L2 walk",
+         "In the field the party's leader runs at any tilt of the stick, and walks only with L2: while it is held "
+         "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
+         "in battle.",
+         false, 0, 1, 0, "", 1, true, false, false, {"Hold", "Toggle"}},
         {"japanese_voices", "Undub (Japanese voices)",
          "The voices in scenes and the movies come from your Japanese Director's Cut disc instead of the English "
          "ones; the text stays as it is. It needs that disc's files: run Install-Undub.bat in the game's folder "

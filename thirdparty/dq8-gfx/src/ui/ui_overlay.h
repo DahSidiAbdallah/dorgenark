@@ -59,6 +59,10 @@ struct GameOption {
     bool restart = false;
     // Shown on the Language page instead of the Game page (Rogue Galaxy: added).
     bool language = false;
+    // Names for a number's values from 0 (minimum 0, maximum their count
+    // less one): shown as a row of buttons, the picked one lit, instead of a
+    // slider (Rogue Galaxy: added).
+    std::vector<std::string> choices;
     bool number() const { return maximum > minimum; }
 };
 

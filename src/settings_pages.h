@@ -57,4 +57,8 @@ struct Change
 };
 bool takeChange(Change &change);
 
+// True once each time the screen opens with the pages there to turn, for the
+// menu to show how (the screen itself has no room to say it).
+bool takeOpened();
+
 } // namespace rg::settingspages
