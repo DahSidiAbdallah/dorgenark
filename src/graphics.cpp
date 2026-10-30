@@ -17,6 +17,7 @@
 #include "flip_pacing.h"
 #include "battle_rates.h"
 #include "keep_items.h"
+#include "field_pace.h"
 #include "button_glyphs.h"
 #include "update_check.h"
 #include "camera_view.h"
@@ -248,6 +249,10 @@ void applyGameOption(const std::string &key, bool on)
         rg::battlerates::setFullActionGauge(on);
     else if (key == "always_drop")
         rg::battlerates::setAlwaysDrop(on);
+    else if (key == "walk")
+        rg::fieldpace::setWalk(on);
+    else if (key == "walk_toggles")
+        rg::fieldpace::setWalkToggles(on);
 }
 
 void applyGameNumber(const std::string &key, int value)
@@ -679,6 +684,13 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "How many of an item a drop gives, 1 being the game's; the results screen shows the number given. "
          "Each item's own limit still applies.",
          false, 1, 10, 1, "x%d", 1},
+        {"walk", "Walk with L2",
+         "In the field, L2 makes the party's leader walk, as a light tilt of the stick does, with the keyboard "
+         "too. Nothing changes in battle.",
+         false},
+        {"walk_toggles", "L2 walk toggles",
+         "Pressing L2 once starts walking and again goes back to running, instead of walking while L2 is held.",
+         false},
         {"dev_tools", "Developer tools",
          "The tools the developers left in the game, switched off for release. Main menu: R3 shows every item's "
          "icon, R1 + R3 a list of them, and Cross gives one of the one picked. Help pages and info list: R1 + "

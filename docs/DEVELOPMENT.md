@@ -104,6 +104,7 @@ thread contexts) and a thread's call chain read from the dump with
 | `RG_FULL_ACTION_GAUGE=1` | The party's action gauge stays full in battle (the menu's "Full action gauge") |
 | `RG_ALWAYS_DROP=1` | Every item an enemy lists drops (the menu's "Enemies always drop") |
 | `RG_DROP_AMOUNT=N` | How many of an item each drop gives, 1 to 10 (the menu's "Items per drop") |
+| `RG_WALK=1`, `RG_WALK_TOGGLES=1` | L2 walks in the field, held or toggled (the menu's "Walk with L2" and "L2 walk toggles") |
 | `RG_SHOP_PRICES=N` | What shops ask for their items, percent of the game's (the menu's "Shop prices") |
 | `RG_ACTION_GAUGE=N` | How fast the party's action gauge fills, percent of the game's (the menu's "Action gauge speed") |
 | `RG_FREE_CAMERA=1` | Starts with the free camera on (the menu's "Free camera"; `src/free_camera.h`) |

@@ -125,6 +125,8 @@ constexpr Row kGameplay[] = {
     {"full_action_gauge", "Full Action Gauge", Kind::Switch, ""},
     {"always_drop", "Always Drop Items", Kind::Switch, ""},
     {"drop_amount", "Items per Drop", Kind::Number, "x"},
+    {"walk", "Walk with L2", Kind::Switch, ""},
+    {"walk_toggles", "L2 Walk Toggles", Kind::Switch, ""},
 };
 
 struct Page
@@ -141,7 +143,8 @@ constexpr Page kPages[] = {
     {kGameplay, static_cast<int>(std::size(kGameplay))},
 };
 constexpr int kPageCount = static_cast<int>(std::size(kPages));
-static_assert(std::size(kSwitches) <= kRows && std::size(kNumbers) <= kRows && std::size(kScenes) <= kRows,
+static_assert(std::size(kSwitches) <= kRows && std::size(kNumbers) <= kRows && std::size(kScenes) <= kRows &&
+                  std::size(kGameplay) <= kRows,
               "a page shows kRows rows at most");
 
 struct Range

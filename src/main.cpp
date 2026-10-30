@@ -32,6 +32,7 @@
 #include "loading_screen.h"
 #include "battle_rates.h"
 #include "keep_items.h"
+#include "field_pace.h"
 #include "button_glyphs.h"
 #include "camera_view.h"
 #include "dev_tools.h"
@@ -174,6 +175,7 @@ int run(int argc, char **argv)
     rg::drawdistance::install(runtime);
     rg::battlerates::install(runtime);
     rg::keepitems::install(runtime);
+    rg::fieldpace::install(runtime);
     rg::shopprices::install(runtime);
     rg::instanttext::install(runtime);
     rg::letters::install(runtime);

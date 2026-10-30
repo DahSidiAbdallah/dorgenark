@@ -74,6 +74,8 @@
 | Full action gauge | The party's action gauge stays full in battle. |
 | Enemies always drop | Every item an enemy can leave drops (three kinds a battle at most, as the game does). |
 | Items per drop | x1 to x10: how many of an item each drop gives; the results screen shows the number given. |
+| Walk with L2 | In the field, Jaster walks while L2 is held, as with a light tilt of the stick (the keyboard too). |
+| L2 walk toggles | One press of L2 starts walking, the next goes back to running. |
 
 **Developers**
 
