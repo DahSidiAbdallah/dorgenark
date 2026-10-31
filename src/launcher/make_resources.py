@@ -1,6 +1,7 @@
 """Writes the launcher's resources, its icon and manifest, as a .res file.
 
     python make_resources.py ICON.ico MANIFEST.manifest OUT.res
+    python make_resources.py ICON.ico - OUT.res      (the icon alone: the game's)
 
 The linker (lld) takes a .res as it is. It is written here rather than by the
 toolchain's resource compiler, windres: on the machine this was made on, the
@@ -30,7 +31,8 @@ def resource(kind: int, name: int, data: bytes) -> bytes:
 
 
 def main() -> None:
-    icon_path, manifest_path, out_path = (Path(arg) for arg in sys.argv[1:4])
+    icon_path, out_path = Path(sys.argv[1]), Path(sys.argv[3])
+    manifest_path = None if sys.argv[2] == "-" else Path(sys.argv[2])
     icon = icon_path.read_bytes()
     reserved, kind, count = struct.unpack_from("<HHH", icon, 0)
     if reserved != 0 or kind != 1 or count == 0:
@@ -48,7 +50,8 @@ def main() -> None:
             "<BBBBHHIH", width, height, colours, 0, planes or 1, bits or 32, size, index + 1
         )
     out += resource(RT_GROUP_ICON, 1, group)
-    out += resource(RT_MANIFEST, 1, manifest_path.read_bytes())
+    if manifest_path:
+        out += resource(RT_MANIFEST, 1, manifest_path.read_bytes())
     out_path.write_bytes(out)
 
 
