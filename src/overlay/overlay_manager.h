@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-class PS2Runtime;
+#include "ps2_runtime.h"
 
 // Dispatch for the MWo3 code overlays (config/SCUS_974.90/overlays.toml).
 //
@@ -22,6 +22,12 @@ constexpr uint32_t kImageLoadedHook = 0x00100400u; // OverlayLoadNotifyStubMaybe
 
 // Call after PS2Runtime::loadELF(), which fills the table the hook lives in.
 bool install(PS2Runtime &runtime);
+
+// Replaces an overlay's function in that overlay's own table, which is what its
+// calls and the callbacks into it go through (rg::timing::hookFunction reaches
+// the main ELF's alone). Any time: the tables outlive the overlay's loads.
+bool hookFunction(const char *overlay, uint32_t address, PS2Runtime::RecompiledFunction replacement,
+                  PS2Runtime::RecompiledFunction &original);
 
 // Name of the resident overlay ("none" before the first load).
 const char *residentName();

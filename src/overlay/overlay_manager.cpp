@@ -153,6 +153,31 @@ bool install(PS2Runtime &runtime)
     return true;
 }
 
+bool hookFunction(const char *overlay, uint32_t address, PS2Runtime::RecompiledFunction replacement,
+                  PS2Runtime::RecompiledFunction &original)
+{
+    for (const auto image : kImages)
+    {
+        const Image &i = image();
+        if (std::strcmp(i.name, overlay) != 0)
+        {
+            continue;
+        }
+        PS2Runtime::FunctionRegion *const region = i.region;
+        const uint32_t slot = (address - region->base) >> 2u;
+        if (address < region->base || address >= region->end || slot >= region->slotCount || !region->slots[slot])
+        {
+            break;
+        }
+        original = region->slots[slot];
+        region->slots[slot] = replacement;
+        return true;
+    }
+    std::fprintf(stderr, "[rg] 0x%08X is not in overlay %s's table\n", address, overlay);
+    original = nullptr;
+    return false;
+}
+
 const char *residentName()
 {
     const Image *image = g_resident.load(std::memory_order_acquire);

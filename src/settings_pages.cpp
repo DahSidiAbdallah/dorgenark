@@ -10,6 +10,7 @@
 #include <mutex>
 
 #include "free_camera.h"
+#include "overlay/overlay_manager.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -24,17 +25,34 @@ constexpr uint32_t kOptionsCloseState = 0x0034FC20u;
 constexpr uint32_t kOptionsSelectState = 0x0034FE70u;
 constexpr uint32_t kOptionsOpenState = 0x0034FF50u;
 constexpr uint32_t kOptionLoadValue = 0x00350240u;
-constexpr uint32_t kLayout = 0x00482360u;
-constexpr uint32_t kGrids = 0x00482364u;
-// The column and row MenuOptionsCursorCb last saw.
-constexpr uint32_t kLastColumn = 0x00482E84u;
-constexpr uint32_t kLastRow = 0x00482E86u;
+// The title screen's Options, in TITLE.BIN: the same screen under its own ids.
+constexpr uint32_t kTitleToggle = 0x004EF3F0u;
+constexpr uint32_t kTitleRefreshAll = 0x004EF710u;
+constexpr uint32_t kTitleCursorMove = 0x004EF940u;
+constexpr uint32_t kTitleClose = 0x004EFC10u;
+constexpr uint32_t kTitleTick = 0x004EFDD0u;
+constexpr uint32_t kTitleOpen = 0x004EFEB0u;
 constexpr uint32_t kDimShade = 0x0047D288u;
-constexpr uint16_t kGridTag = 0x1Du;
-constexpr uint16_t kLabels = 0x1B4u;
-constexpr uint16_t kRowBar = 0x1B5u;
-constexpr uint16_t kFirstChoice = 0x1B7u;
-constexpr uint16_t kHand = 0x1CBu;
+
+// Where one of the two screens keeps what the pages change.
+struct Ui
+{
+    uint32_t layout;
+    uint32_t grids;
+    // The column and row its cursor callback last saw.
+    uint32_t lastColumn;
+    uint32_t lastRow;
+    uint16_t gridTag;
+    uint16_t labels;
+    uint16_t rowBar;
+    uint16_t firstChoice;
+    uint16_t hand;
+};
+constexpr Ui kMenuUi{0x00482360u, 0x00482364u, 0x00482E84u, 0x00482E86u, 0x1Du, 0x1B4u, 0x1B5u, 0x1B7u, 0x1CBu};
+constexpr Ui kTitleUi{0x00484254u, 0x00484258u, 0x00484260u, 0x00484262u, 0x7536u, 0x49u, 0x4Au, 0x4Cu, 0x60u};
+// The screen up now, set by whichever screen's function runs (the game
+// thread's alone).
+const Ui *g_ui = &kMenuUi;
 constexpr int kRows = 10;
 constexpr int kChoices = kRows * 2;
 constexpr int kRowHeight = 30;
@@ -171,6 +189,12 @@ PS2Runtime::RecompiledFunction g_closeState = nullptr;
 PS2Runtime::RecompiledFunction g_selectState = nullptr;
 PS2Runtime::RecompiledFunction g_openState = nullptr;
 PS2Runtime::RecompiledFunction g_loadValue = nullptr;
+PS2Runtime::RecompiledFunction g_titleToggle = nullptr;
+PS2Runtime::RecompiledFunction g_titleRefreshAll = nullptr;
+PS2Runtime::RecompiledFunction g_titleCursorMove = nullptr;
+PS2Runtime::RecompiledFunction g_titleClose = nullptr;
+PS2Runtime::RecompiledFunction g_titleTick = nullptr;
+PS2Runtime::RecompiledFunction g_titleOpen = nullptr;
 
 // The F1 menu is up: what the pages show and keep is its.
 std::atomic<bool> g_enabled{false};
@@ -277,7 +301,7 @@ uint32_t findWidget(const uint8_t *rdram, uint32_t layout, uint16_t id)
 uint32_t findGrid(const uint8_t *rdram)
 {
     uint32_t list = 0u, entry = 0u;
-    if (!readGuest(rdram, kGrids, list) || !readGuest(rdram, list + 4u, entry))
+    if (!readGuest(rdram, g_ui->grids, list) || !readGuest(rdram, list + 4u, entry))
     {
         return 0u;
     }
@@ -289,7 +313,7 @@ uint32_t findGrid(const uint8_t *rdram)
         {
             return 0u;
         }
-        if (tag == kGridTag)
+        if (tag == g_ui->gridTag)
         {
             return entry;
         }
@@ -300,14 +324,14 @@ uint32_t findGrid(const uint8_t *rdram)
 bool findScreen(const uint8_t *rdram, Screen &screen)
 {
     uint32_t layout = 0u;
-    if (!readGuest(rdram, kLayout, layout))
+    if (!readGuest(rdram, g_ui->layout, layout))
     {
         return false;
     }
-    const uint32_t labels = findWidget(rdram, layout, kLabels);
+    const uint32_t labels = findWidget(rdram, layout, g_ui->labels);
     screen.labels = labels;
-    screen.rowBar = findWidget(rdram, layout, kRowBar);
-    screen.hand = findWidget(rdram, layout, kHand);
+    screen.rowBar = findWidget(rdram, layout, g_ui->rowBar);
+    screen.hand = findWidget(rdram, layout, g_ui->hand);
     screen.grid = findGrid(rdram);
     if (!labels || !screen.rowBar || !screen.hand || !screen.grid ||
         !readGuest(rdram, labels + kWidgetTexts, screen.texts) || screen.texts == 0u)
@@ -316,7 +340,7 @@ bool findScreen(const uint8_t *rdram, Screen &screen)
     }
     for (int choice = 0; choice < kChoices; ++choice)
     {
-        screen.choices[choice] = findWidget(rdram, layout, static_cast<uint16_t>(kFirstChoice + choice));
+        screen.choices[choice] = findWidget(rdram, layout, static_cast<uint16_t>(g_ui->firstChoice + choice));
         int16_t wordX = -1, endX = 0;
         if (!screen.choices[choice] ||
             !readGuest(rdram, screen.choices[choice] + kWidgetSprites, screen.sprites[choice]) ||
@@ -677,8 +701,8 @@ void placeCursor(uint8_t *rdram, const Screen &screen, int16_t column, int16_t r
     std::memcpy(grid, rdram + (screen.grid & 0x1FFFFFFFu), sizeof(grid));
     writeGuest(rdram, screen.grid + 0x14u, column);
     writeGuest(rdram, screen.grid + 0x16u, row);
-    writeGuest(rdram, kLastColumn, column);
-    writeGuest(rdram, kLastRow, row);
+    writeGuest(rdram, g_ui->lastColumn, column);
+    writeGuest(rdram, g_ui->lastRow, row);
     // Where MenuOptionsOpenState puts them: grid +4/+6 the first cell, +8/+A
     // a cell's size.
     const float hand[2] = {static_cast<float>(grid[2] + column * grid[4]), static_cast<float>(grid[3] + row * grid[5])};
@@ -821,7 +845,8 @@ void keepCursorOnSlider(uint8_t *rdram)
     }
 }
 
-void selectState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+// What each screen does each frame before reading its cursor.
+void readPad(uint8_t *rdram)
 {
     g_selectedAt.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
     uint32_t buttons = 0u, locked = 0u;
@@ -847,17 +872,19 @@ void selectState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         stepRow(rdram, buttons, fresh);
     }
+}
+
+void selectState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ui = &kMenuUi;
+    readPad(rdram);
     g_selectState(rdram, ctx, runtime);
     keepCursorOnSlider(rdram);
 }
 
-void setItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+// Cross on a page of ours; a0 the column, a1 the row.
+void setItemOnPage(uint8_t *rdram, R5900Context *ctx)
 {
-    if (g_page == 0)
-    {
-        g_setItem(rdram, ctx, runtime);
-        return;
-    }
     const int column = static_cast<int>(getRegU32(ctx, 4));
     const int index = static_cast<int>(getRegU32(ctx, 5));
     const Page &shown = kPages[g_page];
@@ -891,6 +918,17 @@ void setItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     returnOne(ctx);
 }
 
+void setItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ui = &kMenuUi;
+    if (g_page == 0)
+    {
+        g_setItem(rdram, ctx, runtime);
+        return;
+    }
+    setItemOnPage(rdram, ctx);
+}
+
 void loadValue(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (g_page == 0)
@@ -908,13 +946,8 @@ void loadValue(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     returnOne(ctx);
 }
 
-void refresh(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+void refreshOnPage(uint8_t *rdram, R5900Context *ctx)
 {
-    if (g_page == 0)
-    {
-        g_refresh(rdram, ctx, runtime);
-        return;
-    }
     Screen screen;
     if (findScreen(rdram, screen))
     {
@@ -927,8 +960,20 @@ void refresh(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     returnOne(ctx);
 }
 
+void refresh(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ui = &kMenuUi;
+    if (g_page == 0)
+    {
+        g_refresh(rdram, ctx, runtime);
+        return;
+    }
+    refreshOnPage(rdram, ctx);
+}
+
 void openState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    g_ui = &kMenuUi;
     if (getRegU32(ctx, 5) != 0u)
     {
         backToGame(rdram);
@@ -938,8 +983,88 @@ void openState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void closeState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    g_ui = &kMenuUi;
     backToGame(rdram);
     g_closeState(rdram, ctx, runtime);
+}
+
+// The title screen's Options, the same again.
+void titleTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ui = &kTitleUi;
+    readPad(rdram);
+    g_titleTick(rdram, ctx, runtime);
+    keepCursorOnSlider(rdram);
+}
+
+void titleToggle(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ui = &kTitleUi;
+    if (g_page == 0)
+    {
+        g_titleToggle(rdram, ctx, runtime);
+        return;
+    }
+    setItemOnPage(rdram, ctx);
+}
+
+void titleRefreshAll(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ui = &kTitleUi;
+    if (g_page == 0)
+    {
+        g_titleRefreshAll(rdram, ctx, runtime);
+        return;
+    }
+    refreshOnPage(rdram, ctx);
+}
+
+// The game's callback, on a new row, takes the column from the game's setting
+// and moves the row's bar; on a page of ours, from the page's. a0 the grid
+// entry's +4: +0x10 the column, +0x12 the row.
+void titleCursorMove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ui = &kTitleUi;
+    if (g_page == 0)
+    {
+        g_titleCursorMove(rdram, ctx, runtime);
+        return;
+    }
+    const uint32_t cursor = getRegU32(ctx, 4);
+    int16_t column = 0, row = 0, lastRow = 0;
+    Screen screen;
+    if (readGuest(rdram, cursor + 0x10u, column) && readGuest(rdram, cursor + 0x12u, row) &&
+        readGuest(rdram, g_ui->lastRow, lastRow) && findScreen(rdram, screen))
+    {
+        if (row != lastRow)
+        {
+            column = settingColumn(g_page, row, column);
+            writeGuest(rdram, cursor + 0x10u, column);
+            const float bar[2] = {0.0f, static_cast<float>(row * kRowHeight)};
+            writeGuest(rdram, screen.rowBar + kWidgetPos, bar);
+            writeGuest(rdram, screen.rowBar + kWidgetPosTarget, bar);
+        }
+        writeGuest(rdram, g_ui->lastColumn, column);
+        writeGuest(rdram, g_ui->lastRow, row);
+    }
+    returnOne(ctx);
+}
+
+void titleOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ui = &kTitleUi;
+    if (getRegU32(ctx, 5) != 0u)
+    {
+        backToGame(rdram);
+    }
+    g_titleOpen(rdram, ctx, runtime);
+}
+
+void titleClose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ui = &kTitleUi;
+    backToGame(rdram);
+    g_titleClose(rdram, ctx, runtime);
 }
 
 } // namespace
@@ -959,6 +1084,16 @@ void install(PS2Runtime &runtime)
     if (!complete)
     {
         std::fprintf(stderr, "[rg] settings pages: some hooks are missing, see above\n");
+    }
+    const bool title = g_text != 0u && rg::overlay::hookFunction("title", kTitleToggle, &titleToggle, g_titleToggle) &&
+                       rg::overlay::hookFunction("title", kTitleRefreshAll, &titleRefreshAll, g_titleRefreshAll) &&
+                       rg::overlay::hookFunction("title", kTitleCursorMove, &titleCursorMove, g_titleCursorMove) &&
+                       rg::overlay::hookFunction("title", kTitleClose, &titleClose, g_titleClose) &&
+                       rg::overlay::hookFunction("title", kTitleTick, &titleTick, g_titleTick) &&
+                       rg::overlay::hookFunction("title", kTitleOpen, &titleOpen, g_titleOpen);
+    if (!title)
+    {
+        std::fprintf(stderr, "[rg] settings pages: the title screen's Options may not turn\n");
     }
 }
 

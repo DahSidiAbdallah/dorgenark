@@ -118,7 +118,8 @@ F1 > Settings > Language.
 ## In the game's own menu
 
 Most of the same options, and Display > Borders, are on the game's Settings
-screen (System > Settings in the main menu): L1 and R1 turn the page.
+screen (System > Settings in the main menu, Options on the title screen): L1
+and R1 turn the page.
 Controller's buttons, Check for new versions, Native renderer, the undub and
 the texture packs are in F1 alone.
 

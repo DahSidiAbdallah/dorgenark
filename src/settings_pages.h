@@ -31,6 +31,10 @@ class PS2Runtime;
 // functions that would read or set the game's settings (MenuOptionsSetItem,
 // MenuOptionLoadValue, MenuOptionsRefresh) act on ours instead, and the
 // game's page comes back as it was when the screen opens or closes.
+//
+// The title screen's Options (TITLE.BIN) is the same screen with its own ids
+// (settings_pages.cpp, kTitleUi) and its own functions, hooked in that overlay's
+// table: TitleOptionsTick, Toggle, RefreshAll, CursorMoveCb, Open and Close.
 namespace rg::settingspages
 {
 
