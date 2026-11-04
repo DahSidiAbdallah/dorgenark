@@ -84,6 +84,7 @@ add_executable(roguegalaxy
     return_hook.cpp
     instant_text.cpp
     keep_items.cpp
+    factory_autobuild.cpp
     field_pace.cpp
     libc_rand.cpp
     loading_screen.cpp

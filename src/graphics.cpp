@@ -16,6 +16,7 @@
 #include "depth_reads.h"
 #include "flip_pacing.h"
 #include "battle_rates.h"
+#include "factory_autobuild.h"
 #include "keep_items.h"
 #include "field_pace.h"
 #include "button_glyphs.h"
@@ -271,6 +272,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::quickscenes::setEnabled(rg::quickscenes::Scene::Revelation, on);
     else if (key == "keep_items")
         rg::keepitems::setEnabled(on);
+    else if (key == "factory_autobuild")
+        rg::factoryautobuild::setEnabled(on);
     else if (key == "full_action_gauge")
         rg::battlerates::setFullActionGauge(on);
     else if (key == "always_drop")
@@ -739,6 +742,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "Using an item leaves as many as before: potions in battle and the menus, items put into the Revelation "
          "Flow and materials the Factory uses. Getting items still adds to them. Selling one keeps it too.",
          false},
+        {"factory_autobuild", "Factory Autobuild",
+         "With a production plan picked and its materials in the bag, Run in the Factory succeeds: no parts, "
+         "routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. "
+         "Square on the Factory's main menu turns it on and off too.",
+         true},
         {"full_action_gauge", "Full action gauge",
          "The party's action gauge stays full in battle: attacks cost nothing from it. The enemies' gauges are "
          "as they are.",

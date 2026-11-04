@@ -85,6 +85,7 @@ F1 > Settings > Game, in these sections:
 | Option | |
 |---|---|
 | Items never run out | Using an item, in battle, the menus, the Revelation Flow or the Factory, leaves as many as before. Getting items still adds to them; selling keeps them too. |
+| Factory Autobuild | On by default; Square on the Factory's main menu turns it on and off too. With a production plan picked and its materials in the bag, Run succeeds: no parts, routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. |
 | Full action gauge | The party's action gauge stays full in battle. |
 | Enemies always drop | Every item an enemy can leave drops (three kinds a battle at most, as the game does). |
 | Items per drop | x1 to x10: how many of an item each drop gives; the results screen shows the number given. |

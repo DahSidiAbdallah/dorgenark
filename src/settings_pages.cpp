@@ -148,6 +148,7 @@ constexpr Row kScenes[] = {
 
 constexpr Row kGameplay[] = {
     {"keep_items", "Items Never Run Out", Kind::Switch, ""},
+    {"factory_autobuild", "Factory Autobuild", Kind::Switch, ""},
     {"full_action_gauge", "Full Action Gauge", Kind::Switch, ""},
     {"always_drop", "Always Drop Items", Kind::Switch, ""},
     {"drop_amount", "Items per Drop", Kind::Number, "x"},
@@ -1131,6 +1132,13 @@ bool takeChange(Change &change)
     change = std::move(g_changes.front());
     g_changes.pop_front();
     return true;
+}
+
+void requestChange(const std::string &key, bool on)
+{
+    noteOption(key, on);
+    std::lock_guard lock(g_changesMutex);
+    g_changes.push_back(Change{key, false, on ? 1 : 0});
 }
 
 bool screenUp()

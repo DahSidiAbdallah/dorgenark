@@ -60,6 +60,8 @@ struct Change
     int value = 0;
 };
 bool takeChange(Change &change);
+// The same, from elsewhere in the game (the Factory's own switch).
+void requestChange(const std::string &key, bool on);
 
 // The screen is up with the pages there to turn, for the menu to show how
 // (the screen itself has no room to say it).
