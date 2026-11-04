@@ -35,6 +35,7 @@
 #include "settings_pages.h"
 #include "sharp_letters.h"
 #include "shop_prices.h"
+#include "texture_pack.h"
 #include "vif1_thread.h"
 #include "hud_size.h"
 #include "inventory.h"
@@ -240,6 +241,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::loading::setInstantRecap(on);
     else if (key == "instant_text")
         rg::instanttext::setEnabled(on);
+    else if (key.rfind("texture_pack_", 0) == 0)
+        rg::texturePack::setPackEnabled(key.substr(13), on);
     else if (key == "japanese_voices")
         rg::voicelanguage::setEnabled(on);
     else if (key == "sharp_letters")
@@ -496,7 +499,7 @@ bool pump(void *userData)
         if (const rg::updates::Release newer = rg::updates::newer(); !newer.version.empty())
         {
             releaseTold = true;
-            g_menu->notify("Version " + newer.version + " is out: F1, then Rogue Galaxy > About", dq8::ui::Icon::Info,
+            g_menu->notify("Version " + newer.version + " is out: run Update.bat, or see F1 > Rogue Galaxy > About", dq8::ui::Icon::Info,
                            10.0);
         }
     }
@@ -594,6 +597,8 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     dq8::ui::HostServices host;
     host.version = RG_APP_VERSION;
     host.revision = RG_REVISION;
+    // Steam sets SteamDeck=1 on the Deck, natively and under Proton.
+    host.steamDeck = env("SteamDeck", "0") == "1";
     // RG_MUTE=1 keeps the game silent whatever the menu's volume says.
     const bool mute = env("RG_MUTE", "0") != "0";
     host.setVolume = [mute](float volume) { ps2_native_iop::setVolume(mute ? 0.0f : volume); };
@@ -655,7 +660,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "X, Y, LB, RB, LT and RT as each button is bound in Controls, and the PlayStation's with a PlayStation "
          "or Nintendo controller or the keyboard. Xbox: always an Xbox controller's. PlayStation: always the "
          "game's own.",
-         false, 0, 2, 0, "", 1, true, false, false, {"Auto", "Xbox", "PlayStation"}},
+         false, 0, 2, 0, "", 1, true, false, "", {"Auto", "Xbox", "PlayStation"}},
         {"sharp_letters", "Sharp letters",
          "Above 1x, the game's letters are traced into smooth outlines and drawn at the internal resolution, "
          "with a round black border, instead of enlarged as blocks. Each new letter is made the first time it "
@@ -750,13 +755,13 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "In the field the party's leader runs at any tilt of the stick, and walks only with L2: while it is held "
          "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
          "in battle.",
-         false, 0, 1, 0, "", 1, true, false, false, {"Hold", "Toggle"}},
+         false, 0, 1, 0, "", 1, true, false, "", {"Hold", "Toggle"}},
         {"japanese_voices", "Undub (Japanese voices)",
          "The voices in scenes and the movies come from your Japanese Director's Cut disc instead of the English "
          "ones; the text stays as it is. It needs that disc's files: run Install-Undub.bat in the game's folder "
          "once and pick your Japanese disc image. Without them the voices stay English. A few lines have no "
          "Japanese voice and play silent. Takes effect the next time the game starts.",
-         false, 0, 0, 0, "", 1, true, true, true},
+         false, 0, 0, 0, "", 1, true, true, "language"},
         {"native_renderer", "Native renderer",
          "Experimental, for development: the models and the post effects drawn by the PC's renderer instead of "
          "through the emulation of the PS2's graphics chip, as that work lands; for now it changes nothing. Off, "
@@ -770,6 +775,18 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "not let you skip, which can leave the story out of order.",
          false},
     };
+    // One switch for each pack found, on a page of their own in the menu (F1 > Settings > Textures).
+    for (const rg::texturePack::PackInfo &pack : rg::texturePack::packs())
+    {
+        dq8::ui::GameOption option{"texture_pack_" + pack.key, "Pack: " + pack.name,
+                                   "The game's art is drawn from this pack's " + std::to_string(pack.regions) +
+                                       " pictures, where it has them: 2D art above 1x, a PCSX2 pack's 3D at any "
+                                       "scale. Packs are read by name, a later one over an earlier one, textures\\hd "
+                                       "first.",
+                                   pack.enabled};
+        option.page = "textures";
+        host.gameOptions.push_back(std::move(option));
+    }
     host.gameSections = {
         {"sixty_fps", "Camera and view"},
         {"skip_opening", "Convenience"},
@@ -859,6 +876,12 @@ Setup::Setup(PS2Runtime &runtime)
         {
             settings.fullscreen = true;
         }
+        // Steam keeps the Deck's Steam button: View + Menu is the only way to
+        // the game's menu there, so it cannot be left off.
+        if (env("SteamDeck", "0") == "1")
+        {
+            settings.backStartOpensMenu = true;
+        }
         uint32_t runScale = settings.resolutionScale;
         if (const std::string scale = env("RG_GS_SCALE", ""); !scale.empty())
         {
@@ -887,7 +910,9 @@ Setup::Setup(PS2Runtime &runtime)
         dq8::gfx::setPresentObserver(&debug::noteFrameTime);
         // Aspect ratio Auto follows the Widescreen option.
         sdl->setGameWidescreenQuery([] { return rg::widescreen::wide() ? 1 : 0; });
+        // Packs and Sharp letters share the backend's one slot for larger art.
         rg::letters::installRenderer(*sdl);
+        rg::texturePack::install(*sdl, &rg::letters::regionLookup, &rg::letters::wantsPalette);
         sdl->setSideImageLoader(&loadBorderImage);
         if (noWindow)
         {

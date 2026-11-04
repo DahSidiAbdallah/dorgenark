@@ -1,5 +1,10 @@
 #pragma once
 
+#include <cstdint>
+#include <vector>
+
+#include "gfx/backends/sdlgpu/sdlgpu_regions.h"
+
 class PS2Runtime;
 
 namespace dq8::gfx
@@ -30,6 +35,12 @@ void install(PS2Runtime &runtime);
 
 // Before the game runs.
 void installRenderer(dq8::gfx::SdlGpuBackend &backend);
+
+// The backend has one slot for larger art, which texture packs fill
+// (texture_pack.h): they ask here about what no pack replaces.
+int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
+                 std::vector<uint8_t> &rgba);
+bool wantsPalette(uint64_t clut);
 
 void setEnabled(bool on);
 

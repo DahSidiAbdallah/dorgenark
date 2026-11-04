@@ -529,11 +529,32 @@ void installRenderer(dq8::gfx::SdlGpuBackend &backend)
     {
         std::thread(worker).detach();
     }
-    backend.setRegionReplacements(&lookup,
-                                  [](uint64_t palette) { return g_tracePalettes || fontOf(palette) != nullptr; });
-    backend.setRegionReplacementsEnabled(g_enabled.load(std::memory_order_relaxed));
 #else
     (void)backend;
+#endif
+}
+
+int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
+                 std::vector<uint8_t> &rgba)
+{
+#if defined(RG_HAS_SDLGPU)
+    if (g_enabled.load(std::memory_order_relaxed))
+    {
+        return lookup(request, width, height, rgba);
+    }
+#else
+    (void)request, (void)width, (void)height, (void)rgba;
+#endif
+    return dq8::gfx::kRegionNone;
+}
+
+bool wantsPalette(uint64_t clut)
+{
+#if defined(RG_HAS_SDLGPU)
+    return g_enabled.load(std::memory_order_relaxed) && (g_tracePalettes || fontOf(clut) != nullptr);
+#else
+    (void)clut;
+    return false;
 #endif
 }
 
@@ -543,12 +564,15 @@ void setEnabled(bool on)
     {
         on = g_forced == 1;
     }
-    g_enabled.store(on, std::memory_order_relaxed);
+    const bool was = g_enabled.exchange(on, std::memory_order_relaxed);
 #if defined(RG_HAS_SDLGPU)
-    if (g_backend)
+    // Packs share the backend's switch, so it stays on; the answers change.
+    if (g_backend && was != on)
     {
-        g_backend->setRegionReplacementsEnabled(on);
+        g_backend->invalidateRegionReplacements();
     }
+#else
+    (void)was;
 #endif
 }
 
