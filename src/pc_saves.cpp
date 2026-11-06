@@ -205,6 +205,7 @@ bool g_messageIsAutosave = false;
 uint32_t g_messageText = 0u;
 // The empty Autosave's title line and message.
 uint32_t g_emptyTexts = 0u;
+uint32_t g_autosaveLabel = 0u;
 // The Save list's first look: it starts on File 1, not the Autosave.
 bool g_saveListNew = false;
 
@@ -484,47 +485,45 @@ void labelRow(uint8_t *rdram, int index, bool load)
     }
     const bool saved = rdram[manager + kSlotEntries + kAutosaveRow * 2u] == 1u &&
                        rdram[manager + kSlotEntries + kAutosaveRow * 2u + 1u] == 0u;
-    char *const line = reinterpret_cast<char *>(rdram + texts + static_cast<uint32_t>(index) * kRowTextBytes);
-    char text[kRowTextBytes / 2u] = {};
-    if (saved)
-    {
-        std::snprintf(text, sizeof(text), "%s%s", kAutosavePrefix, line);
-    }
-    else
-    {
-        std::snprintf(text, sizeof(text), "%s", kAutosaveName);
-    }
-    std::memcpy(line, text, sizeof(text));
     uint16_t flags = 0u;
     std::memcpy(&flags, rdram + title + kWidgetFlags, sizeof(flags));
     flags &= ~1u;
     std::memcpy(rdram + title + kWidgetFlags, &flags, sizeof(flags));
     const uint32_t entry = readU32(rdram, title + 0x28u) & 0x1FFFFFFFu;
-    if (entry != 0u)
+    if (entry == 0u || g_emptyTexts == 0u || g_autosaveLabel == 0u)
     {
-        std::memcpy(rdram + entry, &kAutosaveTitleX, sizeof(kAutosaveTitleX));
-        std::memcpy(rdram + entry + 2u, &kAutosaveTitleY, sizeof(kAutosaveTitleY));
-        std::memcpy(rdram + entry + 0xCu, &kTitleColour, sizeof(kTitleColour));
+        return;
     }
-    if (!saved && load && entry != 0u && g_emptyTexts != 0u)
+    // "Autosave" where the others have FILE and their number, the chapter where theirs
+    // is, after the bar; empty, its message under it as the game's empty rows have.
+    const uint32_t list = g_emptyTexts & 0x1FFFFFFFu;
+    std::memcpy(rdram + list, rdram + entry, kTextEntryBytes);
+    std::memcpy(rdram + list, &kAutosaveTitleX, sizeof(kAutosaveTitleX));
+    std::memcpy(rdram + list + 2u, &kAutosaveTitleY, sizeof(kAutosaveTitleY));
+    std::memcpy(rdram + list + 4u, &g_autosaveLabel, sizeof(g_autosaveLabel));
+    std::memcpy(rdram + list + 0xCu, &kTitleColour, sizeof(kTitleColour));
+    uint32_t next = list + kTextEntryBytes;
+    if (saved)
     {
-        // Its title line and, under it, the message; the game's second line has the
-        // row's icon and picture in its hands, which stay hidden.
-        const uint32_t list = g_emptyTexts & 0x1FFFFFFFu;
-        std::memcpy(rdram + list, rdram + entry, kTextEntryBytes);
-        std::memcpy(rdram + list + kTextEntryBytes, rdram + entry, kTextEntryBytes);
-        const int16_t x = kEmptyTextX, y = kEmptyTextY, end = -1;
+        std::memcpy(rdram + next, rdram + entry, kTextEntryBytes);
+        next += kTextEntryBytes;
+    }
+    else if (load)
+    {
+        std::memcpy(rdram + next, rdram + entry, kTextEntryBytes);
+        const int16_t x = kEmptyTextX, y = kEmptyTextY;
         const uint32_t message = readU32(rdram, kRowText) + static_cast<uint32_t>(index) * kRowTextBytes + kSecondLineText;
-        std::memcpy(rdram + list + kTextEntryBytes, &x, sizeof(x));
-        std::memcpy(rdram + list + kTextEntryBytes + 2u, &y, sizeof(y));
-        std::memcpy(rdram + list + kTextEntryBytes + 4u, &message, sizeof(message));
-        std::memcpy(rdram + list + 2u * kTextEntryBytes, &end, sizeof(end));
+        std::memcpy(rdram + next, &x, sizeof(x));
+        std::memcpy(rdram + next + 2u, &y, sizeof(y));
+        std::memcpy(rdram + next + 4u, &message, sizeof(message));
         std::snprintf(reinterpret_cast<char *>(rdram + (message & 0x1FFFFFFFu)), kRowTextBytes / 2u, "%s", kAutosaveEmpty);
-        row.titleTexts = entry;
-        std::memcpy(rdram + title + 0x28u, &g_emptyTexts, sizeof(g_emptyTexts));
+        next += kTextEntryBytes;
     }
+    const int16_t end = -1;
+    std::memcpy(rdram + next, &end, sizeof(end));
+    row.titleTexts = entry;
+    std::memcpy(rdram + title + 0x28u, &g_emptyTexts, sizeof(g_emptyTexts));
 }
-
 // The title lines back in their own lists, for the game to write in.
 void beforeRefresh(uint8_t *rdram)
 {
@@ -763,6 +762,11 @@ void install(PS2Runtime &runtime)
     }
     g_messageText = runtime.guestCalloc(1, kMessageTextBytes);
     g_emptyTexts = runtime.guestCalloc(3, kTextEntryBytes);
+    g_autosaveLabel = runtime.guestCalloc(1, 16u);
+    if (g_autosaveLabel != 0u)
+    {
+        std::memcpy(runtime.memory().getRDRAM() + (g_autosaveLabel & 0x1FFFFFFFu), kAutosaveName, std::strlen(kAutosaveName) + 1u);
+    }
     if (const char *value = std::getenv("RG_PC_SAVES"))
     {
         setEnabled(*value != '0');

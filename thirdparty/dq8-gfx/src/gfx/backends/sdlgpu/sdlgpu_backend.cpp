@@ -527,6 +527,28 @@ GsRegion sampledTexels(const GSPrimitiveBatch &batch, const GsSurface &surface) 
 // The texels a primitive can sample, in its texture, when its coordinates
 // are plain (FST, clamp or an in-range repeat; bilinear's half texel
 // included); false otherwise.
+// A 2D sprite drawn at its art's own size, a texel to a pixel (the menus, the HUD):
+// sampled between native pixels once the target is larger, its bilinear blends every
+// texel with its neighbours and the art comes out soft and dim. On the native grid it
+// is exactly what the console shows, as PCSX2's round-sprite fix gives (Rogue Galaxy:
+// added). DQ8_GFX_SOFT_SPRITES=1: as before.
+bool spriteOneToOne(const GSPrimitiveBatch &batch) {
+    static const bool soft = std::getenv("DQ8_GFX_SOFT_SPRITES") != nullptr;
+    const auto &state = batch.state;
+    if (soft || state.prim.type != GS_PRIM_SPRITE || !state.prim.fst || batch.vertexCount < 2u ||
+        (batch.vertexCount & 1u) != 0u)
+        return false;
+    for (uint8_t i = 0u; i + 1u < batch.vertexCount; i += 2u) {
+        const GSVertex &a = batch.vertices[i], &b = batch.vertices[i + 1u];
+        const double dx = std::fabs(double(b.x) - double(a.x)), dy = std::fabs(double(b.y) - double(a.y));
+        const double du = std::fabs(double(b.u) - double(a.u)) / 16.0;
+        const double dv = std::fabs(double(b.v) - double(a.v)) / 16.0;
+        if (dx < 1.0 || dy < 1.0 || std::fabs(du - dx) > 1.01 || std::fabs(dv - dy) > 1.01)
+            return false;
+    }
+    return true;
+}
+
 bool sampledTexelRect(const GSPrimitiveBatch &batch, GsRegion &rect) {
     const auto &state = batch.state;
     const auto &context = state.context;
@@ -2875,7 +2897,8 @@ struct SdlGpuBackend::Impl {
                 // pixels would blend neighbouring halfwords, so they sample
                 // on the native grid too, bilinear or not.
                 if (state.prim.fst && color->scale > 1u && !largerTexture && !wholeScale &&
-                    (!state.linearFilter || color->psm == GS_PSM_CT16 || color->psm == GS_PSM_CT16S))
+                    (!state.linearFilter || color->psm == GS_PSM_CT16 || color->psm == GS_PSM_CT16S ||
+                     spriteOneToOne(batch)))
                     control |= kFragFlagNativeGrid |
                                (std::min<uint32_t>(color->scale, 15u) << kFragTargetScaleShift);
                 textureWidth = static_cast<float>(std::max<uint16_t>(state.textureWidth, 1u));
