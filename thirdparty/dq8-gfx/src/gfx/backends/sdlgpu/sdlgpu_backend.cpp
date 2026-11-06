@@ -4699,6 +4699,13 @@ struct SdlGpuBackend::Impl {
         uniforms.format[1] = circuit2.psm;
         uniforms.format[2] = pmode.fixedAlpha;
         uniforms.format[3] = static_cast<uint32_t>(request.bgcolor);
+        if (displayOptions.colorBoost) {
+            // PCSX2's Shade Boost at 53, 54 and 55 (50 the picture as it is).
+            uniforms.boost[0] = 53.0f / 50.0f;
+            uniforms.boost[1] = 54.0f / 50.0f;
+            uniforms.boost[2] = 55.0f / 50.0f;
+            uniforms.boost[3] = 1.0f;
+        }
         std::string error;
         if (!device.submitPending(error) ||
             !device.composeDisplay(surface1->texture, surface2->texture, presentSource,

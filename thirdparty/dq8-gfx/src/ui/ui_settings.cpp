@@ -106,7 +106,9 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         else if (key == "filter") parseNamed(kFilters, value, s.display.filter);
         else if (key == "sides") parseNamed(kSides, value, s.display.sides);
         else if (key == "integer_scale") parseBool(value, s.display.integerScale);
-        else if (key == "remove_line_blend") parseBool(value, s.display.removeLineBlend);
+        // Read under its new name only: on now by default, as PCSX2's Anti-Blur.
+        else if (key == "sharper_picture") parseBool(value, s.display.removeLineBlend);
+        else if (key == "color_boost") parseBool(value, s.display.colorBoost);
         else if (key == "present") parseNamed(kPresentModes, value, s.display.presentMode);
     } else if (section == "sound") {
         if (key == "volume") parseNumber(value, s.volume, 0, 100);
@@ -172,7 +174,8 @@ std::string serializeSettings(const Settings &s) {
         << "\nfilter = " << nameOf(kFilters, s.display.filter)
         << "\nsides = " << nameOf(kSides, s.display.sides)
         << "\ninteger_scale = " << flag(s.display.integerScale)
-        << "\nremove_line_blend = " << flag(s.display.removeLineBlend)
+        << "\nsharper_picture = " << flag(s.display.removeLineBlend)
+        << "\ncolor_boost = " << flag(s.display.colorBoost)
         << "\npresent = " << nameOf(kPresentModes, s.display.presentMode) << "\n\n"
         << "[sound]\nvolume = " << s.volume << "\nmuted = " << flag(s.muted)
         << "\nmute_in_background = " << flag(s.muteInBackground) << "\n\n"

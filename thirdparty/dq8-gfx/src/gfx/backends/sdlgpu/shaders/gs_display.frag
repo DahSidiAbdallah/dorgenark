@@ -7,6 +7,7 @@ layout(set = 3, binding = 0) uniform DisplayParams {
     uvec4 circuit1; // native origin x/y, scaled output width/height
     uvec4 circuit2;
     uvec4 format; // PSM1, PSM2, ALP, BGCOLOR
+    vec4 boost; // brightness, contrast, saturation, on (Rogue Galaxy: added)
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -38,5 +39,13 @@ void main() {
         // differences, exactly as the existing CPU presentation composition.
         color = clamp(color + ((source.rgb - color) * alpha) / 255, ivec3(0), ivec3(255));
     }
-    outColor = vec4(vec3(color) / 255.0, 1.0);
+    vec3 rgb = vec3(color) / 255.0;
+    if (params.boost.w != 0.0) {
+        // As PCSX2's Shade Boost.
+        vec3 bright = rgb * params.boost.x;
+        vec3 grey = vec3(dot(bright, vec3(0.2125, 0.7154, 0.0721)));
+        vec3 saturated = mix(grey, bright, params.boost.z);
+        rgb = clamp(mix(vec3(0.5), saturated, params.boost.y), 0.0, 1.0);
+    }
+    outColor = vec4(rgb, 1.0);
 }

@@ -102,6 +102,7 @@ struct GsDisplayUniforms {
     uint32_t circuit1[4]{}; // native origin x/y, scaled output width/height
     uint32_t circuit2[4]{};
     uint32_t format[4]{}; // PSM1, PSM2, ALP, BGCOLOR
+    float boost[4]{1.0f, 1.0f, 1.0f, 0.0f}; // brightness, contrast, saturation, on (Rogue Galaxy: added)
 };
 
 // Feature bits in GsFragmentUniforms::control[0]; must match gs_draw.frag.

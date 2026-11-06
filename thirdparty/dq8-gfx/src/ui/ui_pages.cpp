@@ -409,6 +409,12 @@ void Overlay::drawDisplayPage() {
             markDirty();
         }
 
+        settingRow("Colour boost", "Brightness, contrast and saturation a touch up, as PCSX2's Shade Boost.");
+        if (toggle("boost", &m_settings.display.colorBoost)) {
+            m_backend.setDisplayOptions(m_settings.display);
+            markDirty();
+        }
+
         settingRow("Sharper picture", "Drops the PS2's line blending, a deflicker for TVs that only blurs on a monitor.");
         if (toggle("sharper", &m_settings.display.removeLineBlend)) {
             m_backend.setDisplayOptions(m_settings.display);
