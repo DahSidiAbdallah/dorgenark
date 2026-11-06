@@ -150,12 +150,6 @@ constexpr Known kKnown[] = {
     {0x557492FF22D502FEull, kSequencePalette, 34, 34, Fit::Inset, 0},
     {0x5B1265C5E4BBF4B0ull, kSequencePalette, 34, 34, Fit::Inset, 1},
     {0xC11CDC5BDD25A49Cull, kSequencePalette, 34, 34, Fit::Inset, 2},
-    // A scene paused (":Skip", ":Go back to title") and the help pages: 23x23 face
-    // buttons. Measured 2026-11-06 from build/prompt-samples.
-    {0x03AEBEBBAC492660ull, kSceneButtonPalette, 23, 23, Fit::Whole, 0},
-    {0xAF5539E3E81497D0ull, kSceneButtonPalette, 23, 23, Fit::Whole, 1},
-    {0x169C1B554DF197A8ull, kSceneButtonPalette, 23, 23, Fit::Whole, 2},
-    {0xF6D40BB697897F94ull, kSceneButtonPalette, 23, 23, Fit::Whole, 3},
     // An ability's cut-in, "Triangle :Skip".
     {0x7B29A044332F48BAull, kPausePalette, 22, 22, Fit::Whole, 3},
     // The battle menu's "Triangle Help" plate.

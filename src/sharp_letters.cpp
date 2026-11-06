@@ -543,7 +543,11 @@ int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32
                  std::vector<uint8_t> &rgba)
 {
 #if defined(RG_HAS_SDLGPU)
-    if (g_enabled.load(std::memory_order_relaxed))
+    // The buttons drawn into the special characters are ours, sharp at any scale with the
+    // switch off too; the switch is the letters'.
+    const Font *font = fontOf(request.clut);
+    if (g_enabled.load(std::memory_order_relaxed) ||
+        (font && (font->kind == Kind::Icons || font->kind == Kind::Loading)))
     {
         return lookup(request, width, height, rgba);
     }
@@ -556,7 +560,9 @@ int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32
 bool wantsPalette(uint64_t clut)
 {
 #if defined(RG_HAS_SDLGPU)
-    return g_enabled.load(std::memory_order_relaxed) && (g_tracePalettes || fontOf(clut) != nullptr);
+    const Font *font = fontOf(clut);
+    return (g_enabled.load(std::memory_order_relaxed) && (g_tracePalettes || font != nullptr)) ||
+           (font && (font->kind == Kind::Icons || font->kind == Kind::Loading));
 #else
     (void)clut;
     return false;

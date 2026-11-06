@@ -348,7 +348,16 @@ void SdlPadInput::handleEvent(const SDL_Event &event) {
         return;
     }
     if (event.type == SDL_EVENT_MOUSE_MOTION) {
-        noteDevice(1, "mouse motion", 0);
+        // A nudge of the desk is not a switch to the mouse (Rogue Galaxy: added): the
+        // prompts would flip back and forth while a controller is in hand.
+        static float travelled = 0.0f;
+        travelled += std::fabs(event.motion.xrel) + std::fabs(event.motion.yrel);
+        if (m_lastDevice == 1)
+            travelled = 0.0f;
+        else if (travelled > 60.0f) {
+            travelled = 0.0f;
+            noteDevice(1, "mouse motion", 0);
+        }
         if (m_mouse.look) {
             m_mouseMovedX += event.motion.xrel;
             m_mouseMovedY += event.motion.yrel;

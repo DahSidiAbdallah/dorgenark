@@ -87,7 +87,7 @@ constexpr uint32_t kFindMetric = 0x0026F8C0u;
 constexpr uint32_t kMetricTable = 0x0044E680u;
 constexpr uint16_t kTriangleCode = 0xFD07u;
 constexpr uint32_t kMetricBytes = 12u;
-constexpr const char *kExtraTags[] = {"[sel]", "[r3]", "[rs]"};
+constexpr const char *kExtraTags[] = {"[sel]", "[r3]", "[rs]", "[l3]"};
 constexpr uint16_t kExtraFirstCode = 0xFD48u;
 constexpr size_t kExtraCount = std::size(kExtraTags);
 // In the game's memory: the tag entries (8 bytes each), the metrics, the tags' text.
@@ -448,7 +448,8 @@ void drawExtras(const Picture &pic)
         const art::ExtraCell &to = art::kExtraCells[extra];
         const bool drawn = art::drawPrompt(to.prompt, kFaceSize, kFaceSize, 0.0f, 0.0f, float(kFaceSize),
                                            float(kFaceSize), 1u, rgba);
-        const Cell &from = kCells[1u + extra];
+        // The PlayStation's face buttons stand in (its look has no picture for them).
+        const Cell &from = kCells[extra < 3u ? 1u + extra : 0u];
         for (int y = 0; y < kFaceSize; ++y)
         {
             for (int x = 0; x < kFaceSize; ++x)

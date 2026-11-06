@@ -108,7 +108,7 @@ enum Prompt : int
     kPrompts
 };
 // Buttons the game's text never had, given special characters of their own in the empty
-// part of the picture (button_glyphs.cpp's "[sel]", "[r3]" and "[rs]"): face-sized cells,
+// part of the picture (button_glyphs.cpp's "[sel]", "[r3]", "[rs]" and "[l3]"): face-sized cells,
 // drawn larger as these prompts.
 struct ExtraCell
 {
@@ -119,6 +119,7 @@ constexpr ExtraCell kExtraCells[] = {
     {0, 176, kPromptSelect},
     {22, 176, kPromptR3},
     {44, 176, kPromptRightStick},
+    {66, 176, kPromptL3},
 };
 // Whether a prompt's look was drawn into a region since last asked (and forget it).
 bool takePromptDrawn();
