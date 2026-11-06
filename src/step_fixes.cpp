@@ -841,9 +841,18 @@ void doorCursorFadePulseUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *ru
 
 PS2Runtime::RecompiledFunction g_menuOriginals[std::size(kMenuTaskSteps)] = {};
 
+// The menus and windows step every frame at 60 fps, as PCSX2's 60 fps patch has
+// them: their slides and fades twice as quick and every frame drawn moving,
+// instead of a step every other frame (RG_MENU_HALF_STEPS=1: as before).
 template <size_t Index>
 void menuTaskStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    static const bool halfSteps = std::getenv("RG_MENU_HALF_STEPS") != nullptr;
+    if (!halfSteps)
+    {
+        g_menuOriginals[Index](rdram, ctx, runtime);
+        return;
+    }
     logicStep(g_menuOriginals[Index], rdram, ctx, runtime);
 }
 
