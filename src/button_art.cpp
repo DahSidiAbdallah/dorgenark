@@ -447,6 +447,8 @@ bool drawKey(const View &view, int cellWidth, int cellHeight, const char *label,
 }
 
 std::atomic<uint32_t> g_keyLabels[kButtons];
+// A prompt was drawn into a region, or asked about (takePromptDrawn).
+std::atomic<bool> g_promptDrawn{false};
 
 // The most common colour of the cell's texels that `keep` accepts.
 template <typename Keep>
@@ -944,6 +946,8 @@ bool drawLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const u
         if (middleX >= extra.x && middleX < extra.x + kFaceSize && middleY >= extra.y &&
             middleY < extra.y + kFaceSize)
         {
+            // Asked about, drawn or not: a later change of look must let the answer go.
+            g_promptDrawn.store(true, std::memory_order_relaxed);
             return drawPrompt(extra.prompt, width, height, float(extra.x) - float(x), float(extra.y) - float(y),
                               float(kFaceSize), float(kFaceSize), scale, out);
         }
@@ -1053,7 +1057,6 @@ namespace
 std::atomic<uint32_t> g_promptGlyphs[kPrompts];
 std::atomic<uint32_t> g_promptLabels[kPrompts];
 std::atomic<uint32_t> g_promptVersion{0u};
-std::atomic<bool> g_promptDrawn{false};
 
 // The dark cap a controller's button is drawn as, its rim, and the bevel between.
 constexpr Rgb kCapFill{38, 38, 42};

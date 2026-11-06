@@ -216,6 +216,11 @@ int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32
     {
         sample(request);
     }
+    if (known)
+    {
+        // Asked about, drawn or not: a later change of look must let the answer go.
+        g_answered.store(true, std::memory_order_relaxed);
+    }
     if (!known || !art::promptDrawn(known->prompt))
     {
         return dq8::gfx::kRegionNone;
