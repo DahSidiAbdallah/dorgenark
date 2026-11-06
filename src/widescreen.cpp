@@ -22,6 +22,11 @@ constexpr uint32_t kIsWidescreen = 0x001C6AB0u;
 constexpr uint32_t kViewSetAspect = 0x00142F50u;
 constexpr uint32_t kViewSetPerspective = 0x001564A0u;
 constexpr uint32_t kGsPktSetXyzPixel = 0x0013F110u;
+// LetterboxDraw(fade): an event's black bars above and below the scene, the
+// scene's picture moved down between them. Wide, the bars are not drawn: the
+// scene fills the frame, as in the PCSX2 patch, and the text stays where the
+// fade put it (LetterboxFadeStep still runs), over the scene's bottom.
+constexpr uint32_t kLetterboxDraw = 0x00277FF0u;
 
 // The wide mode's camera: ViewSetAspect(ctx, f12 9/16) from
 // SceneCameraApplyAspect (0x1C6A58), whatever the picture's shape.
@@ -58,6 +63,7 @@ PS2Runtime::RecompiledFunction g_isWidescreen = nullptr;
 PS2Runtime::RecompiledFunction g_viewSetAspect = nullptr;
 PS2Runtime::RecompiledFunction g_viewSetPerspective = nullptr;
 PS2Runtime::RecompiledFunction g_gsPktSetXyzPixel = nullptr;
+PS2Runtime::RecompiledFunction g_letterboxDraw = nullptr;
 std::atomic<bool> g_enabled{false};
 // Full-screen menus at 4:3 (the menu's `menus_standard`): their 2D art is drawn for 4:3.
 std::atomic<bool> g_menusStandard{true};
@@ -195,6 +201,15 @@ void gsPktSetXyzPixel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_gsPktSetXyzPixel(rdram, ctx, runtime);
 }
 
+void letterboxDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (wide() && std::getenv("RG_EVENT_BARS") == nullptr)
+    {
+        return;
+    }
+    g_letterboxDraw(rdram, ctx, runtime);
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
@@ -211,7 +226,8 @@ void install(PS2Runtime &runtime)
         rg::timing::hookFunction(runtime, kIsWidescreen, &isWidescreen, g_isWidescreen) &&
         rg::timing::hookFunction(runtime, kViewSetAspect, &viewSetAspect, g_viewSetAspect) &&
         rg::timing::hookFunction(runtime, kViewSetPerspective, &viewSetPerspective, g_viewSetPerspective) &&
-        rg::timing::hookFunction(runtime, kGsPktSetXyzPixel, &gsPktSetXyzPixel, g_gsPktSetXyzPixel);
+        rg::timing::hookFunction(runtime, kGsPktSetXyzPixel, &gsPktSetXyzPixel, g_gsPktSetXyzPixel) &&
+        rg::timing::hookFunction(runtime, kLetterboxDraw, &letterboxDraw, g_letterboxDraw);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] widescreen: some hooks are missing, see above\n");

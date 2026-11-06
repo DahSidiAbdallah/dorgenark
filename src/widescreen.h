@@ -15,8 +15,9 @@ class PS2Runtime;
 // The rest is nemesis2000's PCSX2 patch for SCUS-97490: the compass and the
 // insect menus' model previews, which set 3/4 themselves, take 9/16 too; a movie
 // made for 16:9, drawn between bars on 4:3, fills the frame from top to
-// bottom. Its letterbox fix is not taken: events keep their bars, by which
-// the game places their text. Beyond the patch, a 4:3 movie (512x448)
+// bottom. Its letterbox fix is taken only in part: an event's bars are not
+// drawn (RG_EVENT_BARS=1 keeps them), but their fade, by which the game places
+// the event's text, runs as before. Beyond the patch, a 4:3 movie (512x448)
 // narrows to keep its shape, with bars at its sides.
 //
 // The presenter shows the window's shape (4:3 to 32:9) when the menu's
