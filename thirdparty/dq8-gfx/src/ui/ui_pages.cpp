@@ -564,28 +564,24 @@ void Overlay::drawGameOptions(const std::string &page, const char *emptyText, co
             continue;
         settingRow(option.label.c_str(), option.help.empty() ? nullptr : option.help.c_str());
         if (option.number() && !option.choices.empty()) {
+            // Rogue Galaxy: added, a value a button (the text's language).
             const int value = gameNumber(option);
-            int next = value;
-            ImGui::PushID(option.key.c_str());
-            for (int index = 0; index < static_cast<int>(option.choices.size()); ++index) {
-                if (index > 0)
-                    ImGui::SameLine();
-                const bool picked = index == value;
-                if (picked)
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-                if (ImGui::Button(option.choices[static_cast<size_t>(index)].c_str()))
-                    next = index;
-                if (picked)
-                    ImGui::PopStyleColor();
+            int index = value - option.minimum;
+            std::vector<const char *> labels;
+            for (const std::string &choice : option.choices)
+                labels.push_back(choice.c_str());
+            if (segmented(option.key.c_str(), &index, labels.data(), static_cast<int>(labels.size()))) {
+                const int next = std::clamp(option.minimum + index, option.minimum, option.maximum);
+                if (next != value) {
+                    m_settings.gameNumbers[option.key] = next;
+                    m_settings.gameOptions.erase(option.key);
+                    if (m_host.setGameNumber)
+                        m_host.setGameNumber(option.key, next);
+                    markDirty();
+                }
             }
-            ImGui::PopID();
-            if (next != value) {
-                m_settings.gameNumbers[option.key] = next;
-                m_settings.gameOptions.erase(option.key);
-                if (m_host.setGameNumber)
-                    m_host.setGameNumber(option.key, next);
-                markDirty();
-            }
+            if (waitsForRestart(option))
+                ImGui::TextColored(color(palette::kBad), "Restart the game for this to take effect.");
             continue;
         }
         if (option.number()) {
@@ -600,8 +596,18 @@ void Overlay::drawGameOptions(const std::string &page, const char *emptyText, co
             ImGui::SameLine();
             ImGui::SetNextItemWidth(std::max(button * 3.0f, ImGui::GetContentRegionAvail().x - button -
                                                                 reset - style.ItemSpacing.x * 2.0f));
-            ImGui::SliderInt("##value", &next, option.minimum, option.maximum,
-                             option.format.empty() ? "%d" : option.format.c_str());
+            // A multiplier's text has its value written in already: the
+            // slider prints it as it is (no % in it), and typing a value in
+            // is off, as what it would read is hundredths.
+            const bool multiplier = option.format == kMultiplierFormat;
+            char text[16];
+            const char *format = option.format.empty() ? "%d" : option.format.c_str();
+            if (multiplier) {
+                multiplierText(value, text, sizeof(text));
+                format = text;
+            }
+            ImGui::SliderInt("##value", &next, option.minimum, option.maximum, format,
+                             multiplier ? ImGuiSliderFlags_NoInput : ImGuiSliderFlags_None);
             ImGui::SameLine();
             if (ImGui::Button("+", ImVec2(button, 0.0f)))
                 next = value + option.step;

@@ -45,10 +45,12 @@
 #include "field_pace.h"
 #include "button_glyphs.h"
 #include "camera_view.h"
+#include "dc_balance.h"
 #include "dev_tools.h"
 #include "draw_distance.h"
 #include "free_camera.h"
 #include "instant_text.h"
+#include "text_language.h"
 #include "voice_language.h"
 #include "sharp_letters.h"
 #include "map_chests.h"
@@ -208,10 +210,12 @@ int run(int argc, char **argv)
     rg::instanttext::install(runtime);
     rg::voicelanguage::install(runtime);
     rg::letters::install(runtime);
+    rg::dcbalance::install(runtime);
+    rg::textlanguage::install(runtime);
     rg::mapchests::install(runtime);
     rg::freecamera::install(runtime);
     rg::settingspages::install(runtime);
-    rg::quickscenes::install(runtime);
+    rg::quickscenes::install();
     // Read here, after the menu's settings and before anything native sets
     // itself up, so the whole run sees one answer.
     if (rg::nativerenderer::enabled())

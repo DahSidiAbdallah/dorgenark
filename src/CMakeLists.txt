@@ -72,6 +72,7 @@ add_executable(roguegalaxy
     button_art.cpp
     button_glyphs.cpp
     camera_view.cpp
+    dc_balance.cpp
     depth_reads.cpp
     dev_tools.cpp
     draw_distance.cpp
@@ -100,6 +101,7 @@ add_executable(roguegalaxy
     map_chests.cpp
     native_renderer.cpp
     opening.cpp
+    text_language.cpp
     voice_language.cpp
     widescreen.cpp
     hud_size.cpp

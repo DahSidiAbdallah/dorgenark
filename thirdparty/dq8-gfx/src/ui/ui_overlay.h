@@ -5,6 +5,7 @@
 
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
 #include "ui/ui_glyphs.h"
+#include "ui/ui_multiplier.h"
 #include "ui/ui_settings.h"
 
 #include <array>
@@ -44,8 +45,8 @@ struct GameOption {
     bool defaultValue = false;
     // A number from minimum to maximum instead of a switch, when maximum is
     // the larger, shown as a slider labelled by `format` (printf, its %d the
-    // value), between - and + buttons that move it by `step`, and a Default
-    // button.
+    // value, or kMultiplierFormat), between - and + buttons that move it by
+    // `step`, and a Default button.
     int minimum = 0;
     int maximum = 0;
     int defaultNumber = 0;
@@ -61,9 +62,8 @@ struct GameOption {
     // The page it is on: empty for Game's, "language" for Language's,
     // "textures" for Textures' (Rogue Galaxy: added).
     std::string page;
-    // Names for a number's values from 0 (minimum 0, maximum their count
-    // less one): shown as a row of buttons, the picked one lit, instead of a
-    // slider (Rogue Galaxy: added).
+    // A number shown as one button a value, minimum first, instead of a
+    // slider: the names of the values (Rogue Galaxy: added).
     std::vector<std::string> choices;
     bool number() const { return maximum > minimum; }
 };
@@ -278,6 +278,7 @@ private:
     // The switches as this run started with them, for those that wait for a
     // restart (Rogue Galaxy: added).
     std::map<std::string, bool> m_startOptions;
+    std::map<std::string, int> m_startNumbers;
     bool m_startCaptured = false;
     SDL_Window *m_window = nullptr;
     ImGuiContext *m_context = nullptr;
