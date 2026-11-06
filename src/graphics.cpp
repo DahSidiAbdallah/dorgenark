@@ -1076,9 +1076,9 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     {
         if (option.number())
         {
+            // Our pages show a number with its unit (settings_pages.cpp's rows).
             rg::settingspages::setRange(option.key, option.minimum, option.maximum, option.step,
-                                        option.defaultNumber,
-                                        option.format == kTimes ? &dq8::ui::multiplierText : nullptr);
+                                        option.defaultNumber);
         }
     }
     // And Display > Borders: Black, Blurred, Image.
