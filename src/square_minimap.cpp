@@ -35,6 +35,10 @@ constexpr uint32_t kPersonFlags = 0x48u;
 // The corner map's window, 160 by 144 (MinimapSetNormalView): square here.
 constexpr uint32_t kSetWinSize = 0x00324C50u;
 constexpr int32_t kNormalWidth = 0xA0, kNormalHeight = 0x90, kSquare = 0x90;
+// Its place (MinimapSetScreenAnchorPos, -1 for the game's: the frame's width less 0xD2):
+// nearer the right edge, as far in from it as the button guide.
+constexpr uint32_t kSetAnchor = 0x00324CA0u;
+constexpr int32_t kFrameWidth = 512, kRightMargin = 24;
 // The clear of the map's own picture, and the composite to the screen.
 constexpr uint32_t kClearColourReturn = 0x003259A4u;
 constexpr uint32_t kCompositeFirst = 0x00327FD4u;
@@ -56,6 +60,7 @@ PS2Runtime::RecompiledFunction g_setRGBAQ = nullptr;
 PS2Runtime::RecompiledFunction g_setTexFilter = nullptr;
 PS2Runtime::RecompiledFunction g_iterNext = nullptr;
 PS2Runtime::RecompiledFunction g_setWinSize = nullptr;
+PS2Runtime::RecompiledFunction g_setAnchor = nullptr;
 // The record whose kind was lent the pointer's bit, and the next dot's colour.
 uint32_t g_lent = 0u;
 int16_t g_lentKind = 0;
@@ -234,6 +239,17 @@ void setWinSize(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_setWinSize(rdram, ctx, runtime);
 }
 
+// a1 and a2 the window's corner, -1 for the game's own.
+void setAnchor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_enabled.load(std::memory_order_relaxed) && int32_t(getRegU32(ctx, 5)) == -1 &&
+        int32_t(getRegU32(ctx, 6)) == -1)
+    {
+        ctx->r[5] = _mm_set_epi64x(0, kFrameWidth - kSquare - kRightMargin);
+    }
+    g_setAnchor(rdram, ctx, runtime);
+}
+
 // a1: 0 nearest, 1 filtered.
 void setTexFilter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -257,7 +273,8 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSetRGBAQ, &setRGBAQ, g_setRGBAQ) &&
                           rg::timing::hookFunction(runtime, kSetTexFilter, &setTexFilter, g_setTexFilter) &&
                           rg::timing::hookFunction(runtime, kIterNext, &iterNext, g_iterNext) &&
-                          rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize);
+                          rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
+                          rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
