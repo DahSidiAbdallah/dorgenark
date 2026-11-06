@@ -18,6 +18,10 @@ namespace
 constexpr uint32_t kDrawEntry = 0x00325720u;
 constexpr uint32_t kSetUV = 0x0013ED60u;
 constexpr uint32_t kSetRGBAQ = 0x0013EE40u;
+// The composite's texture filter (GsPktSetTexFilter from 0x327D28, nearest): zoomed out,
+// nearest drops the corridors' thin edges into steps; filtered, they stay smooth.
+constexpr uint32_t kSetTexFilter = 0x0013E3D0u;
+constexpr uint32_t kCompositeFilterReturn = 0x00327D30u;
 // The clear of the map's own picture, and the composite to the screen.
 constexpr uint32_t kClearColourReturn = 0x003259A4u;
 constexpr uint32_t kCompositeFirst = 0x00327FD4u;
@@ -36,6 +40,7 @@ constexpr uint32_t kBorderShade = 0x38u;
 PS2Runtime::RecompiledFunction g_drawEntry = nullptr;
 PS2Runtime::RecompiledFunction g_setUV = nullptr;
 PS2Runtime::RecompiledFunction g_setRGBAQ = nullptr;
+PS2Runtime::RecompiledFunction g_setTexFilter = nullptr;
 std::atomic<bool> g_enabled{true};
 
 // The game thread's: the corner map is being drawn now; its composite's texture middle
@@ -132,6 +137,16 @@ void setRGBAQ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_setRGBAQ(rdram, ctx, runtime);
 }
 
+// a1: 0 nearest, 1 filtered.
+void setTexFilter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_active && getRegU32(ctx, 31) == kCompositeFilterReturn)
+    {
+        ctx->r[5] = _mm_set_epi64x(0, 1);
+    }
+    g_setTexFilter(rdram, ctx, runtime);
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
@@ -142,7 +157,8 @@ void install(PS2Runtime &runtime)
     }
     const bool complete = rg::timing::hookFunction(runtime, kDrawEntry, &drawEntry, g_drawEntry) &&
                           rg::timing::hookFunction(runtime, kSetUV, &setUV, g_setUV) &&
-                          rg::timing::hookFunction(runtime, kSetRGBAQ, &setRGBAQ, g_setRGBAQ);
+                          rg::timing::hookFunction(runtime, kSetRGBAQ, &setRGBAQ, g_setRGBAQ) &&
+                          rg::timing::hookFunction(runtime, kSetTexFilter, &setTexFilter, g_setTexFilter);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
