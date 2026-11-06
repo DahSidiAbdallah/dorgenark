@@ -117,6 +117,7 @@ add_executable(roguegalaxy
     texture_pack.cpp
     prompt_regions.cpp
     modern_controls.cpp
+    square_minimap.cpp
     vif1_thread.cpp
     vu1_native.cpp
     gif_events.cpp

@@ -120,6 +120,7 @@ struct Description
 // One short line each: the box under the selected row holds about 43 letters.
 constexpr Description kDescriptions[] = {
     {"widescreen", "Fills a wide screen with the picture."},
+    {"modern_minimap", "A solid, zoomed-out corner map."},
     {"menus_standard", "Menus unstretched, with bars at the sides."},
     {"sixty_fps", "Smoother motion, from the next start."},
     {"field_of_view", "How wide the camera sees."},
@@ -181,6 +182,7 @@ constexpr Row kDisplay[] = {
     {"draw_distance", "Draw Dist.", Kind::Number, "%"},
     {"sides", "Borders", Kind::Number, "", kSidesNames},
     {"sharp_letters", "Sharp Letters", Kind::Switch, ""},
+    {"modern_minimap", "Modern Minimap", Kind::Switch, ""},
     {"minimap_size", "Minimap Size", Kind::Number, "%"},
     {"compass_size", "Compass Size", Kind::Number, "%"},
 };

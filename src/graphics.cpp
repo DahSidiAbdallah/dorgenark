@@ -31,6 +31,7 @@
 #include "button_art.h"
 #include "button_glyphs.h"
 #include "modern_controls.h"
+#include "square_minimap.h"
 #include "prompt_regions.h"
 #include "update_check.h"
 #include "camera_view.h"
@@ -432,6 +433,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::landingmarker::setEnabled(on);
     else if (key == "objective_marker")
         rg::landingmarker::setObjectiveEnabled(on);
+    else if (key == "modern_minimap")
+        rg::squareminimap::setEnabled(on);
     else if (key == "button_guide")
         rg::landingmarker::setGuideEnabled(on);
     else if (key == "camera_look_up")
@@ -823,6 +826,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "Above 1x, the game's letters are traced into smooth outlines and drawn at the internal resolution, "
          "with a round black border, instead of enlarged as blocks. Each new letter is made the first time it "
          "shows, in a frame or two.",
+         true},
+        {"modern_minimap", "Modern minimap",
+         "The corner map as a solid panel, zoomed out so more of the corridors show, instead of fading into the "
+         "scene.",
          true},
         {"minimap_size", "Minimap size",
          "The map in the field's corner, against the game's size (1.0x), smaller toward its corner. The "
