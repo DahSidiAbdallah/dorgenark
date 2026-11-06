@@ -106,8 +106,10 @@ enum class Fit : uint8_t
     Whole,
     // The prompt in the region, a little in from its edge (a big round button's).
     Inset,
-    // A word to leave out once the prompt stands beside it ("START" of "START button").
+    // A word to leave out once the prompt stands beside it ("button" of "START button").
     Blank,
+    // A word the prompt takes the place of, at the region's right end.
+    RegionEnd,
     // A word the prompt takes the place of, right-aligned to where its letters end
     // ("button", just before the ":Continue" that follows).
     WordEnd,
@@ -128,9 +130,10 @@ constexpr uint64_t kSequencePalette = 0xCA737A8E4409D931ull;
 constexpr Known kKnown[] = {
     // The pause: "START button :Continue", "[Square] :Go back to title".
     {0xF486ECF83907540Cull, kPausePalette, 22, 22, Fit::Whole, 2},
-    // "START" becomes Start's button where its letters stand; "button" goes, here and
-    // after the battle's "SKIP:L3", which shares it.
-    {0x70918532DAB608A5ull, kPausePalette, 76, 18, Fit::WordEnd, art::kPromptStart},
+    // "START" becomes Start's button at the far end of its picture, which reaches
+    // nearly to the colon of ":Continue"; "button" goes, here and after the battle's
+    // "SKIP:L3", which shares it.
+    {0x70918532DAB608A5ull, kPausePalette, 76, 18, Fit::RegionEnd, art::kPromptStart},
     {0xE2CABBFE9D280F78ull, kPausePalette, 76, 18, Fit::Blank, art::kPromptStart},
     // The battle: the partners' suggestions' L1 and L2, "SKIP:L3"'s L3. Measured
     // 2026-11-06 from build/prompt-samples.
@@ -237,6 +240,13 @@ int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32
         const float margin = float(w) / 8.0f;
         drawn = art::drawPrompt(known->prompt, w, h, margin, margin, float(w) - 2.0f * margin,
                                 float(h) - 2.0f * margin, scale, rgba);
+        break;
+    }
+    case Fit::RegionEnd: {
+        const float boxHeight = float(h) - 1.0f;
+        const float boxWidth = std::min(float(w), art::promptWidth(known->prompt, boxHeight));
+        drawn = art::drawPrompt(known->prompt, w, h, float(w) - 1.0f - boxWidth, 0.5f, boxWidth, boxHeight, scale,
+                                rgba);
         break;
     }
     case Fit::Blank:
