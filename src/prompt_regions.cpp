@@ -1,0 +1,308 @@
+#include "prompt_regions.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <set>
+#include <string>
+
+#include "button_art.h"
+#include "gfx/backends/sdlgpu/sdlgpu_backend.h"
+
+// raylib's stb_image_write, which the runtime links in.
+extern "C" int stbi_write_png(const char *filename, int w, int h, int comp, const void *data, int stride_in_bytes);
+
+namespace rg::prompts
+{
+namespace
+{
+
+constexpr uint32_t kGameMode = 0x004B51A0u;
+constexpr uint32_t kModeBattle = 7u;
+// Samples come from every screen past the title unless RG_PROMPT_SAMPLE_MODE names one.
+constexpr uint32_t kAnyMode = 0xFFFFFFFFu;
+constexpr const char *kSampleDirectory = "build/prompt-samples";
+constexpr size_t kMostSamples = 800u;
+const uint8_t *g_rdram = nullptr;
+std::mutex g_sampleMutex;
+std::set<std::string> g_sampled;
+
+// A small region drawn in battle, kept once as a picture (alpha doubled, so the GS's
+// 0x80 is opaque).
+void sample(const dq8::gfx::RegionRequest &request)
+{
+    static const bool off = [] {
+        const char *value = std::getenv("RG_PROMPT_SAMPLES");
+        return value && *value == '0';
+    }();
+    if (std::getenv("RG_PROMPT_LOG"))
+    {
+        static int entered = 0;
+        if (entered++ < 5)
+        {
+            std::printf("[prompts] sample entered: off %d memory %d %ux%u\n", off ? 1 : 0, g_rdram ? 1 : 0,
+                        request.width, request.height);
+        }
+    }
+    if (off || !g_rdram || request.width > 160u || request.height > 48u || request.width < 8u ||
+        request.height < 8u)
+    {
+        return;
+    }
+    uint32_t mode = 0u;
+    std::memcpy(&mode, g_rdram + kGameMode, sizeof(mode));
+    const uint8_t *pixels = request.full ? request.full : request.rgba;
+    static const uint32_t wantedMode = [] {
+        const char *value = std::getenv("RG_PROMPT_SAMPLE_MODE");
+        return value && *value ? static_cast<uint32_t>(std::atoi(value)) : kAnyMode;
+    }();
+    static const bool log = std::getenv("RG_PROMPT_LOG") != nullptr;
+    if (log)
+    {
+        static int shown = 0;
+        if (shown++ < 10)
+        {
+            std::printf("[prompts] sample? mode %u wanted %u pixels %d\n", mode, wantedMode, pixels ? 1 : 0);
+        }
+    }
+    if ((wantedMode != kAnyMode && mode != wantedMode) || mode == 0u || !pixels)
+    {
+        return;
+    }
+    char name[96];
+    std::snprintf(name, sizeof(name), "%016llX_%016llX_%ux%u.png", static_cast<unsigned long long>(request.texels),
+                  static_cast<unsigned long long>(request.clut), request.width, request.height);
+    {
+        std::lock_guard<std::mutex> lock(g_sampleMutex);
+        if (g_sampled.size() >= kMostSamples || !g_sampled.insert(name).second)
+        {
+            return;
+        }
+        if (g_sampled.size() == 1u)
+        {
+            std::error_code error;
+            std::filesystem::create_directories(kSampleDirectory, error);
+        }
+    }
+    std::vector<uint8_t> copy(pixels, pixels + size_t(request.width) * request.height * 4u);
+    for (size_t index = 3u; index < copy.size(); index += 4u)
+    {
+        copy[index] = static_cast<uint8_t>(std::min(255u, copy[index] * 2u));
+    }
+    const std::string path = std::string(kSampleDirectory) + "/" + name;
+    stbi_write_png(path.c_str(), int(request.width), int(request.height), 4, copy.data(), int(request.width * 4u));
+}
+
+namespace art = rg::buttons::art;
+
+enum class Fit : uint8_t
+{
+    // The prompt fills the region (a 22x22 face button's).
+    Whole,
+    // The prompt in the region, a little in from its edge (a big round button's).
+    Inset,
+    // A word to leave out once the prompt stands beside it ("START" of "START button").
+    Blank,
+    // A word the prompt takes the place of, right-aligned to where its letters end
+    // ("button", just before the ":Continue" that follows).
+    WordEnd,
+};
+
+struct Known
+{
+    uint64_t texels;
+    uint64_t clut;
+    uint16_t width, height;
+    Fit fit;
+    int prompt;
+};
+
+// Measured 2026-11-05 at 3x with RG_TEXTURE_DUMP (texels_palette_WxH).
+constexpr uint64_t kPausePalette = 0xB1A8978B7A105276ull;
+constexpr uint64_t kSequencePalette = 0xCA737A8E4409D931ull;
+constexpr Known kKnown[] = {
+    // The pause: "START button :Continue", "[Square] :Go back to title".
+    {0xF486ECF83907540Cull, kPausePalette, 22, 22, Fit::Whole, 2},
+    // "START" becomes Start's button where its letters stand; "button" goes, here and
+    // after the battle's "SKIP:L3", which shares it.
+    {0x70918532DAB608A5ull, kPausePalette, 76, 18, Fit::WordEnd, art::kPromptStart},
+    {0xE2CABBFE9D280F78ull, kPausePalette, 76, 18, Fit::Blank, art::kPromptStart},
+    // The battle: the partners' suggestions' L1 and L2, "SKIP:L3"'s L3. Measured
+    // 2026-11-06 from build/prompt-samples.
+    {0xC7998FAD459704C7ull, kPausePalette, 32, 20, Fit::Whole, 4},
+    {0xC4059393A5F24059ull, kPausePalette, 32, 14, Fit::Whole, 6},
+    {0x82D3963F8F57EF3Bull, kPausePalette, 16, 16, Fit::Whole, art::kPromptL3},
+    // A special attack's button sequence: Cross, Circle, Square.
+    {0x557492FF22D502FEull, kSequencePalette, 34, 34, Fit::Inset, 0},
+    {0x5B1265C5E4BBF4B0ull, kSequencePalette, 34, 34, Fit::Inset, 1},
+    {0xC11CDC5BDD25A49Cull, kSequencePalette, 34, 34, Fit::Inset, 2},
+};
+
+std::atomic<bool> g_answered{false};
+bool g_log = false;
+
+const Known *find(const dq8::gfx::RegionRequest &request)
+{
+    for (const Known &known : kKnown)
+    {
+        if (known.texels == request.texels && known.clut == request.clut && known.width == request.width &&
+            known.height == request.height)
+        {
+            return &known;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+bool wantsPalette(uint64_t clut)
+{
+    // While samples are still wanted, every region drawn in battle is asked about.
+    static const bool off = [] {
+        const char *value = std::getenv("RG_PROMPT_SAMPLES");
+        return value && *value == '0';
+    }();
+    static const uint32_t sampleMode = [] {
+        const char *value = std::getenv("RG_PROMPT_SAMPLE_MODE");
+        return value && *value ? static_cast<uint32_t>(std::atoi(value)) : kAnyMode;
+    }();
+    if (!off && g_rdram)
+    {
+        uint32_t mode = 0u;
+        std::memcpy(&mode, g_rdram + kGameMode, sizeof(mode));
+        std::lock_guard<std::mutex> lock(g_sampleMutex);
+        if ((sampleMode == kAnyMode || mode == sampleMode) && mode != 0u && g_sampled.size() < kMostSamples)
+        {
+            return true;
+        }
+    }
+    for (const Known &known : kKnown)
+    {
+        if (known.clut == clut)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
+                 std::vector<uint8_t> &rgba)
+{
+    static const bool log = std::getenv("RG_PROMPT_LOG") != nullptr;
+    if (log)
+    {
+        static int shown = 0;
+        if (shown < 40)
+        {
+            ++shown;
+            std::printf("[prompts] asked %016llX %ux%u whole %d scale %u\n",
+                        static_cast<unsigned long long>(request.texels), request.width, request.height,
+                        request.whole ? 1 : 0, request.scale);
+        }
+    }
+    if (request.whole || request.border || request.shadow || request.scale < 2u)
+    {
+        return dq8::gfx::kRegionNone;
+    }
+    const Known *known = find(request);
+    if (!known)
+    {
+        sample(request);
+    }
+    if (!known || !art::promptDrawn(known->prompt))
+    {
+        return dq8::gfx::kRegionNone;
+    }
+    const uint32_t scale = request.scale;
+    const uint32_t w = request.width, h = request.height;
+    bool drawn = false;
+    switch (known->fit)
+    {
+    case Fit::Whole:
+        drawn = art::drawPrompt(known->prompt, w, h, 0.0f, 0.0f, float(w), float(h), scale, rgba);
+        break;
+    case Fit::Inset: {
+        const float margin = float(w) / 8.0f;
+        drawn = art::drawPrompt(known->prompt, w, h, margin, margin, float(w) - 2.0f * margin,
+                                float(h) - 2.0f * margin, scale, rgba);
+        break;
+    }
+    case Fit::Blank:
+        rgba.assign(size_t(w) * scale * h * scale * 4u, 0u);
+        drawn = true;
+        break;
+    case Fit::WordEnd: {
+        // Where the word's letters end.
+        const uint8_t *pixels = request.full ? request.full : request.rgba;
+        uint32_t right = w;
+        if (pixels)
+        {
+            right = 0u;
+            for (uint32_t y = 0; y < h; ++y)
+            {
+                for (uint32_t x = 0; x < w; ++x)
+                {
+                    if (pixels[(size_t(y) * w + x) * 4u + 3u] != 0u)
+                    {
+                        right = std::max(right, x + 1u);
+                    }
+                }
+            }
+            if (right == 0u)
+            {
+                right = w;
+            }
+        }
+        const float boxHeight = float(h) - 1.0f;
+        const float boxWidth = std::min(float(right), art::promptWidth(known->prompt, boxHeight));
+        drawn = art::drawPrompt(known->prompt, w, h, float(right) - boxWidth, 0.5f, boxWidth, boxHeight, scale,
+                                rgba);
+        break;
+    }
+    }
+    if (!drawn)
+    {
+        return dq8::gfx::kRegionNone;
+    }
+    if (log)
+    {
+        std::printf("[prompts] %016llX %ux%u drawn as prompt %d\n", static_cast<unsigned long long>(request.texels),
+                    w, h, known->prompt);
+    }
+    g_answered.store(true, std::memory_order_relaxed);
+    width = w * scale;
+    height = h * scale;
+    return dq8::gfx::kRegionReady;
+}
+
+void setMemory(const uint8_t *rdram)
+{
+    g_rdram = rdram;
+}
+
+void update(dq8::gfx::SdlGpuBackend &backend)
+{
+    static uint32_t seen = art::promptLooksVersion();
+    const uint32_t now = art::promptLooksVersion();
+    if (now == seen)
+    {
+        return;
+    }
+    seen = now;
+    // Only what was drawn needs drawing again; the larger art of everything else goes
+    // with it, so not for nothing.
+    const bool drawn = art::takePromptDrawn();
+    if (g_answered.exchange(false, std::memory_order_relaxed) || drawn)
+    {
+        backend.invalidateRegionReplacements();
+    }
+}
+
+} // namespace rg::prompts

@@ -1,0 +1,354 @@
+#include "transporter_save.h"
+
+#include "pc_saves.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <vector>
+
+#include <smmintrin.h>
+
+#include "landing_marker.h"
+#include "ps2_runtime.h"
+#include "scene_timing.h"
+
+namespace rg::transportersave
+{
+namespace
+{
+
+constexpr uint32_t kFieldUpdate = 0x002833A0u;
+constexpr uint32_t kFuncPointActive = 0x00481B2Cu;
+constexpr uint32_t kMemStackCtor = 0x0014E030u;
+constexpr uint32_t kMemStackInit = 0x0014D810u;
+constexpr uint32_t kSaveMgrInit = 0x0037BC60u;
+constexpr uint32_t kIconFilesSetAll = 0x00375B10u;
+constexpr uint32_t kIconSysBuild = 0x00375D10u;
+constexpr uint32_t kSaveMgrSetMode = 0x0037B9E0u;
+constexpr uint32_t kSaveMgrSetSlot = 0x0037B9C0u;
+constexpr uint32_t kSaveStep = 0x0037BAC0u;
+constexpr uint32_t kSaveModeChanged = 0x0037BAA0u;
+constexpr uint32_t kSaveResult = 0x0037B970u;
+constexpr uint32_t kSaveMgrRelease = 0x0037BB70u;
+constexpr uint32_t kCurrentScene = 0x001F5BE0u;
+constexpr uint32_t kScenePlaySe = 0x001D05B0u;
+
+constexpr uint32_t kGameData = 0x004B8B30u;
+constexpr uint32_t kGameDataOptions = 0xCu;
+constexpr uint32_t kGameDataParty = 0x18u;
+
+constexpr int32_t kModeCardInfo = 0;
+constexpr int32_t kModeScan = 3;
+constexpr int32_t kModeCreate = 2;
+constexpr int32_t kModeWrite = 4;
+// The last of the card's files, out of the way of the player's.
+constexpr const char *kSlotFolder = "BASCUS-97490LV5RG_49";
+// Back in the field after a menu, a warp or a load, standing on a transporter isn't
+// stepping onto it; and stepping off and on again doesn't save again at once.
+constexpr auto kFieldGap = std::chrono::milliseconds(500);
+constexpr auto kFieldSettle = std::chrono::seconds(1);
+constexpr auto kCooldown = std::chrono::seconds(20);
+constexpr uint32_t kSound = 2u;
+// The manager and its heap, as the transporter's menu keeps them for a save.
+constexpr uint32_t kManagerBytes = 0x2000u;
+constexpr uint32_t kStackObjectBytes = 0x100u;
+constexpr uint32_t kHeapBytes = 0x50000u;
+constexpr uint32_t kIconInfoBytes = 0x80u;
+constexpr int kMaxSteps = 200000;
+constexpr float kShowSeconds = 2.5f;
+
+enum class Step
+{
+    Idle,
+    StackCtor,
+    StackInit,
+    ManagerInit,
+    Icons,
+    IconSys,
+    Mode,
+    Stepped,
+    Changed,
+    Slot,
+    Result,
+    Released,
+    Scene,
+    Done,
+};
+
+PS2Runtime::RecompiledFunction g_field = nullptr;
+std::atomic<bool> g_enabled{true};
+
+Step g_step = Step::Idle;
+bool g_wasOn = true;
+bool g_testNow = false;
+bool g_creating = false;
+std::chrono::steady_clock::time_point g_lastFieldFrame;
+std::chrono::steady_clock::time_point g_fieldSince;
+std::chrono::steady_clock::time_point g_lastSave;
+bool g_savedOnce = false;
+int g_stage = 0;
+int g_steps = 0;
+uint32_t g_status = 0u;
+uint32_t g_manager = 0u;
+uint32_t g_stack = 0u;
+uint32_t g_heap = 0u;
+uint32_t g_iconInfo = 0u;
+uint32_t g_returnTo = 0u;
+__m128i g_arguments[4] = {};
+
+void setReg(R5900Context *ctx, int reg, uint32_t value)
+{
+    ctx->r[reg] = _mm_set_epi64x(0, value);
+}
+
+uint32_t readU32(const uint8_t *rdram, uint32_t address)
+{
+    uint32_t value = 0u;
+    address &= 0x1FFFFFFFu;
+    if (address != 0u && address + sizeof(value) <= PS2_RAM_SIZE)
+    {
+        std::memcpy(&value, rdram + address, sizeof(value));
+    }
+    return value;
+}
+
+void call(R5900Context *ctx, Step next, uint32_t function)
+{
+    g_step = next;
+    setReg(ctx, 31, kFieldUpdate);
+    ctx->pc = function;
+}
+
+void setMode(R5900Context *ctx, int32_t mode)
+{
+    setReg(ctx, 4, static_cast<uint32_t>(mode));
+    call(ctx, Step::Mode, kSaveMgrSetMode);
+}
+
+void release(R5900Context *ctx)
+{
+    call(ctx, Step::Released, kSaveMgrRelease);
+}
+
+// The transporter's Save stamps the party with the time saved, once written.
+void stamp(uint8_t *rdram)
+{
+    const uint32_t party = readU32(rdram, kGameData + kGameDataParty) & 0x1FFFFFFFu;
+    const uint32_t options = readU32(rdram, kGameData + kGameDataOptions) & 0x1FFFFFFFu;
+    if (party != 0u && options != 0u)
+    {
+        std::memcpy(rdram + party + 0x1B4u, rdram + party + 0xF8u, 2u);
+        std::memcpy(rdram + party + 0x1B8u, rdram + options + 8u, 8u);
+    }
+}
+
+// a0 and on as the field's update is called. Our calls return here too.
+void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t v0 = getRegU32(ctx, 2);
+    switch (g_step)
+    {
+    case Step::Idle:
+    {
+        const bool on = static_cast<int32_t>(readU32(rdram, kFuncPointActive)) >= 0;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_lastFieldFrame > kFieldGap)
+        {
+            g_fieldSince = now;
+        }
+        g_lastFieldFrame = now;
+        const bool settled = now - g_fieldSince > kFieldSettle;
+        const bool entered = on && !g_wasOn && settled && (!g_savedOnce || now - g_lastSave > kCooldown);
+        g_wasOn = on;
+        if (!(entered || g_testNow) || !g_enabled.load(std::memory_order_relaxed) || g_iconInfo == 0u || g_heap == 0u)
+        {
+            g_field(rdram, ctx, runtime);
+            return;
+        }
+        g_testNow = false;
+        g_lastSave = now;
+        g_savedOnce = true;
+        g_creating = false;
+        g_returnTo = getRegU32(ctx, 31);
+        std::memcpy(g_arguments, &ctx->r[4], sizeof(g_arguments));
+        g_stage = 0;
+        setReg(ctx, 4, g_stack);
+        call(ctx, Step::StackCtor, kMemStackCtor);
+        return;
+    }
+    case Step::StackCtor:
+        setReg(ctx, 4, g_stack);
+        setReg(ctx, 5, g_heap);
+        setReg(ctx, 6, kHeapBytes / 16u);
+        call(ctx, Step::StackInit, kMemStackInit);
+        return;
+    case Step::StackInit:
+        setReg(ctx, 4, g_manager);
+        setReg(ctx, 5, g_stack);
+        call(ctx, Step::ManagerInit, kSaveMgrInit);
+        return;
+    case Step::ManagerInit:
+        setReg(ctx, 4, g_manager);
+        setReg(ctx, 5, g_iconInfo);
+        call(ctx, Step::Icons, kIconFilesSetAll);
+        return;
+    case Step::Icons:
+        setReg(ctx, 4, g_manager);
+        call(ctx, Step::IconSys, kIconSysBuild);
+        return;
+    case Step::IconSys:
+        setMode(ctx, kModeCardInfo);
+        return;
+    case Step::Mode:
+        g_steps = 0;
+        setReg(ctx, 4, 0u);
+        call(ctx, Step::Stepped, kSaveStep);
+        return;
+    case Step::Stepped:
+        call(ctx, Step::Changed, kSaveModeChanged);
+        return;
+    case Step::Changed:
+        if (v0 == 0u)
+        {
+            if (++g_steps >= kMaxSteps)
+            {
+                std::fprintf(stderr, "[rg] autosave: stage %d never finished\n", g_stage);
+                release(ctx);
+                return;
+            }
+            setReg(ctx, 4, 0u);
+            call(ctx, Step::Stepped, kSaveStep);
+            return;
+        }
+        ++g_stage;
+        if (g_stage == 1)
+        {
+            setMode(ctx, kModeScan);
+        }
+        else if (g_stage == 2)
+        {
+            setReg(ctx, 4, static_cast<uint32_t>(rg::pcsaves::autosaveSlot()));
+            call(ctx, Step::Slot, kSaveMgrSetSlot);
+        }
+        else if (g_creating)
+        {
+            // The folder made: now the save.
+            g_creating = false;
+            g_stage = 2;
+            setMode(ctx, kModeWrite);
+        }
+        else
+        {
+            call(ctx, Step::Result, kSaveResult);
+        }
+        return;
+    case Step::Slot:
+    {
+        // A new file's folder comes first, as the transporter's Save does.
+        std::error_code error;
+        g_creating = !std::filesystem::exists(PS2Runtime::getIoPaths().mcRoot / kSlotFolder, error);
+        setMode(ctx, g_creating ? kModeCreate : kModeWrite);
+        return;
+    }
+    case Step::Result:
+        g_status = v0;
+        std::fprintf(stderr, "[rg] autosave: result %u\n", g_status);
+        if (g_status == 0u)
+        {
+            stamp(rdram);
+            rg::landingmarker::showSaving(kShowSeconds);
+        }
+        release(ctx);
+        return;
+    case Step::Released:
+        if (g_status != 0u)
+        {
+            break;
+        }
+        call(ctx, Step::Scene, kCurrentScene);
+        return;
+    case Step::Scene:
+        setReg(ctx, 4, v0);
+        setReg(ctx, 5, kSound);
+        call(ctx, Step::Done, kScenePlaySe);
+        return;
+    case Step::Done:
+        break;
+    }
+    // All done: the field's update as it was entered.
+    g_step = Step::Idle;
+    std::memcpy(&ctx->r[4], g_arguments, sizeof(g_arguments));
+    setReg(ctx, 31, g_returnTo);
+    g_field(rdram, ctx, runtime);
+}
+
+// The icon a save's folder holds, from any save already on the card; the game keeps
+// its own in the transporter menu's files, not loaded here.
+bool loadIcon(PS2Runtime &runtime)
+{
+    std::error_code error;
+    std::vector<char> bytes;
+    const std::filesystem::path root = PS2Runtime::getIoPaths().mcRoot;
+    for (const auto &entry : std::filesystem::directory_iterator(root, error))
+    {
+        std::ifstream file(entry.path() / "RG.ICO", std::ios::binary);
+        if (file)
+        {
+            bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            break;
+        }
+    }
+    if (bytes.empty())
+    {
+        return false;
+    }
+    const uint32_t icon = runtime.guestCalloc(1, static_cast<uint32_t>(bytes.size()), 64u);
+    const uint32_t info = runtime.guestCalloc(1, kIconInfoBytes, 64u);
+    if (icon == 0u || info == 0u)
+    {
+        return false;
+    }
+    uint8_t *const rdram = runtime.memory().getRDRAM();
+    std::memcpy(rdram + (icon & 0x1FFFFFFFu), bytes.data(), bytes.size());
+    std::memcpy(rdram + (info & 0x1FFFFFFFu), "RG.ICO", 7u);
+    const uint32_t size = static_cast<uint32_t>(bytes.size());
+    std::memcpy(rdram + ((info + 0x60u) & 0x1FFFFFFFu), &icon, sizeof(icon));
+    std::memcpy(rdram + ((info + 0x6Cu) & 0x1FFFFFFFu), &size, sizeof(size));
+    g_iconInfo = info;
+    return true;
+}
+
+} // namespace
+
+void install(PS2Runtime &runtime)
+{
+    g_manager = runtime.guestCalloc(1, kManagerBytes, 64u);
+    g_stack = runtime.guestCalloc(1, kStackObjectBytes, 64u);
+    g_heap = runtime.guestCalloc(1, kHeapBytes, 64u);
+    if (g_manager == 0u || g_stack == 0u || g_heap == 0u || !loadIcon(runtime))
+    {
+        g_heap = 0u;
+        std::fprintf(stderr, "[rg] autosave: no room or no save icon, transporters don't save\n");
+    }
+    if (const char *value = std::getenv("RG_AUTOSAVE_NOW"))
+    {
+        g_testNow = *value != '0';
+    }
+    if (!rg::timing::hookFunction(runtime, kFieldUpdate, &fieldUpdate, g_field))
+    {
+        std::fprintf(stderr, "[rg] transporters don't save\n");
+    }
+}
+
+void setEnabled(bool on)
+{
+    g_enabled.store(on, std::memory_order_relaxed);
+}
+
+} // namespace rg::transportersave

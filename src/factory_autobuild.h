@@ -16,7 +16,8 @@ class PS2Runtime;
 // FactoryProduceCheck, which would ask for the machines to be ready, instead
 // asks for the materials and for room in the bag. Plans stay as the game gives
 // them, a material short names itself only if the plan names it, and with this
-// off the Factory is the game's.
+// off the Factory is the game's. With nothing to lay out, setting a plan does not
+// offer a layout template.
 //
 // It speaks in the Factory's own notice window (FactoryMenuShowNotice, 0x4EA590,
 // closed with Cross or Circle, the button tags drawn as the controller's

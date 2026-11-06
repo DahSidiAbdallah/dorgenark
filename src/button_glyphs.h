@@ -38,18 +38,25 @@ enum class Glyph : uint8_t
     RB,
     LT,
     RT,
+    // A keyboard key, named by its label (setGlyphs).
+    Key,
+    // An Xbox pad's Menu button (Start), for the field's menu on Start.
+    Menu,
 };
 
 // Cross, Circle, Square, Triangle, L1, R1, L2, R2.
 constexpr size_t kButtons = 8;
 using Glyphs = std::array<Glyph, kButtons>;
+// Each button's key, up to three capitals or digits; empty for a controller.
+using KeyLabel = std::array<char, 4>;
+using KeyLabels = std::array<KeyLabel, kButtons>;
 
 // After loadELF().
 void install(PS2Runtime &runtime);
 
 // What each button shows from now on; the game's thread redraws the
 // picture before its next special character.
-void setGlyphs(const Glyphs &glyphs);
+void setGlyphs(const Glyphs &glyphs, const KeyLabels &labels = {});
 
 // The loading screen's picture with "Press X" (Loading_01, 128x64) and its
 // cross's 20x20 circle there.

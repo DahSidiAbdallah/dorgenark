@@ -25,6 +25,7 @@ constexpr uint32_t kProduceRun = 0x00505E00u;
 constexpr uint32_t kProduceConsume = 0x004F4F80u;
 constexpr uint32_t kSlotClearAll = 0x005003B0u;
 constexpr uint32_t kShowNotice = 0x004EA590u;
+constexpr uint32_t kPlanCancel = 0x004FB5A0u;
 // The main state's step (0 waiting for input, 8 a notice up).
 constexpr uint32_t kMenuStep = 0x00484A94u;
 constexpr uint8_t kStepNotice = 8u;
@@ -45,6 +46,11 @@ constexpr uint32_t kButtonSquare = 0x80u;
 // The plans screen's object: +0x70 the plan picked.
 constexpr uint32_t kPlanScreen = 0x00484A48u;
 constexpr uint32_t kChosenPlan = 0x70u;
+// Its dialog: 8 "has been set as the current plan", from which closing asks about
+// a layout template (3), which closing leaves.
+constexpr uint32_t kPlanDialog = 0x7Cu;
+constexpr uint8_t kDialogPlanSet = 8u;
+constexpr uint8_t kDialogTemplate = 3u;
 // A plan: what it makes, how many materials, and their rows (an item, how many,
 // flags, the first flag whether the plan names it).
 constexpr uint32_t kPlanProduct = 0x4u;
@@ -92,6 +98,7 @@ constexpr uint32_t kItemName = 0xCu;
 PS2Runtime::RecompiledFunction g_menuStateMain = nullptr;
 PS2Runtime::RecompiledFunction g_menuOpen = nullptr;
 PS2Runtime::RecompiledFunction g_produceCheck = nullptr;
+PS2Runtime::RecompiledFunction g_planCancel = nullptr;
 PS2Runtime::RecompiledFunction g_produceRun = nullptr;
 PS2Runtime::RecompiledFunction g_produceConsume = nullptr;
 PS2Runtime::RecompiledFunction g_lookup = nullptr;
@@ -335,6 +342,20 @@ void produceCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     ctx->pc = kInvHasRoom;
 }
 
+// With nothing to lay out, closing "has been set" does not ask about a template:
+// it closes as answering No to that would. a0 the plans screen.
+void planCancel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    uint8_t dialog = 0u;
+    const uint32_t screen = getRegU32(ctx, 4);
+    if (g_enabled.load(std::memory_order_relaxed) && read(rdram, screen + kPlanDialog, dialog) &&
+        dialog == kDialogPlanSet)
+    {
+        write(rdram, screen + kPlanDialog, kDialogTemplate);
+    }
+    g_planCancel(rdram, ctx, runtime);
+}
+
 // A production's step, each frame while the Factory is asked for one: it has
 // succeeded at once, as its last step leaves it (FactoryProduceRun, 0x506874),
 // the tables cleared by the same call, which returns to the Factory's step in
@@ -414,6 +435,7 @@ void install(PS2Runtime &runtime)
         !rg::overlay::hookFunction("factory", kMenuStateMain, &menuStateMain, g_menuStateMain) ||
         !rg::overlay::hookFunction("factory", kMenuOpen, &menuOpen, g_menuOpen) ||
         !rg::overlay::hookFunction("factory", kProduceCheck, &produceCheck, g_produceCheck) ||
+        !rg::overlay::hookFunction("factory", kPlanCancel, &planCancel, g_planCancel) ||
         !rg::overlay::hookFunction("factory", kProduceRun, &produceRun, g_produceRun) ||
         !rg::overlay::hookFunction("factory", kProduceConsume, &produceConsume, g_produceConsume))
     {

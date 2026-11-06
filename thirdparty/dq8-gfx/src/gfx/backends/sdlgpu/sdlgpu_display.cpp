@@ -28,7 +28,8 @@ double sdlGpuDisplayAspect(const SdlGpuDisplayOptions &options, uint32_t sourceW
     case SdlGpuAspect::Standard:
         return 4.0 / 3.0;
     case SdlGpuAspect::Wide:
-        return 16.0 / 9.0;
+        // 2: the game draws this screen for 4:3 (Rogue Galaxy: its full-screen menus).
+        return gameWidescreen == 2 ? 4.0 / 3.0 : 16.0 / 9.0;
     case SdlGpuAspect::Native:
         return double(std::max(sourceWidth, 1u)) / double(std::max(sourceHeight, 1u));
     case SdlGpuAspect::Stretch:

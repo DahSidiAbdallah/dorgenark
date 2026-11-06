@@ -76,6 +76,25 @@ std::atomic<uint64_t> g_loadingPalette{0u};
 std::mutex g_loadingMutex;
 std::vector<uint8_t> g_loadingCrossCell;
 
+// Special characters added: tags the text can write, each a code past the game's last
+// (0xFD47) with the metrics of a face button's at its cell in the empty part of the
+// picture (art::kExtraCells). TextGaijiTagFind (0x26F060) finds a tag's entry ({char *tag,
+// int16 length, uint16 code}); FontFindGaijiMetric (0x26F8C0, a1 the code) its metrics
+// ({uint16 code, int16 u, v, width, then two more halfwords as a face button's}), whose
+// table (0x44E680, 12 bytes an entry) has Triangle's (0xFD07) to copy.
+constexpr uint32_t kTagFind = 0x0026F060u;
+constexpr uint32_t kFindMetric = 0x0026F8C0u;
+constexpr uint32_t kMetricTable = 0x0044E680u;
+constexpr uint16_t kTriangleCode = 0xFD07u;
+constexpr uint32_t kMetricBytes = 12u;
+constexpr const char *kExtraTags[] = {"[sel]", "[r3]", "[rs]"};
+constexpr uint16_t kExtraFirstCode = 0xFD48u;
+constexpr size_t kExtraCount = std::size(kExtraTags);
+// In the game's memory: the tag entries (8 bytes each), the metrics, the tags' text.
+uint32_t g_extraEntries = 0u;
+uint32_t g_extraMetrics = 0u;
+PS2Runtime::RecompiledFunction g_tagFind = nullptr;
+PS2Runtime::RecompiledFunction g_findMetric = nullptr;
 PS2Runtime::RecompiledFunction g_loadOriginal = nullptr;
 PS2Runtime::RecompiledFunction g_getTexOriginal = nullptr;
 PS2Runtime::RecompiledFunction g_registerArchiveOriginal = nullptr;
@@ -87,6 +106,9 @@ std::atomic<uint32_t> g_wanted{0u};
 // RG_BUTTONS set what is drawn: the menu's choice does not change it.
 bool g_forced = false;
 uint32_t g_applied = 0u;
+// Which keys the picture shows, by how many times they have changed.
+std::atomic<uint32_t> g_labelsChanged{0u};
+uint32_t g_labelsApplied = 0u;
 bool g_loaded = false;
 // The buttons' corner as loaded, unswizzled.
 std::vector<uint8_t> g_original;
@@ -352,9 +374,48 @@ void drawPlate(Region &region, const Picture &pic, const Cell &cell, Glyph glyph
     }
 }
 
+// A key in a button's cell, drawn as the larger version is (button_art.h).
+void drawKey(Region &region, const Picture &pic, const Cell &cell, const char *label)
+{
+    const int width = cell.face ? kFaceSize : kPlateWidth, height = cell.face ? kFaceSize : kPlateHeight;
+    const Cell &blank = cell.face ? kCircle : kPlate;
+    const uint8_t outline = nearest(pic, art::kKeyOutline), bevel = nearest(pic, art::kKeyBevel),
+                  face = nearest(pic, art::kKeyFace), edge = nearest(pic, art::kPlateEdge),
+                  letter = nearest(pic, art::kPlateWhite);
+    for (int y = 0; y < height; ++y)
+    {
+        for (int x = 0; x < width; ++x)
+        {
+            uint8_t index = originalAt(blank.x, blank.y);
+            switch (art::keyPart(label, width, height, float(x) + 0.5f, float(y) + 0.5f))
+            {
+            case art::KeyPart::Outline:
+                index = outline;
+                break;
+            case art::KeyPart::Bevel:
+                index = bevel;
+                break;
+            case art::KeyPart::Face:
+                index = face;
+                break;
+            case art::KeyPart::Edge:
+                index = edge;
+                break;
+            case art::KeyPart::Letter:
+                index = letter;
+                break;
+            default:
+                break;
+            }
+            region.at[cell.y + y][cell.x + x] = index;
+        }
+    }
+}
+
 bool faceGlyph(Glyph glyph)
 {
-    return glyph == Glyph::A || glyph == Glyph::B || glyph == Glyph::X || glyph == Glyph::Y;
+    return glyph == Glyph::A || glyph == Glyph::B || glyph == Glyph::X || glyph == Glyph::Y || glyph == Glyph::Key ||
+           glyph == Glyph::Menu;
 }
 
 bool plateGlyph(Glyph glyph)
@@ -381,7 +442,12 @@ void apply(uint8_t *rdram, uint32_t packed)
     {
         const Glyph glyph = glyphAt(packed, i);
         const Cell &cell = kCells[i];
-        if (cell.face && faceGlyph(glyph))
+        if (glyph == Glyph::Key)
+        {
+            const KeyLabel label = art::keyLabel(i);
+            drawKey(region, pic, cell, label.data());
+        }
+        else if (cell.face && faceGlyph(glyph))
         {
             drawFace(region, pic, cell, glyph);
         }
@@ -398,6 +464,7 @@ void apply(uint8_t *rdram, uint32_t packed)
         }
     }
     g_applied = packed;
+    g_labelsApplied = g_labelsChanged.load(std::memory_order_relaxed);
 }
 
 void afterLoad(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t)
@@ -426,12 +493,58 @@ void afterLoad(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t)
             g_original[static_cast<size_t>(y) * kRegionWidth + x] = pic.pixels[swizzled(x, y)];
         }
     }
+    // The added characters' cells: the circle, triangle and square buttons copied there,
+    // each its own content (drawn larger as the prompts, art::drawLarger).
+    for (size_t extra = 0; extra < kExtraCount; ++extra)
+    {
+        const Cell &from = kCells[1u + extra];
+        const art::ExtraCell &to = art::kExtraCells[extra];
+        for (int y = 0; y < kFaceSize; ++y)
+        {
+            for (int x = 0; x < kFaceSize; ++x)
+            {
+                pic.pixels[swizzled(to.x + x, to.y + y)] = originalAt(from.x + x, from.y + y);
+            }
+        }
+    }
     g_loaded = true;
     g_applied = 0u;
     if (const uint32_t wanted = g_wanted.load(std::memory_order_relaxed); wanted != 0u)
     {
         apply(rdram, wanted);
     }
+}
+
+// a0 the text at a tag's opening bracket.
+void tagFind(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t text = getRegU32(ctx, 4);
+    if (g_extraEntries != 0u && text != 0u)
+    {
+        const char *at = reinterpret_cast<const char *>(getConstMemPtr(rdram, text));
+        for (size_t extra = 0; at && extra < kExtraCount; ++extra)
+        {
+            if (std::strncmp(at, kExtraTags[extra], std::strlen(kExtraTags[extra])) == 0)
+            {
+                setReturnU32(ctx, g_extraEntries + static_cast<uint32_t>(extra) * 8u);
+                ctx->pc = getRegU32(ctx, 31);
+                return;
+            }
+        }
+    }
+    g_tagFind(rdram, ctx, runtime);
+}
+
+void findMetric(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint16_t code = static_cast<uint16_t>(getRegU32(ctx, 5));
+    if (g_extraMetrics != 0u && code >= kExtraFirstCode && code < kExtraFirstCode + kExtraCount)
+    {
+        setReturnU32(ctx, g_extraMetrics + static_cast<uint32_t>(code - kExtraFirstCode) * kMetricBytes);
+        ctx->pc = getRegU32(ctx, 31);
+        return;
+    }
+    g_findMetric(rdram, ctx, runtime);
 }
 
 void gaijiLoadImage(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -443,7 +556,8 @@ void gaijiGetTex(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (g_loaded)
     {
-        if (const uint32_t wanted = g_wanted.load(std::memory_order_relaxed); wanted != g_applied)
+        if (const uint32_t wanted = g_wanted.load(std::memory_order_relaxed);
+            wanted != g_applied || g_labelsChanged.load(std::memory_order_relaxed) != g_labelsApplied)
         {
             apply(rdram, wanted);
         }
@@ -614,6 +728,55 @@ void install(PS2Runtime &runtime)
         setGlyphs({Glyph::A, Glyph::B, Glyph::X, Glyph::Y, Glyph::LB, Glyph::RB, Glyph::LT, Glyph::RT});
         g_forced = true;
     }
+    // The added characters' entries, metrics and tags.
+    uint8_t *const rdram = runtime.memory().getRDRAM();
+    const uint32_t block = runtime.guestCalloc(1, static_cast<uint32_t>(kExtraCount * (8u + kMetricBytes + 8u)));
+    const uint8_t *triangle = nullptr;
+    for (uint32_t entry = kMetricTable; block != 0u; entry += kMetricBytes)
+    {
+        uint16_t code = 0u;
+        std::memcpy(&code, rdram + entry, sizeof(code));
+        if (code == 0u)
+        {
+            break;
+        }
+        if (code == kTriangleCode)
+        {
+            triangle = rdram + entry;
+            break;
+        }
+    }
+    if (block != 0u && triangle)
+    {
+        g_extraEntries = block;
+        g_extraMetrics = block + static_cast<uint32_t>(kExtraCount * 8u);
+        const uint32_t texts = g_extraMetrics + static_cast<uint32_t>(kExtraCount * kMetricBytes);
+        for (size_t extra = 0; extra < kExtraCount; ++extra)
+        {
+            const uint32_t tag = texts + static_cast<uint32_t>(extra) * 8u;
+            std::memcpy(rdram + (tag & 0x1FFFFFFFu), kExtraTags[extra], std::strlen(kExtraTags[extra]) + 1u);
+            uint8_t entry[8] = {};
+            const int16_t length = static_cast<int16_t>(std::strlen(kExtraTags[extra]));
+            const uint16_t code = static_cast<uint16_t>(kExtraFirstCode + extra);
+            std::memcpy(entry, &tag, 4);
+            std::memcpy(entry + 4, &length, 2);
+            std::memcpy(entry + 6, &code, 2);
+            std::memcpy(rdram + ((g_extraEntries + extra * 8u) & 0x1FFFFFFFu), entry, sizeof(entry));
+            uint8_t metric[kMetricBytes];
+            std::memcpy(metric, triangle, kMetricBytes);
+            const int16_t u = static_cast<int16_t>(art::kExtraCells[extra].x);
+            const int16_t v = static_cast<int16_t>(art::kExtraCells[extra].y);
+            std::memcpy(metric, &code, 2);
+            std::memcpy(metric + 2, &u, 2);
+            std::memcpy(metric + 4, &v, 2);
+            std::memcpy(rdram + ((g_extraMetrics + extra * kMetricBytes) & 0x1FFFFFFFu), metric, sizeof(metric));
+        }
+    }
+    if (!rg::timing::hookFunction(runtime, kTagFind, &tagFind, g_tagFind) ||
+        !rg::timing::hookFunction(runtime, kFindMetric, &findMetric, g_findMetric))
+    {
+        std::fprintf(stderr, "[rg] no Select, R3 or stick symbols for the text\n");
+    }
     if (!rg::timing::hookFunction(runtime, kGaijiLoadImage, &gaijiLoadImage, g_loadOriginal) ||
         !rg::timing::hookFunction(runtime, kGaijiGetTex, &gaijiGetTex, g_getTexOriginal) ||
         !rg::timing::hookFunction(runtime, kNameTableRegisterImArchive, &nameTableRegisterImArchive,
@@ -623,10 +786,19 @@ void install(PS2Runtime &runtime)
     }
 }
 
-void setGlyphs(const Glyphs &glyphs)
+void setGlyphs(const Glyphs &glyphs, const KeyLabels &labels)
 {
     if (!g_forced)
     {
+        for (size_t i = 0; i < kButtons; ++i)
+        {
+            if (art::keyLabel(i) != labels[i])
+            {
+                art::setKeyLabel(i, labels[i]);
+                g_labelsChanged.fetch_add(1u, std::memory_order_relaxed);
+            }
+            art::setPromptLook(int(i), glyphs[i], labels[i]);
+        }
         g_wanted.store(pack(glyphs), std::memory_order_relaxed);
     }
 }

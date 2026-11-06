@@ -1,3 +1,5 @@
+#include "loading_screen.h"
+#include "pc_saves.h"
 #include "quick_scenes.h"
 
 #include <array>
@@ -133,6 +135,9 @@ void setEnabled(Scene scene, bool enabled)
     g_enabled[static_cast<size_t>(scene)].store(enabled, std::memory_order_relaxed);
 }
 
+// How much faster a black wait runs: a save takes it, sounds keep their own pace.
+constexpr double kBlackScreen = 16.0;
+
 double speed(const uint8_t *rdram)
 {
     uint32_t mode = 0u;
@@ -148,6 +153,13 @@ double speed(const uint8_t *rdram)
     if (g_trace)
     {
         traceMenu(rdram);
+    }
+    // The loading screen's state: 5 waits on Press X (LoadingScreenFrame, 0x3435D0).
+    int32_t loadingState = 0;
+    std::memcpy(&loadingState, rdram + 0x00482D78u, sizeof(loadingState));
+    if ((!rg::loading::active() || loadingState != 5) && rg::pcsaves::hurrying(mode))
+    {
+        return kBlackScreen;
     }
     bool hurry = false;
     if (mode == kModeTransporterWarp)

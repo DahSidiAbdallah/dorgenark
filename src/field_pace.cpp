@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 #include "ps2_runtime.h"
+#include "return_hook.h"
 #include "scene_timing.h"
 
 namespace rg::fieldpace
@@ -26,9 +28,47 @@ constexpr uint32_t kButtonL2 = 0x1u;
 // How far a walk tilts the stick, of a full push: below where the game runs.
 // The X read's return keeps it in f21.
 constexpr float kWalkTilt = 0.35f;
+// R2 (0x2) sprints: CharaSetSpeedScale (0x238230, f12 to the character's +0x414) as
+// PlayerControlUpdate sets the leader's each frame, from either of its two calls,
+// times the sprint's boost. The boost comes and goes over a moment, as a body speeds
+// up and slows down, never at once.
+constexpr uint32_t kButtonR2 = 0x2u;
+constexpr uint32_t kSetSpeedScale = 0x00238230u;
+constexpr uint32_t kFromPlayerControlA = 0x001FCD7Cu;
+constexpr uint32_t kFromPlayerControlB = 0x001FCD90u;
+constexpr float kSprintBoost = 1.8f;
+// The character's clock (CharaGetEffectiveSpeedScale, 0x213DD0, which SceneObjsStep
+// steps it by) is the same speed scale: its legs would whirl as if fast-forwarded. While
+// sprinting it gets this much of the boost instead, so strides lengthen more than they
+// quicken, as a sprinter's do.
+constexpr uint32_t kEffectiveSpeedScale = 0x00213DD0u;
+constexpr float kStrideBoost = 1.35f;
+// A sprinter leans into the run: the character's pitch (+0x60; +0x64 its facing, +0x68
+// its roll), which the game leaves at 0 for the party, tipped forward with the sprint.
+constexpr uint32_t kCharaPitch = 0x60u;
+constexpr float kSprintLean = 0.26f;
+constexpr float kSpeedUpSeconds = 0.45f;
+constexpr float kSlowDownSeconds = 0.3f;
+// How far the stick is pushed for a sprint: a run.
+constexpr float kSprintTilt = 0.6f;
 
 PS2Runtime::RecompiledFunction g_stickX = nullptr;
 PS2Runtime::RecompiledFunction g_stickY = nullptr;
+PS2Runtime::RecompiledFunction g_setSpeedScale = nullptr;
+PS2Runtime::RecompiledFunction g_effectiveSpeedScale = nullptr;
+uint32_t g_leader = 0u;
+float g_strideBoost = kStrideBoost;
+float g_lean = kSprintLean;
+// Whose pitch is ours to put back, and what it was.
+uint32_t g_leaned = 0u;
+std::atomic<bool> g_sprintOn{true};
+float g_sprintBoost = kSprintBoost;
+// The game thread's: whether R2 asks for a sprint and the stick runs, and how far
+// into the sprint the leader is (0 to 1).
+bool g_sprintWanted = false;
+bool g_running = false;
+float g_sprint = 0.0f;
+std::chrono::steady_clock::time_point g_sprintClock{};
 
 std::atomic<bool> g_walkToggles{false};
 
@@ -64,6 +104,82 @@ void readButtons(const uint8_t *rdram)
     g_walkLatched = toggles && (g_walkLatched != ((pressed & kButtonL2) != 0u));
     g_field = battle == 0u;
     g_walking = g_field && (toggles ? g_walkLatched : (buttons & kButtonL2) != 0u);
+    g_sprintWanted = g_field && !g_walking && (buttons & kButtonR2) != 0u && g_sprintOn.load(std::memory_order_relaxed);
+}
+
+float eased(float share)
+{
+    return share * share * (3.0f - 2.0f * share);
+}
+
+// The leader's clock while sprinting: the stride's boost, not the speed's.
+void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const bool leader = g_sprint > 0.0f && getRegU32(ctx, 4) == g_leader && g_leader != 0u;
+    if (!leader)
+    {
+        g_effectiveSpeedScale(rdram, ctx, runtime);
+        return;
+    }
+    rg::hooks::callThen(
+        g_effectiveSpeedScale, rdram, ctx, runtime,
+        [](uint8_t *, R5900Context *c, PS2Runtime *, uint32_t) {
+            const float share = eased(g_sprint);
+            const float speed = 1.0f + (g_sprintBoost - 1.0f) * share;
+            const float stride = 1.0f + (g_strideBoost - 1.0f) * share;
+            c->f[0] *= stride / speed;
+        },
+        0u);
+}
+
+// The leader's speed, as the game sets it, times the sprint's share of its boost.
+void setSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t from = getRegU32(ctx, 31);
+    if (from == kFromPlayerControlA || from == kFromPlayerControlB)
+    {
+        g_leader = getRegU32(ctx, 4);
+        const auto now = std::chrono::steady_clock::now();
+        float seconds = std::chrono::duration<float>(now - g_sprintClock).count();
+        g_sprintClock = now;
+        seconds = std::clamp(seconds, 0.0f, 0.1f);
+        const bool sprinting = g_sprintWanted && g_running;
+        g_sprint = sprinting ? std::min(1.0f, g_sprint + seconds / kSpeedUpSeconds)
+                             : std::max(0.0f, g_sprint - seconds / kSlowDownSeconds);
+        static const bool log = std::getenv("RG_SPRINT_LOG") != nullptr;
+        if (log)
+        {
+            static auto lastLog = now;
+            if (now - lastLog >= std::chrono::milliseconds(500))
+            {
+                lastLog = now;
+                float x = 0.0f, z = 0.0f;
+                const uint32_t chara = getRegU32(ctx, 4);
+                readGuest(rdram, chara + 0x70u, x);
+                readGuest(rdram, chara + 0x78u, z);
+                std::printf("[sprint] at %.1f %.1f, speed %.3f, sprint %.2f\n", x, z, ctx->f[12], g_sprint);
+
+            }
+        }
+        const uint32_t chara = getRegU32(ctx, 4);
+        if (g_leaned != 0u && g_leaned != chara)
+        {
+            const float level = 0.0f;
+            std::memcpy(rdram + ((g_leaned + kCharaPitch) & 0x1FFFFFFFu), &level, sizeof(level));
+            g_leaned = 0u;
+        }
+        if (g_sprint > 0.0f || g_leaned != 0u)
+        {
+            const float pitch = g_lean * eased(g_sprint);
+            std::memcpy(rdram + ((chara + kCharaPitch) & 0x1FFFFFFFu), &pitch, sizeof(pitch));
+            g_leaned = g_sprint > 0.0f ? chara : 0u;
+        }
+        if (g_sprint > 0.0f)
+        {
+            ctx->f[12] *= 1.0f + (g_sprintBoost - 1.0f) * eased(g_sprint);
+        }
+    }
+    g_setSpeedScale(rdram, ctx, runtime);
 }
 
 void stickX(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -84,6 +200,10 @@ void stickY(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     // stick's tilt becomes a walk's or at least a full push, its direction kept.
     const float x = ctx->f[21], y = ctx->f[0];
     const float length = std::sqrt(x * x + y * y);
+    if (player)
+    {
+        g_running = g_field && length >= kSprintTilt;
+    }
     if (player && g_field && length > 0.001f)
     {
         const float scale = (g_walking ? kWalkTilt : std::max(length, 1.0f)) / length;
@@ -105,13 +225,37 @@ void setFrom(const char *name, void (*set)(int))
 void install(PS2Runtime &runtime)
 {
     setFrom("RG_WALK_TOGGLES", [](int on) { setWalkToggles(on != 0); });
+    if (const char *lean = std::getenv("RG_SPRINT_LEAN"))
+    {
+        g_lean = std::clamp(static_cast<float>(std::atof(lean)), -0.6f, 0.6f);
+    }
+    if (const char *stride = std::getenv("RG_SPRINT_STRIDE"))
+    {
+        g_strideBoost = std::clamp(static_cast<float>(std::atof(stride)), 1.0f, 3.0f);
+    }
+    if (const char *boost = std::getenv("RG_SPRINT_BOOST"))
+    {
+        g_sprintBoost = std::clamp(static_cast<float>(std::atof(boost)), 1.0f, 3.0f);
+    }
     const bool complete =
         rg::timing::hookFunction(runtime, kStickX, &stickX, g_stickX) &&
-        rg::timing::hookFunction(runtime, kStickY, &stickY, g_stickY);
+        rg::timing::hookFunction(runtime, kStickY, &stickY, g_stickY) &&
+        rg::timing::hookFunction(runtime, kSetSpeedScale, &setSpeedScale, g_setSpeedScale) &&
+        rg::timing::hookFunction(runtime, kEffectiveSpeedScale, &effectiveSpeedScale, g_effectiveSpeedScale);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] field pace: some hooks are missing, see above\n");
     }
+}
+
+uint32_t leader()
+{
+    return g_leader;
+}
+
+void setSprintEnabled(bool on)
+{
+    g_sprintOn.store(on, std::memory_order_relaxed);
 }
 
 void setWalkToggles(bool on)

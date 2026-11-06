@@ -1,5 +1,6 @@
 #include "gfx/backends/sdlgpu/sdlgpu_input.h"
 
+#include <cmath>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -290,6 +291,10 @@ void SdlPadInput::setConfig(const PadConfig &config) {
         gamepad.axisPressed.fill(false);
 }
 
+void SdlPadInput::setMouseMapping(const MouseMapping &mapping) {
+    m_mouse = mapping;
+}
+
 void SdlPadInput::suppressHeld() {
     // The pad reads idle while the menu is open, so what is held is only
     // known at the next focused poll.
@@ -314,12 +319,54 @@ std::vector<ControllerInfo> SdlPadInput::controllers() const {
     return result;
 }
 
+void SdlPadInput::noteDevice(int device, const char *what, int detail) {
+    if (m_lastDevice != device) {
+        m_lastDevice = device;
+        std::fprintf(stderr, "[input] now using %s (%s %d)\n", device == 1 ? "keyboard and mouse" : "a controller", what,
+                     detail);
+    }
+}
+
 void SdlPadInput::handleEvent(const SDL_Event &event) {
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        const bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        if (down)
+            noteDevice(1, "mouse button", event.button.button);
+        uint32_t mask = 0u;
+        if (event.button.button == SDL_BUTTON_LEFT) {
+            m_mouseLeft = down;
+            mask = m_mouse.left;
+        } else if (event.button.button == SDL_BUTTON_RIGHT) {
+            m_mouseRight = down;
+            mask = m_mouse.right;
+        } else if (event.button.button == SDL_BUTTON_MIDDLE) {
+            m_mouseMiddle = down;
+            mask = m_mouse.middle;
+        }
+        if (down)
+            m_pressed |= mask;
+        return;
+    }
+    if (event.type == SDL_EVENT_MOUSE_MOTION) {
+        noteDevice(1, "mouse motion", 0);
+        if (m_mouse.look) {
+            m_mouseMovedX += event.motion.xrel;
+            m_mouseMovedY += event.motion.yrel;
+        }
+        return;
+    }
+    if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+        noteDevice(1, "mouse wheel", 0);
+        m_pressed |= event.wheel.y > 0.0f ? m_mouse.wheelUp : event.wheel.y < 0.0f ? m_mouse.wheelDown : 0u;
+        return;
+    }
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && m_config.keyboardEnabled) {
         for (size_t input = 0; input < kPadInputCount; ++input)
             for (const auto &binding : m_config.keyboard[input])
-                if (binding.kind == PadBinding::Kind::Key && binding.code == event.key.scancode)
+                if (binding.kind == PadBinding::Kind::Key && binding.code == event.key.scancode) {
                     m_pressed |= kInputs[input].mask;
+                    noteDevice(1, "key", event.key.scancode);
+                }
         return;
     }
     if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
@@ -343,6 +390,7 @@ void SdlPadInput::handleEvent(const SDL_Event &event) {
         const Gamepad *gamepad = findGamepad(event.gbutton.which);
         if (!gamepad || !gamepadActive(*gamepad))
             return;
+        noteDevice(2, "button", event.gbutton.button);
         for (size_t input = 0; input < kPadInputCount; ++input)
             for (const auto &binding : m_config.controller[input])
                 if (binding.kind == PadBinding::Kind::Button && binding.code == event.gbutton.button)
@@ -356,6 +404,14 @@ void SdlPadInput::handleEvent(const SDL_Event &event) {
         // Latch only the crossing, so a trigger resting past the threshold
         // does not repeat its press with every small movement.
         const int threshold = static_cast<int>(m_config.triggerThreshold * kAxisFull);
+        const int reach = std::abs(static_cast<int>(event.gaxis.value));
+        bool &used = gamepad->axisUsed[event.gaxis.axis];
+        if (reach > 24000 && !used) {
+            used = true;
+            noteDevice(2, "axis", event.gaxis.axis);
+        } else if (reach < 12000) {
+            used = false;
+        }
         for (int direction : {-1, 1}) {
             bool &was = gamepad->axisPressed[event.gaxis.axis * 2u + (direction > 0 ? 1u : 0u)];
             const bool now = event.gaxis.value * direction > threshold;
@@ -422,8 +478,31 @@ void SdlPadInput::poll(const bool *keys, bool focused) {
         clearState();
         return;
     }
+    // How fast the mouse is going, a little smoothed: the camera turns at this speed
+    // and doesn't pass through the stick's bytes, where the game's wide dead zone and
+    // coarse steps would make it jump.
+    constexpr float kFullTurnPixelsPerSecond = 2500.0f;
+    constexpr float kSmoothingSeconds = 0.03f;
+    const uint64_t pollNow = SDL_GetTicksNS();
+    const float seconds = m_mouseLastPoll != 0u ? std::clamp(static_cast<float>(pollNow - m_mouseLastPoll) * 1e-9f, 0.001f, 0.1f) : 0.016f;
+    m_mouseLastPoll = pollNow;
+    const float blend = 1.0f - std::exp(-seconds / kSmoothingSeconds);
+    const float scale = m_mouse.look ? m_mouse.speed / (seconds * kFullTurnPixelsPerSecond) : 0.0f;
+    m_mouseTurnX += (m_mouseMovedX * scale * (m_config.invertCameraX ? -1.0f : 1.0f) - m_mouseTurnX) * blend;
+    m_mouseTurnY += (m_mouseMovedY * scale * (m_config.invertCameraY ? -1.0f : 1.0f) - m_mouseTurnY) * blend;
+    m_mouseMovedX = m_mouseMovedY = 0.0f;
+    if (std::abs(m_mouseTurnX) < 0.002f)
+        m_mouseTurnX = 0.0f;
+    if (std::abs(m_mouseTurnY) < 0.002f)
+        m_mouseTurnY = 0.0f;
     const PadSnapshot state = sample(keys);
     uint32_t held = state.held;
+    if (m_mouseLeft)
+        held |= m_mouse.left;
+    if (m_mouseRight)
+        held |= m_mouse.right;
+    if (m_mouseMiddle)
+        held |= m_mouse.middle;
     if (m_suppressPending) {
         m_suppressed = held;
         m_suppressPending = false;

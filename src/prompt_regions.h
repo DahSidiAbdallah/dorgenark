@@ -1,0 +1,37 @@
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "gfx/backends/sdlgpu/sdlgpu_regions.h"
+
+namespace dq8::gfx
+{
+class SdlGpuBackend;
+}
+
+// The PlayStation's buttons in the game's own pictures, outside the special characters
+// (button_glyphs.h): the pause's "START button" and Square, the battle's. Each is known
+// by its region's content, as the renderer hashes it, and drawn again as the prompt the
+// player's keyboard or controller calls it (button_art.h's drawPrompt). Above 1x only:
+// these are the larger versions of the regions the renderer asks the host for.
+//
+// RG_PROMPT_LOG=1 prints each region it answers. In battle, the small regions drawn are
+// kept as pictures in build/prompt-samples (a few hundred at most, each once), for
+// finding the battle's buttons among them; RG_PROMPT_SAMPLES=0 keeps none.
+namespace rg::prompts
+{
+
+// The renderer's question about a region, before Sharp letters'.
+int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
+                 std::vector<uint8_t> &rgba);
+bool wantsPalette(uint64_t clut);
+
+// The game's memory, for knowing when a battle is on.
+void setMemory(const uint8_t *rdram);
+
+// Twice a second, after the prompts' looks are set: the regions drawn are let go when
+// what they show changed.
+void update(dq8::gfx::SdlGpuBackend &backend);
+
+} // namespace rg::prompts

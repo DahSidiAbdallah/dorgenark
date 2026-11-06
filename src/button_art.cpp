@@ -1,6 +1,7 @@
 #include "button_art.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -20,6 +21,9 @@ const char *const kFaceX[] = {"XX....XX", "XXX..XXX", ".XXXXXX.", "..XXXX..",
                               "..XXXX..", ".XXXXXX.", "XXX..XXX", "XX....XX"};
 const char *const kFaceY[] = {"XX....XX", "XXX..XXX", ".XXXXXX.", "..XXXX..",
                               "...XX...", "...XX...", "...XX...", "...XX..."};
+// An Xbox pad's Menu button: three bars.
+const char *const kFaceMenu[] = {"XXXXXXXX", "XXXXXXXX", "........", "XXXXXXXX",
+                                 "XXXXXXXX", "........", "XXXXXXXX", "XXXXXXXX"};
 constexpr int kFaceRows = 8;
 const char *const kTallL[] = {"XX....", "XX....", "XX....", "XX....", "XX....",
                               "XX....", "XX....", "XX....", "XXXXXX", "XXXXXX"};
@@ -64,6 +68,8 @@ char faceChar(Glyph glyph)
         return 'X';
     case Glyph::Y:
         return 'Y';
+    case Glyph::Menu:
+        return '=';
     default:
         return 0;
     }
@@ -216,6 +222,13 @@ Strokes letterStrokes(char letter, float x0, float y0, float width, float height
         line(at(e, e), at(right, bottom));
         line(at(right, e), at(e, bottom));
         break;
+    case '=':
+        // Menu's three bars.
+        for (const float y : {e, height / 2.0f, bottom})
+        {
+            line(at(e, y), at(right, y));
+        }
+        break;
     case 'Y': {
         const Vec fork = at(middle, height * 0.54f);
         line(at(e, e), fork);
@@ -235,6 +248,77 @@ Strokes letterStrokes(char letter, float x0, float y0, float width, float height
         break;
     }
     return strokes;
+}
+
+// Every letter and digit as lines in a box of 0-8 by 0-8: pairs of digits, x then y,
+// each group a line from point to point.
+const char *keyLines(char letter)
+{
+    switch (letter)
+    {
+    case 'A': return "084088 2565";
+    case 'B': return "0008 006071736404 6485877808";
+    case 'C': return "8170100107187887";
+    case 'D': return "0008 006082866808";
+    case 'E': return "80000888 0464";
+    case 'F': return "800008 0464";
+    case 'G': return "81701001071878878454";
+    case 'H': return "0008 8088 0484";
+    case 'I': return "2060 4048 2868";
+    case 'J': return "7076582806";
+    case 'K': return "0008 800488";
+    case 'L': return "000888";
+    case 'M': return "0800448088";
+    case 'N': return "08008880";
+    case 'O': case '0': return "107081877818070110";
+    case 'P': return "0008 007081837404";
+    case 'Q': return "107081877818070110 5688";
+    case 'R': return "0008 007081837404 3488";
+    case 'S': return "817010010314748587781807";
+    case 'T': return "0080 4048";
+    case 'U': return "000718788780";
+    case 'V': return "004880";
+    case 'W': return "0028436880";
+    case 'X': return "0088 8008";
+    case '=': return "0181 0484 0787";
+    case 'Y': return "0044 8044 4448";
+    case 'Z': return "00800888";
+    case '1': return "214048 2868";
+    case '2': return "01107081830888";
+    case '3': return "01107081837434 748587781807";
+    case '4': return "68600585";
+    case '5': return "800004748587781807";
+    case '6': return "70100107187887857404";
+    case '7': return "008038";
+    case '8': return "107081877818070110 0484";
+    case '9': return "84140301107081877818";
+    default: return "";
+    }
+}
+
+void keyLetterStrokes(Strokes &strokes, char letter, float x0, float y0, float width, float height, float pen)
+{
+    const float e = pen / 2.0f;
+    const auto point = [&](char x, char y) {
+        return Vec{x0 + e + (width - pen) * float(x - '0') / 8.0f, y0 + e + (height - pen) * float(y - '0') / 8.0f};
+    };
+    const char *at = keyLines(letter);
+    while (*at)
+    {
+        Vec previous = point(at[0], at[1]);
+        at += 2;
+        while (*at && *at != ' ')
+        {
+            const Vec next = point(at[0], at[1]);
+            strokes.push_back({previous, next});
+            previous = next;
+            at += 2;
+        }
+        if (*at == ' ')
+        {
+            ++at;
+        }
+    }
 }
 
 float distanceTo(const Strokes &strokes, Vec p)
@@ -288,6 +372,82 @@ Colour letterOver(Colour base, const Strokes &strokes, Vec p, float pen, Rgb col
     return mix(base, colourOf(colour), cover(pen / 2.0f - d, scale));
 }
 
+// The key's label, centred in its cell, and the pen it is drawn with.
+struct KeyText
+{
+    Strokes strokes;
+    float pen = 2.0f;
+};
+
+KeyText keyText(const char *label, int cellWidth, int cellHeight)
+{
+    KeyText text;
+    const int count = int(std::strlen(label));
+    if (count == 0)
+    {
+        return text;
+    }
+    const bool plate = cellWidth > cellHeight;
+    const float letterWidth = count == 1 ? 8.0f : count == 2 ? (plate ? 7.0f : 6.0f) : (plate ? 6.0f : 4.6f);
+    const float letterHeight = count == 1 ? 10.0f : plate ? 10.0f : 8.0f;
+    const float gap = count == 1 ? 0.0f : 1.4f;
+    text.pen = count == 1 ? 2.0f : plate ? 1.7f : 1.3f;
+    const float whole = letterWidth * float(count) + gap * float(count - 1);
+    float x = (float(cellWidth) - whole) / 2.0f;
+    const float y = (float(cellHeight) - letterHeight) / 2.0f;
+    for (int i = 0; i < count; ++i)
+    {
+        keyLetterStrokes(text.strokes, label[i], x, y, letterWidth, letterHeight, text.pen);
+        x += letterWidth + gap;
+    }
+    return text;
+}
+
+constexpr float kKeyMargin = 1.0f;
+constexpr float kKeyRound = 3.0f;
+
+// How far inside the key's cap a point is (negative outside).
+float insideKey(Vec p, int width, int height)
+{
+    const float cx = float(width) / 2.0f, cy = float(height) / 2.0f;
+    const float qx = std::abs(p.x - cx) - (cx - kKeyMargin - kKeyRound);
+    const float qy = std::abs(p.y - cy) - (cy - kKeyMargin - kKeyRound);
+    const float outside = std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f);
+    return kKeyRound - outside;
+}
+
+bool drawKey(const View &view, int cellWidth, int cellHeight, const char *label, uint32_t scale, uint8_t opaque,
+             std::vector<uint8_t> &out)
+{
+    const KeyText text = keyText(label, cellWidth, cellHeight);
+    const int outWidth = view.width * int(scale), outHeight = view.height * int(scale);
+    for (int j = 0; j < outHeight; ++j)
+    {
+        for (int i = 0; i < outWidth; ++i)
+        {
+            const Vec p{(float(i) + 0.5f) / float(scale) - float(view.offsetX),
+                        (float(j) + 0.5f) / float(scale) - float(view.offsetY)};
+            const float inside = insideKey(p, cellWidth, cellHeight);
+            const float alpha = cover(inside, scale);
+            if (alpha <= 0.0f)
+            {
+                continue;
+            }
+            Colour colour = mix(colourOf(kKeyOutline), colourOf(kKeyBevel), cover(inside - 1.0f, scale));
+            colour = mix(colour, colourOf(kKeyFace), cover(inside - 2.0f, scale));
+            colour = letterOver(colour, text.strokes, p, text.pen, kPlateWhite, kPlateEdge, scale);
+            uint8_t *pixel = &out[(size_t(j) * outWidth + i) * 4u];
+            pixel[0] = uint8_t(colour.r + 0.5f);
+            pixel[1] = uint8_t(colour.g + 0.5f);
+            pixel[2] = uint8_t(colour.b + 0.5f);
+            pixel[3] = uint8_t(float(opaque) * alpha + 0.5f);
+        }
+    }
+    return true;
+}
+
+std::atomic<uint32_t> g_keyLabels[kButtons];
+
 // The most common colour of the cell's texels that `keep` accepts.
 template <typename Keep>
 const uint8_t *commonest(const View &view, int cellWidth, int cellHeight, Keep keep)
@@ -333,7 +493,7 @@ constexpr float kFacePen = 1.8f;
 bool drawFace(const View &view, uint32_t scale, uint8_t opaque, std::vector<uint8_t> &out)
 {
     Glyph shown = Glyph::PlayStation;
-    for (const Glyph glyph : {Glyph::A, Glyph::B, Glyph::X, Glyph::Y})
+    for (const Glyph glyph : {Glyph::A, Glyph::B, Glyph::X, Glyph::Y, Glyph::Menu})
     {
         const Bitmap letter = faceLetter(glyph);
         const int lx = faceLetterX(letter);
@@ -647,10 +807,64 @@ int Bitmap::width() const
     return rows ? static_cast<int>(std::strlen(rows[0])) : 0;
 }
 
+KeyLabel keyLabel(size_t button)
+{
+    const uint32_t packed = g_keyLabels[button].load(std::memory_order_relaxed);
+    KeyLabel label{};
+    std::memcpy(label.data(), &packed, sizeof(packed));
+    return label;
+}
+
+void setKeyLabel(size_t button, const KeyLabel &label)
+{
+    uint32_t packed = 0u;
+    std::memcpy(&packed, label.data(), sizeof(packed));
+    g_keyLabels[button].store(packed, std::memory_order_relaxed);
+}
+
+KeyPart keyPart(const char *label, int width, int height, float x, float y)
+{
+    const Vec p{x, y};
+    const float inside = insideKey(p, width, height);
+    if (inside <= 0.0f)
+    {
+        return KeyPart::Outside;
+    }
+    const KeyText text = keyText(label, width, height);
+    const float d = distanceTo(text.strokes, p);
+    if (d <= text.pen / 2.0f)
+    {
+        return KeyPart::Letter;
+    }
+    if (d <= text.pen / 2.0f + 1.0f)
+    {
+        return KeyPart::Edge;
+    }
+    return inside <= 1.0f ? KeyPart::Outline : inside <= 2.0f ? KeyPart::Bevel : KeyPart::Face;
+}
+
 Bitmap faceLetter(Glyph glyph)
 {
     switch (glyph)
     {
+    case Glyph::Key: {
+        // Cross's key, its first letter, for the loading screen's small picture.
+        static char rows[kFaceRows][9];
+        static const char *pointers[kFaceRows];
+        const KeyLabel label = keyLabel(0);
+        Strokes strokes;
+        keyLetterStrokes(strokes, label[0], 0.0f, 0.0f, 8.0f, float(kFaceRows), 2.0f);
+        for (int y = 0; y < kFaceRows; ++y)
+        {
+            for (int x = 0; x < 8; ++x)
+            {
+                rows[y][x] = distanceTo(strokes, {float(x) + 0.5f, float(y) + 0.5f}) <= 1.0f ? 'X' : '.';
+            }
+            rows[y][8] = 0;
+            pointers[y] = rows[y];
+        }
+        return {pointers, kFaceRows};
+    }
     case Glyph::A:
         return {kFaceA, kFaceRows};
     case Glyph::B:
@@ -659,6 +873,8 @@ Bitmap faceLetter(Glyph glyph)
         return {kFaceX, kFaceRows};
     case Glyph::Y:
         return {kFaceY, kFaceRows};
+    case Glyph::Menu:
+        return {kFaceMenu, kFaceRows};
     default:
         return {nullptr, 0};
     }
@@ -695,6 +911,9 @@ Rgb faceColour(Glyph glyph)
 {
     switch (glyph)
     {
+    case Glyph::Key:
+    case Glyph::Menu:
+        return kPlateWhite;
     case Glyph::B:
         return kRed;
     case Glyph::X:
@@ -717,6 +936,17 @@ bool drawLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const u
     for (size_t i = 0; i < size_t(width) * height; ++i)
     {
         opaque = std::max(opaque, rgba[i * 4u + 3u]);
+    }
+    // The special characters added for Select, R3 and the right stick.
+    for (const ExtraCell &extra : kExtraCells)
+    {
+        const int middleX = int(x + width / 2u), middleY = int(y + height / 2u);
+        if (middleX >= extra.x && middleX < extra.x + kFaceSize && middleY >= extra.y &&
+            middleY < extra.y + kFaceSize)
+        {
+            return drawPrompt(extra.prompt, width, height, float(extra.x) - float(x), float(extra.y) - float(y),
+                              float(kFaceSize), float(kFaceSize), scale, out);
+        }
     }
     // The registered mark: two sizes at the picture's bottom left.
     if (y >= 232u && x + width <= 34u && y + height <= 256u)
@@ -742,6 +972,11 @@ bool drawLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const u
     }
     const View view{rgba, int(width), int(height), cell->x - int(x), cell->y - int(y)};
     out.assign(size_t(width) * scale * height * scale * 4u, 0u);
+    if (const KeyLabel label = keyLabel(size_t(cell - kCells)); label[0] != 0)
+    {
+        return drawKey(view, cell->face ? kFaceSize : kPlateWidth, cell->face ? kFaceSize : kPlateHeight, label.data(),
+                       scale, opaque, out);
+    }
     return cell->face ? drawFace(view, scale, opaque, out) : drawPlate(view, scale, opaque, out);
 }
 
@@ -809,6 +1044,230 @@ bool drawLoadingLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, 
         }
     }
     return true;
+}
+
+
+namespace
+{
+
+std::atomic<uint32_t> g_promptGlyphs[kPrompts];
+std::atomic<uint32_t> g_promptLabels[kPrompts];
+std::atomic<uint32_t> g_promptVersion{0u};
+std::atomic<bool> g_promptDrawn{false};
+
+// The dark cap a controller's button is drawn as, its rim, and the bevel between.
+constexpr Rgb kCapFill{38, 38, 42};
+constexpr Rgb kCapRim{200, 200, 206};
+
+// How far inside a box's rounded rectangle (corner `round`) a point is.
+float insideBox(Vec p, float width, float height, float round)
+{
+    const float cx = width / 2.0f, cy = height / 2.0f;
+    const float qx = std::abs(p.x - cx) - (cx - kKeyMargin - round);
+    const float qy = std::abs(p.y - cy) - (cy - kKeyMargin - round);
+    const float outside = std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f);
+    return round - outside;
+}
+
+} // namespace
+
+void setPromptLook(int prompt, Glyph glyph, const KeyLabel &label)
+{
+    if (prompt < 0 || prompt >= kPrompts)
+    {
+        return;
+    }
+    uint32_t packed = 0u;
+    std::memcpy(&packed, label.data(), sizeof(packed));
+    const uint32_t before = g_promptGlyphs[prompt].exchange(uint32_t(glyph), std::memory_order_relaxed);
+    const uint32_t labelBefore = g_promptLabels[prompt].exchange(packed, std::memory_order_relaxed);
+    if (before != uint32_t(glyph) || labelBefore != packed)
+    {
+        g_promptVersion.fetch_add(1u, std::memory_order_relaxed);
+    }
+}
+
+uint32_t promptLooksVersion()
+{
+    return g_promptVersion.load(std::memory_order_relaxed);
+}
+
+bool promptDrawn(int prompt)
+{
+    return prompt >= 0 && prompt < kPrompts &&
+           Glyph(g_promptGlyphs[prompt].load(std::memory_order_relaxed)) != Glyph::PlayStation;
+}
+
+float promptWidth(int prompt, float height)
+{
+    if (!promptDrawn(prompt))
+    {
+        return 0.0f;
+    }
+    if (Glyph(g_promptGlyphs[prompt].load(std::memory_order_relaxed)) == Glyph::Key)
+    {
+        uint32_t packed = g_promptLabels[prompt].load(std::memory_order_relaxed);
+        char label[5] = {};
+        std::memcpy(label, &packed, sizeof(packed));
+        const size_t count = std::strlen(label);
+        return std::max(height, count <= 1 ? height : float(count) * 7.0f + 6.0f);
+    }
+    const Glyph glyph = Glyph(g_promptGlyphs[prompt].load(std::memory_order_relaxed));
+    const bool plate = glyph == Glyph::LB || glyph == Glyph::RB || glyph == Glyph::LT || glyph == Glyph::RT;
+    return plate ? height * 1.6f : height;
+}
+
+bool drawPrompt(int prompt, uint32_t regionWidth, uint32_t regionHeight, float boxX, float boxY, float boxWidth,
+                float boxHeight, uint32_t scale, std::vector<uint8_t> &out)
+{
+    if (!promptDrawn(prompt) || scale < 1u)
+    {
+        return false;
+    }
+    const Glyph glyph = Glyph(g_promptGlyphs[prompt].load(std::memory_order_relaxed));
+    uint32_t packed = g_promptLabels[prompt].load(std::memory_order_relaxed);
+    char label[5] = {};
+    std::memcpy(label, &packed, sizeof(packed));
+
+    // What it says, and how: a key's label on its cap; a controller's letters.
+    char text[4] = {};
+    Rgb letter = kPlateWhite;
+    bool round = false;
+    Strokes strokes;
+    float pen = 1.6f;
+    if (glyph == Glyph::Key && prompt == kPromptRightStick)
+    {
+        // The keyboard's camera is the mouse: its body, its two buttons and its wheel.
+        const float w = boxWidth, h = boxHeight;
+        const auto at = [&](float x, float y) { return Vec{w * x, h * y}; };
+        constexpr float kSteps = 16.0f;
+        for (int i = 0; i < int(kSteps); ++i)
+        {
+            const float a0 = 6.2831853f * float(i) / kSteps, a1 = 6.2831853f * float(i + 1) / kSteps;
+            strokes.push_back({at(0.5f + 0.2f * std::cos(a0), 0.52f + 0.3f * std::sin(a0)),
+                               at(0.5f + 0.2f * std::cos(a1), 0.52f + 0.3f * std::sin(a1))});
+        }
+        strokes.push_back({at(0.3f, 0.47f), at(0.7f, 0.47f)});
+        strokes.push_back({at(0.5f, 0.22f), at(0.5f, 0.47f)});
+        pen = std::max(1.1f, boxHeight / 14.0f);
+    }
+    else if (glyph == Glyph::Key)
+    {
+        std::memcpy(text, label, 3);
+    }
+    else if (const char face = faceChar(glyph); face != 0 && prompt < kButtons)
+    {
+        text[0] = face;
+        letter = faceColour(glyph);
+        round = true;
+    }
+    else if (glyph == Glyph::LB || glyph == Glyph::RB || glyph == Glyph::LT || glyph == Glyph::RT)
+    {
+        text[0] = plateChar(glyph, false);
+        text[1] = plateChar(glyph, true);
+    }
+    else
+    {
+        // The rest of an Xbox pad: Menu, View, and the sticks pressed.
+        round = true;
+        const float w = boxWidth, h = boxHeight;
+        const auto at = [&](float x, float y) { return Vec{w * x, h * y}; };
+        // B stands for Select's View, drawn for another prompt (the pause's, while
+        // exploring); any other glyph for the prompt's own button.
+        switch (glyph == Glyph::B ? int(kPromptSelect) : prompt)
+        {
+        case kPromptStart:
+            for (const float y : {0.36f, 0.5f, 0.64f})
+            {
+                strokes.push_back({at(0.32f, y), at(0.68f, y)});
+            }
+            break;
+        case kPromptSelect:
+            strokes.push_back({at(0.3f, 0.34f), at(0.58f, 0.34f)});
+            strokes.push_back({at(0.58f, 0.34f), at(0.58f, 0.56f)});
+            strokes.push_back({at(0.42f, 0.46f), at(0.7f, 0.46f)});
+            strokes.push_back({at(0.7f, 0.46f), at(0.7f, 0.68f)});
+            strokes.push_back({at(0.7f, 0.68f), at(0.42f, 0.68f)});
+            strokes.push_back({at(0.42f, 0.68f), at(0.42f, 0.46f)});
+            break;
+        case kPromptL3:
+            text[0] = 'L';
+            text[1] = 'S';
+            break;
+        case kPromptR3:
+            text[0] = 'R';
+            text[1] = 'S';
+            break;
+        case kPromptRightStick:
+            // The stick itself: a ring round its cap.
+            text[0] = 'R';
+            break;
+        default:
+            return false;
+        }
+        pen = std::max(1.2f, boxHeight / 12.0f);
+    }
+    if (text[0] != 0)
+    {
+        const size_t count = std::strlen(text);
+        const float letterHeight = boxHeight * (count == 1 ? 0.5f : 0.46f);
+        const float letterWidth = count == 1 ? letterHeight * 0.8f : letterHeight * 0.62f;
+        const float gap = count == 1 ? 0.0f : letterHeight * 0.14f;
+        pen = std::max(1.1f, letterHeight / (count == 1 ? 5.0f : 6.0f));
+        const float whole = letterWidth * float(count) + gap * float(count - 1);
+        float x = (boxWidth - whole) / 2.0f;
+        const float y = (boxHeight - letterHeight) / 2.0f;
+        for (size_t i = 0; i < count; ++i)
+        {
+            keyLetterStrokes(strokes, text[i], x, y, letterWidth, letterHeight, pen);
+            x += letterWidth + gap;
+        }
+    }
+
+    const bool key = glyph == Glyph::Key;
+    const float corner = round ? std::min(boxWidth, boxHeight) / 2.0f - kKeyMargin : kKeyRound;
+    const int outWidth = int(regionWidth * scale), outHeight = int(regionHeight * scale);
+    out.assign(size_t(outWidth) * outHeight * 4u, 0u);
+    for (int j = 0; j < outHeight; ++j)
+    {
+        for (int i = 0; i < outWidth; ++i)
+        {
+            const Vec p{(float(i) + 0.5f) / float(scale) - boxX, (float(j) + 0.5f) / float(scale) - boxY};
+            const float inside = insideBox(p, boxWidth, boxHeight, corner);
+            const float alpha = cover(inside, scale);
+            if (alpha <= 0.0f)
+            {
+                continue;
+            }
+            Colour colour;
+            if (key)
+            {
+                colour = mix(colourOf(kKeyOutline), colourOf(kKeyBevel), cover(inside - 1.0f, scale));
+                colour = mix(colour, colourOf(kKeyFace), cover(inside - 2.0f, scale));
+            }
+            else
+            {
+                colour = mix(colourOf(kKeyOutline), colourOf(kCapRim), cover(inside - 0.8f, scale));
+                colour = mix(colour, colourOf(kCapFill), cover(inside - 1.8f, scale));
+            }
+            if (!strokes.empty())
+            {
+                colour = letterOver(colour, strokes, p, pen, letter, kLetterEdge, scale);
+            }
+            uint8_t *pixel = &out[(size_t(j) * outWidth + i) * 4u];
+            pixel[0] = uint8_t(colour.r + 0.5f);
+            pixel[1] = uint8_t(colour.g + 0.5f);
+            pixel[2] = uint8_t(colour.b + 0.5f);
+            pixel[3] = uint8_t(128.0f * alpha + 0.5f);
+        }
+    }
+    g_promptDrawn.store(true, std::memory_order_relaxed);
+    return true;
+}
+
+bool takePromptDrawn()
+{
+    return g_promptDrawn.exchange(false, std::memory_order_relaxed);
 }
 
 } // namespace rg::buttons::art

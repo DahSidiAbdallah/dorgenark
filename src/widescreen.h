@@ -37,6 +37,12 @@ void install(PS2Runtime &runtime);
 
 void setEnabled(bool enable);
 
+// Full-screen menus (the main menu) shown at 4:3 while the option is on, as
+// the game draws them: wide() answers false there.
+void setMenusStandard(bool standard);
+// The option is on and such a menu is up now.
+bool menuStandardNow();
+
 // The option is on and the game is past the screens before it: the frame
 // is drawn wide.
 bool wide();

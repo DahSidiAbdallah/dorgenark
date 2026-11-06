@@ -32,6 +32,15 @@
 #include "loading_screen.h"
 #include "battle_rates.h"
 #include "factory_autobuild.h"
+#include "insect_care.h"
+#include "battle_hints.h"
+#include "gun_reload.h"
+#include "landing_marker.h"
+#include "menu_equip.h"
+#include "mouse_control.h"
+#include "party_tactics.h"
+#include "pc_saves.h"
+#include "transporter_save.h"
 #include "keep_items.h"
 #include "field_pace.h"
 #include "button_glyphs.h"
@@ -48,6 +57,8 @@
 #include "inventory.h"
 #include "save_anywhere.h"
 #include "opening.h"
+#include "modern_controls.h"
+#include "prompt_regions.h"
 #include "widescreen.h"
 #include "quick_scenes.h"
 #include "scene_timing.h"
@@ -170,17 +181,28 @@ int run(int argc, char **argv)
     rg::movie::install(runtime);
     rg::loading::install(runtime);
     rg::widescreen::install(runtime);
+    rg::moderncontrols::install(runtime);
+    rg::prompts::setMemory(runtime.memory().getRDRAM());
     rg::hudsize::install(runtime);
     rg::saveanywhere::install(runtime);
     rg::inventory::install(runtime);
     rg::buttons::install(runtime);
     rg::opening::install(runtime);
     rg::devtools::install(runtime);
+    rg::mousecontrol::install(runtime);
     rg::cameraview::install(runtime);
     rg::drawdistance::install(runtime);
     rg::battlerates::install(runtime);
     rg::keepitems::install(runtime);
     rg::factoryautobuild::install(runtime);
+    rg::insectcare::install(runtime);
+    rg::battlehints::install(runtime);
+    rg::gunreload::install(runtime);
+    rg::landingmarker::install(runtime);
+    rg::menuequip::install(runtime);
+    rg::partytactics::install(runtime);
+    rg::pcsaves::install(runtime);
+    rg::transportersave::install(runtime);
     rg::fieldpace::install(runtime);
     rg::shopprices::install(runtime);
     rg::instanttext::install(runtime);

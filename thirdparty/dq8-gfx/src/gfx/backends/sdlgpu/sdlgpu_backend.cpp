@@ -2379,7 +2379,24 @@ struct SdlGpuBackend::Impl {
                 maxX = std::max(maxX, batch.vertices[i].x - offsetX);
             const bool thin = state.prim.type == GS_PRIM_POINT || state.prim.type == GS_PRIM_LINE ||
                               state.prim.type == GS_PRIM_LINESTRIP;
-            if (std::isfinite(maxX) && maxX + (thin ? 1.0f : 0.0f) <= static_cast<float>(bufferPixels))
+            // A scissor one pixel past the buffer can only ever show one column
+            // more, off screen; text or a sprite running over the edge there must
+            // not cost the frame its depth buffer either (Rogue Galaxy: the surface
+            // would stay grown, and the scene show through walls, until a restart).
+            static const bool noEdgeClip = std::getenv("DQ8_GFX_NO_EDGE_CLIP") != nullptr;
+            const bool overEdge = std::isfinite(maxX) && maxX + (thin ? 1.0f : 0.0f) > static_cast<float>(bufferPixels);
+            if (overEdge)
+            {
+                static int reported = 0;
+                if (reported < 8)
+                {
+                    ++reported;
+                    std::fprintf(stderr, "[gfx] a draw reaches past the buffer: FBP %u, FBW %u, scissor to %u, right edge %.1f, %s\n",
+                                 context.frame.fbp, context.frame.fbw, static_cast<uint32_t>(context.scissor.x1), maxX,
+                                 (!noEdgeClip && neededWidth == bufferPixels + 1u) ? "clipped" : "surface grows");
+                }
+            }
+            if (!overEdge || (!noEdgeClip && neededWidth == bufferPixels + 1u))
                 neededWidth = bufferPixels;
         }
 
@@ -4368,6 +4385,38 @@ struct SdlGpuBackend::Impl {
             const SdlGpuRect picture = pictureRegion(*slot);
             rect = sdlGpuDisplayRect(displayOptions, picture.width, picture.height, swapchainWidth,
                                      swapchainHeight, gameWidescreen());
+            // A change of shape (Rogue Galaxy: a full-screen menu shown at 4:3 and back)
+            // eases over a moment instead of jumping: the picture's width glides to its
+            // new one, centred. A window resized is followed at once.
+            {
+                using Clock = std::chrono::steady_clock;
+                static SdlGpuRect from{}, to{};
+                static Clock::time_point start{};
+                static uint32_t windowWidth = 0u, windowHeight = 0u;
+                constexpr float kSeconds = 0.25f;
+                const auto now = Clock::now();
+                if (windowWidth != swapchainWidth || windowHeight != swapchainHeight || to.width == 0u ||
+                    rect.height != to.height) {
+                    windowWidth = swapchainWidth;
+                    windowHeight = swapchainHeight;
+                    from = to = rect;
+                    start = now - std::chrono::seconds(1);
+                } else if (rect.width != to.width) {
+                    // From where the glide is now.
+                    const float t = std::min(1.0f, std::chrono::duration<float>(now - start).count() / kSeconds);
+                    const float e = t * t * (3.0f - 2.0f * t);
+                    from.width = uint32_t(float(from.width) + (float(to.width) - float(from.width)) * e + 0.5f);
+                    from.x = (swapchainWidth - from.width) / 2u;
+                    to = rect;
+                    start = now;
+                }
+                const float t = std::min(1.0f, std::chrono::duration<float>(now - start).count() / kSeconds);
+                if (t < 1.0f) {
+                    const float e = t * t * (3.0f - 2.0f * t);
+                    rect.width = uint32_t(float(from.width) + (float(to.width) - float(from.width)) * e + 0.5f);
+                    rect.x = (swapchainWidth - rect.width) / 2u;
+                }
+            }
             const bool sides = drawSides(commands, *slot, target, swapchainWidth, swapchainHeight, rect);
             drawPicture(commands, *slot, target, rect, sides ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR);
         } else {

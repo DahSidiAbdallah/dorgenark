@@ -51,5 +51,8 @@ void setFieldOfView(int degrees);
 void setDistance(int percent);
 // The stick turns the camera twice as fast (both in the first-person view).
 void setFasterTurn(bool on);
+// "Camera Look Up": the field camera goes down to the ground and in, looking up at what it
+// follows, and stays where it is left.
+void setLookUp(bool on);
 
 } // namespace rg::cameraview

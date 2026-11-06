@@ -234,6 +234,11 @@ Result make(const Job &job)
         else
         {
             result.rgba.clear();
+            static const bool log = std::getenv("RG_ICON_LOG") != nullptr;
+            if (log)
+            {
+                std::printf("[icons] left as drawn: %u,%u %ux%u\n", job.x, job.y, w, h);
+            }
         }
         return result;
     }

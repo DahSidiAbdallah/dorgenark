@@ -85,6 +85,15 @@ add_executable(roguegalaxy
     instant_text.cpp
     keep_items.cpp
     factory_autobuild.cpp
+    insect_care.cpp
+    battle_hints.cpp
+    gun_reload.cpp
+    landing_marker.cpp
+    menu_equip.cpp
+    mouse_control.cpp
+    party_tactics.cpp
+    pc_saves.cpp
+    transporter_save.cpp
     field_pace.cpp
     libc_rand.cpp
     loading_screen.cpp
@@ -104,6 +113,8 @@ add_executable(roguegalaxy
     step_fixes.cpp
     stick_response.cpp
     texture_pack.cpp
+    prompt_regions.cpp
+    modern_controls.cpp
     vif1_thread.cpp
     vu1_native.cpp
     gif_events.cpp

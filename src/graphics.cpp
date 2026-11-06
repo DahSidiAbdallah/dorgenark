@@ -17,9 +17,21 @@
 #include "flip_pacing.h"
 #include "battle_rates.h"
 #include "factory_autobuild.h"
+#include "insect_care.h"
+#include "battle_hints.h"
+#include "gun_reload.h"
+#include "landing_marker.h"
+#include "menu_equip.h"
+#include "mouse_control.h"
+#include "party_tactics.h"
+#include "pc_saves.h"
+#include "transporter_save.h"
 #include "keep_items.h"
 #include "field_pace.h"
+#include "button_art.h"
 #include "button_glyphs.h"
+#include "modern_controls.h"
+#include "prompt_regions.h"
 #include "update_check.h"
 #include "camera_view.h"
 #include "dev_tools.h"
@@ -110,8 +122,8 @@ void followQuickScenes()
 }
 
 // The buttons the game's text shows (the menu's "Button prompts"): 0 those of
-// the controller driving it, 1 always an Xbox controller's, 2 always the
-// PlayStation's.
+// whatever was used last, keyboard or controller, 1 always an Xbox controller's,
+// 2 always the PlayStation's, 3 always the keyboard's.
 std::atomic<int> g_buttonPrompts{0};
 // Whether the game's text shows an Xbox controller's buttons right now.
 std::atomic<bool> g_xboxPrompts{false};
@@ -169,6 +181,43 @@ bool xboxLike(SDL_GamepadType type)
     }
 }
 
+// What a key says on its button: its letter on this keyboard's layout, or a short
+// name; three characters at most, capitals and digits.
+rg::buttons::KeyLabel keyLabelFor(SDL_Scancode scancode)
+{
+    const auto text = [](const char *name) {
+        rg::buttons::KeyLabel label{};
+        for (size_t from = 0, to = 0; name[from] != 0 && to + 1 < label.size(); ++from)
+        {
+            const unsigned char c = static_cast<unsigned char>(name[from]);
+            if (c < 0x80u && std::isalnum(c))
+            {
+                label[to++] = static_cast<char>(std::toupper(c));
+            }
+        }
+        return label;
+    };
+    switch (scancode)
+    {
+    case SDL_SCANCODE_LSHIFT:
+        return text("LSH");
+    case SDL_SCANCODE_RSHIFT:
+        return text("RSH");
+    case SDL_SCANCODE_LCTRL:
+        return text("LCT");
+    case SDL_SCANCODE_RCTRL:
+        return text("RCT");
+    case SDL_SCANCODE_SPACE:
+        return text("SPC");
+    case SDL_SCANCODE_ESCAPE:
+        return text("ESC");
+    case SDL_SCANCODE_RETURN:
+        return text("ENT");
+    default:
+        return text(SDL_GetKeyName(SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, false)));
+    }
+}
+
 // Twice a second, the pictures for Cross, Circle, Square, Triangle, L1, R1,
 // L2 and R2: each one's first controller binding as the controller driving
 // the game names it, the PlayStation's with the keyboard alone.
@@ -176,14 +225,55 @@ void updateButtonGlyphs(dq8::gfx::SdlGpuBackend &backend)
 {
     static auto last = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
-    if (now - last < std::chrono::milliseconds(500))
+    // Exploring or not: the field's menu button is Start's (modern_controls.h), shown at once.
+    const bool field = rg::moderncontrols::fieldMenuOnStart();
+    static bool shownField = false;
+    if (now - last < std::chrono::milliseconds(500) && field == shownField)
         return;
     last = now;
+    shownField = field;
     rg::buttons::Glyphs glyphs{};
+    rg::buttons::KeyLabels labels{};
     const int prompts = g_buttonPrompts.load(std::memory_order_relaxed);
-    if (prompts != 2)
+    using dq8::gfx::PadInput;
+    constexpr PadInput kInputs[rg::buttons::kButtons] = {PadInput::Cross, PadInput::Circle, PadInput::Square,
+                                                         PadInput::Triangle, PadInput::L1, PadInput::R1,
+                                                         PadInput::L2, PadInput::R2};
+    dq8::gfx::SdlPadInput &pad = backend.padInput();
+    bool keyboard = prompts == 3;
+    bool anyPad = false;
+    if (prompts == 0)
     {
-        dq8::gfx::SdlPadInput &pad = backend.padInput();
+        for (const dq8::gfx::ControllerInfo &controller : pad.controllers())
+        {
+            anyPad = anyPad || controller.active;
+        }
+        keyboard = pad.lastDevice() == 1 || !anyPad;
+    }
+    static int shownChoice = -1;
+    if (const int choice = (prompts & 7) | (keyboard ? 8 : 0) | (anyPad ? 16 : 0); choice != shownChoice)
+    {
+        shownChoice = choice;
+        std::fprintf(stderr, "[rg] button prompts: setting %d, showing the %s, controller connected: %s\n", prompts,
+                     keyboard ? "keyboard" : "controller", anyPad ? "yes" : "no");
+    }
+    if (keyboard)
+    {
+        for (size_t i = 0; i < rg::buttons::kButtons; ++i)
+        {
+            for (const dq8::gfx::PadBinding &binding : pad.config().slots(kInputs[i], true))
+            {
+                if (binding.kind == dq8::gfx::PadBinding::Kind::Key)
+                {
+                    glyphs[i] = rg::buttons::Glyph::Key;
+                    labels[i] = keyLabelFor(static_cast<SDL_Scancode>(binding.code));
+                    break;
+                }
+            }
+        }
+    }
+    else if (prompts != 2)
+    {
         bool active = false;
         SDL_GamepadType type = SDL_GAMEPAD_TYPE_UNKNOWN;
         for (const dq8::gfx::ControllerInfo &controller : pad.controllers())
@@ -204,10 +294,6 @@ void updateButtonGlyphs(dq8::gfx::SdlGpuBackend &backend)
         }
         if (active && xboxLike(type))
         {
-            using dq8::gfx::PadInput;
-            constexpr PadInput kInputs[rg::buttons::kButtons] = {PadInput::Cross, PadInput::Circle, PadInput::Square,
-                                                                 PadInput::Triangle, PadInput::L1, PadInput::R1,
-                                                                 PadInput::L2, PadInput::R2};
             for (size_t i = 0; i < rg::buttons::kButtons; ++i)
             {
                 for (const dq8::gfx::PadBinding &binding : pad.config().slots(kInputs[i], false))
@@ -222,7 +308,59 @@ void updateButtonGlyphs(dq8::gfx::SdlGpuBackend &backend)
         }
     }
     g_xboxPrompts.store(glyphs[4] == rg::buttons::Glyph::LB, std::memory_order_relaxed);
-    rg::buttons::setGlyphs(glyphs);
+    // While exploring, Triangle's text is the menu's button: Start's.
+    const auto firstKey = [&](PadInput input, rg::buttons::KeyLabel &label) {
+        for (const dq8::gfx::PadBinding &binding : pad.config().slots(input, true))
+        {
+            if (binding.kind == dq8::gfx::PadBinding::Kind::Key)
+            {
+                label = keyLabelFor(static_cast<SDL_Scancode>(binding.code));
+                return true;
+            }
+        }
+        return false;
+    };
+    if (field)
+    {
+        if (glyphs[3] == rg::buttons::Glyph::Key)
+        {
+            firstKey(PadInput::Start, labels[3]);
+        }
+        else if (glyphs[3] != rg::buttons::Glyph::PlayStation)
+        {
+            glyphs[3] = rg::buttons::Glyph::Menu;
+        }
+    }
+    rg::buttons::setGlyphs(glyphs, labels);
+    // Start, Select, L3 and R3, which only the game's own pictures show (the pause's,
+    // the battle's): a key, or an Xbox pad's Menu, View and sticks.
+    constexpr std::pair<PadInput, int> kExtras[] = {{PadInput::Start, rg::buttons::art::kPromptStart},
+                                                    {PadInput::Select, rg::buttons::art::kPromptSelect},
+                                                    {PadInput::L3, rg::buttons::art::kPromptL3},
+                                                    {PadInput::R3, rg::buttons::art::kPromptR3},
+                                                    {PadInput::RightStickLeft, rg::buttons::art::kPromptRightStick}};
+    const bool xbox = glyphs[0] != rg::buttons::Glyph::PlayStation && glyphs[0] != rg::buttons::Glyph::Key;
+    for (const auto &[input, prompt] : kExtras)
+    {
+        rg::buttons::Glyph glyph = rg::buttons::Glyph::PlayStation;
+        rg::buttons::KeyLabel label{};
+        // The pause's Start is Select's while exploring.
+        const PadInput shown = field && input == PadInput::Start ? PadInput::Select : input;
+        if (keyboard)
+        {
+            if (firstKey(shown, label))
+            {
+                glyph = rg::buttons::Glyph::Key;
+            }
+        }
+        else if (xbox)
+        {
+            // A: the prompt's own button; B: Select's View instead.
+            glyph = shown != input ? rg::buttons::Glyph::B : rg::buttons::Glyph::A;
+        }
+        rg::buttons::art::setPromptLook(prompt, glyph, label);
+    }
+    rg::prompts::update(backend);
 }
 
 // What the menu's game options switch, and the game's Settings screen's
@@ -234,6 +372,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::timing::setSixtyFpsPreferred(on);
     else if (key == "widescreen")
         rg::widescreen::setEnabled(on);
+    else if (key == "menus_standard")
+        rg::widescreen::setMenusStandard(on);
     else if (key == "check_updates")
         rg::updates::setEnabled(on);
     else if (key == "skip_opening")
@@ -274,6 +414,36 @@ void applyGameOption(const std::string &key, bool on)
         rg::keepitems::setEnabled(on);
     else if (key == "factory_autobuild")
         rg::factoryautobuild::setEnabled(on);
+    else if (key == "insect_care")
+        rg::insectcare::setEnabled(on);
+    else if (key == "battle_hints")
+        rg::battlehints::setEnabled(on);
+    else if (key == "gun_auto_reload")
+        rg::gunreload::setEnabled(on);
+    else if (key == "separate_gun_gauge")
+        rg::gunreload::setSeparateGauge(on);
+    else if (key == "landing_marker")
+        rg::landingmarker::setEnabled(on);
+    else if (key == "objective_marker")
+        rg::landingmarker::setObjectiveEnabled(on);
+    else if (key == "button_guide")
+        rg::landingmarker::setGuideEnabled(on);
+    else if (key == "camera_look_up")
+        rg::cameraview::setLookUp(on);
+    else if (key == "mouse_control")
+        rg::mousecontrol::setEnabled(on);
+    else if (key == "quick_equipment")
+        rg::menuequip::setQuickEquip(on);
+    else if (key == "faster_menus")
+        rg::menuequip::setFastMenus(on);
+    else if (key == "transporter_autosave")
+        rg::transportersave::setEnabled(on);
+    else if (key == "seamless_saving")
+        rg::pcsaves::setEnabled(on);
+    else if (key == "quick_items")
+        rg::menuequip::setQuickItems(on);
+    else if (key == "allies_keep_distance")
+        rg::partytactics::setKeepDistance(on);
     else if (key == "full_action_gauge")
         rg::battlerates::setFullActionGauge(on);
     else if (key == "always_drop")
@@ -311,8 +481,10 @@ void applyGameNumber(const std::string &key, int value)
         rg::battlerates::setDropAmount(value);
     else if (key == "walk_mode")
         rg::fieldpace::setWalkToggles(value == 1);
-    else if (key == "button_prompts")
-        g_buttonPrompts.store(std::clamp(value, 0, 2), std::memory_order_relaxed);
+    else if (key == "mouse_speed")
+        rg::mousecontrol::setSpeed(value);
+    else if (key == "input_prompts")
+        g_buttonPrompts.store(std::clamp(value, 0, 3), std::memory_order_relaxed);
 }
 
 // F9 and F10 presses, counted as SDL queues their key-down events. pump()
@@ -389,6 +561,7 @@ bool pump(void *userData)
         return false;
     }
     updateButtonGlyphs(*backend);
+    rg::mousecontrol::update(*backend, g_menu && g_menu->capturesInput());
     // The shape the picture takes with Widescreen on, for the game's camera:
     // under Auto the window's.
     int windowWidth = 0, windowHeight = 0;
@@ -476,13 +649,11 @@ bool pump(void *userData)
     {
         static bool hinted = false;
         const bool up = rg::settingspages::screenUp();
-        if (up != hinted || up)
+        if (up != hinted)
         {
+            // The game's screen says it now, at its top.
             hinted = up;
-            const bool xbox = g_xboxPrompts.load(std::memory_order_relaxed);
-            g_menu->setHint(up ? std::string(xbox ? "LB / RB" : "L1 / R1") +
-                                     "  More settings: Gameplay, Display and the recompilation's options"
-                               : std::string());
+            g_menu->setHint(std::string());
         }
     }
     // Items the bag had no room for, sent to the storage.
@@ -630,6 +801,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "The game draws a wider view, and the HUD over the scene and the movies fit it; with Display > Aspect "
          "ratio on Auto the picture fills the window, whatever its shape, once a game is loaded.",
          false},
+        {"menus_standard", "4:3 menus",
+         "With Widescreen on, the main menu is shown at 4:3 with bars at its sides, as the game draws it, "
+         "instead of stretched to the window.",
+         true},
         {"minimap_size", "Minimap size",
          "The map in the field's corner, against the game's size (100%), smaller toward its corner. The "
          "transporter menu's map stays as it is.",
@@ -658,12 +833,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "point and tilts it (R2 held, nearer and farther). Turn it off, or press F6, to play again. Off at every "
          "start.",
          false, 0, 0, 0, "", 1, false},
-        {"button_prompts", "Button prompts",
-         "The buttons shown in the game's text. Auto: those of the controller in use, an Xbox controller's A, B, "
-         "X, Y, LB, RB, LT and RT as each button is bound in Controls, and the PlayStation's with a PlayStation "
-         "or Nintendo controller or the keyboard. Xbox: always an Xbox controller's. PlayStation: always the "
-         "game's own.",
-         false, 0, 2, 0, "", 1, true, false, "", {"Auto", "Xbox", "PlayStation"}},
+        {"input_prompts", "Button prompts",
+         "The buttons shown in the game's text. Automatic: whatever you used last. Your keyboard's keys as they are "
+         "bound in Controls, or a controller's: an Xbox controller's A, B, X, Y, LB, RB, LT and RT, and the "
+         "PlayStation's with a PlayStation or Nintendo controller. Xbox, PlayStation and Keyboard: always those.",
+         false, 0, 3, 0, "", 1, true, false, "", {"Automatic", "Xbox", "PlayStation", "Keyboard"}},
         {"sharp_letters", "Sharp letters",
          "Above 1x, the game's letters are traced into smooth outlines and drawn at the internal resolution, "
          "with a round black border, instead of enlarged as blocks. Each new letter is made the first time it "
@@ -737,7 +911,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          false, 10, 200, 100, "%d%%", 10},
         {"action_gauge", "Action gauge speed",
          "How fast the party's action gauge fills again in battle, against the game's (100%).",
-         false, 25, 400, 100, "%d%%", 25},
+         false, 25, 400, 200, "%d%%", 25},
         {"keep_items", "Items never run out",
          "Using an item leaves as many as before: potions in battle and the menus, items put into the Revelation "
          "Flow and materials the Factory uses. Getting items still adds to them. Selling one keeps it too.",
@@ -747,6 +921,68 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. "
          "Square on the Factory's main menu turns it on and off too.",
          true},
+        {"insect_care", "Easy Insector care",
+         "Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up "
+         "their life; their hungry marker always shows. The game also tells you when a trap has caught something, and "
+         "why a spot won't take a trap.",
+         true},
+        {"battle_hints", "Battle hints",
+         "When your attack lands for no damage, the battle's message window says what to try: a Charge Attack or a "
+         "Jump Attack.",
+         true},
+        {"gun_auto_reload", "Gun auto-reload",
+         "A gun that runs out reloads three times as fast, with no limit on reloads in a battle.",
+         true},
+        {"separate_gun_gauge", "Separate gun gauge",
+         "Firing a gun no longer uses the Action Gauge. The gun runs on its ammunition and the sword on the gauge, so "
+         "each runs out on its own and switching between them pays off.",
+         true},
+        {"landing_marker", "Landing marker",
+         "While you're in the air, an arrow on the ground shows the spot directly below you.",
+         true},
+        {"button_guide", "Button guide",
+         "A short list in the corner of what the buttons do while exploring and in battle, with your keyboard's "
+         "keys or your controller's buttons.",
+         true},
+        {"objective_marker", "Objective marker",
+         "In the field, an arrow and a distance show the story markers the game puts on your map in this location; "
+         "off screen, the arrow sits at the edge and points the way.",
+         true},
+        {"camera_look_up", "Camera look up",
+         "The field camera can go down to the ground and look up at the party, by the mouse or the stick, and stays "
+         "at the angle you leave it.",
+         true},
+        {"mouse_control", "Mouse control",
+         "In the field and in battle the mouse turns the camera, left click attacks and talks, right click fires "
+         "the gun and the middle button jumps. In menus the pointer moves the cursor, left click confirms, right "
+         "click goes back and the wheel turns pages.",
+         true},
+        {"mouse_speed", "Mouse speed",
+         "How fast the mouse turns the camera.",
+         false, 25, 300, 100, "%d%%", 25},
+        {"quick_equipment", "Quick equipment",
+         "Choosing a slot in the main menu goes straight to its list, strongest first. Square on the slots puts on the "
+         "strongest weapons and clothes.",
+         true},
+        {"transporter_autosave", "Transporter autosave",
+         "Stepping onto a transporter saves the game, with a sound and a Saving sign, to a file of its own: the last "
+         "on the card, never one you chose.",
+         true},
+        {"seamless_saving", "Seamless saving",
+         "Saving and loading skip the memory card checks and the choice of memory card slot, run much faster, and "
+         "their messages no longer mention the console.",
+         true},
+        {"quick_items", "Item selection",
+         "On the Items screen, Square marks items across the pages, Cross puts the marked ones where the cursor is, "
+         "and R2 sends them to the transporter's storage. On the overflow page, R2 with none marked sends everything.",
+         true},
+        {"faster_menus", "Faster menus",
+         "The main menu's fades and slides run at twice the speed.",
+         true},
+        {"allies_keep_distance", "Allies keep distance",
+         "In battle, your allies stop further from the enemies they head for. An ally with a sword may swing short "
+         "of its target, so this is off by default.",
+         false},
         {"full_action_gauge", "Full action gauge",
          "The party's action gauge stays full in battle: attacks cost nothing from it. The enemies' gauges are "
          "as they are.",
@@ -814,8 +1050,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     }
     // And Display > Borders: Black, Blurred, Image.
     rg::settingspages::setRange("sides", 0, 2, 1, 0);
-    // The game's Settings pages show Button prompts as two rows.
-    rg::settingspages::setRange("button_prompts_style", 0, 1, 1, 0);
     host.setGameOption = &applyGameOption;
     host.gameOptionState = [](const std::string &key) { return key == "free_camera" && rg::freecamera::enabled(); };
     host.setGameNumber = &applyGameNumber;
@@ -917,10 +1151,19 @@ Setup::Setup(PS2Runtime &runtime)
         dq8::gfx::setStatsExtraLine([] { return rg::vif1::busyReport() + mainStallReport(); });
         dq8::gfx::setPresentObserver(&debug::noteFrameTime);
         // Aspect ratio Auto follows the Widescreen option.
-        sdl->setGameWidescreenQuery([] { return rg::widescreen::wide() ? 1 : 0; });
+        sdl->setGameWidescreenQuery(
+            [] { return rg::widescreen::wide() ? 1 : rg::widescreen::menuStandardNow() ? 2 : 0; });
         // Packs and Sharp letters share the backend's one slot for larger art.
         rg::letters::installRenderer(*sdl);
-        rg::texturePack::install(*sdl, &rg::letters::regionLookup, &rg::letters::wantsPalette);
+        rg::texturePack::install(
+            *sdl,
+            [](const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
+               std::vector<uint8_t> &rgba) {
+                const int reply = rg::prompts::regionLookup(request, width, height, rgba);
+                return reply != dq8::gfx::kRegionNone ? reply
+                                                      : rg::letters::regionLookup(request, width, height, rgba);
+            },
+            [](uint64_t clut) { return rg::prompts::wantsPalette(clut) || rg::letters::wantsPalette(clut); });
         sdl->setSideImageLoader(&loadBorderImage);
         if (noWindow)
         {

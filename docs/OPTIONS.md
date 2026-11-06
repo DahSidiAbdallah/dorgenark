@@ -104,6 +104,21 @@ F1 > Settings > Game, in these sections:
 |---|---|
 | Items never run out | Using an item, in battle, the menus, the Revelation Flow or the Factory, leaves as many as before. Getting items still adds to them; selling keeps them too. |
 | Factory Autobuild | On by default; Square on the Factory's main menu turns it on and off too. With a production plan picked and its materials in the bag, Run succeeds: no parts, routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. |
+| Easy Insector care | On by default. Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up their life; their hungry marker always shows. The game also tells you when a trap has caught something, and why a spot won't take a trap. |
+| Battle hints | On by default. When your attack lands for no damage, the battle's message window says what to try: a Charge Attack or a Jump Attack. |
+| Gun auto-reload | On by default. A gun that runs out reloads three times as fast, with no limit on reloads in a battle. |
+| Separate gun gauge | On by default. Firing a gun no longer uses the Action Gauge. The gun runs on its ammunition and the sword on the gauge, so each runs out on its own. |
+| Landing marker | On by default. While you're in the air, an arrow on the ground shows the spot directly below you. |
+| Objective marker | On by default. In the field, an arrow and a distance show the story markers the game puts on your map in this location; off screen, the arrow sits at the edge and points the way. |
+| Camera look up | On by default. The field camera can go down to the ground and look up at the party, by the mouse or the stick, and stays at the angle you leave it instead of drifting back. |
+| Mouse control | On by default. In the field and in battle the mouse turns the camera, left click attacks and talks, right click fires the gun and the middle button jumps. In the main menu, Items, Allies, Settings, the title screen and the Load list the pointer moves the cursor; everywhere outside the field left click confirms, right click goes back and the wheel turns pages. |
+| Mouse speed | 25% to 300%, 100% by default. How fast the mouse turns the camera. |
+| Quick equipment | On by default. Choosing a slot in the main menu goes straight to its list, strongest first. Square on the slots puts on the strongest weapons and clothes. |
+| Transporter autosave | On by default. Stepping onto a transporter saves the game, with a sound and a Saving sign, to its own Autosave row at the top of the Load and Save lists. Saving by hand can overwrite it, after asking. |
+| Seamless saving | On by default. Saving and loading skip the memory card checks and the choice of memory card slot, run much faster, and their messages no longer mention the console. Saving to an empty file no longer asks first. While it is on, the lists show the Autosave row above your files. |
+| Item selection | On by default. On the Items screen, Square marks items across the pages, Cross puts the marked ones where the cursor is, and R2 sends them to the transporter's storage. On the overflow page, R2 with none marked sends everything. |
+| Faster menus | On by default. The main menu's fades and slides run at twice the speed. |
+| Allies keep distance | Off by default. In battle, your allies stop further from the enemies they head for. An ally with a sword may swing short of its target. |
 | Full action gauge | The party's action gauge stays full in battle. |
 | Enemies always drop | Every item an enemy can leave drops (three kinds a battle at most, as the game does). |
 | Items per drop | x1 to x10: how many of an item each drop gives; the results screen shows the number given. |

@@ -57,6 +57,24 @@ constexpr Rgb kLetterEdge{46, 46, 47};
 constexpr Rgb kPlateWhite{230, 230, 230};
 constexpr Rgb kPlateEdge{35, 35, 35};
 constexpr Rgb kPlateShade{51, 50, 48};
+// A keyboard key: a rounded cap filling its button's cell, circle or plate, with
+// its label on it. Which part of the key a point of the cell is on.
+constexpr Rgb kKeyOutline{20, 20, 22};
+constexpr Rgb kKeyBevel{168, 170, 178};
+constexpr Rgb kKeyFace{52, 54, 62};
+enum class KeyPart
+{
+    Outside,
+    Outline,
+    Bevel,
+    Face,
+    Edge,
+    Letter,
+};
+KeyPart keyPart(const char *label, int width, int height, float x, float y);
+// Each button's key, set from any thread.
+KeyLabel keyLabel(size_t button);
+void setKeyLabel(size_t button, const KeyLabel &label);
 // The plate's face, cleared of the PlayStation's letters (and the shade
 // below it), in the cell.
 constexpr int kPlateFaceLeft = 4, kPlateFaceRight = 27, kPlateFaceTop = 4, kPlateFaceBottom = 15;
@@ -76,5 +94,46 @@ bool drawLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const u
 // over it from its shapes, as the text's are. False for any other region.
 bool drawLoadingLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const uint8_t *rgba,
                        uint32_t scale, const std::vector<uint8_t> &crossCell, std::vector<uint8_t> &out);
+
+// Whole buttons drawn into the game's own pictures of the PlayStation's (the pause's
+// and the battle's, prompt_regions.h): the eight buttons in Glyphs' order, then these.
+enum Prompt : int
+{
+    kPromptStart = int(kButtons),
+    kPromptSelect,
+    kPromptL3,
+    kPromptR3,
+    // The right stick: the camera (the mouse, with the keyboard).
+    kPromptRightStick,
+    kPrompts
+};
+// Buttons the game's text never had, given special characters of their own in the empty
+// part of the picture (button_glyphs.cpp's "[sel]", "[r3]" and "[rs]"): face-sized cells,
+// drawn larger as these prompts.
+struct ExtraCell
+{
+    int x, y;
+    int prompt;
+};
+constexpr ExtraCell kExtraCells[] = {
+    {0, 176, kPromptSelect},
+    {22, 176, kPromptR3},
+    {44, 176, kPromptRightStick},
+};
+// Whether a prompt's look was drawn into a region since last asked (and forget it).
+bool takePromptDrawn();
+// What a prompt shows from now on: PlayStation (left as the game draws it), Key with
+// its label, or a controller's button (for Start, Select, L3 and R3 any other glyph
+// stands for the Xbox pad's).
+void setPromptLook(int prompt, Glyph glyph, const KeyLabel &label);
+// Changes with every look that changes.
+uint32_t promptLooksVersion();
+bool promptDrawn(int prompt);
+// How wide the prompt is drawn at `height` texels; 0 when it isn't.
+float promptWidth(int prompt, float height);
+// The prompt drawn in a box of a region `regionWidth` by `regionHeight` texels (the
+// rest transparent), `scale` times larger: false when it shows the PlayStation's.
+bool drawPrompt(int prompt, uint32_t regionWidth, uint32_t regionHeight, float boxX, float boxY, float boxWidth,
+                float boxHeight, uint32_t scale, std::vector<uint8_t> &out);
 
 } // namespace rg::buttons::art

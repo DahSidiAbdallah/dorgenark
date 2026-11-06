@@ -436,6 +436,8 @@ GsSurface *GsTargetCache::acquire(uint32_t base,
         if (!surface.depth && !surface.gpuDirty.empty() &&
             !resolveSurface(surface, error))
             return nullptr;
+        std::fprintf(stderr, "[gfx] %s surface at %x (FBW %u) grows from %ux%u to %ux%u\n", surface.depth ? "depth" : "colour",
+                     surface.base, surface.bufferWidth, surface.width, surface.height, wantWidth, wantHeight);
         surface.width = std::max(surface.width, wantWidth);
         surface.height = std::max(surface.height, wantHeight);
         if (!createTexture(surface, error))
@@ -595,6 +597,14 @@ void GsTargetCache::invalidate(const GsPageSet &pages, bool preserveOwned) {
             // Depth is never read back, so a host write to its region simply
             // retires the texture; the next acquire starts clean.
             traceSurface("depth-discard", surface);
+            {
+                static uint64_t reported = 0u;
+                if (++reported <= 12u || reported % 2000u == 0u)
+                {
+                    std::fprintf(stderr, "[gfx] depth surface at %x (%ux%u) discarded by a write, %llu so far\n", surface.base,
+                                 surface.width, surface.height, static_cast<unsigned long long>(reported));
+                }
+            }
             surface.undefined = true;
             surface.gpuDirty.clear();
             surface.ownedPages.reset();

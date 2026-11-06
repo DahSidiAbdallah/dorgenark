@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 class PS2Runtime;
 
 // Walking in the field, for the party's leader.
@@ -19,5 +21,13 @@ void install(PS2Runtime &runtime);
 
 // L2 walks from one press to the next instead of while held.
 void setWalkToggles(bool on);
+
+// R2 held while running sprints: the leader's speed eased up to 1.8 times and back
+// down when let go, the legs quickened less than that (longer strides) and the body
+// leaned into the run (RG_SPRINT_BOOST, RG_SPRINT_STRIDE, RG_SPRINT_LEAN to try others).
+void setSprintEnabled(bool on);
+
+// The character the player controls, as PlayerControlUpdate last set its speed; 0 before.
+uint32_t leader();
 
 } // namespace rg::fieldpace

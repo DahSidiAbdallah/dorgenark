@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "ps2_runtime.h"
+#include "return_hook.h"
 #include "scene_timing.h"
 
 namespace rg::cameraview
@@ -198,23 +199,158 @@ float turnFactor(const uint8_t *rdram, const R5900Context *ctx)
     return factor;
 }
 
+// The field camera's block (CameraOrbitControl): +0x0 and +0x4 how near and far it keeps,
+// +0x10 its height above what it looks at, +0x14 and +0x18 the limits of that (60 and -20),
+// +0x1C and +0x20 where it drifts back to with the stick let go (40 and -10). The ground
+// (CameraCollideGround) puts the camera back on it and the height with it.
+//
+// "Camera Look Up", as an orbit camera does it: while the function runs the lower limit is
+// far down, so the camera goes down until the ground stops it. Tilting on from there brings
+// it a little nearer and aims it a little higher, so that from the ground it looks up past
+// what it follows, which stays in view. Tilting back undoes that first. The block is as it
+// was afterwards.
+constexpr uint32_t kOrbitNear = 0x0u;
+constexpr uint32_t kOrbitFar = 0x4u;
+constexpr uint32_t kOrbitHeight = 0x10u;
+constexpr uint32_t kOrbitHighest = 0x14u;
+constexpr uint32_t kOrbitLowest = 0x18u;
+constexpr uint32_t kOrbitDriftHigh = 0x1Cu;
+constexpr uint32_t kOrbitDriftLow = 0x20u;
+constexpr float kOrbitLowered = -75.0f;
+// With no turn this frame the function looks for a clear way round (CameraFindClearYaw),
+// unless this bit of the camera's flags is set; from low down the ground itself would
+// swing the camera about.
+constexpr uint32_t kCameraFlags = 0x214u;
+constexpr uint32_t kCameraNoClearYaw = 0x80u;
+// How much tilt past the ground brings it all the way in, and how near that is.
+constexpr float kMostPull = 45.0f;
+// Nearer than this the game fades the character out. What it looks at (+0xE0, made afresh
+// each frame) rises as well, by up to kMostAim, for more of the sky above the character.
+constexpr float kNearestShare = 0.55f;
+constexpr float kMostAim = 0.0f;
+constexpr uint32_t kCameraLookAtY = 0xE4u;
+std::atomic<bool> g_lookUpEnabled{true};
+float g_pull = 0.0f;
+
+struct OrbitCall
+{
+    bool active = false;
+    float near = 0.0f;
+    float far = 0.0f;
+    float lowest = 0.0f;
+    float height = 0.0f;
+    float tilt = 0.0f;
+    bool flagsChanged = false;
+    uint32_t flags = 0u;
+};
+OrbitCall g_orbit;
+
+float readFloat(const uint8_t *rdram, uint32_t address)
+{
+    float value = 0.0f;
+    std::memcpy(&value, rdram + address, sizeof(value));
+    return value;
+}
+
+void writeFloat(uint8_t *rdram, uint32_t address, float value)
+{
+    std::memcpy(rdram + address, &value, sizeof(value));
+}
+
+// data the camera's block.
+void afterOrbitControl(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t block)
+{
+    if (!g_orbit.active)
+    {
+        return;
+    }
+    g_orbit.active = false;
+    // The tilt the ground took away goes into bringing the camera nearer.
+    if (g_orbit.tilt < 0.0f)
+    {
+        const float stopped = readFloat(rdram, block + kOrbitHeight) - (g_orbit.height + g_orbit.tilt);
+        if (stopped > 0.01f)
+        {
+            g_pull = std::min(g_pull + std::min(stopped, -g_orbit.tilt), kMostPull);
+        }
+    }
+    if (g_pull > 0.0f)
+    {
+        const uint32_t lookAt = block - kDistanceBlock + kCameraLookAtY;
+        writeFloat(rdram, lookAt, readFloat(rdram, lookAt) + kMostAim * g_pull / kMostPull);
+    }
+    writeFloat(rdram, block + kOrbitNear, g_orbit.near);
+    writeFloat(rdram, block + kOrbitFar, g_orbit.far);
+    writeFloat(rdram, block + kOrbitLowest, g_orbit.lowest);
+    if (g_orbit.flagsChanged)
+    {
+        std::memcpy(rdram + block - kDistanceBlock + kCameraFlags, &g_orbit.flags, sizeof(g_orbit.flags));
+    }
+}
+
 // The field camera's turn this frame: a1 points at the stick's turn and
 // tilt (two floats), which it adds as they are.
 void cameraOrbitControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const float factor = turnFactor(rdram, ctx);
     const uint32_t input = getRegU32(ctx, 5) & 0x1FFFFFFFu;
-    if (factor != 1.0f && input != 0u && input + 8u <= PS2_RAM_SIZE)
+    const uint32_t camera = getRegU32(ctx, 4) & 0x1FFFFFFFu;
+    const uint32_t block = camera + kDistanceBlock;
+    float turn[2] = {};
+    const bool haveInput = input != 0u && input + 8u <= PS2_RAM_SIZE;
+    if (haveInput)
     {
-        float turn[2];
         std::memcpy(turn, rdram + input, sizeof(turn));
         for (float &value : turn)
         {
             value *= factor;
         }
+    }
+    g_orbit.active = false;
+    const bool lookUp = g_lookUpEnabled.load(std::memory_order_relaxed);
+    if (!lookUp)
+    {
+        g_pull = 0.0f;
+    }
+    if (lookUp && camera != 0u && block + kOrbitDriftLow + 4u <= PS2_RAM_SIZE)
+    {
+        const float highest = readFloat(rdram, block + kOrbitHighest);
+        const float lowest = readFloat(rdram, block + kOrbitLowest);
+        if (highest > lowest)
+        {
+            if (turn[1] > 0.0f && g_pull > 0.0f)
+            {
+                const float back = std::min(turn[1], g_pull);
+                g_pull -= back;
+                turn[1] -= back;
+            }
+            g_orbit.active = true;
+            g_orbit.near = readFloat(rdram, block + kOrbitNear);
+            g_orbit.far = readFloat(rdram, block + kOrbitFar);
+            g_orbit.lowest = lowest;
+            g_orbit.height = readFloat(rdram, block + kOrbitHeight);
+            g_orbit.tilt = turn[1];
+            const float share = 1.0f - (1.0f - kNearestShare) * g_pull / kMostPull;
+            writeFloat(rdram, block + kOrbitNear, g_orbit.near * share);
+            writeFloat(rdram, block + kOrbitFar, g_orbit.far * share);
+            writeFloat(rdram, block + kOrbitLowest, std::min(lowest, kOrbitLowered));
+            g_orbit.flagsChanged = g_pull > 0.0f || g_orbit.height < lowest;
+            if (g_orbit.flagsChanged)
+            {
+                std::memcpy(&g_orbit.flags, rdram + camera + kCameraFlags, sizeof(g_orbit.flags));
+                const uint32_t flags = g_orbit.flags | kCameraNoClearYaw;
+                std::memcpy(rdram + camera + kCameraFlags, &flags, sizeof(flags));
+            }
+            // Where it was left, it stays.
+            writeFloat(rdram, block + kOrbitDriftHigh, highest);
+            writeFloat(rdram, block + kOrbitDriftLow, std::min(lowest, kOrbitLowered));
+        }
+    }
+    if (haveInput)
+    {
         std::memcpy(rdram + input, turn, sizeof(turn));
     }
-    g_cameraOrbitControl(rdram, ctx, runtime);
+    rg::hooks::callThen(g_cameraOrbitControl, rdram, ctx, runtime, &afterOrbitControl, block);
 }
 
 // A stick's push (f0), when a camera reads it to turn: the reads are leaves
@@ -288,6 +424,11 @@ void setDistance(int percent)
     {
         g_distance.store(percent, std::memory_order_relaxed);
     }
+}
+
+void setLookUp(bool on)
+{
+    g_lookUpEnabled.store(on, std::memory_order_relaxed);
 }
 
 void setFasterTurn(bool on)

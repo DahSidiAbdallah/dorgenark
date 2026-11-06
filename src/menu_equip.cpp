@@ -1,0 +1,2380 @@
+#include "menu_equip.h"
+
+#include <fstream>
+#include <map>
+#include "overlay/overlay_manager.h"
+#include <string>
+#include <set>
+#include <algorithm>
+#include <utility>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <iterator>
+#include <vector>
+
+#include <smmintrin.h>
+
+#include "ps2_runtime.h"
+#include "return_hook.h"
+#include "scene_timing.h"
+
+namespace rg::menuequip
+{
+namespace
+{
+
+// Game functions.
+constexpr uint32_t kStateMachineSetState = 0x0028EDE0u;
+constexpr uint32_t kMenuChoiceDim = 0x0029C130u;
+constexpr uint32_t kGridCursorInput = 0x0028E170u;
+constexpr uint32_t kUiSetWidgetAlpha = 0x002907A0u;
+constexpr uint32_t kUiFadeWidgetAlpha = 0x00290690u;
+constexpr uint32_t kUiFadeWidgetColor = 0x002904E0u;
+constexpr uint32_t kUiMoveWidgetUniform = 0x00290F50u;
+constexpr uint32_t kCandidatesFill = 0x0029E290u;
+constexpr uint32_t kItemIsEquippableBy = 0x003D4750u;
+constexpr uint32_t kSlotSelectState = 0x002B7610u;
+constexpr uint32_t kMenuGetCursorIndex = 0x0029FA80u;
+constexpr uint32_t kPartyGetSlotChara = 0x003C2FB0u;
+constexpr uint32_t kStateFlagTest = 0x003CCD70u;
+constexpr uint32_t kSetPartyEquipIcon = 0x0029EC60u;
+constexpr uint32_t kSetWidgetsVisible = 0x00291110u;
+constexpr uint32_t kSetWidgetVisible = 0x00290010u;
+constexpr uint32_t kShowCharaStats = 0x0029BB00u;
+constexpr uint32_t kCharaIconsLayout = 0x0029AD30u;
+constexpr uint32_t kSoundPlay = 0x001B9520u;
+constexpr uint32_t kUiSetTextString = 0x0028F510u;
+constexpr uint32_t kFadeSequenceStep = 0x002B9240u;
+constexpr uint32_t kItemGridState = 0x002B1E10u;
+constexpr uint32_t kInvMoveItem = 0x003C5B10u;
+constexpr uint32_t kItemPageRefresh = 0x002A03D0u;
+constexpr uint32_t kPlayMenuSe = 0x00289EF0u;
+constexpr uint32_t kPartyCursorCallback = 0x002BA060u;
+
+// Where the calls of interest return to.
+constexpr uint32_t kFromSlotToChoice = 0x002B7898u;   // 0x58 going to 0x5A.
+constexpr uint32_t kFromChoiceOpen = 0x002B735Cu;     // 0x5A going to 0x5B.
+constexpr uint32_t kFromReturnToChoice = 0x002B5DACu; // 0x61 going to 0x5B.
+constexpr uint32_t kFromDimSlots = 0x002B72ACu;       // Unequip dimmed, a slot not the fourth.
+constexpr uint32_t kFromDimEmpty = 0x002B732Cu;       // Unequip dimmed, the fourth slot empty.
+constexpr uint32_t kFromDimChange = 0x002B72F8u;      // Change dimmed: a story lock.
+constexpr uint32_t kFromChoiceInput = 0x002B6B5Cu;
+constexpr uint32_t kFromChoiceShow = 0x002B6BA8u;
+constexpr uint32_t kFromFillCheck = 0x0029E478u;
+
+constexpr uint32_t kFromSlotBack = 0x002B7828u;       // 0x58 going to 0x59.
+constexpr uint32_t kFromMemberInput = 0x002BA8C0u;    // The Allies screen's characters.
+constexpr uint32_t kFromMemberChosen = 0x002BA9ACu;   // 0x4B going to 0x4E.
+constexpr uint32_t kFromMemberBack = 0x002BA98Cu;     // 0x4B going to 0x4C.
+constexpr uint32_t kFromCommandsOpen = 0x002BA028u;   // 0x4E going to 0x4F.
+constexpr uint32_t kFromCommandsShow = 0x002B9798u;   // 0x4F showing its window.
+constexpr uint32_t kFromCommandsInput = 0x002B9850u;
+constexpr uint32_t kFromSlotsFlash = 0x002B79F0u;     // 0x57 flashing "Equipment".
+constexpr uint32_t kFromAbilitiesFlash = 0x002B4B94u; // 0x6A flashing "Abilities".
+constexpr uint32_t kFromSwapFlash = 0x002B9110u;      // 0x51 flashing "Swap Allies".
+constexpr uint32_t kCommandsFirst = 0x002B9720u;      // MenuPartyMemberCmdSelectState.
+constexpr uint32_t kCommandsLast = 0x002B99E4u;
+constexpr uint32_t kFromChoiceToList = 0x002B7018u;   // 0x5B going to 0x5E.
+constexpr uint32_t kFromChoiceBack = 0x002B6F30u;     // 0x5B going to 0x5C.
+constexpr uint32_t kFromChoiceShowAll = 0x002B6B94u;  // 0x5B showing the popup.
+constexpr uint32_t kFromChoiceAbilities = 0x002B6E0Cu; // 0x5B showing a weapon's abilities: the popup's, not the list's.
+constexpr uint32_t kFromMoveRefused = 0x002B1028u;    // MenuItemMoveState, nowhere to put it.
+constexpr uint32_t kFromPopupClosed = 0x002A67A8u;    // The item menu's message closing.
+
+// Menu states.
+constexpr uint32_t kStateCommandsOpen = 0x4Eu;
+constexpr uint32_t kStateCommands = 0x4Fu;
+constexpr uint32_t kStateMemberClose = 0x4Cu;
+constexpr uint32_t kStateCommandsClose = 0x50u;
+constexpr uint32_t kStateSwap = 0x51u;
+constexpr uint32_t kStateEquipOpen = 0x57u;
+constexpr uint32_t kStateAbilities = 0x6Au;
+constexpr uint32_t kStateSlots = 0x58u;
+constexpr uint32_t kStateSlotsClose = 0x59u;
+constexpr uint32_t kStateChoiceOpen = 0x5Au;
+constexpr uint32_t kStateChoice = 0x5Bu;
+constexpr uint32_t kStateChoiceClose = 0x5Cu;
+constexpr uint32_t kStateToList = 0x5Eu;
+constexpr uint32_t kStateListOpen = 0x5Fu;
+constexpr uint32_t kStateHoldingItem = 0xEu;
+constexpr uint32_t kStateItemPopup = 0x3Fu;
+constexpr uint32_t kStateItemGrid = 0x9u;
+constexpr uint32_t kStateNotice = 0x4Du;
+
+// Game data.
+constexpr uint32_t kMenuStates = 0x0048235Cu;
+constexpr uint32_t kMenuLayout = 0x00482360u;
+constexpr uint32_t kMenuGrids = 0x00482364u;
+constexpr uint32_t kMenu = 0x00482370u;
+constexpr uint32_t kNoticeReturnState = 0x00482554u;
+constexpr uint32_t kNoticeSound = 0x00482558u;
+constexpr uint32_t kNoticeMode = 0x0048255Cu;
+constexpr uint32_t kSlotWidgets = 0x0047ECE8u;
+constexpr uint32_t kGameData = 0x004B8B30u;
+constexpr uint32_t kGameDataState = 0x10u;
+constexpr uint32_t kGameDataParty = 0x18u;
+constexpr uint32_t kPartyPool = 0x168u;
+constexpr uint32_t kStackPlace = 0x6u;
+constexpr uint32_t kStackFlags = 0xAu;
+constexpr uint8_t kStackAside = 0x2u;
+constexpr uint32_t kStackItem = 0x10u;
+constexpr uint32_t kStackCount = 0x14u;
+constexpr int16_t kStackMost = 99;
+// The ranges of places, in the game's table (the seventh page moves them).
+constexpr uint32_t kBagFirst = 0x00465A08u;
+constexpr uint32_t kBagLast = 0x00465A10u;
+constexpr uint32_t kStorageFirst = 0x00465A38u;
+constexpr uint32_t kStorageLast = 0x00465A40u;
+constexpr uint32_t kOverflowFirst = 0x00465B30u;
+constexpr uint32_t kOverflowLast = 0x00465B38u;
+constexpr int32_t kBagPageSlots = 40;
+// The Items screen: its grid's data, what it's in the middle of, its icons.
+constexpr uint32_t kMenuItemGrid = 0x00482374u;
+constexpr uint32_t kGridTab = 0x11u;
+constexpr uint32_t kGridMode = 0x14u;
+constexpr uint32_t kModeBag = 0u;
+constexpr uint32_t kModeOverflow = 9u;
+constexpr uint32_t kItemCombining = 0x004823CCu;
+constexpr uint32_t kItemBaiting = 0x00482488u;
+constexpr uint16_t kItemIcons = 0x76u;
+constexpr int kCellHeight = 50;
+constexpr uint32_t kSoundSelect = 0xBu;
+constexpr uint32_t kItemNoticeBytes = 64u;
+constexpr uint32_t kGameMode = 0x004B51A0u;
+constexpr uint32_t kModeMainMenu = 17u;
+constexpr uint32_t kPad = 0x004B2570u;
+constexpr uint32_t kPadButtons = 0x4u;
+constexpr uint32_t kPadPrevious = 0x5Cu;
+constexpr uint32_t kPadLock = 0x24Cu;
+constexpr uint32_t kSquare = 0x80u;
+constexpr uint32_t kR2 = 0x2u;
+constexpr uint32_t kTriangle = 0x10u;
+constexpr uint32_t kCross = 0x40u;
+constexpr uint32_t kCircle = 0x20u;
+constexpr uint32_t kL1 = 0x4u;
+constexpr uint32_t kR1 = 0x8u;
+
+constexpr uint16_t kChoiceTag = 0x14u;
+constexpr uint16_t kChoiceWidget = 0x12Fu;
+constexpr uint16_t kChoiceWidgets[] = {0x12Fu, 0x130u, 0x131u, 0x183u, 0x118u};
+constexpr uint16_t kChoiceCursor = 0x183u;
+constexpr uint16_t kItemGridTag = 3u;
+constexpr uint16_t kMemberTag = 0x10u;
+constexpr uint16_t kCommandTag = 0x11u;
+// The commands' window, by the row of characters, and what is in it.
+constexpr uint16_t kCommandWidgets[] = {0x11Au, 0x119u, 0x11Bu, 0x11Cu, 0x11Du, 0x11Eu, 0x183u, 0x118u};
+// The commands' rows, for the active characters and the reserve (which can't
+// switch: -1).
+enum class Command
+{
+    Swap,
+    Switch,
+    Equipment,
+    Abilities,
+};
+constexpr int16_t kCommandRowActive[] = {0, 1, 2, 3};
+constexpr int16_t kCommandRowReserve[] = {0, -1, 1, 2};
+constexpr uint32_t kGridCurrent = 0xCu;
+constexpr uint32_t kGridMoved = 0x1Cu;
+constexpr uint16_t kNoticeWidget = 0x21Eu;
+constexpr uint32_t kFlagFirstSlotLocked = 0xB6u;
+constexpr uint32_t kCandidateCount = 0xFCu;
+constexpr uint32_t kCandidates = 0x100u;
+constexpr uint16_t kHintWidget = 0x38u;
+constexpr float kHintY = 18.0f;
+constexpr float kHintHiddenY = -40.0f;
+constexpr uint32_t kWidgetParent = 0x2u;
+constexpr uint32_t kWidgetX = 0x14u;
+constexpr uint32_t kWidgetY = 0x18u;
+constexpr uint32_t kWidgetFlags = 0x1Cu;
+constexpr uint32_t kWidgetTexts = 0x28u;
+constexpr uint32_t kTextString = 0x4u;
+constexpr uint32_t kWidgetSprites = 0x20u;
+constexpr uint32_t kWidgetTargetX = 0x60u;
+constexpr uint32_t kWidgetTargetY = 0x64u;
+constexpr uint32_t kWidgetAlpha = 0x3Cu;
+constexpr uint32_t kWidgetAlphaTarget = 0x4Cu;
+constexpr uint32_t kCharaId = 0xCu;
+constexpr uint32_t kCharaLevel = 0x10u;
+constexpr int kBestSlots = 3;
+constexpr uint32_t kGetEquipped[kBestSlots] = {0x388u, 0x38Cu, 0x3C4u};
+constexpr uint32_t kSetEquipped[kBestSlots] = {0x398u, 0x39Cu, 0x3C8u};
+
+constexpr float kFastRate = 2.0f;
+constexpr const char *kTextChanged = "Equipped the strongest gear.";
+constexpr const char *kTextSame = "Already using the strongest gear.";
+struct HintCell
+{
+    int16_t x;
+    int16_t y;
+    const char *text;
+};
+constexpr int16_t kHintLine = 22;
+constexpr int16_t kHintColumn = 140;
+constexpr int16_t kItemHintGap = 58;
+constexpr HintCell kHintCells[] = {
+    // The slots.
+    {0, 0, "(#): Equip strongest"},
+    {0, kHintLine, "[l1][r1]: Switch ally"},
+    // The characters.
+    {0, 0, "(X): Equipment"},
+    {kHintColumn, 0, "(#): Abilities"},
+    {0, kHintLine, "(A): Swap Allies"},
+    {kHintColumn, kHintLine, "[r2]: Switch Chars"},
+    // Items.
+    // Each button over its word, in the free space left of the grid (the description
+    // box would hide them: it is drawn after this widget).
+    {0, 0, "(#)"},
+    {0, kHintLine, "Select"},
+    {0, kItemHintGap, "[l2]"},
+    {0, kItemHintGap + kHintLine, "Arrange"},
+    {0, 2 * kItemHintGap, "[r2]"},
+    {0, 2 * kItemHintGap + kHintLine, "Equipment"},
+    // With the red overflow page up.
+    {0, 0, "(#)"},
+    {0, kHintLine, "Select"},
+    {0, kItemHintGap, "[r2]"},
+    {0, kItemHintGap + kHintLine, "All to"},
+    {0, kItemHintGap + 2 * kHintLine, "Storage"},
+    // With items marked.
+    {0, 0, "(X)"},
+    {0, kHintLine, "Place"},
+    {0, kItemHintGap, "(O)"},
+    {0, kItemHintGap + kHintLine, "Clear"},
+    {0, 2 * kItemHintGap, "[r2]"},
+    {0, 2 * kItemHintGap + kHintLine, "Storage"},
+    // Marked, with the red overflow page up.
+    {0, 0, "(O)"},
+    {0, kHintLine, "Clear"},
+    {0, kItemHintGap, "[r2]"},
+    {0, kItemHintGap + kHintLine, "Storage"},
+    // Strategy: the allies, the commands, the abilities.
+    {0, 0, "(X): Choose ally"},
+    {kHintColumn, 0, "(O): Back"},
+    {0, 0, "(X): Change"},
+    {kHintColumn, 0, "(O): Back"},
+    {0, 0, "(X): Suggest On/Off"},
+    {kHintColumn, 0, "(A): Description"},
+    {0, kHintLine, "(O): Back"},
+};
+constexpr int kHintCellCount = static_cast<int>(std::size(kHintCells));
+constexpr int kSlotsFirst = 0;
+constexpr int kSlotsCount = 2;
+constexpr int kAlliesFirst = 2;
+constexpr int kAlliesCount = 4;
+constexpr int kItemsFirst = 6;
+constexpr int kItemsCount = 6;
+constexpr int kFilterCell = 11;
+constexpr int kItemsOverflowFirst = 12;
+constexpr int kItemsOverflowCount = 5;
+constexpr int kItemsMarkedFirst = 17;
+constexpr int kItemsMarkedCount = 6;
+constexpr int kItemsMarkedOverflowFirst = 23;
+constexpr int kTacticsMemberFirst = 27;
+constexpr int kTacticsMemberCount = 2;
+constexpr int kTacticsCommandFirst = 29;
+constexpr int kTacticsCommandCount = 2;
+constexpr int kTacticsAbilityFirst = 31;
+constexpr int kTacticsAbilityCount = 3;
+constexpr int kItemsMarkedOverflowCount = 4;
+// The hints stand in the free space left of the grid, on the screen, as extra lines
+// of the selected item's name: the Items screen draws that, and not the hint widget.
+constexpr uint16_t kItemNameWidget = 0x1AAu;
+constexpr int kItemHintX = 54;
+constexpr int kItemHintY = 100;
+constexpr int kItemNameLines = 4;
+// "New" on what has come since the screen last showed: on the cell's top left. The first
+// cell's middle is at (147, 121) on the screen, and the cells 42 by 50.
+constexpr int kNewFirstX = 128;
+constexpr int kNewFirstY = 98;
+constexpr int kNewCellWidth = 42;
+constexpr int kNewCellHeight = 50;
+constexpr uint32_t kNewColour = 0xFF30D0F0u;
+constexpr uint32_t kStackData = 0x10u;
+constexpr uint32_t kSaveSetLastSlot = 0x00376210u;
+constexpr uint32_t kSelect = 0x100u;
+constexpr uint32_t kL2 = 0x1u;
+// The filter: what shows, by the kind of the item (its record's +2). A sprite has no colour
+// of its own, so the rest go as an empty cell's do (MenuItemGridCellSetEmpty): no size. Their
+// counts, the digits of widget 0x67, go by where they stand.
+constexpr const char *kFilterNames[] = {"All", "Equipment", "Usable", "Materials", "Other"};
+constexpr int kFilterCount = 5;
+constexpr uint16_t kItemCounts = 0x77u;
+constexpr uint16_t kItemMarks = 0x74u;
+constexpr uint32_t kWidgetSubItems = 0x24u;
+constexpr uint32_t kDefKind = 0x2u;
+constexpr uint32_t kDefName = 0xCu;
+constexpr uint32_t kDefSellPrice = 0x1Cu;
+// The price, in the free column under the hints; which plans use it, on the name's line.
+constexpr int kPriceY = 274;
+constexpr int kPlansX = 264;
+constexpr int kPlansY = 358;
+constexpr uint32_t kDetailBytes = 72u;
+constexpr uint32_t kDetailColour = 0xFFB0D8F0u;
+// The Factory's plans: the table (game data +8, +0xA4, +0xC) has its count at +0x7C and its
+// plans at +0x8C, 0x18 apart. A plan: what it makes (+4), its materials (+8 how many, +0xC
+// the rows, 0x10 apart: an item, how many, flags, the first whether the plan names it yet)
+// and +0x14, whose first bit says the player has it. Only what the game would show counts.
+constexpr uint32_t kGameDataWorld = 0x8u;
+constexpr uint32_t kWorldFactory = 0xA4u;
+constexpr uint32_t kFactoryPlans = 0xCu;
+constexpr uint32_t kPlansCount = 0x7Cu;
+constexpr uint32_t kPlansFirst = 0x8Cu;
+constexpr uint32_t kPlanStride = 0x18u;
+constexpr uint32_t kPlanProduct = 0x4u;
+// The plan's own name on the product ("Hide from beasts"), which keeps a riddle a riddle.
+constexpr uint32_t kProductPlanName = 0x10u;
+constexpr uint32_t kBlueprintGridBuild = 0x004F9F50u;
+constexpr const char *kPlanUseFile = "build/plan-use.txt";
+constexpr uint32_t kPlanRowCount = 0x8u;
+constexpr uint32_t kPlanRows = 0xCu;
+constexpr uint32_t kPlanFlags = 0x14u;
+constexpr uint32_t kPlanRowStride = 0x10u;
+constexpr uint32_t kPlanRowFlags = 0x8u;
+constexpr int kMostPlanRows = 8;
+// Strategy's three states.
+constexpr uint32_t kTacticsMemberState = 0x003552F0u;
+constexpr uint32_t kTacticsCommandState = 0x003546E0u;
+constexpr uint32_t kTacticsAbilityState = 0x00353E30u;
+constexpr uint32_t kTextBytes = 0x10u;
+constexpr uint32_t kSpriteBytes = 0x20u;
+constexpr float kHintXSlots = 332.0f;
+// Well inside the screen: a line reaching its right edge costs the scene its depth buffer.
+constexpr float kHintXAllies = 201.0f;
+constexpr const char *kTextRefused = "This item can't go there.\nYou may already be carrying\nthe most you can of it.";
+
+enum class Answer
+{
+    None,
+    Change,
+    Back,
+};
+
+enum class Step
+{
+    Idle,
+    Index,
+    Chara,
+    Flag,
+    Fill,
+    Current,
+    Equip,
+    Icon,
+    Visible,
+    Stats,
+    Layout,
+    Sound,
+    Text,
+    Done,
+    Switched,
+};
+
+PS2Runtime::RecompiledFunction g_setState = nullptr;
+PS2Runtime::RecompiledFunction g_choiceDim = nullptr;
+PS2Runtime::RecompiledFunction g_gridInput = nullptr;
+PS2Runtime::RecompiledFunction g_setAlpha = nullptr;
+PS2Runtime::RecompiledFunction g_fadeAlpha = nullptr;
+PS2Runtime::RecompiledFunction g_fadeColor = nullptr;
+PS2Runtime::RecompiledFunction g_moveWidget = nullptr;
+PS2Runtime::RecompiledFunction g_fill = nullptr;
+PS2Runtime::RecompiledFunction g_equippable = nullptr;
+PS2Runtime::RecompiledFunction g_slotSelect = nullptr;
+PS2Runtime::RecompiledFunction g_visibleById = nullptr;
+PS2Runtime::RecompiledFunction g_visible = nullptr;
+PS2Runtime::RecompiledFunction g_fadeSequence = nullptr;
+PS2Runtime::RecompiledFunction g_itemGrid = nullptr;
+
+std::atomic<bool> g_quick{true};
+std::atomic<bool> g_fast{true};
+std::atomic<bool> g_quickItems{true};
+
+// The popup, run unseen.
+bool g_noChoice = false;
+Answer g_answer = Answer::None;
+bool g_hideChoice = false;
+bool g_restoreChoice = false;
+bool g_moveRefused = false;
+// Allies: Cross goes straight to Equipment, through the commands, unseen.
+Command g_command = Command::Equipment;
+float g_hintX = kHintXSlots;
+float g_hintY = kHintY;
+// Items: what's marked, the moves under way, and our calls in between.
+enum class ItemStep
+{
+    Idle,
+    Sounded,
+    Moved,
+    Refreshed,
+    Noticed,
+};
+ItemStep g_itemStep = ItemStep::Idle;
+std::vector<uint32_t> g_marks;
+std::vector<uint32_t> g_job;
+size_t g_jobIndex = 0u;
+int g_jobMoved = 0;
+int g_jobFailed = 0;
+int32_t g_jobFrom = 0;
+bool g_jobToStorage = false;
+bool g_itemHint = false;
+int g_bobFrame = 0;
+uint32_t g_itemNotice = 0u;
+uint32_t g_newWord = 0u;
+int g_filter = 0;
+uint32_t g_detailText = 0u;
+uint32_t g_priceText = 0u;
+PS2Runtime::RecompiledFunction g_blueprintGridBuild = nullptr;
+// An item's id to the plans the player has that name it. The table is in memory only while
+// the Factory is open, so this is taken there and kept in a file.
+std::map<int, std::vector<std::string>> g_planUse;
+uint32_t g_detailDef = 0u;
+PS2Runtime::RecompiledFunction g_tacticsMember = nullptr;
+PS2Runtime::RecompiledFunction g_tacticsCommand = nullptr;
+PS2Runtime::RecompiledFunction g_tacticsAbility = nullptr;
+bool g_tacticsHint = false;
+// What the Items screen has shown, by stack and its item, since this save was loaded.
+std::set<uint64_t> g_seenStacks;
+bool g_seenValid = false;
+std::set<uint64_t> g_newStacks;
+PS2Runtime::RecompiledFunction g_saveSetLastSlot = nullptr;
+// The name's list with the hints added, and its own, while they show.
+uint32_t g_itemHintList = 0u;
+uint32_t g_itemNameTexts = 0u;
+uint32_t g_itemNameWidget = 0u;
+uint32_t g_savedItemRa = 0u;
+uint32_t g_savedItemState = 0u;
+uint32_t g_savedItemEntry = 0u;
+bool g_directEquip = false;
+bool g_directAnswered = false;
+bool g_cursorHidden = false;
+bool g_memberHint = false;
+uint32_t g_hintStrings[kHintCellCount] = {};
+uint32_t g_hintList = 0u;
+uint32_t g_noSprites = 0u;
+uint32_t g_savedTexts = 0u;
+uint32_t g_savedSprites = 0u;
+uint16_t g_hintParent = 0u;
+int g_hintFirst = 0;
+int g_hintCount = 0;
+uint32_t g_savedState = 0u;
+uint32_t g_textRefused = 0u;
+
+// The list.
+uint32_t g_chara = 0u;
+
+// Square's calls, one after the other.
+Step g_step = Step::Idle;
+uint32_t g_savedRa = 0u;
+uint32_t g_index = 0u;
+uint32_t g_bestItem = 0u;
+int g_slot = 0;
+bool g_firstLocked = false;
+bool g_changed = false;
+uint32_t g_textChanged = 0u;
+uint32_t g_textSame = 0u;
+
+template <typename T>
+bool read(const uint8_t *rdram, uint32_t address, T &out)
+{
+    address &= 0x1FFFFFFFu;
+    if (address == 0u || address + sizeof(T) > PS2_RAM_SIZE)
+    {
+        return false;
+    }
+    std::memcpy(&out, rdram + address, sizeof(T));
+    return true;
+}
+
+template <typename T>
+void write(uint8_t *rdram, uint32_t address, T value)
+{
+    address &= 0x1FFFFFFFu;
+    if (address != 0u && address + sizeof(T) <= PS2_RAM_SIZE)
+    {
+        std::memcpy(rdram + address, &value, sizeof(T));
+    }
+}
+
+uint32_t readU32(const uint8_t *rdram, uint32_t address)
+{
+    uint32_t value = 0u;
+    read(rdram, address, value);
+    return value;
+}
+
+void setReg(R5900Context *ctx, int reg, uint32_t value)
+{
+    ctx->r[reg] = _mm_set_epi64x(0, value);
+}
+
+bool inMainMenu(const uint8_t *rdram)
+{
+    return readU32(rdram, kGameMode) == kModeMainMenu;
+}
+
+uint32_t findWidget(const uint8_t *rdram, uint16_t id)
+{
+    uint32_t node = readU32(rdram, readU32(rdram, kMenuLayout));
+    for (int guard = 0; node != 0u && guard < 4096; ++guard)
+    {
+        const uint32_t widget = readU32(rdram, node);
+        uint16_t widgetId = 0u;
+        if (widget == 0u || !read(rdram, widget, widgetId))
+        {
+            return 0u;
+        }
+        if (widgetId == id)
+        {
+            return widget;
+        }
+        node = readU32(rdram, node + 8u);
+    }
+    return 0u;
+}
+
+// As UiEntryListFindByTag: entries of 0x20 bytes, each starting with a pointer to
+// something whose first halfword is the tag.
+uint32_t findEntry(const uint8_t *rdram, uint16_t tag)
+{
+    uint32_t entry = readU32(rdram, readU32(rdram, kMenuGrids) + 4u);
+    for (int guard = 0; entry != 0u && guard < 256; ++guard, entry += 0x20u)
+    {
+        const uint32_t pointer = readU32(rdram, entry);
+        if (pointer == 0u)
+        {
+            return 0u;
+        }
+        uint16_t entryTag = 0u;
+        if (read(rdram, pointer, entryTag) && entryTag == tag)
+        {
+            return entry;
+        }
+    }
+    return 0u;
+}
+
+// How strong an item is, as the screens compare it: a weapon's power (its data's
+// +6, ten bits), clothing's defence (its data's +0x14). Nothing to say of the rest.
+int strength(const uint8_t *rdram, uint32_t item)
+{
+    const uint32_t def = readU32(rdram, item + 0x10u);
+    int8_t kind = -1;
+    if (def == 0u || !read(rdram, def + 2u, kind))
+    {
+        return 0;
+    }
+    const uint32_t data = readU32(rdram, def + 0x20u);
+    if (data == 0u)
+    {
+        return 0;
+    }
+    if (kind == 0 || kind == 1)
+    {
+        uint16_t power = 0u;
+        read(rdram, data + 6u, power);
+        return power & 0x3FFu;
+    }
+    if (kind == 2)
+    {
+        int16_t defense = 0;
+        read(rdram, data + 0x14u, defense);
+        return defense;
+    }
+    return 0;
+}
+
+// A weapon needs a level (its data's +4, seven bits); nothing else does.
+bool levelTooLow(const uint8_t *rdram, uint32_t item, uint32_t chara)
+{
+    const uint32_t def = readU32(rdram, item + 0x10u);
+    int8_t kind = -1;
+    if (def == 0u || !read(rdram, def + 2u, kind) || (kind != 0 && kind != 1))
+    {
+        return false;
+    }
+    uint8_t needed = 0u;
+    uint16_t level = 0u;
+    return read(rdram, readU32(rdram, def + 0x20u) + 4u, needed) && read(rdram, chara + kCharaLevel, level) &&
+           level < (needed & 0x7Fu);
+}
+
+void sortCandidates(uint8_t *rdram)
+{
+    const uint32_t menu = readU32(rdram, kMenu);
+    int16_t count = 0;
+    if (menu == 0u || g_chara == 0u || !read(rdram, menu + kCandidateCount, count) || count < 2)
+    {
+        return;
+    }
+    struct Row
+    {
+        uint32_t item;
+        bool tooLow;
+        int strength;
+    };
+    std::vector<Row> rows;
+    rows.reserve(static_cast<size_t>(count));
+    for (int16_t index = 0; index < count; ++index)
+    {
+        const uint32_t item = readU32(rdram, menu + kCandidates + static_cast<uint32_t>(index) * 4u);
+        if (item == 0u)
+        {
+            return;
+        }
+        rows.push_back({item, levelTooLow(rdram, item, g_chara), strength(rdram, item)});
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+        if (a.tooLow != b.tooLow)
+        {
+            return b.tooLow;
+        }
+        return a.strength > b.strength;
+    });
+    for (int16_t index = 0; index < count; ++index)
+    {
+        write(rdram, menu + kCandidates + static_cast<uint32_t>(index) * 4u, rows[static_cast<size_t>(index)].item);
+    }
+}
+
+void setHint(uint8_t *rdram, bool show);
+void hideItemHints(uint8_t *rdram);
+bool shownPlaces(const uint8_t *rdram, int32_t &first, int32_t &last, bool &overflow);
+int16_t stackPlace(const uint8_t *rdram, uint32_t stack);
+template <typename Visit>
+void eachStack(const uint8_t *rdram, Visit visit);
+uint64_t stackKey(const uint8_t *rdram, uint32_t stack);
+void applyFilter(uint8_t *rdram);
+void writeDetail(uint8_t *rdram);
+uint32_t findEntry(const uint8_t *rdram, uint16_t tag);
+void stripButtons(uint8_t *rdram, uint32_t mask);
+void hideHeldButtons(uint8_t *rdram);
+void clearItemMarks(uint8_t *rdram);
+
+bool pressed(const uint8_t *rdram, uint32_t mask)
+{
+    const uint32_t buttons = readU32(rdram, kPad + kPadButtons);
+    const uint32_t previous = readU32(rdram, kPad + kPadPrevious);
+    return readU32(rdram, kPad + kPadLock) == 0u && (buttons & ~previous & mask) != 0u;
+}
+
+bool squarePressed(const uint8_t *rdram)
+{
+    return pressed(rdram, kSquare);
+}
+
+void setWidgetHidden(uint8_t *rdram, uint32_t widget, bool hidden)
+{
+    uint16_t flags = 0u;
+    read(rdram, widget + kWidgetFlags, flags);
+    write<uint16_t>(rdram, widget + kWidgetFlags, static_cast<uint16_t>(hidden ? flags | 1u : flags & ~1u));
+}
+
+// Which of the commands' widgets the game itself had hidden, for showing them again as
+// they were: some are never shown on this list.
+bool g_commandsSaved = false;
+bool g_commandsWereHidden[std::size(kCommandWidgets)] = {};
+
+void setCommandsHidden(uint8_t *rdram, bool hidden)
+{
+    size_t index = 0u;
+    for (const uint16_t id : kCommandWidgets)
+    {
+        const uint32_t widget = findWidget(rdram, id);
+        if (widget != 0u)
+        {
+            uint16_t flags = 0u;
+            read(rdram, widget + kWidgetFlags, flags);
+            if (hidden && !g_commandsSaved)
+            {
+                g_commandsWereHidden[index] = (flags & 1u) != 0u;
+            }
+            setWidgetHidden(rdram, widget, hidden || (g_commandsSaved && g_commandsWereHidden[index]));
+        }
+        ++index;
+    }
+    g_commandsSaved = hidden;
+}
+
+// Other screens use the cursor, and show it by its alpha alone.
+void showCursorUnlit(uint8_t *rdram)
+{
+    g_cursorHidden = false;
+    const uint32_t cursor = findWidget(rdram, kChoiceCursor);
+    if (cursor != 0u)
+    {
+        setWidgetHidden(rdram, cursor, false);
+        write<float>(rdram, cursor + kWidgetAlpha, 0.0f);
+        write<float>(rdram, cursor + kWidgetAlphaTarget, 0.0f);
+    }
+}
+
+void setPopupHidden(uint8_t *rdram, bool hidden)
+{
+    for (const uint16_t id : kChoiceWidgets)
+    {
+        const uint32_t widget = findWidget(rdram, id);
+        if (widget != 0u)
+        {
+            setWidgetHidden(rdram, widget, hidden);
+        }
+    }
+}
+
+// a0 the state machine, a1 the state.
+void setState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    const uint32_t state = getRegU32(ctx, 5);
+    if (g_tacticsHint)
+    {
+        g_tacticsHint = false;
+        setHint(rdram, false);
+    }
+    if (g_itemHint && state != kStateItemGrid)
+    {
+        g_itemHint = false;
+        const int filterWas = g_filter;
+        g_filter = 0;
+        applyFilter(rdram);
+        g_filter = filterWas;
+        g_detailDef = 0xFFFFFFFFu;
+        hideItemHints(rdram);
+        clearItemMarks(rdram);
+    }
+    if ((ra == kFromSlotToChoice && state == kStateChoiceOpen) || (ra == kFromSlotBack && state == kStateSlotsClose))
+    {
+        g_noChoice = false;
+        if (g_quick.load(std::memory_order_relaxed))
+        {
+            setHint(rdram, false);
+        }
+        if (g_cursorHidden && state == kStateSlotsClose)
+        {
+            showCursorUnlit(rdram);
+        }
+    }
+    if ((ra == kFromMemberChosen && state == kStateCommandsOpen) ||
+        (ra == kFromMemberBack && state == kStateMemberClose))
+    {
+        if (g_memberHint)
+        {
+            setHint(rdram, false);
+            g_memberHint = false;
+        }
+        if (state == kStateCommandsOpen)
+        {
+            g_directEquip = g_quick.load(std::memory_order_relaxed);
+            g_directAnswered = false;
+        }
+    }
+    if (g_directEquip && ra == kFromCommandsOpen && state == kStateCommands)
+    {
+        setCommandsHidden(rdram, true);
+        g_cursorHidden = true;
+    }
+    if (g_directEquip && ra >= kCommandsFirst && ra <= kCommandsLast && state != kStateCommandsClose)
+    {
+        // The highlight comes back as the commands start.
+        setCommandsHidden(rdram, true);
+        if (state != kStateEquipOpen)
+        {
+            // The other screens use the cursor; the slots would show it.
+            showCursorUnlit(rdram);
+        }
+        if (state != kStateEquipOpen && state != kStateAbilities && state != kStateSwap)
+        {
+            g_directEquip = false;
+        }
+    }
+    else if (g_quick.load(std::memory_order_relaxed) && g_noChoice && state == kStateChoice)
+    {
+        if (ra == kFromChoiceOpen)
+        {
+            g_answer = Answer::Change;
+            setPopupHidden(rdram, true);
+            // The popup's cursor stays where it was last left.
+            const uint32_t entry = findEntry(rdram, kChoiceTag);
+            if (entry != 0u)
+            {
+                write<int16_t>(rdram, entry + 0x14u, 0);
+                write<int16_t>(rdram, entry + 0x16u, 0);
+            }
+        }
+        else if (ra == kFromReturnToChoice)
+        {
+            g_answer = Answer::Back;
+        }
+    }
+    if (g_hideChoice && ra == kFromChoiceToList && state == kStateToList)
+    {
+        // Past the popup's flash, to the list.
+        setReg(ctx, 5, kStateListOpen);
+        setPopupHidden(rdram, true);
+        g_hideChoice = false;
+    }
+    else if (g_hideChoice && ra == kFromChoiceBack && state == kStateChoiceClose)
+    {
+        setPopupHidden(rdram, true);
+        showCursorUnlit(rdram);
+        g_hideChoice = false;
+    }
+    if (state == kStateToList || state == kStateChoiceClose)
+    {
+        g_restoreChoice = false;
+    }
+    if (g_quick.load(std::memory_order_relaxed) && ra == kFromMoveRefused && state == kStateHoldingItem &&
+        g_textRefused != 0u)
+    {
+        // The game only plays a sound: say why, then carry on holding the item.
+        const uint32_t notice = findWidget(rdram, kNoticeWidget);
+        const uint32_t texts = notice != 0u ? readU32(rdram, notice + kWidgetTexts) : 0u;
+        if (texts != 0u)
+        {
+            write<uint32_t>(rdram, texts + kTextString, g_textRefused);
+            setReg(ctx, 5, kStateItemPopup);
+            g_moveRefused = true;
+        }
+    }
+    else if (g_moveRefused && ra == kFromPopupClosed && state == kStateItemGrid)
+    {
+        g_moveRefused = false;
+        setReg(ctx, 5, kStateHoldingItem);
+        const uint32_t grids = readU32(rdram, kMenuGrids);
+        const uint32_t entry = findEntry(rdram, kItemGridTag);
+        if (grids != 0u && entry != 0u)
+        {
+            write<uint32_t>(rdram, grids + kGridCurrent, entry);
+            write<uint32_t>(rdram, grids + kGridMoved, 0u);
+        }
+    }
+    g_setState(rdram, ctx, runtime);
+}
+
+// a1 the row dimmed.
+void choiceDim(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    const uint32_t row = getRegU32(ctx, 5);
+    if ((ra == kFromDimSlots || ra == kFromDimEmpty) && row == 1u)
+    {
+        g_noChoice = true;
+    }
+    else if (ra == kFromDimChange && row == 0u)
+    {
+        g_noChoice = false;
+    }
+    g_choiceDim(rdram, ctx, runtime);
+}
+
+// Returns 1 for Cross, 2 for Circle.
+void gridInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    hideHeldButtons(rdram);
+    const uint32_t from = getRegU32(ctx, 31);
+    if (from == kFromMemberInput && g_quick.load(std::memory_order_relaxed))
+    {
+        {
+            g_hintFirst = kAlliesFirst;
+            g_hintCount = kAlliesCount;
+            g_hintX = kHintXAllies;
+            g_hintY = kHintY;
+            setHint(rdram, true);
+            g_memberHint = true;
+        }
+        const uint32_t member = findEntry(rdram, kMemberTag);
+        int16_t row = 0;
+        read(rdram, member + 0x16u, row);
+        g_command = Command::Equipment;
+        bool shortcut = false;
+        uint32_t button = 0u;
+        if (squarePressed(rdram))
+        {
+            g_command = Command::Abilities;
+            shortcut = true;
+            button = kSquare;
+        }
+        else if (pressed(rdram, kTriangle))
+        {
+            g_command = Command::Swap;
+            shortcut = true;
+            button = kTriangle;
+        }
+        else if (pressed(rdram, kR2) && row == 0)
+        {
+            g_command = Command::Switch;
+            shortcut = true;
+            button = kR2;
+        }
+        if (shortcut)
+        {
+            // As if Cross: the game's sound, its checks, and on to the commands. The
+            // button itself goes: this screen's grid answers 6, not Cross's 1, while
+            // Square, Triangle or a shoulder button is newly pressed.
+            stripButtons(rdram, button);
+            uint32_t buttons = readU32(rdram, kPad + kPadButtons);
+            uint32_t previous = readU32(rdram, kPad + kPadPrevious);
+            write<uint32_t>(rdram, kPad + kPadButtons, buttons | kCross);
+            write<uint32_t>(rdram, kPad + kPadPrevious, previous & ~kCross);
+        }
+    }
+    else if (from == kFromCommandsInput && g_directEquip)
+    {
+        if (g_directAnswered)
+        {
+            // Not taken (the game has this command dimmed): show the commands after all.
+            g_directEquip = false;
+            setCommandsHidden(rdram, false);
+            g_cursorHidden = false;
+        }
+        else
+        {
+            g_directAnswered = true;
+            const uint32_t member = findEntry(rdram, kMemberTag);
+            const uint32_t commands = findEntry(rdram, kCommandTag);
+            int16_t row = 0;
+            read(rdram, member + 0x16u, row);
+            if (commands != 0u)
+            {
+                write<int16_t>(rdram, commands + 0x14u, 0);
+                const int index = static_cast<int>(g_command);
+            write<int16_t>(rdram, commands + 0x16u, row == 0 ? kCommandRowActive[index] : kCommandRowReserve[index]);
+            }
+            setReturnS32(ctx, 1);
+            ctx->pc = from;
+            return;
+        }
+    }
+    if (getRegU32(ctx, 31) == kFromChoiceInput)
+    {
+        if (g_answer != Answer::None)
+        {
+            const int32_t answer = g_answer == Answer::Change ? 1 : 2;
+            g_answer = Answer::None;
+            g_hideChoice = true;
+            g_restoreChoice = true;
+            setReturnS32(ctx, answer);
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+        if (g_restoreChoice)
+        {
+            // Our answer wasn't taken (the game's story lock): show the popup after all.
+            g_restoreChoice = false;
+            g_hideChoice = false;
+            setPopupHidden(rdram, false);
+            const uint32_t widget = findWidget(rdram, kChoiceWidget);
+            if (widget != 0u)
+            {
+                write<float>(rdram, widget + kWidgetAlpha, 1.0f);
+                write<float>(rdram, widget + kWidgetAlphaTarget, 1.0f);
+            }
+        }
+    }
+    g_gridInput(rdram, ctx, runtime);
+}
+
+// a1 the widget, f12 the alpha.
+void setAlpha(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_hideChoice && getRegU32(ctx, 31) == kFromChoiceShow)
+    {
+        ctx->f[12] = 0.0f;
+    }
+    g_setAlpha(rdram, ctx, runtime);
+}
+
+// f13 the alpha's change per frame.
+void fadeAlpha(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_fast.load(std::memory_order_relaxed) && inMainMenu(rdram))
+    {
+        ctx->f[13] *= kFastRate;
+    }
+    g_fadeAlpha(rdram, ctx, runtime);
+}
+
+// f16 the colour's change per frame.
+void fadeColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_fast.load(std::memory_order_relaxed) && inMainMenu(rdram))
+    {
+        ctx->f[16] *= kFastRate;
+    }
+    g_fadeColor(rdram, ctx, runtime);
+}
+
+// f12 the share of the way covered each frame, for the usual kind of move (t0 0).
+void moveWidget(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_fast.load(std::memory_order_relaxed) && getRegU32(ctx, 8) == 0u && inMainMenu(rdram) && ctx->f[12] > 0.0f &&
+        ctx->f[12] <= 0.5f)
+    {
+        ctx->f[12] *= kFastRate;
+    }
+    g_moveWidget(rdram, ctx, runtime);
+}
+
+// While the popup runs unseen, it and its panels aren't shown at all.
+void visibleById(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    if (g_hideChoice && (ra == kFromChoiceShowAll || ra == kFromChoiceAbilities))
+    {
+        ctx->pc = ra;
+        return;
+    }
+    g_visibleById(rdram, ctx, runtime);
+}
+
+void visible(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    if (g_directEquip && ra == kFromCommandsShow)
+    {
+        ctx->pc = ra;
+        return;
+    }
+    g_visible(rdram, ctx, runtime);
+}
+
+// The flash on "Equipment" and the commands fading, which nobody has seen.
+void fadeSequence(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t from = getRegU32(ctx, 31);
+    if (g_directEquip && (from == kFromSlotsFlash || from == kFromAbilitiesFlash || from == kFromSwapFlash))
+    {
+        g_directEquip = false;
+        setReturnS32(ctx, 1);
+        ctx->pc = getRegU32(ctx, 31);
+        return;
+    }
+    g_fadeSequence(rdram, ctx, runtime);
+}
+
+// a1 the character.
+void equippable(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (getRegU32(ctx, 31) == kFromFillCheck)
+    {
+        g_chara = getRegU32(ctx, 5);
+    }
+    g_equippable(rdram, ctx, runtime);
+}
+
+void afterFill(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t)
+{
+    sortCandidates(rdram);
+}
+
+void fill(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    // Square's calls sort for themselves.
+    if (g_step != Step::Idle || !g_quick.load(std::memory_order_relaxed))
+    {
+        g_fill(rdram, ctx, runtime);
+        return;
+    }
+    g_chara = 0u;
+    rg::hooks::callThen(g_fill, rdram, ctx, runtime, &afterFill, 0u);
+}
+
+bool filterShows(int kind)
+{
+    switch (g_filter)
+    {
+    case 1:
+        return kind >= 0 && kind <= 3;
+    case 2:
+        return (kind >= 4 && kind <= 7) || kind == 21;
+    case 3:
+        return kind == 10 || kind == 11;
+    case 4:
+        return !(kind >= 0 && kind <= 7) && kind != 21 && kind != 10 && kind != 11;
+    default:
+        return true;
+    }
+}
+
+void applyFilter(uint8_t *rdram)
+{
+    const uint32_t widget = findWidget(rdram, kItemIcons);
+    const uint32_t sprites = widget != 0u ? readU32(rdram, widget + kWidgetSprites) : 0u;
+    int32_t first = 0, last = -1;
+    bool overflow = false;
+    if (sprites == 0u || !shownPlaces(rdram, first, last, overflow))
+    {
+        return;
+    }
+    uint8_t kinds[kBagPageSlots];
+    std::memset(kinds, 0xFF, sizeof(kinds));
+    eachStack(rdram, [&](uint32_t stack) {
+        const int32_t place = stackPlace(rdram, stack);
+        if (place >= first && place <= last && place - first < kBagPageSlots)
+        {
+            uint8_t kind = 0u;
+            read(rdram, readU32(rdram, stack + kStackData) + kDefKind, kind);
+            kinds[place - first] = kind;
+        }
+    });
+    // Each hidden cell keeps what it had, for showing it again: the icon (its size and its
+    // texels' size) and the placed-trap mark over it (widget 0x74). Icons differ in size, so
+    // nothing is written to a cell that isn't hidden.
+    struct Kept
+    {
+        bool hidden = false;
+        int16_t icon[4] = {};
+        int16_t mark[4] = {};
+    };
+    static Kept kept[kBagPageSlots];
+    static int32_t keptFirst = -1;
+    if (keptFirst != first)
+    {
+        for (Kept &cell : kept)
+        {
+            cell = Kept{};
+        }
+        keptFirst = first;
+    }
+    const uint32_t markWidget = findWidget(rdram, kItemMarks);
+    const uint32_t marks = markWidget != 0u ? readU32(rdram, markWidget + kWidgetSprites) : 0u;
+    const auto sizes = [&](uint32_t sprite, int16_t (&out)[4]) {
+        read(rdram, sprite + 4u, out[0]);
+        read(rdram, sprite + 6u, out[1]);
+        read(rdram, sprite + 0xCu, out[2]);
+        read(rdram, sprite + 0xEu, out[3]);
+    };
+    const auto setSizes = [&](uint32_t sprite, const int16_t (&in)[4]) {
+        write<int16_t>(rdram, sprite + 4u, in[0]);
+        write<int16_t>(rdram, sprite + 6u, in[1]);
+        write<int16_t>(rdram, sprite + 0xCu, in[2]);
+        write<int16_t>(rdram, sprite + 0xEu, in[3]);
+    };
+    bool hidden[kBagPageSlots] = {};
+    for (int cell = 0; cell < kBagPageSlots; ++cell)
+    {
+        hidden[cell] = g_filter != 0 && kinds[cell] != 0xFF && !filterShows(kinds[cell]);
+        const uint32_t icon = sprites + static_cast<uint32_t>(cell) * kSpriteBytes;
+        const uint32_t mark = marks != 0u ? marks + static_cast<uint32_t>(cell) * kSpriteBytes : 0u;
+        Kept &state = kept[cell];
+        if (hidden[cell] && !state.hidden)
+        {
+            sizes(icon, state.icon);
+            if (mark != 0u)
+            {
+                sizes(mark, state.mark);
+            }
+            state.hidden = true;
+        }
+        if (hidden[cell])
+        {
+            const int16_t none[4] = {};
+            setSizes(icon, none);
+            if (mark != 0u)
+            {
+                setSizes(mark, none);
+            }
+        }
+        else if (state.hidden)
+        {
+            setSizes(icon, state.icon);
+            if (mark != 0u)
+            {
+                setSizes(mark, state.mark);
+            }
+            state.hidden = false;
+        }
+    }
+    // The counts: widget 0x77's sub-items (MenuFillItemCounts), 0x20 apart. One shows with its
+    // glyphs' size at +0x1C and +0x1E (10 by 16), none at 0 by 0; the game sets them afresh
+    // with each page.
+    static bool sized[kBagPageSlots] = {};
+    static int32_t savedFirst = -1;
+    if (savedFirst != first)
+    {
+        std::memset(sized, 0, sizeof(sized));
+        savedFirst = first;
+    }
+    const uint32_t countWidget = findWidget(rdram, kItemCounts);
+    const uint32_t counts = countWidget != 0u ? readU32(rdram, countWidget + kWidgetSubItems) : 0u;
+    for (int cell = 0; counts != 0u && cell < kBagPageSlots; ++cell)
+    {
+        const uint32_t at = counts + static_cast<uint32_t>(cell) * kSpriteBytes;
+        int16_t width = 0;
+        read(rdram, at + 0x1Cu, width);
+        if (hidden[cell] && width != 0)
+        {
+            sized[cell] = true;
+            write<int16_t>(rdram, at + 0x1Cu, 0);
+            write<int16_t>(rdram, at + 0x1Eu, 0);
+        }
+        else if (!hidden[cell] && sized[cell])
+        {
+            sized[cell] = false;
+            write<int16_t>(rdram, at + 0x1Cu, 10);
+            write<int16_t>(rdram, at + 0x1Eu, 16);
+        }
+    }
+}
+
+// "Sells for 320. Plans: Foo, Bar" for the item under the cursor.
+void writeDetail(uint8_t *rdram)
+{
+    int32_t first = 0, last = -1;
+    bool overflow = false;
+    const uint32_t entry = findEntry(rdram, kItemGridTag);
+    int16_t column = 0, row = 0;
+    read(rdram, entry + 0x14u, column);
+    read(rdram, entry + 0x16u, row);
+    uint32_t def = 0u;
+    if (shownPlaces(rdram, first, last, overflow))
+    {
+        const int32_t cursor = first + row * 8 + column;
+        eachStack(rdram, [&](uint32_t stack) {
+            if (stackPlace(rdram, stack) == cursor)
+            {
+                def = readU32(rdram, stack + kStackData);
+            }
+        });
+    }
+    if (def == g_detailDef)
+    {
+        return;
+    }
+    g_detailDef = def;
+    char plansLine[kDetailBytes] = {}, priceLine[kDetailBytes] = {};
+    if (def != 0u)
+    {
+        int16_t id = -1, price = 0;
+        uint8_t kind = 0u;
+        read(rdram, def, id);
+        read(rdram, def + kDefSellPrice, price);
+        read(rdram, def + kDefKind, kind);
+        if (price > 0)
+        {
+            std::snprintf(priceLine, sizeof(priceLine), "Sells\n%d", price);
+        }
+        // Equipment has its owner's tag on that line.
+        const auto found = g_planUse.find(id);
+        if (kind > 3u && found != g_planUse.end() && !found->second.empty())
+        {
+            if (found->second.size() > 1u)
+            {
+                std::snprintf(plansLine, sizeof(plansLine), "Plan: %.13s +%d", found->second[0].c_str(), static_cast<int>(found->second.size()) - 1);
+            }
+            else
+            {
+                std::snprintf(plansLine, sizeof(plansLine), "Plan: %.16s", found->second[0].c_str());
+            }
+        }
+    }
+    std::memcpy(rdram + (g_detailText & 0x1FFFFFFFu), plansLine, sizeof(plansLine));
+    std::memcpy(rdram + (g_priceText & 0x1FFFFFFFu), priceLine, sizeof(priceLine));
+}
+
+void savePlanUse()
+{
+    std::ofstream file(kPlanUseFile, std::ios::trunc);
+    for (const auto &[id, names] : g_planUse)
+    {
+        for (const std::string &name : names)
+        {
+            file << id << '|' << name << '\n';
+        }
+    }
+}
+
+void loadPlanUse()
+{
+    std::ifstream file(kPlanUseFile);
+    std::string line;
+    while (std::getline(file, line))
+    {
+        const size_t bar = line.find('|');
+        if (bar != std::string::npos)
+        {
+            g_planUse[std::atoi(line.c_str())].push_back(line.substr(bar + 1u));
+        }
+    }
+}
+
+// The Factory's plans screen is being built: the table is there.
+void blueprintGridBuild(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t factory = readU32(rdram, readU32(rdram, readU32(rdram, kGameData + kGameDataWorld) + kWorldFactory) + kFactoryPlans);
+    int16_t plans = 0;
+    read(rdram, factory + kPlansCount, plans);
+    const uint32_t firstPlan = readU32(rdram, factory + kPlansFirst);
+    std::map<int, std::vector<std::string>> use;
+    for (int index = 0; factory != 0u && firstPlan != 0u && index < plans && index < 512; ++index)
+    {
+        const uint32_t plan = firstPlan + static_cast<uint32_t>(index) * kPlanStride;
+        uint8_t flags = 0u;
+        int16_t rows = 0;
+        read(rdram, plan + kPlanFlags, flags);
+        read(rdram, plan + kPlanRowCount, rows);
+        const uint32_t rowsAt = readU32(rdram, plan + kPlanRows);
+        const uint32_t name = readU32(rdram, readU32(rdram, plan + kPlanProduct) + kProductPlanName) & 0x1FFFFFFFu;
+        if (!(flags & 1u) || rowsAt == 0u || name == 0u || name >= PS2_RAM_SIZE)
+        {
+            continue;
+        }
+        for (int rowIndex = 0; rowIndex < rows && rowIndex < kMostPlanRows; ++rowIndex)
+        {
+            const uint32_t rowAt = rowsAt + static_cast<uint32_t>(rowIndex) * kPlanRowStride;
+            int16_t rowId = -1;
+            uint8_t rowFlags = 0u;
+            read(rdram, readU32(rdram, rowAt), rowId);
+            read(rdram, rowAt + kPlanRowFlags, rowFlags);
+            if (rowFlags & 1u)
+            {
+                use[rowId].emplace_back(reinterpret_cast<const char *>(rdram + name));
+            }
+        }
+    }
+    if (!use.empty())
+    {
+        g_planUse = std::move(use);
+        savePlanUse();
+    }
+    g_blueprintGridBuild(rdram, ctx, runtime);
+}
+
+// Everything held is now seen, or (the first time since a load) was there already.
+void refreshNewItems(uint8_t *rdram)
+{
+    g_newStacks.clear();
+    std::set<uint64_t> now;
+    eachStack(rdram, [&](uint32_t stack) { now.insert(stackKey(rdram, stack)); });
+    if (g_seenValid)
+    {
+        for (const uint64_t key : now)
+        {
+            if (g_seenStacks.count(key) == 0u)
+            {
+                g_newStacks.insert(key);
+            }
+        }
+    }
+    g_seenStacks = std::move(now);
+    g_seenValid = true;
+}
+
+// A loaded save's items are that save's.
+void saveSetLastSlot(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_seenValid = false;
+    g_newStacks.clear();
+    g_saveSetLastSlot(rdram, ctx, runtime);
+}
+
+// Strategy: the buttons of what's up. Shown again each frame while it stays up.
+void tacticsHint(uint8_t *rdram, int first, int count)
+{
+    if (g_quick.load(std::memory_order_relaxed))
+    {
+        g_hintFirst = first;
+        g_hintCount = count;
+        g_hintX = kHintXAllies;
+        g_hintY = kHintY;
+        setHint(rdram, true);
+        g_tacticsHint = true;
+    }
+}
+
+void tacticsMember(uint8_t *r, R5900Context *c, PS2Runtime *p)
+{
+    tacticsHint(r, kTacticsMemberFirst, kTacticsMemberCount);
+    g_tacticsMember(r, c, p);
+}
+
+void tacticsCommand(uint8_t *r, R5900Context *c, PS2Runtime *p)
+{
+    tacticsHint(r, kTacticsCommandFirst, kTacticsCommandCount);
+    g_tacticsCommand(r, c, p);
+}
+
+void tacticsAbility(uint8_t *r, R5900Context *c, PS2Runtime *p)
+{
+    tacticsHint(r, kTacticsAbilityFirst, kTacticsAbilityCount);
+    g_tacticsAbility(r, c, p);
+}
+
+void hideItemHints(uint8_t *rdram)
+{
+    if (g_itemNameWidget != 0u && g_itemNameTexts != 0u &&
+        readU32(rdram, g_itemNameWidget + kWidgetTexts) == g_itemHintList)
+    {
+        write<uint32_t>(rdram, g_itemNameWidget + kWidgetTexts, g_itemNameTexts);
+    }
+    g_itemNameWidget = 0u;
+    g_itemNameTexts = 0u;
+}
+
+void showItemHints(uint8_t *rdram)
+{
+    const uint32_t widget = findWidget(rdram, kItemNameWidget);
+    if (widget == 0u || g_itemHintList == 0u)
+    {
+        return;
+    }
+    const uint32_t texts = readU32(rdram, widget + kWidgetTexts);
+    if (texts != g_itemHintList)
+    {
+        if (texts == 0u)
+        {
+            return;
+        }
+        g_itemNameWidget = widget;
+        g_itemNameTexts = texts;
+    }
+    if (g_itemNameTexts == 0u)
+    {
+        return;
+    }
+    // The game's own lines first, as they are now.
+    int lines = 0;
+    for (; lines < kItemNameLines; ++lines)
+    {
+        int16_t x = -1;
+        read(rdram, g_itemNameTexts + static_cast<uint32_t>(lines) * kTextBytes, x);
+        if (x == -1)
+        {
+            break;
+        }
+    }
+    if (lines == 0)
+    {
+        return;
+    }
+    if (texts != g_itemHintList)
+    {
+        std::memcpy(rdram + (g_itemHintList & 0x1FFFFFFFu), rdram + (g_itemNameTexts & 0x1FFFFFFFu),
+                    static_cast<size_t>(lines) * kTextBytes);
+        write<uint32_t>(rdram, widget + kWidgetTexts, g_itemHintList);
+    }
+    // Where the widget is on the screen, through its parents.
+    float atX = 0.0f, atY = 0.0f;
+    uint32_t walk = widget;
+    for (int guard = 0; walk != 0u && guard < 16; ++guard)
+    {
+        float x = 0.0f, y = 0.0f;
+        uint16_t parent = 0u;
+        read(rdram, walk + kWidgetX, x);
+        read(rdram, walk + kWidgetY, y);
+        read(rdram, walk + kWidgetParent, parent);
+        atX += x;
+        atY += y;
+        walk = parent != 0u ? findWidget(rdram, parent) : 0u;
+    }
+    uint8_t entry[kTextBytes] = {};
+    read(rdram, g_itemNameTexts, entry);
+    for (int index = 0; index < g_hintCount; ++index)
+    {
+        const HintCell &cell = kHintCells[g_hintFirst + index];
+        const int16_t x = static_cast<int16_t>(kItemHintX + cell.x - static_cast<int>(atX));
+        const int16_t y = static_cast<int16_t>(kItemHintY + cell.y - static_cast<int>(atY));
+        const uint32_t string = g_hintStrings[g_hintFirst + index];
+        std::memcpy(entry, &x, sizeof(x));
+        std::memcpy(entry + 2, &y, sizeof(y));
+        std::memcpy(entry + kTextString, &string, sizeof(string));
+        std::memcpy(rdram + ((g_itemHintList + static_cast<uint32_t>(lines + index) * kTextBytes) & 0x1FFFFFFFu), entry,
+                    sizeof(entry));
+    }
+    // The filter's word, and the items it dims.
+    std::snprintf(reinterpret_cast<char *>(rdram + (g_hintStrings[kFilterCell] & 0x1FFFFFFFu)), 10u, "%s", kFilterNames[g_filter]);
+    applyFilter(rdram);
+    int count = lines + g_hintCount;
+    // The selected item's details.
+    if (g_detailText != 0u && g_priceText != 0u)
+    {
+        writeDetail(rdram);
+        const struct
+        {
+            int x, y;
+            uint32_t text;
+        } lines2[] = {{kItemHintX, kPriceY, g_priceText}, {kPlansX, kPlansY, g_detailText}};
+        for (const auto &line : lines2)
+        {
+            const int16_t x = static_cast<int16_t>(line.x - static_cast<int>(atX));
+            const int16_t y = static_cast<int16_t>(line.y - static_cast<int>(atY));
+            std::memcpy(entry, &x, sizeof(x));
+            std::memcpy(entry + 2, &y, sizeof(y));
+            std::memcpy(entry + kTextString, &line.text, sizeof(line.text));
+            std::memcpy(entry + 0xC, &kDetailColour, sizeof(kDetailColour));
+            std::memcpy(rdram + ((g_itemHintList + static_cast<uint32_t>(count) * kTextBytes) & 0x1FFFFFFFu), entry, sizeof(entry));
+            ++count;
+        }
+    }
+    // What's new on this page.
+    int32_t first = 0, last = -1;
+    bool overflow = false;
+    if (g_newWord != 0u && shownPlaces(rdram, first, last, overflow))
+    {
+        eachStack(rdram, [&](uint32_t stack) {
+            const int32_t place = stackPlace(rdram, stack);
+            if (place < first || place > last || place - first >= kBagPageSlots || count >= kItemNameLines + kItemsMarkedCount + kBagPageSlots + 2 ||
+                g_newStacks.count(stackKey(rdram, stack)) == 0u)
+            {
+                return;
+            }
+            const int cell = place - first;
+            const int16_t x = static_cast<int16_t>(kNewFirstX + (cell % 8) * kNewCellWidth - static_cast<int>(atX));
+            const int16_t y = static_cast<int16_t>(kNewFirstY + (cell / 8) * kNewCellHeight - static_cast<int>(atY));
+            std::memcpy(entry, &x, sizeof(x));
+            std::memcpy(entry + 2, &y, sizeof(y));
+            std::memcpy(entry + kTextString, &g_newWord, sizeof(g_newWord));
+            std::memcpy(entry + 0xC, &kNewColour, sizeof(kNewColour));
+            std::memcpy(rdram + ((g_itemHintList + static_cast<uint32_t>(count) * kTextBytes) & 0x1FFFFFFFu), entry, sizeof(entry));
+            ++count;
+        });
+    }
+    write<int16_t>(rdram, g_itemHintList + static_cast<uint32_t>(count) * kTextBytes, -1);
+}
+
+// The line naming Square, in the corner the list uses for "name: Lv. n". This
+// screen has nothing else there.
+void setHint(uint8_t *rdram, bool show)
+{
+    const uint32_t widget = findWidget(rdram, kHintWidget);
+    if (widget == 0u || g_hintList == 0u || g_noSprites == 0u)
+    {
+        return;
+    }
+    const uint32_t texts = readU32(rdram, widget + kWidgetTexts);
+    if (show && texts != g_hintList)
+    {
+        if (texts == 0u)
+        {
+            return;
+        }
+        g_savedTexts = texts;
+        g_savedSprites = readU32(rdram, widget + kWidgetSprites);
+        read(rdram, widget + kWidgetParent, g_hintParent);
+        write<uint32_t>(rdram, widget + kWidgetTexts, g_hintList);
+        write<uint32_t>(rdram, widget + kWidgetSprites, g_noSprites);
+        write<uint16_t>(rdram, widget + kWidgetParent, 0u);
+    }
+    else if (!show && texts == g_hintList)
+    {
+        write<uint32_t>(rdram, widget + kWidgetTexts, g_savedTexts);
+        write<uint32_t>(rdram, widget + kWidgetSprites, g_savedSprites);
+        write<uint16_t>(rdram, widget + kWidgetParent, g_hintParent);
+    }
+    const float y = show ? g_hintY : kHintHiddenY;
+    write<float>(rdram, widget + kWidgetX, g_hintX);
+    write<float>(rdram, widget + kWidgetY, y);
+    write<float>(rdram, widget + kWidgetTargetX, g_hintX);
+    write<float>(rdram, widget + kWidgetTargetY, y);
+    uint16_t flags = 0u;
+    read(rdram, widget + kWidgetFlags, flags);
+    write<uint16_t>(rdram, widget + kWidgetFlags, static_cast<uint16_t>(show ? flags & ~1u : flags | 1u));
+    if (!show)
+    {
+        return;
+    }
+    write<float>(rdram, widget + kWidgetAlpha, 1.0f);
+    write<float>(rdram, widget + kWidgetAlphaTarget, 1.0f);
+    // Each cell as the list's own first text, moved, with its words.
+    uint8_t entry[kTextBytes] = {};
+    if (!read(rdram, g_savedTexts, entry))
+    {
+        return;
+    }
+    int16_t x = 0, top = 0;
+    std::memcpy(&x, entry, sizeof(x));
+    std::memcpy(&top, entry + 2, sizeof(top));
+    for (int index = 0; index < g_hintCount; ++index)
+    {
+        const HintCell &cell = kHintCells[g_hintFirst + index];
+        const int16_t cellX = static_cast<int16_t>(x + cell.x);
+        const int16_t cellY = static_cast<int16_t>(top + cell.y);
+        const uint32_t string = g_hintStrings[g_hintFirst + index];
+        std::memcpy(entry, &cellX, sizeof(cellX));
+        std::memcpy(entry + 2, &cellY, sizeof(cellY));
+        std::memcpy(entry + kTextString, &string, sizeof(string));
+        std::memcpy(rdram + ((g_hintList + static_cast<uint32_t>(index) * kTextBytes) & 0x1FFFFFFFu), entry, sizeof(entry));
+    }
+    write<int16_t>(rdram, g_hintList + static_cast<uint32_t>(g_hintCount) * kTextBytes, -1);
+}
+
+// The next of Square's calls: the game's function, returning to our hook.
+void call(R5900Context *ctx, Step next, uint32_t function)
+{
+    g_step = next;
+    setReg(ctx, 31, kSlotSelectState);
+    ctx->pc = function;
+}
+
+void nextSlot(uint8_t *rdram, R5900Context *ctx);
+
+void finish(uint8_t *rdram, R5900Context *ctx)
+{
+    if (g_changed)
+    {
+        setReg(ctx, 4, readU32(rdram, kMenu));
+        setReg(ctx, 5, g_index);
+        call(ctx, Step::Stats, kShowCharaStats);
+        return;
+    }
+    setReg(ctx, 4, readU32(rdram, kMenuLayout));
+    setReg(ctx, 5, kNoticeWidget);
+    setReg(ctx, 6, g_textSame);
+    setReg(ctx, 7, 0u);
+    call(ctx, Step::Text, kUiSetTextString);
+}
+
+void nextSlot(uint8_t *rdram, R5900Context *ctx)
+{
+    if (g_slot == 0 && g_firstLocked)
+    {
+        g_slot = 1;
+    }
+    if (g_slot >= kBestSlots)
+    {
+        finish(rdram, ctx);
+        return;
+    }
+    setReg(ctx, 4, readU32(rdram, kMenu));
+    setReg(ctx, 5, static_cast<uint32_t>(g_slot));
+    call(ctx, Step::Fill, kCandidatesFill);
+}
+
+uint32_t virtualFunction(const uint8_t *rdram, uint32_t object, uint32_t offset)
+{
+    return readU32(rdram, readU32(rdram, object) + offset);
+}
+
+// a0 the state machine, a1 whether the state has just begun. Also where Square's
+// calls come back to. They run on the state's stack, whose frame isn't made yet,
+// and leave as the state would, returning 1.
+void slotSelect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t v0 = getRegU32(ctx, 2);
+    switch (g_step)
+    {
+    case Step::Idle:
+        if (g_quick.load(std::memory_order_relaxed))
+        {
+            g_hintFirst = kSlotsFirst;
+            g_hintCount = kSlotsCount;
+            g_hintX = kHintXSlots;
+            g_hintY = kHintY;
+            setHint(rdram, true);
+        }
+        if (g_quick.load(std::memory_order_relaxed) && pressed(rdram, kL1 | kR1))
+        {
+            // The character grid's own callback takes L1 and R1 and redraws the
+            // panel; then the state starts again, for the new character's slot.
+            const uint32_t member = findEntry(rdram, kMemberTag);
+            if (member != 0u)
+            {
+                g_savedRa = getRegU32(ctx, 31);
+                g_savedState = getRegU32(ctx, 4);
+                setReg(ctx, 4, member + 4u);
+                call(ctx, Step::Switched, kPartyCursorCallback);
+                return;
+            }
+        }
+        if (!g_quick.load(std::memory_order_relaxed) || !squarePressed(rdram) || g_textChanged == 0u)
+        {
+            g_slotSelect(rdram, ctx, runtime);
+            return;
+        }
+        g_savedRa = getRegU32(ctx, 31);
+        g_slot = 0;
+        g_firstLocked = false;
+        g_changed = false;
+        setReg(ctx, 4, readU32(rdram, kMenu));
+        call(ctx, Step::Index, kMenuGetCursorIndex);
+        return;
+    case Step::Index:
+        g_index = v0;
+        setReg(ctx, 4, readU32(rdram, kGameData + kGameDataParty));
+        setReg(ctx, 5, g_index);
+        call(ctx, Step::Chara, kPartyGetSlotChara);
+        return;
+    case Step::Chara:
+    {
+        g_chara = v0;
+        int32_t id = -1;
+        if (g_chara == 0u)
+        {
+            finish(rdram, ctx);
+            return;
+        }
+        if (read(rdram, g_chara + kCharaId, id) && id == 0)
+        {
+            setReg(ctx, 4, readU32(rdram, kGameData + kGameDataState));
+            setReg(ctx, 5, kFlagFirstSlotLocked);
+            call(ctx, Step::Flag, kStateFlagTest);
+            return;
+        }
+        nextSlot(rdram, ctx);
+        return;
+    }
+    case Step::Flag:
+        g_firstLocked = v0 != 0u;
+        nextSlot(rdram, ctx);
+        return;
+    case Step::Fill:
+    {
+        sortCandidates(rdram);
+        const uint32_t menu = readU32(rdram, kMenu);
+        int16_t count = 0;
+        read(rdram, menu + kCandidateCount, count);
+        g_bestItem = count > 0 ? readU32(rdram, menu + kCandidates) : 0u;
+        if (g_bestItem == 0u || levelTooLow(rdram, g_bestItem, g_chara))
+        {
+            ++g_slot;
+            nextSlot(rdram, ctx);
+            return;
+        }
+        setReg(ctx, 4, g_chara);
+        call(ctx, Step::Current, virtualFunction(rdram, g_chara, kGetEquipped[g_slot]));
+        return;
+    }
+    case Step::Current:
+        if (v0 != 0u && strength(rdram, g_bestItem) <= strength(rdram, v0))
+        {
+            ++g_slot;
+            nextSlot(rdram, ctx);
+            return;
+        }
+        setReg(ctx, 4, g_chara);
+        setReg(ctx, 5, g_bestItem);
+        call(ctx, Step::Equip, virtualFunction(rdram, g_chara, kSetEquipped[g_slot]));
+        return;
+    case Step::Equip:
+    {
+        g_changed = true;
+        uint16_t widget = 0u;
+        read(rdram, kSlotWidgets + static_cast<uint32_t>(g_slot) * 2u, widget);
+        setReg(ctx, 4, readU32(rdram, kMenu));
+        setReg(ctx, 5, g_index);
+        setReg(ctx, 6, widget);
+        setReg(ctx, 7, static_cast<uint32_t>(g_slot));
+        call(ctx, Step::Icon, kSetPartyEquipIcon);
+        return;
+    }
+    case Step::Icon:
+    {
+        uint16_t widget = 0u;
+        read(rdram, kSlotWidgets + static_cast<uint32_t>(g_slot) * 2u, widget);
+        setReg(ctx, 4, readU32(rdram, kMenuLayout));
+        setReg(ctx, 5, widget);
+        setReg(ctx, 6, 1u);
+        setReg(ctx, 7, 1u);
+        call(ctx, Step::Visible, kSetWidgetsVisible);
+        return;
+    }
+    case Step::Visible:
+        ++g_slot;
+        nextSlot(rdram, ctx);
+        return;
+    case Step::Stats:
+        setReg(ctx, 4, readU32(rdram, kMenu));
+        setReg(ctx, 5, 0xDBu);
+        setReg(ctx, 6, g_index);
+        call(ctx, Step::Layout, kCharaIconsLayout);
+        return;
+    case Step::Layout:
+        setReg(ctx, 4, readU32(rdram, kNoticeSound));
+        setReg(ctx, 5, 9u);
+        setReg(ctx, 6, 0u);
+        ctx->f[12] = 1.0f;
+        call(ctx, Step::Sound, kSoundPlay);
+        return;
+    case Step::Sound:
+        setReg(ctx, 4, readU32(rdram, kMenuLayout));
+        setReg(ctx, 5, kNoticeWidget);
+        setReg(ctx, 6, g_textChanged);
+        setReg(ctx, 7, 0u);
+        call(ctx, Step::Text, kUiSetTextString);
+        return;
+    case Step::Text:
+        write<uint16_t>(rdram, kNoticeReturnState, static_cast<uint16_t>(kStateSlots));
+        write<uint16_t>(rdram, kNoticeMode, 0u);
+        setReg(ctx, 4, readU32(rdram, kMenuStates));
+        setReg(ctx, 5, kStateNotice);
+        setReg(ctx, 6, 0u);
+        call(ctx, Step::Done, kStateMachineSetState);
+        return;
+    case Step::Switched:
+        g_step = Step::Idle;
+        setReg(ctx, 4, g_savedState);
+        setReg(ctx, 5, 1u);
+        setReg(ctx, 31, g_savedRa);
+        g_slotSelect(rdram, ctx, runtime);
+        return;
+    case Step::Done:
+        g_step = Step::Idle;
+        setReg(ctx, 31, g_savedRa);
+        setReturnS32(ctx, 1);
+        ctx->pc = g_savedRa;
+        return;
+    }
+}
+
+// ---- The Items screen: several items at once ----
+//
+// Square marks the item under the cursor (it bobs); marks last across the pages.
+// Cross on a bag page puts the marked items there, each whole stack in the next free
+// space. R2 sends them to the transporter's storage, or with none marked on the
+// overflow's page, everything there. Each is one InvMoveItemMaybe, as the game's own
+// move makes, so what it won't allow stays where it is, and a notice gives the count.
+
+int32_t readS32(const uint8_t *rdram, uint32_t address)
+{
+    int32_t value = 0;
+    read(rdram, address, value);
+    return value;
+}
+
+struct PoolView
+{
+    uint32_t elements = 0u;
+    uint32_t stride = 0u;
+    uint32_t size = 0u;
+    uint32_t used = 0u;
+};
+
+bool poolView(const uint8_t *rdram, PoolView &pool)
+{
+    const uint32_t address = readU32(rdram, readU32(rdram, kGameData + kGameDataParty) + kPartyPool);
+    pool.elements = readU32(rdram, address + 0x8u);
+    pool.stride = readU32(rdram, address + 0x10u);
+    pool.size = readU32(rdram, address + 0x14u);
+    pool.used = readU32(rdram, address + 0x20u);
+    return address != 0u && pool.elements != 0u && pool.used != 0u;
+}
+
+// Each stack still in the pool, not set aside.
+template <typename Visit>
+void eachStack(const uint8_t *rdram, Visit visit)
+{
+    PoolView pool;
+    if (!poolView(rdram, pool))
+    {
+        return;
+    }
+    for (uint32_t index = 0u; index < pool.size && index < 4096u; ++index)
+    {
+        const uint32_t bits = readU32(rdram, pool.used + (index >> 5u) * 4u);
+        if (!(bits & (1u << (index & 31u))))
+        {
+            continue;
+        }
+        const uint32_t stack = pool.elements + pool.stride * index;
+        uint8_t flags = 0u;
+        read(rdram, stack + kStackFlags, flags);
+        if (!(flags & kStackAside))
+        {
+            visit(stack);
+        }
+    }
+}
+
+uint64_t stackKey(const uint8_t *rdram, uint32_t stack)
+{
+    return (static_cast<uint64_t>(stack) << 32u) | readU32(rdram, stack + kStackData);
+}
+
+int16_t stackPlace(const uint8_t *rdram, uint32_t stack)
+{
+    int16_t place = -1;
+    read(rdram, stack + kStackPlace, place);
+    return place;
+}
+
+// The first and last places of the grid on show; false for what isn't bag or overflow.
+bool shownPlaces(const uint8_t *rdram, int32_t &first, int32_t &last, bool &overflow)
+{
+    const uint32_t grid = readU32(rdram, kMenuItemGrid);
+    const uint32_t mode = readU32(rdram, grid + kGridMode);
+    int8_t tab = 0;
+    read(rdram, grid + kGridTab, tab);
+    overflow = mode == kModeOverflow;
+    if (overflow)
+    {
+        first = readS32(rdram, kOverflowFirst);
+        last = readS32(rdram, kOverflowLast);
+        return true;
+    }
+    if (mode != kModeBag)
+    {
+        return false;
+    }
+    first = readS32(rdram, kBagFirst) + tab * kBagPageSlots;
+    last = first + kBagPageSlots - 1;
+    return first <= readS32(rdram, kBagLast);
+}
+
+void setCellY(uint8_t *rdram, int cell, int offset)
+{
+    const uint32_t widget = findWidget(rdram, kItemIcons);
+    const uint32_t sprites = widget != 0u ? readU32(rdram, widget + kWidgetSprites) : 0u;
+    if (sprites != 0u && cell >= 0 && cell < kBagPageSlots)
+    {
+        write<int16_t>(rdram, sprites + static_cast<uint32_t>(cell) * kSpriteBytes + 2u,
+                       static_cast<int16_t>((cell / 8) * kCellHeight - 1 + offset));
+    }
+}
+
+// Marked icons bob, those on the page on show.
+void bobMarks(uint8_t *rdram)
+{
+    int32_t first = 0, last = -1;
+    bool overflow = false;
+    if (!shownPlaces(rdram, first, last, overflow))
+    {
+        return;
+    }
+    ++g_bobFrame;
+    const int step = (g_bobFrame / 6) % 8;
+    const int offset = (step < 4 ? step : 8 - step) - 2;
+    for (const uint32_t stack : g_marks)
+    {
+        const int32_t place = stackPlace(rdram, stack);
+        if (place >= first && place <= last)
+        {
+            setCellY(rdram, place - first, offset * 2);
+        }
+    }
+}
+
+void clearMarks(uint8_t *rdram)
+{
+    int32_t first = 0, last = -1;
+    bool overflow = false;
+    const bool shown = shownPlaces(rdram, first, last, overflow);
+    for (const uint32_t stack : g_marks)
+    {
+        const int32_t place = stackPlace(rdram, stack);
+        if (shown && place >= first && place <= last)
+        {
+            setCellY(rdram, place - first, 0);
+        }
+    }
+    g_marks.clear();
+}
+
+void clearItemMarks(uint8_t *rdram)
+{
+    clearMarks(rdram);
+}
+
+// A button this screen has acted on, hidden from the game until it is let go. Taken out
+// of this frame's buttons alone it would look newly pressed on every frame it is held:
+// the pad's next read takes "previous" from the buttons as they were left.
+uint32_t g_itemHeld = 0u;
+
+void stripButtons(uint8_t *rdram, uint32_t mask)
+{
+    g_itemHeld |= mask;
+    write<uint32_t>(rdram, kPad + kPadButtons, readU32(rdram, kPad + kPadButtons) & ~mask);
+    write<uint32_t>(rdram, kPad + kPadPrevious, readU32(rdram, kPad + kPadPrevious) | mask);
+}
+
+// Off, and not put in "previous" by us: the pad has read since, and it was let go.
+void hideHeldButtons(uint8_t *rdram)
+{
+    if (g_itemHeld == 0u)
+    {
+        return;
+    }
+    const uint32_t buttons = readU32(rdram, kPad + kPadButtons);
+    const uint32_t previous = readU32(rdram, kPad + kPadPrevious);
+    g_itemHeld &= buttons | previous;
+    write<uint32_t>(rdram, kPad + kPadButtons, buttons & ~g_itemHeld);
+    write<uint32_t>(rdram, kPad + kPadPrevious, previous | g_itemHeld);
+}
+
+void itemHintCells(bool marked, bool overflow)
+{
+    if (marked)
+    {
+        g_hintFirst = overflow ? kItemsMarkedOverflowFirst : kItemsMarkedFirst;
+        g_hintCount = overflow ? kItemsMarkedOverflowCount : kItemsMarkedCount;
+    }
+    else
+    {
+        g_hintFirst = overflow ? kItemsOverflowFirst : kItemsFirst;
+        g_hintCount = overflow ? kItemsOverflowCount : kItemsCount;
+    }
+}
+
+// Where the next stack goes: with a stack of its kind with room, or a free place.
+int32_t nextPlace(const uint8_t *rdram, uint32_t moving, int32_t first, int32_t last, int32_t from)
+{
+    std::vector<bool> taken(static_cast<size_t>(last - first + 1), false);
+    uint32_t definition = 0u;
+    read(rdram, moving + kStackItem, definition);
+    int16_t id = -1;
+    read(rdram, definition, id);
+    int32_t together = -1;
+    eachStack(rdram, [&](uint32_t stack) {
+        const int32_t place = stackPlace(rdram, stack);
+        if (stack == moving || place < first || place > last)
+        {
+            return;
+        }
+        taken[static_cast<size_t>(place - first)] = true;
+        uint32_t otherDefinition = 0u;
+        int16_t otherId = -2, count = 0, limit = 0;
+        read(rdram, stack + kStackItem, otherDefinition);
+        read(rdram, otherDefinition, otherId);
+        read(rdram, stack + kStackCount, count);
+        if (otherId == id && together < 0 && count > 0 && count < kStackMost)
+        {
+            together = place;
+        }
+        (void)limit;
+    });
+    if (together >= 0)
+    {
+        return together;
+    }
+    const int32_t span = last - first + 1;
+    for (int32_t step = 0; step < span; ++step)
+    {
+        const int32_t place = first + (from - first + step) % span;
+        if (!taken[static_cast<size_t>(place - first)])
+        {
+            return place;
+        }
+    }
+    return -1;
+}
+
+void itemCall(R5900Context *ctx, ItemStep next, uint32_t function)
+{
+    g_itemStep = next;
+    setReg(ctx, 31, kItemGridState);
+    ctx->pc = function;
+}
+
+// The next stack's move, or on to redraw the page.
+void nextMove(uint8_t *rdram, R5900Context *ctx)
+{
+    while (g_jobIndex < g_job.size())
+    {
+        const uint32_t stack = g_job[g_jobIndex];
+        const int32_t place = g_jobToStorage
+                                  ? nextPlace(rdram, stack, readS32(rdram, kStorageFirst), readS32(rdram, kStorageLast),
+                                              readS32(rdram, kStorageFirst))
+                                  : nextPlace(rdram, stack, readS32(rdram, kBagFirst), readS32(rdram, kBagLast), g_jobFrom);
+        if (place < 0)
+        {
+            ++g_jobFailed;
+            ++g_jobIndex;
+            continue;
+        }
+        setReg(ctx, 4, readU32(rdram, kGameData + kGameDataParty));
+        setReg(ctx, 5, stack);
+        setReg(ctx, 6, static_cast<uint32_t>(place));
+        ctx->r[7] = _mm_set_epi64x(0, -1);
+        setReg(ctx, 8, 0u);
+        setReg(ctx, 9, 0u);
+        setReg(ctx, 10, 0u);
+        setReg(ctx, 11, 0u);
+        itemCall(ctx, ItemStep::Moved, kInvMoveItem);
+        return;
+    }
+    clearMarks(rdram);
+    setReg(ctx, 4, readU32(rdram, kMenuItemGrid));
+    setReg(ctx, 5, 0x67u);
+    setReg(ctx, 6, 0x76u);
+    setReg(ctx, 7, 0x74u);
+    setReg(ctx, 8, 0x77u);
+    setReg(ctx, 9, 0x31u);
+    setReg(ctx, 10, 0x30u);
+    itemCall(ctx, ItemStep::Refreshed, kItemPageRefresh);
+}
+
+void startJob(uint8_t *rdram, R5900Context *ctx, std::vector<uint32_t> stacks, bool toStorage, int32_t from)
+{
+    g_job = std::move(stacks);
+    g_jobIndex = 0u;
+    g_jobMoved = 0;
+    g_jobFailed = 0;
+    g_jobToStorage = toStorage;
+    g_jobFrom = from;
+    g_savedItemRa = getRegU32(ctx, 31);
+    nextMove(rdram, ctx);
+}
+
+// a0 the state machine, a1 whether the state has just begun.
+void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t v0 = getRegU32(ctx, 2);
+    switch (g_itemStep)
+    {
+    case ItemStep::Idle:
+        break;
+    case ItemStep::Sounded:
+        g_itemStep = ItemStep::Idle;
+        setReg(ctx, 4, g_savedItemState);
+        setReg(ctx, 5, g_savedItemEntry);
+        setReg(ctx, 31, g_savedItemRa);
+        g_itemGrid(rdram, ctx, runtime);
+        return;
+    case ItemStep::Moved:
+        if (v0 == 0u)
+        {
+            ++g_jobFailed;
+        }
+        else
+        {
+            ++g_jobMoved;
+        }
+        ++g_jobIndex;
+        nextMove(rdram, ctx);
+        return;
+    case ItemStep::Refreshed:
+    {
+        char words[kItemNoticeBytes] = {};
+        const char *where = g_jobToStorage ? "to storage" : "here";
+        if (g_jobFailed == 0)
+        {
+            std::snprintf(words, sizeof(words), "Moved %d %s %s.", g_jobMoved, g_jobMoved == 1 ? "item" : "items", where);
+        }
+        else
+        {
+            std::snprintf(words, sizeof(words), "Moved %d %s %s.\n%d couldn't be moved.", g_jobMoved,
+                          g_jobMoved == 1 ? "item" : "items", where, g_jobFailed);
+        }
+        std::memcpy(rdram + (g_itemNotice & 0x1FFFFFFFu), words, sizeof(words));
+        const uint32_t notice = findWidget(rdram, kNoticeWidget);
+        const uint32_t texts = notice != 0u ? readU32(rdram, notice + kWidgetTexts) : 0u;
+        if (texts != 0u)
+        {
+            write<uint32_t>(rdram, texts + kTextString, g_itemNotice);
+        }
+        setReg(ctx, 4, readU32(rdram, kMenuStates));
+        setReg(ctx, 5, kStateItemPopup);
+        setReg(ctx, 6, 0u);
+        itemCall(ctx, ItemStep::Noticed, kStateMachineSetState);
+        return;
+    }
+    case ItemStep::Noticed:
+        g_itemStep = ItemStep::Idle;
+        setReg(ctx, 31, g_savedItemRa);
+        setReturnS32(ctx, 1);
+        ctx->pc = g_savedItemRa;
+        return;
+    }
+
+    hideHeldButtons(rdram);
+    uint8_t combining = 0u;
+    int16_t baiting = 0;
+    read(rdram, kItemCombining, combining);
+    read(rdram, kItemBaiting, baiting);
+    int32_t first = 0, last = -1;
+    bool overflow = false;
+    if (!g_quickItems.load(std::memory_order_relaxed) || combining != 0u || baiting != 0 || !inMainMenu(rdram) ||
+        !shownPlaces(rdram, first, last, overflow) || g_itemNotice == 0u)
+    {
+        g_itemGrid(rdram, ctx, runtime);
+        return;
+    }
+    itemHintCells(!g_marks.empty(), overflow);
+    if (!g_itemHint)
+    {
+        refreshNewItems(rdram);
+    }
+    showItemHints(rdram);
+    g_itemHint = true;
+    bobMarks(rdram);
+    if (getRegU32(ctx, 5) != 0u)
+    {
+        g_itemGrid(rdram, ctx, runtime);
+        return;
+    }
+    const uint32_t entry = findEntry(rdram, kItemGridTag);
+    int16_t column = 0, row = 0;
+    read(rdram, entry + 0x14u, column);
+    read(rdram, entry + 0x16u, row);
+    const int32_t cursor = first + row * 8 + column;
+    // Under the cursor, it has been seen.
+    eachStack(rdram, [&](uint32_t stack) {
+        if (stackPlace(rdram, stack) == cursor)
+        {
+            g_newStacks.erase(stackKey(rdram, stack));
+        }
+    });
+    // L2 stands in for Select, which opens the game's own Arrange.
+    if (pressed(rdram, kL2) && g_marks.empty() && !overflow)
+    {
+        stripButtons(rdram, kL2);
+        write<uint32_t>(rdram, kPad + kPadButtons, readU32(rdram, kPad + kPadButtons) | kSelect);
+        write<uint32_t>(rdram, kPad + kPadPrevious, readU32(rdram, kPad + kPadPrevious) & ~kSelect);
+        g_itemGrid(rdram, ctx, runtime);
+        return;
+    }
+    if (pressed(rdram, kSquare))
+    {
+        uint32_t found = 0u;
+        eachStack(rdram, [&](uint32_t stack) {
+            if (stackPlace(rdram, stack) == cursor)
+            {
+                found = stack;
+            }
+        });
+        stripButtons(rdram, kSquare);
+        if (found == 0u)
+        {
+            g_itemGrid(rdram, ctx, runtime);
+            return;
+        }
+        const auto at = std::find(g_marks.begin(), g_marks.end(), found);
+        if (at != g_marks.end())
+        {
+            setCellY(rdram, cursor - first, 0);
+            g_marks.erase(at);
+        }
+        else
+        {
+            g_marks.push_back(found);
+        }
+        g_savedItemRa = getRegU32(ctx, 31);
+        g_savedItemState = getRegU32(ctx, 4);
+        g_savedItemEntry = getRegU32(ctx, 5);
+        setReg(ctx, 4, kSoundSelect);
+        itemCall(ctx, ItemStep::Sounded, kPlayMenuSe);
+        return;
+    }
+    // R2 with nothing to send turns the filter.
+    if (pressed(rdram, kR2) && g_marks.empty() && !overflow)
+    {
+        stripButtons(rdram, kR2);
+        g_filter = (g_filter + 1) % kFilterCount;
+        g_itemGrid(rdram, ctx, runtime);
+        return;
+    }
+    if (pressed(rdram, kR2))
+    {
+        std::vector<uint32_t> stacks = g_marks;
+        if (stacks.empty() && overflow)
+        {
+            eachStack(rdram, [&](uint32_t stack) {
+                const int32_t place = stackPlace(rdram, stack);
+                if (place >= first && place <= last)
+                {
+                    stacks.push_back(stack);
+                }
+            });
+        }
+        if (!stacks.empty())
+        {
+            startJob(rdram, ctx, std::move(stacks), true, 0);
+            return;
+        }
+    }
+    else if (!g_marks.empty() && pressed(rdram, kCross))
+    {
+        stripButtons(rdram, kCross);
+        if (!overflow)
+        {
+            startJob(rdram, ctx, g_marks, false, cursor);
+            return;
+        }
+    }
+    else if (!g_marks.empty() && pressed(rdram, kCircle))
+    {
+        stripButtons(rdram, kCircle);
+        clearMarks(rdram);
+    }
+    g_itemGrid(rdram, ctx, runtime);
+}
+
+uint32_t guestText(PS2Runtime &runtime, const char *text)
+{
+    const uint32_t size = static_cast<uint32_t>(std::strlen(text)) + 1u;
+    const uint32_t address = runtime.guestCalloc(1, size);
+    if (address != 0u)
+    {
+        std::memcpy(runtime.memory().getRDRAM() + (address & 0x1FFFFFFFu), text, size);
+    }
+    return address;
+}
+
+} // namespace
+
+void install(PS2Runtime &runtime)
+{
+    g_textChanged = guestText(runtime, kTextChanged);
+    g_textSame = guestText(runtime, kTextSame);
+    for (int index = 0; index < kHintCellCount; ++index)
+    {
+        g_hintStrings[index] = guestText(runtime, kHintCells[index].text);
+    }
+    g_hintList = runtime.guestCalloc(kAlliesCount + 1, kTextBytes);
+    g_itemHintList = runtime.guestCalloc(kItemNameLines + kItemsMarkedCount + kBagPageSlots + 3, kTextBytes);
+    g_detailText = runtime.guestCalloc(1, kDetailBytes);
+    g_priceText = runtime.guestCalloc(1, kDetailBytes);
+    loadPlanUse();
+    if (!rg::overlay::hookFunction("factory", kBlueprintGridBuild, &blueprintGridBuild, g_blueprintGridBuild))
+    {
+        std::fprintf(stderr, "[rg] the Items screen won't say which plans use an item\n");
+    }
+    g_newWord = runtime.guestCalloc(1, 8u);
+    if (g_newWord != 0u)
+    {
+        std::memcpy(runtime.memory().getRDRAM() + (g_newWord & 0x1FFFFFFFu), "New", 4u);
+    }
+    g_itemNotice = runtime.guestCalloc(1, kItemNoticeBytes);
+    // A list of sprites ended at once (x -1): no frame.
+    g_noSprites = runtime.guestCalloc(1, kSpriteBytes);
+    if (g_noSprites != 0u)
+    {
+        write<int16_t>(runtime.memory().getRDRAM(), g_noSprites, -1);
+    }
+    g_textRefused = guestText(runtime, kTextRefused);
+    if (const char *value = std::getenv("RG_QUICK_EQUIP"))
+    {
+        g_quick.store(*value != '0', std::memory_order_relaxed);
+    }
+    if (const char *value = std::getenv("RG_FAST_MENUS"))
+    {
+        g_fast.store(*value != '0', std::memory_order_relaxed);
+    }
+    if (!rg::timing::hookFunction(runtime, kStateMachineSetState, &setState, g_setState) ||
+        !rg::timing::hookFunction(runtime, kMenuChoiceDim, &choiceDim, g_choiceDim) ||
+        !rg::timing::hookFunction(runtime, kGridCursorInput, &gridInput, g_gridInput) ||
+        !rg::timing::hookFunction(runtime, kUiSetWidgetAlpha, &setAlpha, g_setAlpha) ||
+        !rg::timing::hookFunction(runtime, kSetWidgetsVisible, &visibleById, g_visibleById) ||
+        !rg::timing::hookFunction(runtime, kSetWidgetVisible, &visible, g_visible) ||
+        !rg::timing::hookFunction(runtime, kFadeSequenceStep, &fadeSequence, g_fadeSequence) ||
+        !rg::timing::hookFunction(runtime, kItemGridState, &itemGrid, g_itemGrid) ||
+        !rg::timing::hookFunction(runtime, kSaveSetLastSlot, &saveSetLastSlot, g_saveSetLastSlot) ||
+        !rg::timing::hookFunction(runtime, kTacticsMemberState, &tacticsMember, g_tacticsMember) ||
+        !rg::timing::hookFunction(runtime, kTacticsCommandState, &tacticsCommand, g_tacticsCommand) ||
+        !rg::timing::hookFunction(runtime, kTacticsAbilityState, &tacticsAbility, g_tacticsAbility) ||
+        !rg::timing::hookFunction(runtime, kUiFadeWidgetAlpha, &fadeAlpha, g_fadeAlpha) ||
+        !rg::timing::hookFunction(runtime, kUiFadeWidgetColor, &fadeColor, g_fadeColor) ||
+        !rg::timing::hookFunction(runtime, kUiMoveWidgetUniform, &moveWidget, g_moveWidget) ||
+        !rg::timing::hookFunction(runtime, kCandidatesFill, &fill, g_fill) ||
+        !rg::timing::hookFunction(runtime, kItemIsEquippableBy, &equippable, g_equippable) ||
+        !rg::timing::hookFunction(runtime, kSlotSelectState, &slotSelect, g_slotSelect))
+    {
+        std::fprintf(stderr, "[rg] the equipment screens stay the game's\n");
+    }
+}
+
+void setQuickEquip(bool on)
+{
+    g_quick.store(on, std::memory_order_relaxed);
+}
+
+void setQuickItems(bool on)
+{
+    g_quickItems.store(on, std::memory_order_relaxed);
+}
+
+void setFastMenus(bool on)
+{
+    g_fast.store(on, std::memory_order_relaxed);
+}
+
+} // namespace rg::menuequip

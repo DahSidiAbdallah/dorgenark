@@ -107,75 +107,170 @@ struct Row
 // The F1 menu's Display > Borders, in its order, and its named choices.
 constexpr const char *kSidesNames[] = {"Black", "Blurred", "Image"};
 constexpr const char *kWalkNames[] = {"Hold", "Toggle"};
-constexpr const char *kPromptNames[] = {"Xbox", "PlayStation"};
+constexpr const char *kPromptNames[] = {"Automatic", "Xbox", "PlayStation", "Keyboard"};
+// On the two buttons of a row with more names than buttons.
+constexpr const char *kBackWord = "< Back";
+constexpr const char *kNextWord = "Next >";
 
-constexpr Row kSwitches[] = {
+struct Description
+{
+    const char *key;
+    const char *text;
+};
+// One short line each: the box under the selected row holds about 43 letters.
+constexpr Description kDescriptions[] = {
+    {"widescreen", "Fills a wide screen with the picture."},
+    {"menus_standard", "Menus unstretched, with bars at the sides."},
+    {"sixty_fps", "Smoother motion, from the next start."},
+    {"field_of_view", "How wide the camera sees."},
+    {"draw_distance", "How far away things are drawn."},
+    {"sides", "What fills the bars beside the picture."},
+    {"sharp_letters", "Draws the game's letters more sharply."},
+    {"minimap_size", "The size of the map in the corner."},
+    {"compass_size", "The size of the compass."},
+    {"camera_distance", "How far the camera sits behind you."},
+    {"faster_camera", "The stick turns the camera twice as fast."},
+    {"camera_look_up", "Camera drops to the ground and looks up."},
+    {"free_camera", "Move the camera freely; the party waits."},
+    {"walk_mode", "[l2] walks while held, or tap to toggle."},
+    {"input_prompts", "Automatic follows what you used last."},
+    {"mouse_control", "Camera, attacks, and menus by pointer."},
+    {"mouse_speed", "How fast the mouse turns the camera."},
+    {"save_anywhere", "[r1] + (A) opens the Transporter menu."},
+    {"skip_opening", "Goes straight to the title screen."},
+    {"instant_loading_recap", "Story recap appears whole when loading."},
+    {"instant_text", "Text appears a page at a time."},
+    {"fast_transporter", "Transporter warps play up to twice as fast."},
+    {"fast_revelation", "Revelation Flow plays up to twice as fast."},
+    {"faster_menus", "Menu fades and slides run twice as fast."},
+    {"quick_equipment", "Allies: shortcuts, strongest gear first."},
+    {"quick_items", "Items: select many, send to storage."},
+    {"seamless_saving", "No memory card screens; faster saves."},
+    {"transporter_autosave", "Stepping on a Transporter saves the game."},
+    {"button_guide", "What the buttons do, in a corner."},
+    {"objective_marker", "Arrow and distance to your next goal."},
+    {"landing_marker", "Arrow on the ground while you jump."},
+    {"map_chests", "Shows unopened chests on explored maps."},
+    {"factory_autobuild", "Builds a Factory plan with one press."},
+    {"insect_care", "Feed Insectors freely; life stays full."},
+    {"dev_tools", "The developers' hidden tools, switched on."},
+    {"action_gauge", "How fast the Action Gauge refills."},
+    {"full_action_gauge", "The Action Gauge never runs out."},
+    {"separate_gun_gauge", "Guns don't use the Action Gauge."},
+    {"gun_auto_reload", "Guns reload faster, with no reload limit."},
+    {"battle_hints", "Tips when your attacks are blocked."},
+    {"allies_keep_distance", "Allies stop further from enemies."},
+    {"bigger_bag", "A seventh bag page, from the next start."},
+    {"stack_limit_99", "Carry up to 99 of every stacking item."},
+    {"full_bag_to_storage", "Finds go to storage when the bag is full."},
+    {"keep_items", "Using an item never uses it up."},
+    {"always_drop", "Enemies leave every item they can."},
+    {"drop_amount", "How many items each drop gives."},
+    {"encounter_rate", "How often you meet enemies."},
+    {"battle_experience", "How much experience battles give."},
+    {"battle_money", "How much money battles give."},
+    {"item_drops", "How likely enemies are to drop items."},
+    {"weapon_growth", "How fast weapons grow in won battles."},
+    {"shop_prices", "What shops charge you."},
+};
+
+// The pages, by what they're for.
+constexpr Row kDisplay[] = {
     {"widescreen", "Widescreen", Kind::Switch, ""},
+    {"menus_standard", "4:3 Menus", Kind::Switch, ""},
+    {"sixty_fps", "60 FPS (Next Start)", Kind::Switch, ""},
+    {"field_of_view", "Field of View", Kind::Number, ""},
+    {"draw_distance", "Draw Dist.", Kind::Number, "%"},
+    {"sides", "Borders", Kind::Number, "", kSidesNames},
+    {"sharp_letters", "Sharp Letters", Kind::Switch, ""},
+    {"minimap_size", "Minimap Size", Kind::Number, "%"},
+    {"compass_size", "Compass Size", Kind::Number, "%"},
+};
+constexpr Row kControls[] = {
+    {"camera_distance", "Camera Dist.", Kind::Number, "%"},
+    {"faster_camera", "Faster Camera", Kind::Switch, ""},
+    {"camera_look_up", "Camera Look Up", Kind::Switch, ""},
+    {"free_camera", "Free Camera", Kind::Switch, ""},
+    {"walk_mode", "[l2] Walk", Kind::Number, "", kWalkNames},
+    {"input_prompts", "Prompts", Kind::Number, "", kPromptNames},
+    {"mouse_control", "Mouse Control", Kind::Switch, ""},
+    {"mouse_speed", "Mouse Speed", Kind::Number, "%"},
+    {"save_anywhere", "Save Anywhere", Kind::Switch, ""},
+};
+constexpr Row kSpeed[] = {
     {"skip_opening", "Skip the Opening", Kind::Switch, ""},
     {"instant_loading_recap", "Quick Loading Recap", Kind::Switch, ""},
     {"instant_text", "Instant Text", Kind::Switch, ""},
-    {"map_chests", "Chests on Map", Kind::Switch, ""},
-    {"save_anywhere", "Save Anywhere R1+Tri", Kind::Switch, ""},
-    {"faster_camera", "Faster Camera", Kind::Switch, ""},
-    {"free_camera", "Free Camera", Kind::Switch, ""},
-    {"dev_tools", "Developer Tools", Kind::Switch, ""},
-    {"sixty_fps", "60 FPS (Next Start)", Kind::Switch, ""},
+    {"fast_transporter", "Fast Transporters", Kind::Switch, ""},
+    {"fast_revelation", "Fast Revelation", Kind::Switch, ""},
+    {"faster_menus", "Faster Menus", Kind::Switch, ""},
+    {"quick_equipment", "Quick Equipment", Kind::Switch, ""},
+    {"quick_items", "Item Selection", Kind::Switch, ""},
+    {"seamless_saving", "Seamless Saving", Kind::Switch, ""},
 };
-constexpr Row kNumbers[] = {
-    {"field_of_view", "Field of View", Kind::Number, ""},
-    {"camera_distance", "Camera Dist.", Kind::Number, "%"},
-    {"draw_distance", "Draw Dist.", Kind::Number, "%"},
+constexpr Row kHelpers[] = {
+    {"transporter_autosave", "Transporter Autosave", Kind::Switch, ""},
+    {"button_guide", "Button Guide", Kind::Switch, ""},
+    {"objective_marker", "Objective Marker", Kind::Switch, ""},
+    {"landing_marker", "Landing Marker", Kind::Switch, ""},
+    {"map_chests", "Chests on Map", Kind::Switch, ""},
+    {"factory_autobuild", "Factory Autobuild", Kind::Switch, ""},
+    {"insect_care", "Easy Insector Care", Kind::Switch, ""},
+    {"dev_tools", "Developer Tools", Kind::Switch, ""},
+};
+constexpr Row kBattle[] = {
+    {"action_gauge", "Action Gauge", Kind::Number, "%"},
+    {"full_action_gauge", "Full Action Gauge", Kind::Switch, ""},
+    {"separate_gun_gauge", "Separate Gun Gauge", Kind::Switch, ""},
+    {"gun_auto_reload", "Gun Auto-Reload", Kind::Switch, ""},
+    {"battle_hints", "Battle Hints", Kind::Switch, ""},
+    {"allies_keep_distance", "Allies Keep Distance", Kind::Switch, ""},
+};
+constexpr Row kItems[] = {
+    {"bigger_bag", "Bag Page 7 (Next Start)", Kind::Switch, ""},
+    {"stack_limit_99", "Item Limit 99", Kind::Switch, ""},
+    {"full_bag_to_storage", "Full Bag to Storage", Kind::Switch, ""},
+    {"keep_items", "Items Never Run Out", Kind::Switch, ""},
+    {"always_drop", "Always Drop Items", Kind::Switch, ""},
+    {"drop_amount", "Items per Drop", Kind::Number, "x"},
+};
+constexpr Row kRewards[] = {
     {"encounter_rate", "Encounters", Kind::Number, "%"},
     {"battle_experience", "Experience", Kind::Number, "%"},
     {"battle_money", "Money", Kind::Number, "%"},
     {"item_drops", "Item Drops", Kind::Number, "%"},
     {"weapon_growth", "Weapon Growth", Kind::Number, "%"},
     {"shop_prices", "Shop Prices", Kind::Number, "%"},
-    {"action_gauge", "Action Gauge", Kind::Number, "%"},
-};
-
-constexpr Row kScenes[] = {
-    {"fast_transporter", "Fast Transporters", Kind::Switch, ""},
-    {"fast_revelation", "Fast Revelation", Kind::Switch, ""},
-    {"sharp_letters", "Sharp Letters", Kind::Switch, ""},
-    {"full_bag_to_storage", "Full Bag to Storage", Kind::Switch, ""},
-    {"stack_limit_99", "Item Limit 99", Kind::Switch, ""},
-    {"bigger_bag", "Bag Page 7 (Next Start)", Kind::Switch, ""},
-    {"sides", "Borders", Kind::Number, "", kSidesNames},
-    {"minimap_size", "Minimap Size", Kind::Number, "%"},
-    {"compass_size", "Compass Size", Kind::Number, "%"},
-};
-
-constexpr Row kGameplay[] = {
-    {"keep_items", "Items Never Run Out", Kind::Switch, ""},
-    {"factory_autobuild", "Factory Autobuild", Kind::Switch, ""},
-    {"full_action_gauge", "Full Action Gauge", Kind::Switch, ""},
-    {"always_drop", "Always Drop Items", Kind::Switch, ""},
-    {"drop_amount", "Items per Drop", Kind::Number, "x"},
-    {"walk_mode", "L2 Walk", Kind::Number, "", kWalkNames},
-    // Button prompts (0 auto, 1 Xbox, 2 PlayStation) as two rows of two
-    // buttons: whether they follow the controller, and which they show.
-    {"button_prompts_auto", "Prompts Follow Pad", Kind::Switch, ""},
-    {"button_prompts_style", "Prompts", Kind::Number, "", kPromptNames},
 };
 
 struct Page
 {
     const Row *rows;
     int count;
+    const char *name;
 };
+template <size_t Count>
+constexpr Page page(const Row (&rows)[Count], const char *name)
+{
+    return {rows, static_cast<int>(Count), name};
+}
 // Page 0 is the game's.
 constexpr Page kPages[] = {
-    {nullptr, kRows},
-    {kSwitches, static_cast<int>(std::size(kSwitches))},
-    {kNumbers, static_cast<int>(std::size(kNumbers))},
-    {kScenes, static_cast<int>(std::size(kScenes))},
-    {kGameplay, static_cast<int>(std::size(kGameplay))},
+    {nullptr, kRows, "Game"},
+    page(kDisplay, "Display"),
+    page(kControls, "Controls"),
+    page(kSpeed, "Speed"),
+    page(kHelpers, "Helpers"),
+    page(kBattle, "Battle"),
+    page(kItems, "Items"),
+    page(kRewards, "Rewards"),
 };
 constexpr int kPageCount = static_cast<int>(std::size(kPages));
-static_assert(std::size(kSwitches) <= kRows && std::size(kNumbers) <= kRows && std::size(kScenes) <= kRows &&
-                  std::size(kGameplay) <= kRows,
-              "a page shows kRows rows at most");
+// The last row's two buttons are the description's box and its text.
+static_assert(std::size(kDisplay) < kRows && std::size(kControls) < kRows && std::size(kSpeed) < kRows &&
+                  std::size(kHelpers) < kRows && std::size(kBattle) < kRows && std::size(kItems) < kRows &&
+                  std::size(kRewards) < kRows,
+              "a page shows kRows - 1 rows at most");
 
 struct Range
 {
@@ -215,6 +310,19 @@ uint32_t g_text = 0u;
 uint32_t g_choiceText = 0u;
 uint32_t g_choiceString = 0u;
 constexpr uint32_t kChoiceStringBytes = 16u;
+// The hint for turning the pages: a copy of the row names' list with it added.
+uint32_t g_hintList = 0u;
+uint32_t g_hintEntry = 0u;
+uint32_t g_hintString = 0u;
+uint32_t g_describeString = 0u;
+constexpr uint32_t kDescribeBytes = 64u;
+constexpr int kBoxChoice = (kRows - 1) * 2;
+constexpr int kBoxTextChoice = kBoxChoice + 1;
+// How far left of the row's first button the box begins.
+constexpr int kBoxLeft = 172;
+constexpr uint32_t kPagesHintBytes = 48u;
+constexpr int kPagesHintX = 332;
+constexpr int kPagesHintY = 18;
 // A widget's flag that centres its texts on their x.
 constexpr int16_t kCentreText = 0x1000;
 
@@ -366,20 +474,8 @@ int storedValue(const char *key)
     return found != g_values.end() ? found->second : 0;
 }
 
-// The last style picked, for when the prompts stop following the controller.
-int g_promptStyle = 1;
-
 int value(const Row &row)
 {
-    if (std::strcmp(row.key, "button_prompts_auto") == 0)
-    {
-        return storedValue("button_prompts") == 0 ? 1 : 0;
-    }
-    if (std::strcmp(row.key, "button_prompts_style") == 0)
-    {
-        const int prompts = storedValue("button_prompts");
-        return (prompts == 0 ? g_promptStyle : prompts) == 2 ? 1 : 0;
-    }
     if (std::strcmp(row.key, "free_camera") == 0)
     {
         return rg::freecamera::enabled() ? 1 : 0;
@@ -389,32 +485,8 @@ int value(const Row &row)
     return found != g_values.end() ? found->second : 0;
 }
 
-void change(const Row &row, int newValue);
-
-// The two prompt rows set the one option behind them.
-bool changePrompts(const Row &row, int newValue)
-{
-    static const Row prompts{"button_prompts", "", Kind::Number, ""};
-    if (std::strcmp(row.key, "button_prompts_auto") == 0)
-    {
-        change(prompts, newValue != 0 ? 0 : g_promptStyle);
-        return true;
-    }
-    if (std::strcmp(row.key, "button_prompts_style") == 0)
-    {
-        g_promptStyle = newValue != 0 ? 2 : 1;
-        change(prompts, g_promptStyle);
-        return true;
-    }
-    return false;
-}
-
 void change(const Row &row, int newValue)
 {
-    if (changePrompts(row, newValue))
-    {
-        return;
-    }
     {
         std::lock_guard lock(g_valuesMutex);
         g_values[row.key] = newValue;
@@ -505,9 +577,10 @@ void highlight(uint8_t *rdram, const Screen &screen, int index, const Row &row)
 {
     if (row.kind == Kind::Number && row.names)
     {
-        // The first button lit for the first name, the second for any other.
-        shade(rdram, screen, index * 2, value(row) == 0);
-        shade(rdram, screen, index * 2 + 1, value(row) != 0);
+        // Two names: the one chosen lit. More: both, as Back and Next.
+        const bool two = nameCount(row) == 2;
+        shade(rdram, screen, index * 2, !two || value(row) == 0);
+        shade(rdram, screen, index * 2 + 1, !two || value(row) != 0);
         return;
     }
     if (row.kind == Kind::Number)
@@ -689,8 +762,8 @@ void showPage(uint8_t *rdram, const Screen &screen, int page)
         setHidden(rdram, screen, index * 2 + 1, false);
         const bool named = number && row.names;
         const bool two = named && nameCount(row) == 2;
-        labelButton(rdram, screen, index, index * 2, two ? row.names[0] : nullptr);
-        labelButton(rdram, screen, index, index * 2 + 1, two ? row.names[1] : nullptr);
+        labelButton(rdram, screen, index, index * 2, two ? row.names[0] : named ? kBackWord : nullptr);
+        labelButton(rdram, screen, index, index * 2 + 1, two ? row.names[1] : named ? kNextWord : nullptr);
         highlight(rdram, screen, index, row);
     }
     writeGuest(rdram, screen.grid + 0xEu, static_cast<int16_t>(shown.count - 1));
@@ -846,6 +919,159 @@ void keepCursorOnSlider(uint8_t *rdram)
     }
 }
 
+// What the selected setting does, in a box of the game's own just under its row: the
+// last row's buttons, drawn after the others, the first stretched as a slider's track
+// and the second holding the text. No page of ours uses that row.
+void showDescription(uint8_t *rdram, const Screen &screen, int row)
+{
+    const char *line = nullptr;
+    const Page &shown = kPages[g_page];
+    if (g_page != 0 && g_saved.valid && shown.rows != nullptr && row >= 0 && row < shown.count)
+    {
+        for (const Description &description : kDescriptions)
+        {
+            if (std::strcmp(description.key, shown.rows[row].key) == 0)
+            {
+                line = description.text;
+                break;
+            }
+        }
+    }
+    if (g_page == 0)
+    {
+        return;
+    }
+    setHidden(rdram, screen, kBoxChoice, line == nullptr);
+    setHidden(rdram, screen, kBoxTextChoice, line == nullptr);
+    if (line == nullptr)
+    {
+        return;
+    }
+    char text[kDescribeBytes] = {};
+    std::snprintf(text, sizeof(text), "%s", line);
+    std::memcpy(rdram + (g_describeString & 0x1FFFFFFFu), text, sizeof(text));
+    clearWord(rdram, screen, kBoxChoice);
+    clearWord(rdram, screen, kBoxTextChoice);
+    const int16_t *first = g_saved.buttons[kBoxChoice];
+    const int16_t *second = g_saved.buttons[kBoxTextChoice];
+    int16_t box[8];
+    std::memcpy(box, first, sizeof(box));
+    const int boxRow = row + 1;
+    // The row names are drawn over the buttons: the one under the box steps aside.
+    for (int index = 0; index < shown.count; ++index)
+    {
+        const uint32_t string = g_text + static_cast<uint32_t>(index == boxRow ? kRows : index) * kTextBytes;
+        writeGuest(rdram, screen.texts + static_cast<uint32_t>(index) * kTextStride + kTextString, string);
+    }
+    box[0] = static_cast<int16_t>(first[0] - kBoxLeft);
+    box[1] = static_cast<int16_t>(first[1] + (boxRow - (kRows - 1)) * kRowHeight);
+    box[2] = static_cast<int16_t>(second[0] + second[2] - first[0] + kBoxLeft);
+    writeGuest(rdram, screen.sprites[kBoxChoice], box);
+    shade(rdram, screen, kBoxChoice, false);
+    int16_t none[8];
+    std::memcpy(none, second, sizeof(none));
+    none[2] = none[3] = none[6] = none[7] = 0;
+    writeGuest(rdram, screen.sprites[kBoxTextChoice], none);
+    shade(rdram, screen, kBoxTextChoice, true);
+    writeGuest(rdram, screen.sprites[kBoxTextChoice], none);
+    // The next row name's y, wrap flags and colour.
+    const uint32_t name = screen.texts + static_cast<uint32_t>(boxRow) * kTextStride;
+    int16_t nameY = 0;
+    uint16_t nameFlags = 0;
+    uint32_t colour = 0xFFFFFFFFu;
+    readGuest(rdram, name + 2u, nameY);
+    readGuest(rdram, name + 8u, nameFlags);
+    readGuest(rdram, name + 0xCu, colour);
+    float labelsAt[2] = {}, buttonAt[2] = {};
+    readGuest(rdram, screen.labels + kWidgetPos, labelsAt);
+    readGuest(rdram, screen.choices[kBoxTextChoice] + kWidgetPos, buttonAt);
+    const uint32_t entry = g_choiceText + static_cast<uint32_t>(kBoxTextChoice) * 2u * kTextStride;
+    uint8_t item[kTextStride] = {};
+    const int16_t x = static_cast<int16_t>(box[0] + box[2] / 2);
+    const int16_t y = static_cast<int16_t>(nameY + static_cast<int>(labelsAt[1] - buttonAt[1]));
+    std::memcpy(item + 0, &x, 2);
+    std::memcpy(item + 2, &y, 2);
+    std::memcpy(item + 4, &g_describeString, 4);
+    std::memcpy(item + 8, &nameFlags, 2);
+    std::memcpy(item + 0xC, &colour, 4);
+    std::memcpy(rdram + (entry & 0x1FFFFFFFu), item, sizeof(item));
+    const int16_t end = -1;
+    std::memcpy(rdram + ((entry + kTextStride) & 0x1FFFFFFFu), &end, sizeof(end));
+    writeGuest(rdram, screen.choices[kBoxTextChoice] + kWidgetTexts, entry);
+    int16_t flags = 0;
+    readGuest(rdram, screen.choices[kBoxTextChoice] + kWidgetFlags, flags);
+    writeGuest(rdram, screen.choices[kBoxTextChoice] + kWidgetFlags, static_cast<int16_t>(flags | kCentreText));
+}
+
+// "L1 R1: More settings" at the top of the screen, whichever screen this is: an
+// entry added to the row names' list, in a copy of that list. The screen slides
+// in, so the entry is placed again each frame.
+void showPagesHint(uint8_t *rdram)
+{
+    Screen screen;
+    if (!g_enabled.load(std::memory_order_relaxed) || g_hintList == 0u || g_hintString == 0u ||
+        g_describeString == 0u ||
+        !findScreen(rdram, screen))
+    {
+        return;
+    }
+    if (screen.texts != g_hintList)
+    {
+        int count = 0;
+        for (; count <= kRows; ++count)
+        {
+            int16_t x = -1;
+            if (!readGuest(rdram, screen.texts + static_cast<uint32_t>(count) * kTextStride, x) || x == -1)
+            {
+                break;
+            }
+        }
+        if (count == 0 || count > kRows)
+        {
+            return;
+        }
+        std::memcpy(rdram + (g_hintList & 0x1FFFFFFFu), rdram + (screen.texts & 0x1FFFFFFFu),
+                    static_cast<size_t>(count) * kTextStride);
+        std::memcpy(rdram + ((g_hintList + static_cast<uint32_t>(count) * kTextStride) & 0x1FFFFFFFu),
+                    rdram + (screen.texts & 0x1FFFFFFFu), kTextStride);
+        writeGuest(rdram, g_hintList + static_cast<uint32_t>(count) * kTextStride + kTextString, g_hintString);
+        const int16_t end = -1;
+        writeGuest(rdram, g_hintList + static_cast<uint32_t>(count + 1) * kTextStride, end);
+        g_hintEntry = g_hintList + static_cast<uint32_t>(count) * kTextStride;
+        writeGuest(rdram, screen.labels + kWidgetTexts, g_hintList);
+        if (g_saved.valid && g_saved.screen.texts == screen.texts)
+        {
+            g_saved.screen.texts = g_hintList;
+        }
+    }
+    // Where the row names' widget is on the screen, through its parents.
+    uint32_t layout = 0u;
+    readGuest(rdram, g_ui->layout, layout);
+    float atX = 0.0f, atY = 0.0f;
+    uint32_t widget = screen.labels;
+    for (int guard = 0; widget != 0u && guard < 16; ++guard)
+    {
+        float position[2] = {};
+        uint16_t parent = 0u;
+        readGuest(rdram, widget + kWidgetPos, position);
+        readGuest(rdram, widget + 2u, parent);
+        atX += position[0];
+        atY += position[1];
+        widget = parent != 0u ? findWidget(rdram, layout, parent) : 0u;
+    }
+    const int16_t x = static_cast<int16_t>(kPagesHintX - static_cast<int>(atX));
+    const int16_t y = static_cast<int16_t>(kPagesHintY - static_cast<int>(atY));
+    writeGuest(rdram, g_hintEntry, x);
+    writeGuest(rdram, g_hintEntry + 2u, y);
+    // Which page this is, between the buttons that turn them.
+    char words[kPagesHintBytes] = {};
+    std::snprintf(words, sizeof(words), "[l1] %s %d/%d [r1]", kPages[g_page].name, g_page + 1, kPageCount);
+    std::memcpy(rdram + (g_hintString & 0x1FFFFFFFu), words, sizeof(words));
+    int16_t row = 0;
+    readGuest(rdram, screen.grid + 0x16u, row);
+    showDescription(rdram, screen, row);
+}
+
 // What each screen does each frame before reading its cursor.
 void readPad(uint8_t *rdram)
 {
@@ -873,6 +1099,7 @@ void readPad(uint8_t *rdram)
     {
         stepRow(rdram, buttons, fresh);
     }
+    showPagesHint(rdram);
 }
 
 void selectState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -904,13 +1131,9 @@ void setItemOnPage(uint8_t *rdram, R5900Context *ctx)
         }
         else if (row.names)
         {
-            // More (Borders): Cross on the left goes back one, on the right on.
-            Range range;
-            {
-                std::lock_guard lock(g_valuesMutex);
-                range = g_ranges[row.key];
-            }
-            change(row, std::clamp(value(row) + (column == 0 ? -1 : 1), range.minimum, range.maximum));
+            // More: Back and Next, round and round, so that every name can be reached.
+            const int names = nameCount(row);
+            change(row, (value(row) + (column == 0 ? names - 1 : 1)) % names);
             writeLabel(rdram, screen, index, row);
         }
         // A slider moves with left and right (stepRow), not Cross.
@@ -1072,6 +1295,9 @@ void titleClose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void install(PS2Runtime &runtime)
 {
+    g_hintList = runtime.guestCalloc(kRows + 3, kTextStride);
+    g_describeString = runtime.guestCalloc(1, kDescribeBytes);
+    g_hintString = runtime.guestCalloc(1, kPagesHintBytes);
     g_text = runtime.guestCalloc(kRows + 1, kTextBytes);
     g_choiceText = runtime.guestCalloc(kChoices * 2, kTextStride);
     g_choiceString = runtime.guestCalloc(kChoices, kChoiceStringBytes);

@@ -93,6 +93,18 @@ std::string padBindingToString(const PadBinding &binding);
 // "none" is the empty binding; text that names no input gives nothing.
 std::optional<PadBinding> padBindingFromString(const std::string &text);
 
+// What the mouse does just now (Rogue Galaxy: added): turn the camera as the right
+// stick, and which of the pad's buttons its own are, by their masks.
+struct MouseMapping {
+    bool look = false;
+    float speed = 1.0f;
+    uint32_t left = 0u;
+    uint32_t right = 0u;
+    uint32_t middle = 0u;
+    uint32_t wheelUp = 0u;
+    uint32_t wheelDown = 0u;
+};
+
 // Main-thread SDL input, published in the PS2 pad report's button/axis encoding.
 class SdlPadInput {
 public:
@@ -109,6 +121,12 @@ public:
     const PadConfig &config() const { return m_config; }
     std::vector<ControllerInfo> controllers() const;
     PadSnapshot snapshot() const { return {m_held, m_sticks}; }
+    // What was used last: 0 nothing yet, 1 a key or the mouse, 2 a controller.
+    int lastDevice() const { return m_lastDevice; }
+    void setMouseMapping(const MouseMapping &mapping);
+    // How fast the mouse is turning the camera, where 1 is a stick pushed all the way.
+    float mouseTurnX() const { return m_mouseTurnX; }
+    float mouseTurnY() const { return m_mouseTurnY; }
     // The pad as the bindings read the devices now, even while the menu
     // keeps it from the game; for a live preview of the bindings.
     PadSnapshot preview() const;
@@ -122,6 +140,8 @@ private:
         std::string guid;
         std::string serial;
         std::array<bool, SDL_GAMEPAD_AXIS_COUNT * 2> axisPressed{};
+        // Pushed far: a small signal from a resting stick or trigger isn't use.
+        std::array<bool, SDL_GAMEPAD_AXIS_COUNT> axisUsed{};
     };
     PadSnapshot sample(const bool *keys) const;
     void openGamepad(SDL_JoystickID id);
@@ -140,6 +160,17 @@ private:
     uint32_t m_suppressed = 0u;
     bool m_suppressPending = false;
     uint32_t m_sticks = 0x80808080u;
+    int m_lastDevice = 0;
+    MouseMapping m_mouse;
+    float m_mouseMovedX = 0.0f;
+    float m_mouseMovedY = 0.0f;
+    float m_mouseTurnX = 0.0f;
+    float m_mouseTurnY = 0.0f;
+    uint64_t m_mouseLastPoll = 0u;
+    bool m_mouseLeft = false;
+    bool m_mouseRight = false;
+    bool m_mouseMiddle = false;
+    void noteDevice(int device, const char *what, int detail);
 };
 
 } // namespace dq8::gfx

@@ -59,6 +59,40 @@ PS2Runtime::RecompiledFunction g_viewSetAspect = nullptr;
 PS2Runtime::RecompiledFunction g_viewSetPerspective = nullptr;
 PS2Runtime::RecompiledFunction g_gsPktSetXyzPixel = nullptr;
 std::atomic<bool> g_enabled{false};
+// Full-screen menus at 4:3 (the menu's `menus_standard`): their 2D art is drawn for 4:3.
+std::atomic<bool> g_menusStandard{true};
+const uint8_t *g_rdram = nullptr;
+// GetGameMode's word, and the modes that are a full-screen menu: the main menu (17), the
+// transporter's (20: save, teleport, item storage).
+constexpr uint32_t kGameMode = 0x004B51A0u;
+constexpr uint32_t kMenuModes[] = {17u, 20u};
+bool g_logModes = false;
+
+bool menuShown()
+{
+    if (g_rdram == nullptr)
+    {
+        return false;
+    }
+    uint32_t mode = 0u;
+    std::memcpy(&mode, g_rdram + kGameMode, sizeof(mode));
+    if (g_logModes)
+    {
+        static std::atomic<uint32_t> last{0xFFFFFFFFu};
+        if (last.exchange(mode, std::memory_order_relaxed) != mode)
+        {
+            std::printf("[widescreen] game mode %u\n", mode);
+        }
+    }
+    for (const uint32_t menu : kMenuModes)
+    {
+        if (mode == menu)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 // The picture's width over its height, from the presenting thread.
 std::atomic<float> g_aspect{16.0f / 9.0f};
 
@@ -165,6 +199,8 @@ void gsPktSetXyzPixel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void install(PS2Runtime &runtime)
 {
+    g_rdram = runtime.memory().getRDRAM();
+    g_logModes = std::getenv("RG_MODE_LOG") != nullptr;
     const char *wide = std::getenv("RG_WIDESCREEN");
     if (wide && *wide && *wide != '0')
     {
@@ -185,7 +221,19 @@ void install(PS2Runtime &runtime)
 bool wide()
 {
     return g_enabled.load(std::memory_order_relaxed) && !rg::loading::active() &&
-           std::strcmp(rg::overlay::residentName(), "title") != 0;
+           std::strcmp(rg::overlay::residentName(), "title") != 0 &&
+           !(g_menusStandard.load(std::memory_order_relaxed) && menuShown());
+}
+
+bool menuStandardNow()
+{
+    return g_enabled.load(std::memory_order_relaxed) && g_menusStandard.load(std::memory_order_relaxed) &&
+           menuShown();
+}
+
+void setMenusStandard(bool standard)
+{
+    g_menusStandard.store(standard, std::memory_order_relaxed);
 }
 
 void setEnabled(bool enable)
