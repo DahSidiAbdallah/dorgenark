@@ -241,8 +241,8 @@ constexpr Page kPages[] = {
     page(kDisplay, "Display"),
     page(kControls, "Controls"),
     page(kGameplay, "Gameplay"),
-    page(kExtrasBattle, "Extras: Battle"),
-    page(kExtrasItems, "Extras: Items"),
+    page(kExtrasBattle, "Extras 1"),
+    page(kExtrasItems, "Extras 2"),
 };
 constexpr int kPageCount = static_cast<int>(std::size(kPages));
 // The last row's two buttons are the description's box and its text.
