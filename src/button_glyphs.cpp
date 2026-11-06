@@ -423,6 +423,49 @@ bool plateGlyph(Glyph glyph)
     return glyph == Glyph::LB || glyph == Glyph::RB || glyph == Glyph::LT || glyph == Glyph::RT;
 }
 
+// The looks of the added characters last drawn into the picture.
+uint32_t g_extrasApplied = 0xFFFFFFFFu;
+
+// The added characters' cells (art::kExtraCells), drawn into the picture as their
+// prompts look now, at the picture's own size in its nearest colours, so they show
+// with Sharp letters off too; drawn larger above that (art::drawLarger). With the
+// PlayStation's look, which has no picture for them, the circle, triangle and square
+// stand there, each its own content.
+void drawExtras(const Picture &pic)
+{
+    uint8_t clear = 0u;
+    for (int index = 0; index < 256; ++index)
+    {
+        if (pic.clut[clutEntry(index) * 4 + 3] == 0u)
+        {
+            clear = static_cast<uint8_t>(index);
+            break;
+        }
+    }
+    std::vector<uint8_t> rgba;
+    for (size_t extra = 0; extra < kExtraCount; ++extra)
+    {
+        const art::ExtraCell &to = art::kExtraCells[extra];
+        const bool drawn = art::drawPrompt(to.prompt, kFaceSize, kFaceSize, 0.0f, 0.0f, float(kFaceSize),
+                                           float(kFaceSize), 1u, rgba);
+        const Cell &from = kCells[1u + extra];
+        for (int y = 0; y < kFaceSize; ++y)
+        {
+            for (int x = 0; x < kFaceSize; ++x)
+            {
+                uint8_t index = originalAt(from.x + x, from.y + y);
+                if (drawn)
+                {
+                    const uint8_t *texel = &rgba[(static_cast<size_t>(y) * kFaceSize + x) * 4u];
+                    index = texel[3] < 0x40u ? clear : nearest(pic, Rgb{texel[0], texel[1], texel[2]});
+                }
+                pic.pixels[swizzled(to.x + x, to.y + y)] = index;
+            }
+        }
+    }
+    g_extrasApplied = art::promptLooksVersion();
+}
+
 void apply(uint8_t *rdram, uint32_t packed)
 {
     Picture pic;
@@ -463,6 +506,7 @@ void apply(uint8_t *rdram, uint32_t packed)
             pic.pixels[swizzled(x, y)] = region.at[y][x];
         }
     }
+    drawExtras(pic);
     g_applied = packed;
     g_labelsApplied = g_labelsChanged.load(std::memory_order_relaxed);
 }
@@ -493,20 +537,7 @@ void afterLoad(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t)
             g_original[static_cast<size_t>(y) * kRegionWidth + x] = pic.pixels[swizzled(x, y)];
         }
     }
-    // The added characters' cells: the circle, triangle and square buttons copied there,
-    // each its own content (drawn larger as the prompts, art::drawLarger).
-    for (size_t extra = 0; extra < kExtraCount; ++extra)
-    {
-        const Cell &from = kCells[1u + extra];
-        const art::ExtraCell &to = art::kExtraCells[extra];
-        for (int y = 0; y < kFaceSize; ++y)
-        {
-            for (int x = 0; x < kFaceSize; ++x)
-            {
-                pic.pixels[swizzled(to.x + x, to.y + y)] = originalAt(from.x + x, from.y + y);
-            }
-        }
-    }
+    drawExtras(pic);
     g_loaded = true;
     g_applied = 0u;
     if (const uint32_t wanted = g_wanted.load(std::memory_order_relaxed); wanted != 0u)
@@ -557,7 +588,8 @@ void gaijiGetTex(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (g_loaded)
     {
         if (const uint32_t wanted = g_wanted.load(std::memory_order_relaxed);
-            wanted != g_applied || g_labelsChanged.load(std::memory_order_relaxed) != g_labelsApplied)
+            wanted != g_applied || g_labelsChanged.load(std::memory_order_relaxed) != g_labelsApplied ||
+            art::promptLooksVersion() != g_extrasApplied)
         {
             apply(rdram, wanted);
         }
