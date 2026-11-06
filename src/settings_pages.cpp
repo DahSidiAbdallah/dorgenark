@@ -176,7 +176,6 @@ constexpr Description kDescriptions[] = {
 // The pages, by what they're for.
 constexpr Row kDisplay[] = {
     {"widescreen", "Widescreen", Kind::Switch, ""},
-    {"menus_standard", "4:3 Menus", Kind::Switch, ""},
     {"sixty_fps", "60 FPS (Next Start)", Kind::Switch, ""},
     {"field_of_view", "Field of View", Kind::Number, ""},
     {"draw_distance", "Draw Dist.", Kind::Number, "%"},
@@ -186,59 +185,43 @@ constexpr Row kDisplay[] = {
     {"compass_size", "Compass Size", Kind::Number, "%"},
 };
 constexpr Row kControls[] = {
-    {"camera_distance", "Camera Dist.", Kind::Number, "%"},
-    {"faster_camera", "Faster Camera", Kind::Switch, ""},
-    {"camera_look_up", "Camera Look Up", Kind::Switch, ""},
-    {"free_camera", "Free Camera", Kind::Switch, ""},
-    {"walk_mode", "[l2] Walk", Kind::Number, "", kWalkNames},
     {"input_prompts", "Prompts", Kind::Number, "", kPromptNames},
     {"mouse_control", "Mouse Control", Kind::Switch, ""},
     {"mouse_speed", "Mouse Speed", Kind::Number, "%"},
-    {"save_anywhere", "Save Anywhere", Kind::Switch, ""},
+    {"camera_distance", "Camera Dist.", Kind::Number, "%"},
+    {"faster_camera", "Faster Camera", Kind::Switch, ""},
+    {"camera_look_up", "Camera Look Up", Kind::Switch, ""},
+    {"walk_mode", "[l2] Walk", Kind::Number, "", kWalkNames},
 };
-constexpr Row kSpeed[] = {
+constexpr Row kGameplay[] = {
+    {"instant_text", "Instant Text", Kind::Switch, ""},
     {"skip_opening", "Skip the Opening", Kind::Switch, ""},
     {"instant_loading_recap", "Quick Loading Recap", Kind::Switch, ""},
-    {"instant_text", "Instant Text", Kind::Switch, ""},
-    {"fast_transporter", "Fast Transporters", Kind::Switch, ""},
-    {"faster_menus", "Faster Menus", Kind::Switch, ""},
-    {"quick_equipment", "Quick Equipment", Kind::Switch, ""},
-    {"quick_items", "Item Selection", Kind::Switch, ""},
-    {"seamless_saving", "Seamless Saving", Kind::Switch, ""},
-};
-constexpr Row kHelpers[] = {
-    {"transporter_autosave", "Transporter Autosave", Kind::Switch, ""},
     {"button_guide", "Button Guide", Kind::Switch, ""},
     {"objective_marker", "Objective Marker", Kind::Switch, ""},
     {"landing_marker", "Landing Marker", Kind::Switch, ""},
     {"map_chests", "Chests on Map", Kind::Switch, ""},
-    {"factory_autobuild", "Factory Autobuild", Kind::Switch, ""},
     {"insect_care", "Easy Insector Care", Kind::Switch, ""},
-    {"dev_tools", "Developer Tools", Kind::Switch, ""},
+    {"factory_autobuild", "Factory Autobuild", Kind::Switch, ""},
 };
-constexpr Row kBattle[] = {
+constexpr Row kExtrasBattle[] = {
     {"action_gauge", "Action Gauge", Kind::Number, "%"},
     {"full_action_gauge", "Full Action Gauge", Kind::Switch, ""},
-    {"separate_gun_gauge", "Separate Gun Gauge", Kind::Switch, ""},
-    {"gun_auto_reload", "Gun Auto-Reload", Kind::Switch, ""},
-    {"battle_hints", "Battle Hints", Kind::Switch, ""},
     {"allies_keep_distance", "Allies Keep Distance", Kind::Switch, ""},
-};
-constexpr Row kItems[] = {
-    {"bigger_bag", "Bag Page 7 (Next Start)", Kind::Switch, ""},
-    {"stack_limit_99", "Item Limit 99", Kind::Switch, ""},
-    {"full_bag_to_storage", "Full Bag to Storage", Kind::Switch, ""},
-    {"keep_items", "Items Never Run Out", Kind::Switch, ""},
-    {"always_drop", "Always Drop Items", Kind::Switch, ""},
-    {"drop_amount", "Items per Drop", Kind::Number, "x"},
-};
-constexpr Row kRewards[] = {
+    {"save_anywhere", "Save Anywhere", Kind::Switch, ""},
     {"encounter_rate", "Encounters", Kind::Number, "%"},
     {"battle_experience", "Experience", Kind::Number, "%"},
     {"battle_money", "Money", Kind::Number, "%"},
-    {"item_drops", "Item Drops", Kind::Number, "%"},
     {"weapon_growth", "Weapon Growth", Kind::Number, "%"},
+};
+constexpr Row kExtrasItems[] = {
+    {"item_drops", "Item Drops", Kind::Number, "%"},
     {"shop_prices", "Shop Prices", Kind::Number, "%"},
+    {"keep_items", "Items Never Run Out", Kind::Switch, ""},
+    {"always_drop", "Always Drop Items", Kind::Switch, ""},
+    {"drop_amount", "Items per Drop", Kind::Number, "x"},
+    {"stack_limit_99", "Item Limit 99", Kind::Switch, ""},
+    {"bigger_bag", "Bag Page 7 (Next Start)", Kind::Switch, ""},
 };
 
 struct Page
@@ -257,17 +240,14 @@ constexpr Page kPages[] = {
     {nullptr, kRows, "Game"},
     page(kDisplay, "Display"),
     page(kControls, "Controls"),
-    page(kSpeed, "Speed"),
-    page(kHelpers, "Helpers"),
-    page(kBattle, "Battle"),
-    page(kItems, "Items"),
-    page(kRewards, "Rewards"),
+    page(kGameplay, "Gameplay"),
+    page(kExtrasBattle, "Extras: Battle"),
+    page(kExtrasItems, "Extras: Items"),
 };
 constexpr int kPageCount = static_cast<int>(std::size(kPages));
 // The last row's two buttons are the description's box and its text.
-static_assert(std::size(kDisplay) < kRows && std::size(kControls) < kRows && std::size(kSpeed) < kRows &&
-                  std::size(kHelpers) < kRows && std::size(kBattle) < kRows && std::size(kItems) < kRows &&
-                  std::size(kRewards) < kRows,
+static_assert(std::size(kDisplay) < kRows && std::size(kControls) < kRows && std::size(kGameplay) < kRows &&
+                  std::size(kExtrasBattle) < kRows && std::size(kExtrasItems) < kRows,
               "a page shows kRows - 1 rows at most");
 
 struct Range

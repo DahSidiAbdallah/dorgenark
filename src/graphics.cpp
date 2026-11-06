@@ -811,9 +811,18 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "The game draws a wider view, and the HUD over the scene and the movies fit it; with Display > Aspect "
          "ratio on Auto the picture fills the window, whatever its shape, once a game is loaded.",
          false},
-        {"menus_standard", "4:3 menus",
-         "With Widescreen on, the main menu is shown at 4:3 with bars at its sides, as the game draws it, "
-         "instead of stretched to the window.",
+        {"field_of_view", "Field of view",
+         "How wide the camera sees while exploring and in battle, in degrees across a 4:3 picture (the game's is "
+         "52); a wide picture adds to it. Scenes keep their own camera.",
+         false, 40, 90, 52, "%d degrees", 2},
+        {"draw_distance", "Draw distance",
+         "How far away the scenery and the objects are still drawn, against the game's (1.0x), the fog thinned "
+         "in step. Most of Salgin has no limit to raise; the open areas gain more. From the next map loaded.",
+         false, 100, 400, 100, kTimes, 25},
+        {"sharp_letters", "Sharp letters",
+         "Above 1x, the game's letters are traced into smooth outlines and drawn at the internal resolution, "
+         "with a round black border, instead of enlarged as blocks. Each new letter is made the first time it "
+         "shows, in a frame or two.",
          true},
         {"minimap_size", "Minimap size",
          "The map in the field's corner, against the game's size (1.0x), smaller toward its corner. The "
@@ -822,142 +831,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"compass_size", "Compass size",
          "The compass in the field's corner, against the game's size (1.0x), smaller toward its corner.", false, 50,
          100, 100, kTimes, 5},
-        {"field_of_view", "Field of view",
-         "How wide the camera sees while exploring and in battle, in degrees across a 4:3 picture (the game's is "
-         "52); a wide picture adds to it. Scenes keep their own camera.",
-         false, 40, 90, 52, "%d degrees", 2},
-        {"camera_distance", "Camera distance",
-         "How far the camera stays from the party, against the game's (1.0x).",
-         false, 70, 160, 100, kTimes, 5},
-        {"faster_camera", "Faster camera rotation",
-         "The stick turns the camera twice as fast, exploring, in battle and in the first-person view. Otherwise "
-         "it turns at the game's speed, at 60 frames a second as at 30.",
-         false},
-        {"draw_distance", "Draw distance",
-         "How far away the scenery and the objects are still drawn, against the game's (1.0x), the fog thinned "
-         "in step. Most of Salgin has no limit to raise; the open areas gain more. From the next map loaded.",
-         false, 100, 400, 100, kTimes, 25},
-        {"free_camera", "Free camera (F6)",
-         "The camera leaves the party, which stands still, and the controller moves it: the left stick moves the "
-         "point it looks at (Square held, faster; L2 held, up and down), the right stick turns it around that "
-         "point and tilts it (R2 held, nearer and farther). Turn it off, or press F6, to play again. Off at every "
-         "start.",
-         false, 0, 0, 0, "", 1, false},
         {"input_prompts", "Button prompts",
          "The buttons shown in the game's text. Automatic: whatever you used last. Your keyboard's keys as they are "
          "bound in Controls, or a controller's: an Xbox controller's A, B, X, Y, LB, RB, LT and RT, and the "
          "PlayStation's with a PlayStation or Nintendo controller. Xbox, PlayStation and Keyboard: always those.",
          false, 0, 3, 0, "", 1, true, false, "", {"Automatic", "Xbox", "PlayStation", "Keyboard"}},
-        {"sharp_letters", "Sharp letters",
-         "Above 1x, the game's letters are traced into smooth outlines and drawn at the internal resolution, "
-         "with a round black border, instead of enlarged as blocks. Each new letter is made the first time it "
-         "shows, in a frame or two.",
-         true},
-        {"skip_opening", "Skip the opening",
-         "At boot, the Sony and Level-5 logos and the opening movie give way to the title screen at once.", false},
-        {"instant_loading_recap", "Show the loading recap at once",
-         "When a game loads, the story so far appears whole instead of line by line, and Press X comes as soon as "
-         "it has loaded.",
-         false},
-        {"instant_text", "Instant text",
-         "Dialogue and messages appear a page at a time instead of letter by letter, as the game itself does "
-         "where a scene asks for it; the pauses written into the text stay.",
-         false},
-        {"map_chests", "Chests on the map",
-         "The chests not yet opened show on the maps in the parts you have explored, as the game shows them once "
-         "every save point of a planet is activated. Nothing is saved: the planet's own completion still comes.",
-         false},
-        {"save_anywhere", "Save anywhere (R1 + Triangle)",
-         "In the field, Triangle with R1 held opens the transporter's menu wherever the main menu could open: save, "
-         "teleport, exchange points and item storage. A save made away from a transporter loads at the area's "
-         "transporter.",
-         false},
-        {"fast_transporter", "Fast transporters",
-         "A transporter's warp plays at up to twice the speed. The music and the sounds keep their pace.", false},
-        {"check_updates", "Check for new versions",
-         "At each start the game asks GitHub for this project's releases (nothing is sent but the request) and, "
-         "when a newer one is out, says so and links to it from the menu's About window.",
-         true},
-        {"full_bag_to_storage", "Full bag to storage",
-         "An item found when the bag has no room for it (no free space, or as many of that item as the bag "
-         "holds) goes to the transporter's item storage, instead of the overflow the game makes you sort out in "
-         "the item menu, or losing it when that is full too. Shops and the Factory still ask for room in the "
-         "bag.",
-         false},
-        {"stack_limit_99", "Item limit 99",
-         "Every item that stacks can be carried up to 99 in the bag. The game holds some to 20, 30 or 50, healing "
-         "items and boosts among them. Off again, nothing carried is lost; more just cannot be added.",
-         false},
-        {"bigger_bag", "Seventh bag page",
-         "The bag gets a seventh page: 280 spaces instead of 240. The transporter's storage keeps its 320. A save "
-         "made with it still loads without it: the seventh page's items are kept, hidden, until it is on again. "
-         "Takes effect the next time the game starts.",
-         false, 0, 0, 0, "", 1, true, true},
-        {"encounter_rate", "Encounter rate",
-         "How often random battles come, against the game's (1.0x); 0.0x turns them off. The story's battles stay.",
-         false, 0, 300, 100, kTimes, 10},
-        {"battle_experience", "Experience from battles",
-         "The experience a won battle gives, against the game's (1.0x), up to the game's 9999 a battle.",
-         false, 0, 500, 100, kTimes, 25},
-        {"battle_money", "Money from battles",
-         "The money defeated enemies leave, against the game's (1.0x). Selling, chests and rewards stay as they are.",
-         false, 0, 500, 100, kTimes, 25},
-        {"item_drops", "Item drops",
-         "How likely defeated enemies are to leave each of their items, against the game's (1.0x): most have a 2 "
-         "to 10% chance, which 10.0x makes 20 to 100%; 0.0x for none. A battle still gives three kinds of items "
-         "at most, as the game does.",
-         false, 0, 1000, 100, kTimes, 50},
-        {"weapon_growth", "Weapon growth",
-         "How fast weapons grow in won battles, against the game's (1.0x): each battle fills a weapon's gauge by "
-         "1 (15 to full), then raises one of its attributes by 1, which 3.0x makes 3.",
-         false, 100, 1000, 100, kTimes, 100},
-        {"shop_prices", "Shop prices",
-         "What shops ask for their items, against the game's (1.0x). Below 1.0x nothing sells for more than it "
-         "costs, so buying and selling back makes no money.",
-         false, 10, 200, 100, kTimes, 10},
-        {"action_gauge", "Action gauge speed",
-         "How fast the party's action gauge fills again in battle, against the game's (1.0x).",
-         false, 25, 400, 200, kTimes, 25},
-        {"keep_items", "Items never run out",
-         "Using an item leaves as many as before: potions in battle and the menus, items put into the Revelation "
-         "Flow and materials the Factory uses. Getting items still adds to them. Selling one keeps it too.",
-         false},
-        {"factory_autobuild", "Factory Autobuild",
-         "With a production plan picked and its materials in the bag, Run in the Factory succeeds: no parts, "
-         "routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. "
-         "Square on the Factory's main menu turns it on and off too.",
-         true},
-        {"insect_care", "Easy Insector care",
-         "Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up "
-         "their life; their hungry marker always shows. The game also tells you when a trap has caught something, and "
-         "why a spot won't take a trap.",
-         true},
-        {"battle_hints", "Battle hints",
-         "When your attack lands for no damage, the battle's message window says what to try: a Charge Attack or a "
-         "Jump Attack.",
-         true},
-        {"gun_auto_reload", "Gun auto-reload",
-         "A gun that runs out reloads three times as fast, with no limit on reloads in a battle.",
-         true},
-        {"separate_gun_gauge", "Separate gun gauge",
-         "Firing a gun no longer uses the Action Gauge. The gun runs on its ammunition and the sword on the gauge, so "
-         "each runs out on its own and switching between them pays off.",
-         true},
-        {"landing_marker", "Landing marker",
-         "While you're in the air, an arrow on the ground shows the spot directly below you.",
-         true},
-        {"button_guide", "Button guide",
-         "A short list in the corner of what the buttons do while exploring and in battle, with your keyboard's "
-         "keys or your controller's buttons.",
-         true},
-        {"objective_marker", "Objective marker",
-         "In the field, an arrow and a distance show the story markers the game puts on your map in this location; "
-         "off screen, the arrow sits at the edge and points the way.",
-         true},
-        {"camera_look_up", "Camera look up",
-         "The field camera can go down to the ground and look up at the party, by the mouse or the stick, and stays "
-         "at the angle you leave it.",
-         true},
         {"mouse_control", "Mouse control",
          "In the field and in battle the mouse turns the camera, left click attacks and talks, right click fires "
          "the gun and the middle button jumps. In menus the pointer moves the cursor, left click confirms, right "
@@ -966,46 +844,57 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"mouse_speed", "Mouse speed",
          "How fast the mouse turns the camera.",
          false, 25, 300, 100, "%d%%", 25},
-        {"quick_equipment", "Quick equipment",
-         "Choosing a slot in the main menu goes straight to its list, strongest first. Square on the slots puts on the "
-         "strongest weapons and clothes.",
-         true},
-        {"transporter_autosave", "Transporter autosave",
-         "Stepping onto a transporter saves the game, with a sound and a Saving sign, to a file of its own: the last "
-         "on the card, never one you chose.",
-         true},
-        {"seamless_saving", "Seamless saving",
-         "Saving and loading skip the memory card checks and the choice of memory card slot, run much faster, and "
-         "their messages no longer mention the console.",
-         true},
-        {"quick_items", "Item selection",
-         "On the Items screen, Square marks items across the pages, Cross puts the marked ones where the cursor is, "
-         "and R2 sends them to the transporter's storage. On the overflow page, R2 with none marked sends everything.",
-         true},
-        {"faster_menus", "Faster menus",
-         "The main menu's fades and slides run at twice the speed.",
-         true},
-        {"allies_keep_distance", "Allies keep distance",
-         "In battle, your allies stop further from the enemies they head for. An ally with a sword may swing short "
-         "of its target, so this is off by default.",
+        {"camera_distance", "Camera distance",
+         "How far the camera stays from the party, against the game's (1.0x).",
+         false, 70, 160, 100, kTimes, 5},
+        {"faster_camera", "Faster camera rotation",
+         "The stick turns the camera twice as fast, exploring, in battle and in the first-person view. Otherwise "
+         "it turns at the game's speed, at 60 frames a second as at 30.",
          false},
-        {"full_action_gauge", "Full action gauge",
-         "The party's action gauge stays full in battle: attacks cost nothing from it. The enemies' gauges are "
-         "as they are.",
-         false},
-        {"always_drop", "Enemies always drop",
-         "Each defeated enemy leaves every item it can, instead of each at its own chance. A battle still gives "
-         "three kinds of items at most, as the game does.",
-         false},
-        {"drop_amount", "Items per drop",
-         "How many of an item a drop gives, 1 being the game's; the results screen shows the number given. "
-         "Each item's own limit still applies.",
-         false, 1, 10, 1, "x%d", 1},
+        {"camera_look_up", "Camera look up",
+         "The field camera can go down to the ground and look up at the party, by the mouse or the stick, and stays "
+         "at the angle you leave it.",
+         true},
         {"walk_mode", "L2 walk",
          "In the field the party's leader runs at any tilt of the stick, and walks only with L2: while it is held "
          "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
          "in battle.",
          false, 0, 1, 0, "", 1, true, false, "", {"Hold", "Toggle"}},
+        {"instant_text", "Instant text",
+         "Dialogue and messages appear a page at a time instead of letter by letter, as the game itself does "
+         "where a scene asks for it; the pauses written into the text stay.",
+         false},
+        {"skip_opening", "Skip the opening",
+         "At boot, the Sony and Level-5 logos and the opening movie give way to the title screen at once.", false},
+        {"instant_loading_recap", "Show the loading recap at once",
+         "When a game loads, the story so far appears whole instead of line by line, and Press X comes as soon as "
+         "it has loaded.",
+         false},
+        {"button_guide", "Button guide",
+         "A short list in the corner of what the buttons do while exploring and in battle, with your keyboard's "
+         "keys or your controller's buttons.",
+         true},
+        {"objective_marker", "Objective marker",
+         "In the field, an arrow and a distance show the story markers the game puts on your map in this location; "
+         "off screen, the arrow sits at the edge and points the way.",
+         true},
+        {"landing_marker", "Landing marker",
+         "While you're in the air, an arrow on the ground shows the spot directly below you.",
+         true},
+        {"map_chests", "Chests on the map",
+         "The chests not yet opened show on the maps in the parts you have explored, as the game shows them once "
+         "every save point of a planet is activated. Nothing is saved: the planet's own completion still comes.",
+         false},
+        {"insect_care", "Easy Insector care",
+         "Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up "
+         "their life; their hungry marker always shows. The game also tells you when a trap has caught something, and "
+         "why a spot won't take a trap.",
+         true},
+        {"factory_autobuild", "Factory Autobuild",
+         "With a production plan picked and its materials in the bag, Run in the Factory succeeds: no parts, "
+         "routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. "
+         "Square on the Factory's main menu turns it on and off too.",
+         true},
         {"director_cut_balance", "Director's Cut balance",
          "Battles with the numbers of the Japanese Director's Cut, which the US release did not get: smaller "
          "groups of enemies, the Rosencaster and Starship Factory enemies and three story fights weaker, the Area "
@@ -1026,6 +915,69 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "leader and guards. It needs that disc: run Install-Undub.bat in the game's folder and pick your "
          "Japanese disc image. Takes effect the next time the game starts.",
          false, 0, 0, 0, "", 1, true, true},
+        {"check_updates", "Check for new versions",
+         "At each start the game asks GitHub for this project's releases (nothing is sent but the request) and, "
+         "when a newer one is out, says so and links to it from the menu's About window.",
+         true},
+        {"action_gauge", "Action gauge speed",
+         "How fast the party's action gauge fills again in battle, against the game's (1.0x).",
+         false, 25, 400, 200, kTimes, 25},
+        {"full_action_gauge", "Full action gauge",
+         "The party's action gauge stays full in battle: attacks cost nothing from it. The enemies' gauges are "
+         "as they are.",
+         false},
+        {"allies_keep_distance", "Allies keep distance",
+         "In battle, your allies stop further from the enemies they head for. An ally with a sword may swing short "
+         "of its target, so this is off by default.",
+         false},
+        {"save_anywhere", "Save anywhere (R1 + Triangle)",
+         "In the field, Triangle with R1 held opens the transporter's menu wherever the main menu could open: save, "
+         "teleport, exchange points and item storage. A save made away from a transporter loads at the area's "
+         "transporter.",
+         false},
+        {"encounter_rate", "Encounter rate",
+         "How often random battles come, against the game's (1.0x); 0.0x turns them off. The story's battles stay.",
+         false, 0, 300, 100, kTimes, 10},
+        {"battle_experience", "Experience from battles",
+         "The experience a won battle gives, against the game's (1.0x), up to the game's 9999 a battle.",
+         false, 0, 500, 100, kTimes, 25},
+        {"battle_money", "Money from battles",
+         "The money defeated enemies leave, against the game's (1.0x). Selling, chests and rewards stay as they are.",
+         false, 0, 500, 100, kTimes, 25},
+        {"weapon_growth", "Weapon growth",
+         "How fast weapons grow in won battles, against the game's (1.0x): each battle fills a weapon's gauge by "
+         "1 (15 to full), then raises one of its attributes by 1, which 3.0x makes 3.",
+         false, 100, 1000, 100, kTimes, 100},
+        {"item_drops", "Item drops",
+         "How likely defeated enemies are to leave each of their items, against the game's (1.0x): most have a 2 "
+         "to 10% chance, which 10.0x makes 20 to 100%; 0.0x for none. A battle still gives three kinds of items "
+         "at most, as the game does.",
+         false, 0, 1000, 100, kTimes, 50},
+        {"shop_prices", "Shop prices",
+         "What shops ask for their items, against the game's (1.0x). Below 1.0x nothing sells for more than it "
+         "costs, so buying and selling back makes no money.",
+         false, 10, 200, 100, kTimes, 10},
+        {"keep_items", "Items never run out",
+         "Using an item leaves as many as before: potions in battle and the menus, items put into the Revelation "
+         "Flow and materials the Factory uses. Getting items still adds to them. Selling one keeps it too.",
+         false},
+        {"always_drop", "Enemies always drop",
+         "Each defeated enemy leaves every item it can, instead of each at its own chance. A battle still gives "
+         "three kinds of items at most, as the game does.",
+         false},
+        {"drop_amount", "Items per drop",
+         "How many of an item a drop gives, 1 being the game's; the results screen shows the number given. "
+         "Each item's own limit still applies.",
+         false, 1, 10, 1, "x%d", 1},
+        {"stack_limit_99", "Item limit 99",
+         "Every item that stacks can be carried up to 99 in the bag. The game holds some to 20, 30 or 50, healing "
+         "items and boosts among them. Off again, nothing carried is lost; more just cannot be added.",
+         false},
+        {"bigger_bag", "Seventh bag page",
+         "The bag gets a seventh page: 280 spaces instead of 240. The transporter's storage keeps its 320. A save "
+         "made with it still loads without it: the seventh page's items are kept, hidden, until it is on again. "
+         "Takes effect the next time the game starts.",
+         false, 0, 0, 0, "", 1, true, true},
         {"text_language", "Text",
          "The game's text, menus and scenes, in one of the European release's languages, from your European disc "
          "(SCES-54552): run Install-European.bat in the game's folder once and pick that disc's image. Without "
@@ -1038,18 +990,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "once and pick your Japanese disc image. Without them the voices stay English. A few lines have no "
          "Japanese voice and play silent. Takes effect the next time the game starts.",
          false, 0, 0, 0, "", 1, true, true, "language"},
-        {"native_renderer", "Native renderer",
-         "Experimental, for development: the models and the post effects drawn by the PC's renderer instead of "
-         "through the emulation of the PS2's graphics chip, as that work lands; for now it changes nothing. Off, "
-         "everything goes through the emulation. Takes effect the next time the game starts.",
-         false, 0, 0, 0, "", 1, true, true},
-        {"dev_tools", "Developer tools",
-         "The tools the developers left in the game, switched off for release. Main menu: R3 shows every item's "
-         "icon, R1 + R3 a list of them, and Cross gives one of the one picked. Help pages and info list: R1 + "
-         "Select unlocks every entry. Bestiary: Select fills it. Revelation Flow: R2 + Triangle gives one of each "
-         "item the picked cell asks for. Paused in a scene: Triangle + R1 + R2 ends it, also one the game would "
-         "not let you skip, which can leave the story out of order.",
-         false},
     };
     // One switch for each pack found, on a page of their own in the menu (F1 > Settings > Textures).
     for (const rg::texturePack::PackInfo &pack : rg::texturePack::packs())
@@ -1064,12 +1004,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         host.gameOptions.push_back(std::move(option));
     }
     host.gameSections = {
-        {"sixty_fps", "Camera and view"},
-        {"skip_opening", "Convenience"},
-        {"encounter_rate", "Battles and rewards"},
-        {"keep_items", "Gameplay"},
-        {"native_renderer", "Rendering"},
-        {"dev_tools", "Developers"},
+        {"sixty_fps", "Display"},
+        {"input_prompts", "Controls"},
+        {"instant_text", "Gameplay"},
+        {"action_gauge", "Extras"},
     };
     // The game's own Settings screen shows them on pages of its own.
     for (const dq8::ui::GameOption &option : host.gameOptions)
@@ -1083,6 +1021,18 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     }
     // And Display > Borders: Black, Blurred, Image.
     rg::settingspages::setRange("sides", 0, 2, 1, 0);
+    // Part of the game now, no longer options (the settings cleanup, 2026-11-06).
+    rg::widescreen::setMenusStandard(true);
+    rg::quickscenes::setFastTransporter(true);
+    rg::inventory::setFullBagToStorage(true);
+    rg::gunreload::setEnabled(true);
+    rg::gunreload::setSeparateGauge(true);
+    rg::menuequip::setQuickEquip(true);
+    rg::menuequip::setFastMenus(true);
+    rg::menuequip::setQuickItems(true);
+    rg::transportersave::setEnabled(true);
+    rg::pcsaves::setEnabled(true);
+    rg::battlehints::setEnabled(true);
     host.setGameOption = &applyGameOption;
     host.gameOptionState = [](const std::string &key) { return key == "free_camera" && rg::freecamera::enabled(); };
     host.setGameNumber = &applyGameNumber;
