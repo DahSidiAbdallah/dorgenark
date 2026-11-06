@@ -635,7 +635,30 @@ void requestProfileWindow()
 
 void noteFrameTime(double seconds)
 {
-    if (g_autoThresholdMillis <= 0.0)
+    // RG_PACE_LOG=1: every 300 presentations, how evenly they came.
+    static const bool paceLog = std::getenv("RG_PACE_LOG") != nullptr;
+    if (paceLog)
+    {
+        static int count = 0, over18 = 0, over25 = 0, over40 = 0;
+        static double sum = 0.0, sumSq = 0.0, longest = 0.0;
+        const double ms = seconds * 1000.0;
+        ++count;
+        sum += ms;
+        sumSq += ms * ms;
+        longest = ms > longest ? ms : longest;
+        over18 += ms > 18.5 ? 1 : 0;
+        over25 += ms > 25.0 ? 1 : 0;
+        over40 += ms > 40.0 ? 1 : 0;
+        if (count == 300)
+        {
+            const double mean = sum / count;
+            const double spread = std::sqrt(std::max(0.0, sumSq / count - mean * mean));
+            std::fprintf(stderr, "[pace] 300 frames: mean %.2f ms, spread %.2f, over 18.5 ms %d, over 25 %d, over 40 %d, longest %.1f\n",
+                         mean, spread, over18, over25, over40, longest);
+            count = over18 = over25 = over40 = 0;
+            sum = sumSq = longest = 0.0;
+        }
+    }    if (g_autoThresholdMillis <= 0.0)
     {
         return;
     }
