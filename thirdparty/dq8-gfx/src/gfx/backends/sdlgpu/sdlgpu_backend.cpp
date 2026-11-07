@@ -2896,9 +2896,15 @@ struct SdlGpuBackend::Impl {
                 // copies of reinterpreted pixels. Filtering between native
                 // pixels would blend neighbouring halfwords, so they sample
                 // on the native grid too, bilinear or not.
+                // A one-to-one sprite only when its texture is art from local
+                // memory: a rendered target (the characters' offscreen picture,
+                // laid back over the frame by sub-pixel steps for their outline)
+                // holds the detail of the larger scale, and on the native grid
+                // the outline's steps were lost and came out a pale double of the
+                // character (Rogue Galaxy: added).
                 if (state.prim.fst && color->scale > 1u && !largerTexture && !wholeScale &&
                     (!state.linearFilter || color->psm == GS_PSM_CT16 || color->psm == GS_PSM_CT16S ||
-                     spriteOneToOne(batch)))
+                     (plainTexture && spriteOneToOne(batch))))
                     control |= kFragFlagNativeGrid |
                                (std::min<uint32_t>(color->scale, 15u) << kFragTargetScaleShift);
                 textureWidth = static_cast<float>(std::max<uint16_t>(state.textureWidth, 1u));

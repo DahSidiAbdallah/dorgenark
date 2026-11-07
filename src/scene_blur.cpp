@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 #include "ps2_runtime.h"
 #include "scene_timing.h"
@@ -30,10 +31,42 @@ void dofDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_dofDraw(rdram, ctx, runtime);
 }
 
+// Test switches: RG_NO_GLARE (TaskDrawGlare's GlareFilterDraw, 0x17A0D0), RG_NO_FOCUS
+// (TaskDrawFocus's FocusFilterDraw, 0x17C000), RG_NO_CBLUR (GameSceneCBlurDraw, 0x1CF860).
+struct Skip
+{
+    const char *env;
+    uint32_t address;
+    PS2Runtime::RecompiledFunction original;
+    bool skip;
+};
+Skip g_skips[] = {
+    {"RG_NO_GLARE", 0x0017A0D0u, nullptr, false},
+    {"RG_NO_FOCUS", 0x0017C000u, nullptr, false},
+    {"RG_NO_CBLUR", 0x001CF860u, nullptr, false},
+};
+template <int I> void skipped(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (!g_skips[I].skip)
+    {
+        g_skips[I].original(rdram, ctx, runtime);
+    }
+}
+constexpr PS2Runtime::RecompiledFunction kSkipped[] = {&skipped<0>, &skipped<1>, &skipped<2>};
+
 } // namespace
 
 void install(PS2Runtime &runtime)
 {
+    for (size_t i = 0; i < std::size(g_skips); ++i)
+    {
+        g_skips[i].skip = std::getenv(g_skips[i].env) != nullptr;
+        if (g_skips[i].skip)
+        {
+            rg::timing::hookFunction(runtime, g_skips[i].address, kSkipped[i], g_skips[i].original);
+            std::fprintf(stderr, "[rg] %s: skipped\n", g_skips[i].env);
+        }
+    }
     if (const char *value = std::getenv("RG_DEPTH_BLUR"))
     {
         g_depthBlur.store(*value != '0', std::memory_order_relaxed);
