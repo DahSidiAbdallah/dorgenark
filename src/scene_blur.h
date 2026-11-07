@@ -3,7 +3,7 @@
 class PS2Runtime;
 
 // The maps' depth of field: the game blurs what is far from the camera by drawing a
-// half-size copy of the frame over it. Off unless the menu's Distance Blur (or RG_DEPTH_BLUR=1).
+// half-size copy of the frame over it. On, as the game has it, unless the menu's Distance Blur is off (or RG_DEPTH_BLUR=0).
 namespace rg::sceneblur
 {
 

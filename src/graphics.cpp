@@ -830,8 +830,8 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          true},
         {"distance_blur", "Distance blur",
          "The game's depth of field: what is far from the camera is drawn from a half-size copy of the frame, "
-         "so distant scenery and people look soft. Off keeps them as sharp as the rest.",
-         false},
+         "so distant scenery and people look soft, as on the PS2. Off keeps them as sharp as the rest.",
+         true},
         {"minimap_size", "Minimap size",
          "The map in the field's corner, against the game's size (1.0x), smaller toward its corner. The "
          "transporter menu's map stays as it is.",

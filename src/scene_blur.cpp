@@ -20,7 +20,7 @@ namespace
 constexpr uint32_t kDofDraw = 0x001CEFB0u;
 
 PS2Runtime::RecompiledFunction g_dofDraw = nullptr;
-std::atomic<bool> g_depthBlur{false};
+std::atomic<bool> g_depthBlur{true};
 
 void dofDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
