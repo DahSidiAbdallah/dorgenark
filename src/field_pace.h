@@ -22,7 +22,7 @@ void install(PS2Runtime &runtime);
 // L2 walks from one press to the next instead of while held.
 void setWalkToggles(bool on);
 
-// R2 held while running sprints: the leader's speed eased up to 1.8 times and back
+// R2 held while running sprints, in the field and in battle: the leader's speed eased up to 1.8 times and back
 // down when let go, the legs quickened less than that (longer strides) and the body
 // leaned into the run (RG_SPRINT_BOOST, RG_SPRINT_STRIDE, RG_SPRINT_LEAN to try others).
 void setSprintEnabled(bool on);

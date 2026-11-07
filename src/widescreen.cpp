@@ -189,14 +189,15 @@ void gsPktSetXyzPixel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const int32_t height = argument(ctx, kHeightRegister);
     if ((ra == kMovieTopLeftReturn || ra == kMovieBottomRightReturn) && wide() && width > 0 && height > 0)
     {
-        // The frame's offset stays: x and y less the bar, and less the size
-        // for the bottom right.
         const bool bottomRight = ra == kMovieBottomRightReturn;
         const Box box = widePicture(width, height);
-        const int32_t x = argument(ctx, 5) - argument(ctx, kLeftRegister) - (bottomRight ? width - 1 : 0);
-        const int32_t y = argument(ctx, 6) - argument(ctx, kTopRegister) - (bottomRight ? height - 1 : 0);
-        setArgument(ctx, 5, x + box.left + (bottomRight ? box.width - 1 : 0));
-        setArgument(ctx, 6, y + box.top + (bottomRight ? box.height - 1 : 0));
+        // What is left of x and y is the movie's own shift (MovieDrawFrame's
+        // +0x17970/+0x17974): on a 4:3 screen it lifted the picture to leave
+        // its subtitles a band below. Wide, the picture fills the frame and
+        // the shift only cut its top and left a black strip under it
+        // (2026-11-07): it is left out.
+        setArgument(ctx, 5, box.left + (bottomRight ? box.width - 1 : 0));
+        setArgument(ctx, 6, box.top + (bottomRight ? box.height - 1 : 0));
     }
     g_gsPktSetXyzPixel(rdram, ctx, runtime);
 }

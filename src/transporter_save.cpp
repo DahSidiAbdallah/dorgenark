@@ -38,6 +38,10 @@ constexpr uint32_t kSaveResult = 0x0037B970u;
 constexpr uint32_t kSaveMgrRelease = 0x0037BB70u;
 constexpr uint32_t kCurrentScene = 0x001F5BE0u;
 constexpr uint32_t kScenePlaySe = 0x001D05B0u;
+// GameReqQueuePushWarp from the transporter menu's Teleport (TransporterMenuModeUpdate's
+// two calls, 0x27D06C and 0x27D090): arriving on the far transporter saves too.
+constexpr uint32_t kPushWarp = 0x001F5AF0u;
+constexpr uint32_t kTeleportReturns[] = {0x0027D074u, 0x0027D098u};
 
 constexpr uint32_t kGameData = 0x004B8B30u;
 constexpr uint32_t kGameDataOptions = 0xCu;
@@ -82,6 +86,13 @@ enum class Step
 };
 
 PS2Runtime::RecompiledFunction g_field = nullptr;
+PS2Runtime::RecompiledFunction g_pushWarp = nullptr;
+// A teleport asked for and not yet landed: the first settled field frame after it saves,
+// whatever the cooldown.
+std::atomic<bool> g_teleported{false};
+// When it was asked for: the field must have come back after it (the far map), not be
+// the near one fading out.
+std::atomic<int64_t> g_teleportAt{0};
 std::atomic<bool> g_enabled{true};
 
 Step g_step = Step::Idle;
@@ -164,7 +175,20 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         }
         g_lastFieldFrame = now;
         const bool settled = now - g_fieldSince > kFieldSettle;
-        const bool entered = on && !g_wasOn && settled && (!g_savedOnce || now - g_lastSave > kCooldown);
+        bool entered = on && !g_wasOn && settled && (!g_savedOnce || now - g_lastSave > kCooldown);
+        // A teleport that never brought the field back (none landed): forgotten.
+        if (now.time_since_epoch().count() - g_teleportAt.load(std::memory_order_relaxed) >
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(60)).count())
+        {
+            g_teleported.store(false, std::memory_order_relaxed);
+        }
+        const bool afterWarp = g_fieldSince.time_since_epoch().count() > g_teleportAt.load(std::memory_order_relaxed);
+        if (settled && afterWarp && g_teleported.exchange(false, std::memory_order_relaxed))
+        {
+            // Landed: the far transporter isn't marked as stood on until the leader steps
+            // off and on again, so the teleport itself says where we are.
+            entered = true;
+        }
         g_wasOn = on;
         if (!(entered || g_testNow) || !g_enabled.load(std::memory_order_relaxed) || g_iconInfo == 0u || g_heap == 0u)
         {
@@ -288,6 +312,26 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_field(rdram, ctx, runtime);
 }
 
+void pushWarp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    static const bool log = std::getenv("RG_WARP_LOG") != nullptr;
+    if (log)
+    {
+        std::fprintf(stderr, "[rg] warp request from %08X\n", ra);
+    }
+    for (const uint32_t teleport : kTeleportReturns)
+    {
+        if (ra == teleport)
+        {
+            g_teleportAt.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+            g_teleported.store(true, std::memory_order_relaxed);
+            std::fprintf(stderr, "[rg] autosave: teleporting, saves on arrival\n");
+        }
+    }
+    g_pushWarp(rdram, ctx, runtime);
+}
+
 // The icon a save's folder holds, from any save already on the card; the game keeps
 // its own in the transporter menu's files, not loaded here.
 bool loadIcon(PS2Runtime &runtime)
@@ -339,6 +383,10 @@ void install(PS2Runtime &runtime)
     if (const char *value = std::getenv("RG_AUTOSAVE_NOW"))
     {
         g_testNow = *value != '0';
+    }
+    if (!rg::timing::hookFunction(runtime, kPushWarp, &pushWarp, g_pushWarp))
+    {
+        std::fprintf(stderr, "[rg] autosave: teleports don't save\n");
     }
     if (!rg::timing::hookFunction(runtime, kFieldUpdate, &fieldUpdate, g_field))
     {
