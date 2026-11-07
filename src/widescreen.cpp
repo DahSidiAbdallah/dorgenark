@@ -205,6 +205,9 @@ void letterboxDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (wide() && std::getenv("RG_EVENT_BARS") == nullptr)
     {
+        // Skipped: straight back to the caller (without this the dispatcher
+        // ran the hook again at the same pc, and the game hung, 2026-11-07).
+        ctx->pc = getRegU32(ctx, 31);
         return;
     }
     g_letterboxDraw(rdram, ctx, runtime);

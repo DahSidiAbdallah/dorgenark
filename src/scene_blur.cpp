@@ -26,6 +26,7 @@ void dofDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (!g_depthBlur.load(std::memory_order_relaxed))
     {
+        ctx->pc = getRegU32(ctx, 31); // skipped: back to the caller
         return;
     }
     g_dofDraw(rdram, ctx, runtime);
@@ -50,7 +51,9 @@ template <int I> void skipped(uint8_t *rdram, R5900Context *ctx, PS2Runtime *run
     if (!g_skips[I].skip)
     {
         g_skips[I].original(rdram, ctx, runtime);
+        return;
     }
+    ctx->pc = getRegU32(ctx, 31);
 }
 constexpr PS2Runtime::RecompiledFunction kSkipped[] = {&skipped<0>, &skipped<1>, &skipped<2>};
 
