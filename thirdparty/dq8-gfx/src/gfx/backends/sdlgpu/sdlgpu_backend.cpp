@@ -3010,6 +3010,13 @@ struct SdlGpuBackend::Impl {
                 const bool forcedLinear = !gameFilter && ((state.prim.type != GS_PRIM_SPRITE && !state.prim.fst) || inScene);
                 if (largerTexture ? !largerNearest : wholeScale ? !wholeNearest : (state.linearFilter || forcedLinear))
                     control |= kFragFlagLinear;
+                // DQ8_GFX_ANISO=0 for none; =ab alternates frame by frame, for comparing.
+                static const int anisoMode = [] {
+                    const char *value = std::getenv("DQ8_GFX_ANISO");
+                    return !value ? 1 : (*value == '0' ? 0 : (std::strcmp(value, "ab") == 0 ? 2 : 1));
+                }();
+                if (!state.prim.fst && (anisoMode == 1 || (anisoMode == 2 && (stats.presents & 1u) == 0u)))
+                    control |= kFragFlagAniso;
                 if (largerTexture)
                     textureScale = static_cast<float>(largerScale);
                 else if (wholeScale)

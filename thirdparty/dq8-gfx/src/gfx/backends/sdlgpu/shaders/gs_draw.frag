@@ -70,6 +70,7 @@ const uint FLAG_UP_TO_ONE = 1u << 7u;
 const uint FLAG_PAST_ONE = 1u << 8u;
 // The modulated alpha rounded as before, for comparisons (DQ8_GFX_ROUNDED_ALPHA).
 const uint FLAG_ROUNDED_ALPHA = 1u << 9u;
+const uint FLAG_ANISO = 1u << 10u;
 
 const uint WRAP_REPEAT = 0u;
 const uint WRAP_CLAMP = 1u;
@@ -176,17 +177,19 @@ vec4 fetchTexel(ivec2 texel) {
 // precision, so no coordinate the GS could produce rounds differently.
 const float POINT_SAMPLE_BIAS = 1.0 / 256.0;
 
-vec4 sampleTexture() {
-    vec2 texel;
+// Where this pixel samples the texture, in texels.
+vec2 pixelTexel() {
     if ((params.control.x & FLAG_FST) != 0u) {
         // UV is already in texels, at 1/16 precision.
-        texel = vTexCoord;
-    } else {
-        // STQ: the GS divides per pixel, which is why Q is interpolated
-        // separately rather than folded into gl_Position.
-        const float q = abs(vQ) > 1.0e-8 ? vQ : 1.0;
-        texel = (vTexCoord / q) * params.textureSize.xy;
+        return vTexCoord;
     }
+    // STQ: the GS divides per pixel, which is why Q is interpolated
+    // separately rather than folded into gl_Position.
+    const float q = abs(vQ) > 1.0e-8 ? vQ : 1.0;
+    return (vTexCoord / q) * params.textureSize.xy;
+}
+
+vec4 sampleTextureAt(vec2 texel) {
 
     if ((params.control.x & FLAG_NATIVE_GRID) != 0u) {
         // Move the coordinate to where the GS samples this native pixel:
@@ -411,6 +414,35 @@ vec4 blendPixel(vec4 color) {
     return vec4(source) / 255.0;
 }
 #endif
+
+// Anisotropic filtering, by hand (Rogue Galaxy: added): the textures have no smaller
+// levels, so a floor or wall seen at a slant, its pixel's footprint stretched across many
+// texels one way, came out shimmering and grainy. Filtered 3D textures (STQ, linear)
+// average bilinear taps spread along the footprint's long axis, up to ANISO_TAPS.
+const int ANISO_TAPS = 6;
+
+vec4 sampleTexture() {
+    const vec2 texel = pixelTexel();
+    const vec2 dx = dFdx(texel), dy = dFdy(texel);
+    if ((params.control.x & FLAG_ANISO) == 0u || (params.control.x & FLAG_FST) != 0u ||
+        (params.control.x & FLAG_LINEAR) == 0u)
+        return sampleTextureAt(texel);
+    const float lx = length(dx), ly = length(dy);
+    const float major = max(lx, ly), minor = max(min(lx, ly), 1.0e-4);
+    // Only where the footprint is both long (past a texel) and stretched.
+    const int taps = int(clamp(floor(major / max(minor, 1.0)), 1.0, float(ANISO_TAPS)));
+    if (major <= 1.5 || taps <= 1)
+        return sampleTextureAt(texel);
+    const vec2 axis = lx >= ly ? dx : dy;
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < ANISO_TAPS; ++i) {
+        if (i >= taps)
+            break;
+        const float t = (float(i) + 0.5) / float(taps) - 0.5;
+        sum += sampleTextureAt(texel + axis * t);
+    }
+    return sum / float(taps);
+}
 
 void main() {
     vec4 color = vColor;
