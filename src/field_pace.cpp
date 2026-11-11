@@ -250,6 +250,17 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (!leader && g_field && chara != g_leader && (chara & 3u) == 0u &&
         (chara & 0x1FFFFFFFu) + 0x420u <= PS2_RAM_SIZE && follower(rdram, chara & 0x1FFFFFFFu))
     {
+        // Running, every frame: the AI sets its run only on the logic frames, and a
+        // frame between with a jog's flags showed as a stutter in the stride.
+        {
+            const uint32_t c = chara & 0x1FFFFFFFu;
+            uint64_t moveFlags = 0u;
+            if (eased(g_sprint) > 0.5f && readGuest(rdram, c + kCharaMoveFlags, moveFlags) && (moveFlags & kMoveFlagMoving) != 0u)
+            {
+                moveFlags |= kMoveFlagRunning;
+                std::memcpy(rdram + c + kCharaMoveFlags, &moveFlags, sizeof(moveFlags));
+            }
+        }
         // Their speed each step: the leader's sprint, or the game's 1 again.
         const float speed = 1.0f + (g_sprintBoost - 1.0f) * eased(g_sprint);
         if (!g_alliesFollow)
