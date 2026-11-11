@@ -250,6 +250,8 @@ void objectiveArrows(uint8_t *rdram, const View &view, int count)
 // Until when "Saving" shows.
 std::chrono::steady_clock::time_point g_savingUntil;
 int g_savingTurn = 0;
+// What shows there: "Saving", or a note's words.
+char g_noteText[32] = "Saving";
 
 bool saving()
 {
@@ -401,7 +403,7 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ++g_savingTurn;
         constexpr const char *kTurns[] = {"[ar-u]", "[ar-r]", "[ar-d]", "[ar-l]"};
         char text[kTextBytes] = {};
-        std::snprintf(text, sizeof(text), "%s Saving", kTurns[(g_savingTurn / 8) % 4]);
+        std::snprintf(text, sizeof(text), "%s %s", kTurns[(g_savingTurn / 8) % 4], g_noteText);
         uint32_t savingMode = 0u;
         const bool underGuide = g_guide.load(std::memory_order_relaxed) && read(rdram, kGameMode, savingMode) &&
                                 savingMode == kModeField;
@@ -516,8 +518,15 @@ void install(PS2Runtime &runtime)
     }
 }
 
+void showNote(const char *text, float seconds)
+{
+    std::snprintf(g_noteText, sizeof(g_noteText), "%s", text);
+    g_savingUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(seconds * 1000.0f));
+}
+
 void showSaving(float seconds)
 {
+    std::snprintf(g_noteText, sizeof(g_noteText), "Saving");
     g_savingUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(seconds * 1000.0f));
 }
 

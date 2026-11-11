@@ -119,6 +119,7 @@ add_executable(roguegalaxy
     modern_controls.cpp
     square_minimap.cpp
     scene_blur.cpp
+    transporter_reward.cpp
     vif1_thread.cpp
     vu1_native.cpp
     gif_events.cpp

@@ -62,6 +62,7 @@
 #include "modern_controls.h"
 #include "square_minimap.h"
 #include "scene_blur.h"
+#include "transporter_reward.h"
 #include "prompt_regions.h"
 #include "widescreen.h"
 #include "quick_scenes.h"
@@ -188,6 +189,7 @@ int run(int argc, char **argv)
     rg::moderncontrols::install(runtime);
     rg::squareminimap::install(runtime);
     rg::sceneblur::install(runtime);
+    rg::transporterreward::install(runtime);
     rg::prompts::setMemory(runtime.memory().getRDRAM());
     rg::hudsize::install(runtime);
     rg::saveanywhere::install(runtime);

@@ -32,6 +32,7 @@
 #include "button_glyphs.h"
 #include "modern_controls.h"
 #include "scene_blur.h"
+#include "transporter_reward.h"
 #include "square_minimap.h"
 #include "prompt_regions.h"
 #include "update_check.h"
@@ -435,6 +436,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::landingmarker::setEnabled(on);
     else if (key == "objective_marker")
         rg::landingmarker::setObjectiveEnabled(on);
+    else if (key == "calm_completed")
+        rg::transporterreward::setCalm(on);
     else if (key == "reveal_maps")
         rg::squareminimap::setReveal(on);
     else if (key == "distance_blur")
@@ -830,6 +833,9 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "Above 1x, the game's letters are traced into smooth outlines and drawn at the internal resolution, "
          "with a round black border, instead of enlarged as blocks. Each new letter is made the first time it "
          "shows, in a frame or two.",
+         true},
+        {"calm_completed", "Calm completed planets",
+         "A planet whose transporters have all been found has no random battles.",
          true},
         {"reveal_maps", "Reveal maps",
          "The minimap and the full map show a whole area from the first step in it, instead of only the "

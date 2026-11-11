@@ -128,6 +128,7 @@ constexpr Description kDescriptions[] = {
     {"sharp_letters", "Draws the game's letters more sharply."},
     {"distance_blur", "Blurs what is far away, as the game did."},
     {"reveal_maps", "Shows maps whole before you explore them."},
+    {"calm_completed", "No random battles once all Transporters are found."},
     {"minimap_size", "The size of the map in the corner."},
     {"compass_size", "The size of the compass."},
     {"camera_distance", "How far the camera sits behind you."},
@@ -226,6 +227,7 @@ constexpr Row kExtrasItems[] = {
     {"drop_amount", "Items per Drop", Kind::Number, "x"},
     {"stack_limit_99", "Item Limit 99", Kind::Switch, ""},
     {"bigger_bag", "Bag Page 7 (Next Start)", Kind::Switch, ""},
+    {"calm_completed", "Calm Completed Planets", Kind::Switch, ""},
 };
 
 struct Page

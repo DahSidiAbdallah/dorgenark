@@ -31,6 +31,8 @@ void setEnabled(bool on);
 
 // A turning arrow and "Saving" in the corner of the field, for this long.
 void showSaving(float seconds);
+// The same place, other words (at most 31 letters).
+void showNote(const char *text, float seconds);
 void setObjectiveEnabled(bool on);
 
 // The button guide (the menu's "Button Guide"): what the buttons do, in a corner of the
