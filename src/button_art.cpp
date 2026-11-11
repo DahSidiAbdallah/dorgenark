@@ -1205,6 +1205,10 @@ bool drawPrompt(int prompt, uint32_t regionWidth, uint32_t regionHeight, float b
             // The stick itself: a ring round its cap.
             text[0] = 'R';
             break;
+        case kPromptTriangle:
+            text[0] = 'Y';
+            letter = faceColour(Glyph::Y);
+            break;
         default:
             return false;
         }

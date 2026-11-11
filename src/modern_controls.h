@@ -18,6 +18,7 @@ namespace rg::moderncontrols
 void install(PS2Runtime &runtime);
 
 // Exploring now: the game's Triangle in text is Start's button.
+// Triangle while exploring opens and closes the whole map (the game's Select).
 bool fieldMenuOnStart();
 
 } // namespace rg::moderncontrols

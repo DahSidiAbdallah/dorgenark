@@ -105,6 +105,8 @@ enum Prompt : int
     kPromptR3,
     // The right stick: the camera (the mouse, with the keyboard).
     kPromptRightStick,
+    // Triangle's own button while exploring (the whole map), where its text is Start's.
+    kPromptTriangle,
     kPrompts
 };
 // Buttons the game's text never had, given special characters of their own in the empty
@@ -120,6 +122,7 @@ constexpr ExtraCell kExtraCells[] = {
     {22, 176, kPromptR3},
     {44, 176, kPromptRightStick},
     {66, 176, kPromptL3},
+    {88, 176, kPromptTriangle},
 };
 // Whether a prompt's look was drawn into a region since last asked (and forget it).
 bool takePromptDrawn();

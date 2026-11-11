@@ -28,6 +28,9 @@ std::atomic<bool> g_field{false};
 // Moved buttons held since they were pressed in the field.
 bool g_startIsMenu = false;
 bool g_selectIsPause = false;
+// Triangle, free while exploring (the menu is Start's): the game's Select, which opens
+// and closes the whole map (FieldExploreModeUpdate, 0x283DC8 and 0x283E10).
+bool g_triangleIsMap = false;
 
 void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -62,6 +65,19 @@ void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         g_selectIsPause = false;
     }
+    const bool triangle = (report[kSecond] & kTriangle) == 0u;
+    if (triangle && field)
+    {
+        g_triangleIsMap = true;
+    }
+    else if (!triangle)
+    {
+        g_triangleIsMap = false;
+    }
+    if (g_triangleIsMap)
+    {
+        report[kSecond] |= kTriangle;
+    }
     if (g_startIsMenu)
     {
         report[kFirst] |= kStart;
@@ -78,6 +94,10 @@ void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             report[kFirst] &= static_cast<uint8_t>(~kStart);
         }
+    }
+    if (g_triangleIsMap && field)
+    {
+        report[kFirst] &= static_cast<uint8_t>(~kSelect);
     }
 }
 

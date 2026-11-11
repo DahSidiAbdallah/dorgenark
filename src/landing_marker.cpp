@@ -270,7 +270,7 @@ void plainLandingText(uint8_t *rdram)
 // buttons in text ((X) Cross, (O) Circle, (#) Square, (A) Triangle, [r1] R1), so they
 // show what the player's keyboard or controller calls them (button_glyphs.h).
 constexpr const char *kFieldGuide[] = {"(X): Talk",   "(O): Jump", "(#): Shoot",  "[r2]: Sprint", "[l2]: Walk",
-                                       "[rs]: Camera", "[r3]: Look", "[l3]: Switch", "(A): Menu", "[sel]: Pause"};
+                                       "[rs]: Camera", "[r3]: Look", "[l3]: Switch", "[tri]: Map", "(A): Menu", "[sel]: Pause"};
 constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): Jump", "[r1]: Guard",
                                         "[r2]: Sprint", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Next Target"};
 constexpr int kGuideLine = 18;
@@ -299,6 +299,10 @@ bool lineShown(const char *line)
     if (std::strncmp(line, "[l3]", 4) == 0)
     {
         return art::promptDrawn(art::kPromptL3);
+    }
+    if (std::strncmp(line, "[tri]", 5) == 0)
+    {
+        return art::promptDrawn(art::kPromptTriangle);
     }
     if (std::strncmp(line, "[rs]", 4) == 0)
     {

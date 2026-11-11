@@ -342,7 +342,8 @@ void updateButtonGlyphs(dq8::gfx::SdlGpuBackend &backend)
                                                     {PadInput::Select, rg::buttons::art::kPromptSelect},
                                                     {PadInput::L3, rg::buttons::art::kPromptL3},
                                                     {PadInput::R3, rg::buttons::art::kPromptR3},
-                                                    {PadInput::RightStickLeft, rg::buttons::art::kPromptRightStick}};
+                                                    {PadInput::RightStickLeft, rg::buttons::art::kPromptRightStick},
+                                                    {PadInput::Triangle, rg::buttons::art::kPromptTriangle}};
     const bool xbox = glyphs[0] != rg::buttons::Glyph::PlayStation && glyphs[0] != rg::buttons::Glyph::Key;
     for (const auto &[input, prompt] : kExtras)
     {
