@@ -4083,6 +4083,24 @@ struct SdlGpuBackend::Impl {
         blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
         blit.filter = SDL_GPU_FILTER_NEAREST;
         SDL_BlitGPUTexture(commands, &blit);
+        // Rogue Galaxy leaves column 510 of its 512-wide frames black (PCSX2 shows it
+        // too), a thin dark line at the right edge once widened: the column before it
+        // over it, as gs_display.frag does on the composed path (Rogue Galaxy: added).
+        if (width % 512u == 0u) {
+            const uint32_t factor = width / 512u;
+            SDL_GPUBlitInfo column{};
+            column.source.texture = source;
+            column.source.x = 509u * factor;
+            column.source.w = factor;
+            column.source.h = height;
+            column.destination.texture = presentSource;
+            column.destination.x = 510u * factor;
+            column.destination.w = 2u * factor;
+            column.destination.h = height;
+            column.load_op = SDL_GPU_LOADOP_LOAD;
+            column.filter = SDL_GPU_FILTER_NEAREST;
+            SDL_BlitGPUTexture(commands, &column);
+        }
         preparingSlot->prepared = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
         if (!preparingSlot->prepared)
             return setError(std::string("SDL_SubmitGPUCommandBufferAndAcquireFence(present copy): ") + SDL_GetError());

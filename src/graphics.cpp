@@ -434,6 +434,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::landingmarker::setEnabled(on);
     else if (key == "objective_marker")
         rg::landingmarker::setObjectiveEnabled(on);
+    else if (key == "reveal_maps")
+        rg::squareminimap::setReveal(on);
     else if (key == "distance_blur")
         rg::sceneblur::setDepthBlur(on);
     else if (key == "button_guide")
@@ -827,6 +829,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "Above 1x, the game's letters are traced into smooth outlines and drawn at the internal resolution, "
          "with a round black border, instead of enlarged as blocks. Each new letter is made the first time it "
          "shows, in a frame or two.",
+         true},
+        {"reveal_maps", "Reveal maps",
+         "The minimap and the full map show a whole area from the first step in it, instead of only the "
+         "parts already walked.",
          true},
         {"distance_blur", "Distance blur",
          "The game's depth of field: what is far from the camera is drawn from a half-size copy of the frame, "

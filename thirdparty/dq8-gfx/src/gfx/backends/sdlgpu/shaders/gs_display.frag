@@ -13,6 +13,11 @@ layout(location = 0) out vec4 outColor;
 
 ivec4 readCircuit(sampler2D source, uvec2 pixel, uvec4 circuit, uint psm) {
     uint factor = params.control.x;
+    // Rogue Galaxy leaves a column black between the last two of its 512-wide frames (PCSX2
+    // shows it too): a thin dark line down the right edge once widened. The last two shown as
+    // the column before them (Rogue Galaxy: added).
+    if (circuit.z == 512u * factor && pixel.x / factor >= 510u)
+        pixel.x = 509u * factor + pixel.x % factor;
     uint nativeY = pixel.y / factor;
     uint sourceY = circuit.y + (params.control.y != 0u ? nativeY / 2u : nativeY);
     uvec2 sourcePixel = uvec2(circuit.x * factor + pixel.x,

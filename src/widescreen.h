@@ -52,4 +52,7 @@ bool wide();
 // (16:9 until told); clamped to 4:3..32:9.
 void setAspect(float aspect);
 
+// The shape the frame is shown at now: the window's when wide(), 4:3 otherwise.
+float shownAspect();
+
 } // namespace rg::widescreen

@@ -127,6 +127,7 @@ constexpr Description kDescriptions[] = {
     {"sides", "What fills the bars beside the picture."},
     {"sharp_letters", "Draws the game's letters more sharply."},
     {"distance_blur", "Blurs what is far away, as the game did."},
+    {"reveal_maps", "Shows maps whole before you explore them."},
     {"minimap_size", "The size of the map in the corner."},
     {"compass_size", "The size of the compass."},
     {"camera_distance", "How far the camera sits behind you."},
@@ -215,6 +216,7 @@ constexpr Row kExtrasBattle[] = {
     {"battle_experience", "Experience", Kind::Number, "%"},
     {"battle_money", "Money", Kind::Number, "%"},
     {"weapon_growth", "Weapon Growth", Kind::Number, "%"},
+    {"reveal_maps", "Reveal Maps", Kind::Switch, ""},
 };
 constexpr Row kExtrasItems[] = {
     {"item_drops", "Item Drops", Kind::Number, "%"},

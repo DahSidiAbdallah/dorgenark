@@ -9,6 +9,7 @@
 
 #include "ps2_runtime.h"
 #include "scene_timing.h"
+#include "widescreen.h"
 
 namespace rg::squareminimap
 {
@@ -39,6 +40,11 @@ constexpr int32_t kNormalWidth = 0xA0, kNormalHeight = 0x90, kSquare = 0x90;
 // nearer the right edge, as far in from it as the button guide.
 constexpr uint32_t kSetAnchor = 0x00324CA0u;
 constexpr int32_t kFrameWidth = 512, kRightMargin = 24;
+// The window's corner and size in the minimap (MinimapSetScreenAnchorPos, MinimapSetWinSize).
+constexpr uint32_t kSetXYZf = 0x0013F060u;
+// MinimapIsCellExplored(map, cell, who, quadrant): whether a cell of the map has been walked.
+// "Reveal Maps": every cell answers yes, so a map shows whole from the first step in it.
+constexpr uint32_t kIsCellExplored = 0x00325550u;
 // The clear of the map's own picture, and the composite to the screen.
 constexpr uint32_t kClearColourReturn = 0x003259A4u;
 constexpr uint32_t kCompositeFirst = 0x00327FD4u;
@@ -61,6 +67,9 @@ PS2Runtime::RecompiledFunction g_setTexFilter = nullptr;
 PS2Runtime::RecompiledFunction g_iterNext = nullptr;
 PS2Runtime::RecompiledFunction g_setWinSize = nullptr;
 PS2Runtime::RecompiledFunction g_setAnchor = nullptr;
+PS2Runtime::RecompiledFunction g_setXYZf = nullptr;
+PS2Runtime::RecompiledFunction g_isCellExplored = nullptr;
+std::atomic<bool> g_reveal{true};
 // The record whose kind was lent the pointer's bit, and the next dot's colour.
 uint32_t g_lent = 0u;
 int16_t g_lentKind = 0;
@@ -71,7 +80,18 @@ std::atomic<bool> g_enabled{true};
 // (the first strip's corners, then the rest about it), and the window's alpha.
 bool g_active = false;
 int g_uvCalls = 0;
-float g_u0 = 0.0f, g_v0 = 0.0f, g_u1 = 0.0f, g_v1 = 0.0f;
+// Each of the composite's 16 corners is its middle plus a fixed offset (the window's half
+// size, its inset edge): learnt from one whole frame, so each corner moves by the same
+// whole texels as the game's and the zoomed frame never changes size. Rounding every
+// corner about the last frame's middle made it wobble a texel as the map scrolled, and
+// the corridors' lines flickered (2026-11-07).
+constexpr int kCorners = 16;
+float g_offsetU[kCorners] = {}, g_offsetV[kCorners] = {};
+bool g_learnt = false;
+float g_uSeen[kCorners] = {}, g_vSeen[kCorners] = {};
+// The frame is shown wider than 4:3 by this much: the window narrows by it to stay square
+// on screen.
+float g_widen = 1.0f;
 uint32_t g_innerAlpha = 0x40u;
 
 bool inComposite(uint32_t ra)
@@ -91,6 +111,13 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
     g_active = g_enabled.load(std::memory_order_relaxed) && view == 0u && mode == kModeField;
     g_uvCalls = 0;
+    if (g_active)
+    {
+        // Square on screen: on a frame shown wider than 4:3 a frame pixel is wider than
+        // tall, so the composite narrows by as much toward its right edge (setXYZf), its
+        // margin from the frame's edge as wide on screen as at 4:3.
+        g_widen = std::clamp(rg::widescreen::shownAspect() / (4.0f / 3.0f), 1.0f, 2.67f);
+    }
     // Left set: the drawing can pause and resume past this call, and the packet hooks
     // act only on this function's own calls.
     g_drawEntry(rdram, ctx, runtime);
@@ -99,33 +126,72 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // a1 and a2 the texel, whole.
 void setUV(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (g_active && inComposite(getRegU32(ctx, 31)))
+    if (g_active && inComposite(getRegU32(ctx, 31)) && g_uvCalls < kCorners)
     {
-        float u = float(int32_t(getRegU32(ctx, 5))), v = float(int32_t(getRegU32(ctx, 6)));
-        // Its sixteen corners give the middle, kept from the frame before.
-        if (g_uvCalls == 0)
+        const int32_t u = int32_t(getRegU32(ctx, 5)), v = int32_t(getRegU32(ctx, 6));
+        const int i = g_uvCalls++;
+        g_uSeen[i] = float(u);
+        g_vSeen[i] = float(v);
+        if (i == kCorners - 1)
         {
-            g_u0 = g_u1 = u;
-            g_v0 = g_v1 = v;
+            // Learnt again whenever the composite's size changes (the map opening, a new
+            // window): the offsets of a half-open map put the leader off its middle.
+            float u0 = g_uSeen[0], u1 = u0, v0 = g_vSeen[0], v1 = v0;
+            for (int k = 1; k < kCorners; ++k)
+            {
+                u0 = std::min(u0, g_uSeen[k]);
+                u1 = std::max(u1, g_uSeen[k]);
+                v0 = std::min(v0, g_vSeen[k]);
+                v1 = std::max(v1, g_vSeen[k]);
+            }
+            static float spanU = 0.0f, spanV = 0.0f;
+            if (!g_learnt || u1 - u0 != spanU || v1 - v0 != spanV)
+            {
+                spanU = u1 - u0;
+                spanV = v1 - v0;
+                for (int k = 0; k < kCorners; ++k)
+                {
+                    g_offsetU[k] = g_uSeen[k] - 0.5f * (u0 + u1);
+                    g_offsetV[k] = g_vSeen[k] - 0.5f * (v0 + v1);
+                }
+                g_learnt = true;
+                static const bool log = std::getenv("RG_MINIMAP_LOG") != nullptr;
+                if (log)
+                {
+                    std::fprintf(stderr, "[minimap] composite %.0f..%.0f by %.0f..%.0f\n", u0, u1, v0, v1);
+                }
+            }
         }
-        g_u0 = std::min(g_u0, u);
-        g_u1 = std::max(g_u1, u);
-        g_v0 = std::min(g_v0, v);
-        g_v1 = std::max(g_v1, v);
-        ++g_uvCalls;
-        // The composite's own frame: a rectangle 160 by 144 texels about its middle.
-        static float centreU = 180.0f, centreV = 183.0f;
-        if (g_uvCalls == 16)
+        if (g_learnt)
         {
-            centreU = 0.5f * (g_u0 + g_u1);
-            centreV = 0.5f * (g_v0 + g_v1);
+            // Out from the middle by the zoom, wider across by the frame's widening: a
+            // fixed whole number of texels for each corner.
+            const long du = std::lround(g_offsetU[i] * (kZoom - 1.0f));
+            const long dv = std::lround(g_offsetV[i] * (kZoom - 1.0f));
+            ctx->r[5] = _mm_set_epi64x(0, int64_t(u + du));
+            ctx->r[6] = _mm_set_epi64x(0, int64_t(v + dv));
         }
-        u = centreU + (u - centreU) * kZoom;
-        v = centreV + (v - centreV) * kZoom;
-        ctx->r[5] = _mm_set_epi64x(0, int64_t(std::lround(u)));
-        ctx->r[6] = _mm_set_epi64x(0, int64_t(std::lround(v)));
     }
     g_setUV(rdram, ctx, runtime);
+}
+void isCellExplored(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_isCellExplored(rdram, ctx, runtime);
+    if (g_reveal.load(std::memory_order_relaxed))
+    {
+        setReturnS32(ctx, 1);
+    }
+}
+
+// f12 and f13 the composite's corner on the frame, in pixels.
+void setXYZf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_active && g_widen > 1.0f && inComposite(getRegU32(ctx, 31)))
+    {
+        const float right = float(kFrameWidth - kRightMargin);
+        ctx->f[12] = float(kFrameWidth) - float(kRightMargin) / g_widen - (right - ctx->f[12]) / g_widen;
+    }
+    g_setXYZf(rdram, ctx, runtime);
 }
 
 // a1..a3 the colour, t0 the alpha.
@@ -264,6 +330,10 @@ void setTexFilter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void install(PS2Runtime &runtime)
 {
+    if (const char *value = std::getenv("RG_REVEAL_MAPS"))
+    {
+        g_reveal.store(*value != '0', std::memory_order_relaxed);
+    }
     if (const char *value = std::getenv("RG_MODERN_MINIMAP"))
     {
         g_enabled.store(*value != '0', std::memory_order_relaxed);
@@ -274,11 +344,18 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSetTexFilter, &setTexFilter, g_setTexFilter) &&
                           rg::timing::hookFunction(runtime, kIterNext, &iterNext, g_iterNext) &&
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
-                          rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor);
+                          rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor) &&
+                          rg::timing::hookFunction(runtime, kSetXYZf, &setXYZf, g_setXYZf) &&
+                          rg::timing::hookFunction(runtime, kIsCellExplored, &isCellExplored, g_isCellExplored);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
     }
+}
+
+void setReveal(bool on)
+{
+    g_reveal.store(on, std::memory_order_relaxed);
 }
 
 void setEnabled(bool on)

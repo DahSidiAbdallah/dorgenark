@@ -21,4 +21,7 @@ void install(PS2Runtime &runtime);
 
 void setEnabled(bool on);
 
+// "Reveal Maps": the maps show whole, walked or not (MinimapIsCellExplored answers yes).
+void setReveal(bool on);
+
 } // namespace rg::squareminimap
