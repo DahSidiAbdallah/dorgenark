@@ -462,6 +462,19 @@ GsSurface *GsTargetCache::acquire(uint32_t base,
     if (m_effectScale != 0u && !depth && wantWidth <= 256u &&
         std::find(m_effectBases.begin(), m_effectBases.end(), base) != m_effectBases.end())
         created->scale = std::min(m_scale, m_effectScale);
+    // Native scaling, as PCSX2's for Rogue Galaxy: the small buffers its effects paint
+    // each frame (64 and 128 texels wide: the glints on Zerard's wet floors, from noise
+    // sampled nearest) then lay smoothed over the scene. Drawn larger, the smoothing
+    // softened only the edges of each texel's block, and the floor showed hard squares;
+    // at the console's size it blurs them into the blobs the PS2 shows. The frame's own
+    // buffers and the larger offscreen pictures keep the scale. DQ8_GFX_SMALL_NATIVE=0:
+    // as before (Rogue Galaxy: added).
+    static const bool smallNative = [] {
+        const char *value = std::getenv("DQ8_GFX_SMALL_NATIVE");
+        return !(value && *value == '0');
+    }();
+    if (smallNative && !depth && bufferWidth <= 2u && wantWidth <= 128u && wantHeight <= 128u)
+        created->scale = 1u;
     if (!createTexture(*created, error))
         return nullptr;
     recomputePages(*created);
