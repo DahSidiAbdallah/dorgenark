@@ -116,6 +116,9 @@ enum class Fit : uint8_t
     // A word the prompt takes the place of, right-aligned to where its letters end
     // ("button", just before the ":Continue" that follows).
     WordEnd,
+    // The prompt in place of the picture's top rows (boxSize of them, a plate), the
+    // rest below kept (the arrow under a menu's L1 and R1).
+    Top,
 };
 
 struct Known
@@ -133,6 +136,8 @@ struct Known
 constexpr uint64_t kPausePalette = 0xB1A8978B7A105276ull;
 constexpr uint64_t kSequencePalette = 0xCA737A8E4409D931ull;
 constexpr uint64_t kSceneButtonPalette = 0x844F1E0969532C9Dull;
+constexpr uint64_t kMenuTabPalette = 0xEAA223ABC2880E9Bull;
+constexpr uint64_t kItemAskPalette = 0x4180A642426A5273ull;
 constexpr Known kKnown[] = {
     // The pause: "START button :Continue", "[Square] :Go back to title".
     {0xF486ECF83907540Cull, kPausePalette, 22, 22, Fit::Whole, 2},
@@ -154,6 +159,12 @@ constexpr Known kKnown[] = {
     {0x7B29A044332F48BAull, kPausePalette, 22, 22, Fit::Whole, 3},
     // The battle menu's "Triangle Help" plate.
     {0xBF3ED7673A16D010ull, kPausePalette, 102, 30, Fit::Over, 3, 4, 3, 22},
+    // The item pages' tabs: Item Storage's L2 and R2, and the L1 and R1 (an arrow under
+    // each) of the page that asks for an item. From build/prompt-samples, 2026-11-11.
+    {0xA9B05AE3D88ABB4Full, kMenuTabPalette, 32, 20, Fit::Whole, 6},
+    {0x5D0F9F105A73C16Full, kMenuTabPalette, 32, 20, Fit::Whole, 7},
+    {0x4EBE2397D7BFD525ull, kItemAskPalette, 32, 28, Fit::Top, 4, 0, 0, 20},
+    {0x0285CD2C546B21A2ull, kItemAskPalette, 32, 28, Fit::Top, 5, 0, 0, 20},
 };
 
 std::atomic<bool> g_answered{false};
@@ -282,6 +293,29 @@ int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32
                     out[k] = uint8_t(float(top[k]) * a + float(in[k]) * (1.0f - a) + 0.5f);
                 }
                 out[3] = uint8_t(std::max(float(in[3]), float(top[3])));
+            }
+        }
+        drawn = true;
+        break;
+    }
+    case Fit::Top: {
+        const uint8_t *pixels = request.full ? request.full : request.rgba;
+        const uint32_t rows = uint32_t(known->boxSize);
+        std::vector<uint8_t> button;
+        if (!pixels || rows == 0u || rows > h ||
+            !art::drawPrompt(known->prompt, w, h, 0.0f, 0.0f, float(w), float(rows), scale, button))
+        {
+            break;
+        }
+        rgba.assign(size_t(w) * scale * h * scale * 4u, 0u);
+        for (uint32_t y = 0; y < h * scale; ++y)
+        {
+            for (uint32_t x = 0; x < w * scale; ++x)
+            {
+                uint8_t *out = &rgba[(size_t(y) * w * scale + x) * 4u];
+                const uint8_t *in = y / scale < rows ? &button[(size_t(y) * w * scale + x) * 4u]
+                                                     : &pixels[(size_t(y / scale) * w + x / scale) * 4u];
+                std::memcpy(out, in, 4u);
             }
         }
         drawn = true;
