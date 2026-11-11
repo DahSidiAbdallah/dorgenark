@@ -958,7 +958,12 @@ struct SdlGpuBackend::Impl {
     // target is not upscaled.
     SDL_GPUTexture *largerRegion(const GSPrimitiveBatch &batch, const GsSurface &target, bool border,
                                  bool shadow, uint32_t &scale, bool &nearest, GsRegion &region) {
-        if (!regionPack || target.scale <= 1u || !frameTarget(target) ||
+        // Rogue Galaxy's minimap draws its icons (a 64x64 PSMT4 sheet) into a picture of
+        // its own before the frame: asked for there too, so the host can give them
+        // larger art (Rogue Galaxy: added).
+        const auto &tex0 = batch.state.context.tex0;
+        const bool iconSheet = tex0.psm == GS_PSM_T4 && tex0.tw == 6u && tex0.th == 6u;
+        if (!regionPack || target.scale <= 1u || !(frameTarget(target) || iconSheet) ||
             !gsIsIndexedPsm(batch.state.context.tex0.psm) ||
             !regionPackEnabled.load(std::memory_order_relaxed) || !spriteTexelRect(batch, region))
             return nullptr;

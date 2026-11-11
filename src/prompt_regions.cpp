@@ -183,10 +183,106 @@ const Known *find(const dq8::gfx::RegionRequest &request)
     return nullptr;
 }
 
+// The minimap's icon sheet ("minimap_icon", 64x64): its chest, a yellow dot 8x8 at
+// 0x34,0, and its people, an "S" 14x14 at 0,0x32 (MinimapDrawEntry's passes), drawn as
+// what they stand for. From build/prompt-samples, 2026-11-11.
+constexpr uint64_t kMapIconPalette = 0x272F0D1D2FD79C88ull;
+constexpr uint64_t kMapChest = 0x6286B0E2281898F7ull;
+constexpr uint64_t kMapPerson = 0xA739E2649BC38DB1ull;
+
+struct Paint
+{
+    uint8_t r, g, b, a;
+};
+constexpr Paint kNone{0, 0, 0, 0}, kInk{0x18, 0x10, 0x08, 0x80};
+
+// A chest: a banded box with a lid and a lock. x and y in 0..1.
+Paint chestAt(float x, float y)
+{
+    const float left = 0.04f, right = 0.96f, top = 0.14f, bottom = 0.92f, edge = 0.11f;
+    if (x < left || x > right || y < top || y > bottom)
+    {
+        return kNone;
+    }
+    if (x < left + edge || x > right - edge || y < top + edge || y > bottom - edge)
+    {
+        return kInk;
+    }
+    if (std::fabs(x - 0.5f) < 0.1f && y > 0.4f && y < 0.66f)
+    {
+        return {0xFF, 0xF0, 0x90, 0x80};
+    }
+    if (y > 0.44f && y < 0.54f)
+    {
+        return kInk;
+    }
+    return y < 0.44f ? Paint{0xF0, 0xB0, 0x38, 0x80} : Paint{0xC8, 0x78, 0x20, 0x80};
+}
+
+// A person: a head over shoulders, light so the marker's own colour shows.
+Paint personAt(float x, float y)
+{
+    const auto head = [](float px, float py, float r) { return std::hypot(px - 0.5f, py - 0.3f) <= r; };
+    const auto body = [](float px, float py, float grow) {
+        if (py > 0.94f + grow || py < 0.5f - grow)
+        {
+            return false;
+        }
+        const float dx = (px - 0.5f) / (0.36f + grow), dy = (py - 0.95f) / (0.43f + grow);
+        return dx * dx + dy * dy <= 1.0f;
+    };
+    if (head(x, y, 0.19f) || body(x, y, 0.0f))
+    {
+        return {0xF8, 0xF8, 0xF8, 0x80};
+    }
+    if (head(x, y, 0.27f) || body(x, y, 0.08f))
+    {
+        return kInk;
+    }
+    return kNone;
+}
+
+bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
+{
+    static const bool off = std::getenv("RG_PLAIN_MAP_ICONS") != nullptr;
+    if (off || request.clut != kMapIconPalette)
+    {
+        return false;
+    }
+    Paint (*at)(float, float) = nullptr;
+    if (request.texels == kMapChest && request.width == 8u && request.height == 8u)
+    {
+        at = &chestAt;
+    }
+    else if (request.texels == kMapPerson && request.width == 14u && request.height == 14u)
+    {
+        at = &personAt;
+    }
+    if (!at)
+    {
+        return false;
+    }
+    const uint32_t w = request.width * request.scale, h = request.height * request.scale;
+    rgba.assign(size_t(w) * h * 4u, 0u);
+    for (uint32_t y = 0; y < h; ++y)
+    {
+        for (uint32_t x = 0; x < w; ++x)
+        {
+            const Paint paint = at((float(x) + 0.5f) / float(w), (float(y) + 0.5f) / float(h));
+            std::memcpy(&rgba[(size_t(y) * w + x) * 4u], &paint, 4u);
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool wantsPalette(uint64_t clut)
 {
+    if (clut == kMapIconPalette)
+    {
+        return true;
+    }
     // While samples are still wanted, every region drawn in battle is asked about.
     static const bool off = [] {
         const char *value = std::getenv("RG_PROMPT_SAMPLES");
@@ -234,6 +330,12 @@ int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32
     if (request.whole || request.border || request.shadow || request.scale < 2u)
     {
         return dq8::gfx::kRegionNone;
+    }
+    if (mapIcon(request, rgba))
+    {
+        width = request.width * request.scale;
+        height = request.height * request.scale;
+        return dq8::gfx::kRegionReady;
     }
     const Known *known = find(request);
     if (!known)
