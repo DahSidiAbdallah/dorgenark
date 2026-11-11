@@ -243,6 +243,37 @@ Paint personAt(float x, float y)
     return kNone;
 }
 
+// A shop: a coin bag, light so the marker's own colour (the game's yellow) shows.
+Paint shopAt(float x, float y)
+{
+    const auto bag = [](float px, float py, float grow) {
+        const float dx = (px - 0.5f) / (0.36f + grow), dy = (py - 0.62f) / (0.32f + grow);
+        return dx * dx + dy * dy <= 1.0f;
+    };
+    const auto neck = [](float px, float py, float grow) {
+        return std::fabs(px - 0.5f) <= 0.13f + grow && py >= 0.16f - grow && py <= 0.36f + grow;
+    };
+    const auto tie = [](float px, float py) { return std::fabs(px - 0.5f) <= 0.2f && std::fabs(py - 0.33f) <= 0.04f; };
+    if (tie(x, y))
+    {
+        return kInk;
+    }
+    // The coin's mark on the bag.
+    if (std::hypot(x - 0.5f, y - 0.64f) <= 0.12f && std::hypot(x - 0.5f, y - 0.64f) >= 0.06f)
+    {
+        return kInk;
+    }
+    if (bag(x, y, 0.0f) || neck(x, y, 0.0f))
+    {
+        return {0xF8, 0xF8, 0xF8, 0x80};
+    }
+    if (bag(x, y, 0.07f) || neck(x, y, 0.06f))
+    {
+        return kInk;
+    }
+    return kNone;
+}
+
 // A transporter: a ring of eight segments, as the game's own.
 Paint ringAt(float x, float y, Paint colour)
 {
@@ -312,7 +343,7 @@ bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
         Paint (*at)(float, float);
     };
     static const Icon kIcons[] = {
-        {0x34, 0, 8, 8, &chestAt},      {0, 0x32, 14, 14, &personAt}, {0, 0, 18, 18, &ringLitAt},
+        {0x34, 0, 8, 8, &chestAt},      {0, 0x32, 14, 14, &shopAt}, {0x10, 0x32, 14, 14, &personAt}, {0, 0, 18, 18, &ringLitAt},
         {0x12, 0, 18, 18, &ringUnlitAt}, {0x24, 0, 16, 16, &doorAt},
     };
     for (const Icon &icon : kIcons)

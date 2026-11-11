@@ -56,6 +56,7 @@ constexpr uint32_t kEmitQuadTris = 0x00324E20u;
 // (0, 0x32, 14) are drawn larger: they are the smallest and the ones looked for.
 constexpr uint32_t kEmitSprite = 0x00324D30u;
 constexpr float kChestGrow = 2.2f, kPersonGrow = 1.5f;
+constexpr uint32_t kOrbPersonU = 0x10u;
 // MinimapIsCellExplored(map, cell, who, quadrant): whether a cell of the map has been walked.
 // "Reveal Maps": every cell answers yes, so a map shows whole from the first step in it.
 constexpr uint32_t kIsCellExplored = 0x00325550u;
@@ -158,8 +159,17 @@ void emitQuadTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    const uint32_t u = getRegU32(ctx, 10), v = getRegU32(ctx, 11);
-    const float grow = (u == 0x34u && v == 0u) ? kChestGrow : (u == 0u && v == 0x32u) ? kPersonGrow : 1.0f;
+    uint32_t u = getRegU32(ctx, 10);
+    const uint32_t v = getRegU32(ctx, 11);
+    // The game's people marker is its shop letter, for the shopkeepers (kind 2|4); the
+    // people with an orb, let through with a lent kind, take the region beside it, which
+    // prompt_regions.cpp draws as a person (in the orb's colour), the shop's as a shop.
+    if (u == 0u && v == 0x32u && g_lent != 0u)
+    {
+        u = kOrbPersonU;
+        ctx->r[10] = _mm_set_epi64x(0, u);
+    }
+    const float grow = (u == 0x34u && v == 0u) ? kChestGrow : (v == 0x32u && (u == 0u || u == kOrbPersonU)) ? kPersonGrow : 1.0f;
     const uint32_t p = getRegU32(ctx, 6) & 0x1FFFFFFFu, q = getRegU32(ctx, 7) & 0x1FFFFFFFu;
     if (!g_enabled.load(std::memory_order_relaxed) || grow == 1.0f || p == 0u || q == 0u ||
         p + 8u > PS2_RAM_SIZE || q + 8u > PS2_RAM_SIZE)
