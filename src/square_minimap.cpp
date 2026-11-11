@@ -58,12 +58,12 @@ constexpr uint32_t kEmitQuadTris = 0x00324E20u;
 constexpr uint32_t kEmitSprite = 0x00324D30u;
 constexpr float kChestGrow = 2.2f, kPersonGrow = 1.5f;
 constexpr uint32_t kOrbPersonU = 0x10u;
-// The stars (0, 0x22) and the insect cages (0x20, 0x12), a little larger too.
-constexpr float kStarGrow = 1.3f, kCageGrow = 1.25f;
-// The objective's arrow, MinimapEmitQuadTris from 0x3289A4: larger, and its size breathing
-// by kMarkerPulse over kMarkerPeriod seconds.
-constexpr uint32_t kMarkerReturn = 0x003289ACu;
-constexpr float kMarkerGrow = 1.45f, kMarkerPulse = 0.12f, kMarkerPeriod = 1.6f;
+// The insect cages (0x20, 0x12) a little larger too, and the objective's star larger still,
+// its size breathing by kStarPulse over kStarPeriod seconds. The star is drawn from 0x32799C
+// (returning to kStarReturn), at v 0x12 on the objective's floor (yellow), 0x22 off it (blue).
+constexpr float kStarGrow = 1.4f, kCageGrow = 1.25f, kStarPulse = 0.12f, kStarPeriod = 1.6f;
+constexpr uint32_t kStarReturn = 0x003279A4u;
+constexpr uint32_t kStarHereV = 0x12u, kStarElsewhereV = 0x22u;
 // MinimapIsCellExplored(map, cell, who, quadrant): whether a cell of the map has been walked.
 // "Reveal Maps": every cell answers yes, so a map shows whole from the first step in it.
 constexpr uint32_t kIsCellExplored = 0x00325550u;
@@ -89,6 +89,9 @@ PS2Runtime::RecompiledFunction g_setXYZf = nullptr;
 PS2Runtime::RecompiledFunction g_emitQuadTris = nullptr;
 PS2Runtime::RecompiledFunction g_emitSprite = nullptr;
 PS2Runtime::RecompiledFunction g_isCellExplored = nullptr;
+// The objective, from the minimap's star: 0 on this floor, 1 above, -1 below; and when seen.
+std::atomic<int> g_objectiveFloor{0};
+std::atomic<double> g_objectiveSeen{-1.0};
 std::atomic<bool> g_reveal{true};
 // The record whose kind was lent the pointer's bit, and the next dot's colour.
 uint32_t g_lent = 0u;
@@ -152,54 +155,7 @@ float lowered(float y)
     return bottom - (bottom - y) * kShrink;
 }
 
-void emitQuadTrisMoved(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
-
 void emitQuadTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-{
-    // The objective's arrow: larger, and breathing gently so the eye finds it. Its four
-    // corners (a2, a3, t0, t1) point at offsets about (x, y), which the pass reuses: grown
-    // for this one draw, then put back.
-    if (g_enabled.load(std::memory_order_relaxed) && getRegU32(ctx, 31) == kMarkerReturn)
-    {
-        const double seconds =
-            std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        const float grow = kMarkerGrow * (1.0f + kMarkerPulse * float(std::sin(seconds * 2.0 * 3.14159265 / kMarkerPeriod)));
-        uint32_t corners[4] = {getRegU32(ctx, 6) & 0x1FFFFFFFu, getRegU32(ctx, 7) & 0x1FFFFFFFu,
-                               getRegU32(ctx, 8) & 0x1FFFFFFFu, getRegU32(ctx, 9) & 0x1FFFFFFFu};
-        float saved[4][2];
-        bool fits = true;
-        for (const uint32_t corner : corners)
-        {
-            fits = fits && corner != 0u && corner + 8u <= PS2_RAM_SIZE;
-        }
-        if (fits)
-        {
-            for (int i = 0; i < 4; ++i)
-            {
-                std::memcpy(saved[i], rdram + corners[i], sizeof(saved[i]));
-                bool again = false; // two corners may share one offset: grown once
-                for (int j = 0; j < i; ++j)
-                {
-                    again = again || corners[j] == corners[i];
-                }
-                if (!again)
-                {
-                    const float grown[2] = {saved[i][0] * grow, saved[i][1] * grow};
-                    std::memcpy(rdram + corners[i], grown, sizeof(grown));
-                }
-            }
-            emitQuadTrisMoved(rdram, ctx, runtime);
-            for (int i = 3; i >= 0; --i)
-            {
-                std::memcpy(rdram + corners[i], saved[i], sizeof(saved[i]));
-            }
-            return;
-        }
-    }
-    emitQuadTrisMoved(rdram, ctx, runtime);
-}
-
-void emitQuadTrisMoved(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (g_active && getRegU32(ctx, 31) > kCompositeLast + 8u && getRegU32(ctx, 31) < kDrawEntry + 0x4000u)
     {
@@ -209,6 +165,43 @@ void emitQuadTrisMoved(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ctx->r[11] = _mm_set_epi64x(0, int64_t(int32_t(std::lround(y))));
     }
     g_emitQuadTris(rdram, ctx, runtime);
+}
+
+double secondsNow()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// The objective's star pass (MinimapDrawEntry, the sprite returning to 0x3279A4): the game
+// draws the star at v 0x12 (yellow) when the objective is on this floor, at v 0x22 (blue)
+// when not, by its height against the floor's range on the stack (sp+0x7C0 below, sp+0x7BC
+// above; the objective's place through sp+0x140, its height at +4, up positive). Kept for
+// the distance readout's arrow, with when it was seen: no star for a while, no objective.
+void noteObjective(const uint8_t *rdram, R5900Context *ctx, uint32_t v)
+{
+    const uint32_t sp = getRegU32(ctx, 29) & 0x1FFFFFFFu;
+    if (sp + 0x7C4u > PS2_RAM_SIZE)
+    {
+        return;
+    }
+    int floor = 0;
+    if (v != kStarHereV)
+    {
+        uint32_t place = 0u;
+        float low = 0.0f, high = 0.0f, height = 0.0f;
+        std::memcpy(&place, rdram + sp + 0x140u, sizeof(place));
+        std::memcpy(&high, rdram + sp + 0x7BCu, sizeof(high));
+        std::memcpy(&low, rdram + sp + 0x7C0u, sizeof(low));
+        place &= 0x1FFFFFFFu;
+        if (place == 0u || place + 8u > PS2_RAM_SIZE)
+        {
+            return;
+        }
+        std::memcpy(&height, rdram + place + 4u, sizeof(height));
+        floor = height > 0.5f * (low + high) ? 1 : -1;
+    }
+    g_objectiveFloor.store(floor, std::memory_order_relaxed);
+    g_objectiveSeen.store(secondsNow(), std::memory_order_relaxed);
 }
 
 void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -223,9 +216,16 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         u = kOrbPersonU;
         ctx->r[10] = _mm_set_epi64x(0, u);
     }
+    const bool star = getRegU32(ctx, 31) == kStarReturn && u == 0u && (v == kStarHereV || v == kStarElsewhereV);
+    if (star)
+    {
+        noteObjective(rdram, ctx, v);
+    }
+    // The objective's star: larger, and breathing gently so the eye finds it.
+    const float pulse = 1.0f + kStarPulse * float(std::sin(secondsNow() * 2.0 * 3.14159265 / kStarPeriod));
     const float grow = (u == 0x34u && v == 0u)                              ? kChestGrow
                        : (v == 0x32u && (u == 0u || u == kOrbPersonU)) ? kPersonGrow
-                       : (u == 0u && v == 0x22u)                         ? kStarGrow
+                       : star                                            ? kStarGrow * pulse
                        : (u == 0x20u && v == 0x12u)                      ? kCageGrow
                                                                          : 1.0f;
     const uint32_t p = getRegU32(ctx, 6) & 0x1FFFFFFFu, q = getRegU32(ctx, 7) & 0x1FFFFFFFu;
@@ -425,6 +425,15 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
     }
+}
+
+int objectiveFloor()
+{
+    if (secondsNow() - g_objectiveSeen.load(std::memory_order_relaxed) > 0.5)
+    {
+        return 0;
+    }
+    return g_objectiveFloor.load(std::memory_order_relaxed);
 }
 
 void setReveal(bool on)

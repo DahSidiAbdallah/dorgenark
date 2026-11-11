@@ -28,4 +28,8 @@ void setEnabled(bool on);
 // "Reveal Maps": the maps show whole, walked or not (MinimapIsCellExplored answers yes).
 void setReveal(bool on);
 
+// Where the objective is, as the corner map's star last showed it (yellow on this floor,
+// blue off it): 1 a floor above, -1 below, 0 on this floor or no star shown lately.
+int objectiveFloor();
+
 } // namespace rg::squareminimap

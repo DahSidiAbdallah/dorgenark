@@ -14,6 +14,7 @@
 #include "button_art.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
+#include "square_minimap.h"
 #include "transporter_save.h"
 
 namespace rg::landingmarker
@@ -217,22 +218,18 @@ void objectiveArrows(uint8_t *rdram, const View &view, int count)
         }
         float screenX = 0.0f, screenY = 0.0f;
         const bool front = project(view, position[0], position[1], position[2], screenX, screenY);
-        const float centreX = view.sizeX * 0.5f, centreY = view.sizeY * 0.5f;
+        const float centreX = view.sizeX * 0.5f;
         if (!front)
         {
             // Behind the camera: pushed off the bottom, on its own side.
             screenX = centreX - (screenX - centreX);
             screenY = view.sizeY * 2.0f;
         }
-        const bool onScreen = front && screenX >= kEdgeLeft && screenX <= view.sizeX - kEdgeRight &&
-                              screenY >= kEdgeY && screenY <= view.sizeY - kEdgeY;
-        const char *arrow = "[ar-d]";
-        if (!onScreen)
-        {
-            const float offX = screenX - centreX, offY = screenY - centreY;
-            arrow = std::fabs(offX) * view.sizeY > std::fabs(offY) * view.sizeX ? (offX < 0.0f ? "[ar-l]" : "[ar-r]")
-                                                                                : (offY < 0.0f ? "[ar-u]" : "[ar-d]");
-        }
+        // The arrow tells the floor, as the corner map's star does by its colour: up or down
+        // to an objective on another floor, across toward one on this floor. The readout's
+        // place on the screen (at the edge when off it) still shows which way it lies.
+        const int floor = rg::squareminimap::objectiveFloor();
+        const char *arrow = floor > 0 ? "[ar-u]" : floor < 0 ? "[ar-d]" : screenX < centreX ? "[ar-l]" : "[ar-r]";
         const int x = static_cast<int>(screenX), y = static_cast<int>(screenY);
         Draw &draw = g_draws[g_drawCount];
         draw.x = std::min(std::max(x - kHalfWidth, kEdgeLeft), static_cast<int>(view.sizeX) - kEdgeRight);

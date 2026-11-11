@@ -187,8 +187,8 @@ const Known *find(const dq8::gfx::RegionRequest &request)
 // The minimap's icon sheet ("minimap_icon", 64x64): its chest, a yellow dot 8x8 at
 // 0x34,0, and its people, an "S" 14x14 at 0,0x32 (MinimapDrawEntry's passes), drawn as
 // what they stand for; its transporters (rings 18x18 at 0,0 lit and 0x12,0 not yet) and its
-// ways out (a diamond 16x16 at 0x24,0), stars (0,0x22), insect cages (0x20,0x12) and the
-// objective's arrow (0x10,0x12) drawn again at the target's size. Known by their
+// ways out (a diamond 16x16 at 0x24,0), the objective's star (0,0x12 on its floor,
+// 0,0x22 off it), insect cages (0x20,0x12) and a red arrow (0x10,0x12) drawn again at the target's size. Known by their
 // place in the sheet. The palette from build/prompt-samples, 2026-11-11.
 constexpr uint64_t kMapIconPalette = 0x272F0D1D2FD79C88ull;
 
@@ -345,7 +345,7 @@ bool insidePolygon(const float (*points)[2], int n, float x, float y)
     return inside;
 }
 
-// A star (0,0x22 16x16): bold, five points, a dark edge.
+// The objective's star (16x16 at 0,0x12 and 0,0x22): bold, five points, a dark edge.
 bool insideStar(float x, float y, float scale)
 {
     float points[10][2];
@@ -358,12 +358,17 @@ bool insideStar(float x, float y, float scale)
     }
     return insidePolygon(points, 10, x, y);
 }
+// The star's own colour, from the game's picture: yellow when the objective is on this floor
+// (0,0x12), blue when not (0,0x22). Set by mapIcon before it paints.
+thread_local Paint g_starColour{0xF8, 0xE0, 0x30, 0x80};
 Paint starAt(float x, float y)
 {
     if (insideStar(x, y, 0.82f))
     {
-        // Light, so the game's own tint (a blue) shows bright against the corridors.
-        return y < 0.5f ? Paint{0xFF, 0xFF, 0xFF, 0x80} : Paint{0xD8, 0xF0, 0xFF, 0x80};
+        // Its upper half a little lighter, as lit from above.
+        const Paint &c = g_starColour;
+        const auto light = [](uint8_t v) { return static_cast<uint8_t>(v + (0xFF - v) * 2 / 5); };
+        return y < 0.5f ? Paint{light(c.r), light(c.g), light(c.b), 0x80} : Paint{c.r, c.g, c.b, 0x80};
     }
     if (insideStar(x, y, 1.08f))
     {
@@ -409,7 +414,7 @@ Paint cageAt(float x, float y)
     return kNone;
 }
 
-// The objective (0x10,0x12 16x16): the game's red arrow, bolder, with a dark edge.
+// A red arrow (0x10,0x12 16x16), as the game's, bolder, with a dark edge.
 bool insideArrow(float x, float y, float grow)
 {
     const float head[3][2] = {{0.5f, 0.06f - grow}, {0.92f + grow, 0.56f + grow * 0.5f}, {0.08f - grow, 0.56f + grow * 0.5f}};
@@ -465,7 +470,7 @@ bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
     };
     static const Icon kIcons[] = {
         {0x34, 0, 8, 8, &chestAt},      {0x10, 0x32, 14, 14, &personAt}, {0, 0, 18, 18, &ringLitAt},
-        {0x12, 0, 18, 18, &ringUnlitAt}, {0x24, 0, 16, 16, &doorAt},    {0, 0x22, 16, 16, &starAt},
+        {0x12, 0, 18, 18, &ringUnlitAt}, {0x24, 0, 16, 16, &doorAt},    {0, 0x22, 16, 16, &starAt},     {0, 0x12, 16, 16, &starAt},
         {0x20, 0x12, 18, 18, &cageAt},   {0x10, 0x12, 16, 16, &arrowAt},
     };
     for (const Icon &icon : kIcons)
@@ -479,6 +484,26 @@ bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
     if (!at)
     {
         return false;
+    }
+    if (at == &starAt && request.full)
+    {
+        // The picture's own colour: the average of its solid texels.
+        uint32_t sum[3] = {}, count = 0u;
+        for (size_t i = 0; i < size_t(request.width) * request.height; ++i)
+        {
+            const uint8_t *texel = request.full + i * 4u;
+            if (texel[3] >= 0x40u)
+            {
+                sum[0] += texel[0];
+                sum[1] += texel[1];
+                sum[2] += texel[2];
+                ++count;
+            }
+        }
+        if (count != 0u)
+        {
+            g_starColour = {uint8_t(sum[0] / count), uint8_t(sum[1] / count), uint8_t(sum[2] / count), 0x80};
+        }
     }
     const uint32_t w = request.width * request.scale, h = request.height * request.scale;
     rgba.assign(size_t(w) * h * 4u, 0u);
