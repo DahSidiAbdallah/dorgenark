@@ -90,6 +90,7 @@ add_executable(roguegalaxy
     battle_hints.cpp
     gun_reload.cpp
     landing_marker.cpp
+    revelation_storage.cpp
     menu_equip.cpp
     mouse_control.cpp
     party_tactics.cpp
