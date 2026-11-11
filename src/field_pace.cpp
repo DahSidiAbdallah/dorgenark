@@ -361,6 +361,65 @@ void faceTarget(uint8_t *rdram, uint32_t chara, float seconds)
     std::memcpy(rdram + chara + kCharaDirB, dir, sizeof(dir));
 }
 
+// The lock-on marker (the cursor model TargetMngDraw1 sets over the target) drawn larger
+// in battle, so it reads at a glance: ModelSetScale (0x150FF0, a1 the scale) from there,
+// and lifted by as much so it stays above the target. RG_LOCK_MARKER=1 for the game's size.
+constexpr uint32_t kModelSetScale = 0x00150FF0u, kModelSetPos = 0x00151110u;
+constexpr uint32_t kMarkerScaleReturn = 0x0031F2B4u, kMarkerPosReturn = 0x0031F1DCu;
+constexpr float kMarkerGrow = 1.9f, kMarkerLift = 8.0f;
+PS2Runtime::RecompiledFunction g_modelSetScale = nullptr;
+PS2Runtime::RecompiledFunction g_modelSetPos = nullptr;
+bool g_bigMarker = true;
+
+bool battleNow(const uint8_t *rdram)
+{
+    uint8_t battle = 0u;
+    readGuest(rdram, kInBattle, battle);
+    return battle != 0u;
+}
+
+void modelSetScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t at = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+    if (!g_bigMarker || getRegU32(ctx, 31) != kMarkerScaleReturn || !battleNow(rdram) || at == 0u ||
+        at + 12u > PS2_RAM_SIZE)
+    {
+        g_modelSetScale(rdram, ctx, runtime);
+        return;
+    }
+    float scale[3];
+    std::memcpy(scale, rdram + at, sizeof(scale));
+    static const bool log = std::getenv("RG_LOCK_LOG") != nullptr;
+    if (log)
+    {
+        static int count = 0;
+        if (++count % 120 == 1)
+        {
+            std::fprintf(stderr, "[lock] marker scale %.2f %.2f %.2f, grown\n", scale[0], scale[1], scale[2]);
+        }
+    }
+    for (float &s : scale)
+    {
+        s *= kMarkerGrow;
+    }
+    std::memcpy(rdram + at, scale, sizeof(scale));
+    g_modelSetScale(rdram, ctx, runtime);
+}
+
+void modelSetPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t at = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+    if (g_bigMarker && getRegU32(ctx, 31) == kMarkerPosReturn && battleNow(rdram) && at != 0u &&
+        at + 8u <= PS2_RAM_SIZE)
+    {
+        float y = 0.0f;
+        std::memcpy(&y, rdram + at + 4u, sizeof(y));
+        y += kMarkerLift;
+        std::memcpy(rdram + at + 4u, &y, sizeof(y));
+    }
+    g_modelSetPos(rdram, ctx, runtime);
+}
+
 // The leader's speed, as the game sets it, times the sprint's share of its boost.
 void setSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -499,6 +558,12 @@ void install(PS2Runtime &runtime)
         !rg::timing::hookFunction(runtime, kAiWalkOrRunTo, &aiMove<&g_aiWalkOrRunTo>, g_aiWalkOrRunTo))
     {
         std::fprintf(stderr, "[rg] the party doesn't sprint with the leader\n");
+    }
+    g_bigMarker = std::getenv("RG_LOCK_MARKER") == nullptr;
+    if (!rg::timing::hookFunction(runtime, kModelSetScale, &modelSetScale, g_modelSetScale) ||
+        !rg::timing::hookFunction(runtime, kModelSetPos, &modelSetPos, g_modelSetPos))
+    {
+        std::fprintf(stderr, "[rg] the lock-on marker keeps its size\n");
     }
     if (!rg::timing::hookFunction(runtime, kFindById, &findById, g_findById))
     {
