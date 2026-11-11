@@ -288,6 +288,10 @@ private:
         if (m_logPath.empty() && !m_captureDir.empty() &&
             g_captureRequests.exchange(0u, std::memory_order_relaxed) != 0u)
         {
+            {
+                std::error_code made;
+                std::filesystem::create_directories(m_captureDir, made);
+            }
             m_logPath = m_captureDir + "/capture-" + std::to_string(++m_captures) + ".txt";
             m_logAt = 0u;
             m_tracing = true;
@@ -535,9 +539,16 @@ std::unique_ptr<GSRasterBackend> censusGsBackend(std::unique_ptr<GSRasterBackend
         }
     }
     std::string captureDir;
-    if (const char *dir = std::getenv("RG_GS_CAPTURE"); dir && *dir)
+    const char *captureEnv = std::getenv("RG_GS_CAPTURE");
+    if (captureEnv && *captureEnv)
     {
-        captureDir = dir;
+        captureDir = captureEnv;
+    }
+    else if (!captureEnv && std::getenv("RG_INPUT") == nullptr)
+    {
+        // Always on for players (RG_GS_CAPTURE= empty for off): F7 on a glitch saves the
+        // frame for whoever fixes it, in build\captures.
+        captureDir = "build/captures";
     }
     if (!enabled && !mask && logPath.empty() && captureDir.empty())
     {

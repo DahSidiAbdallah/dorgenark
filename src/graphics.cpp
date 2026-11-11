@@ -596,6 +596,7 @@ bool pump(void *userData)
     for (unsigned n = g_f7Presses.exchange(0u, std::memory_order_relaxed); n > 0u; --n)
     {
         std::fprintf(stderr, "[mark] F7: frame capture requested\n");
+        rg::landingmarker::showNote("Frame saved (F7)", 2.0f);
         debug::requestFrameCapture();
         rg::timing::requestStateReport();
     }
