@@ -29,7 +29,7 @@ constexpr uint32_t kGameMode = 0x004B51A0u;
 constexpr uint32_t kModeField = 6u;
 constexpr uint32_t kModeBattle = 7u;
 constexpr auto kAnyModeFor = std::chrono::seconds(3);
-constexpr uint32_t kTextBytes = 96u;
+constexpr uint32_t kTextBytes = 192u;
 // Long enough not to restart the window within one swing.
 constexpr auto kQuietFor = std::chrono::seconds(1);
 

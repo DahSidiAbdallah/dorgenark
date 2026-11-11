@@ -1,14 +1,18 @@
-#include "insect_care.h"
+﻿#include "insect_care.h"
 
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
+#include <string>
 
 #include <smmintrin.h>
 
 #include "battle_hints.h"
+#include "game_call.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -27,15 +31,147 @@ constexpr uint32_t kRefusedSound = 6u;
 // A trap's record, and in it the kind of Insector caught, or none.
 constexpr uint32_t kTrapRecord = 0x18u;
 constexpr uint32_t kRecordCaught = 0x4u;
+// Where a trap was set: CageRecSetPlacement(trap, a1, a2, position) keeps a1 and a2 in its
+// record (+6, +8), ids of the area. The area's name is only known while there, so the place
+// the menu shows then (the party's +0x4CA0, a message of the table at 0x4823DC) is noted for
+// the pair, and kept beside the memory card (trap-places.txt).
+constexpr uint32_t kSetPlacement = 0x003D0BC0u;
+constexpr uint32_t kRecordPlaceA = 0x6u, kRecordPlaceB = 0x8u;
+constexpr uint32_t kGameData = 0x004B8B30u;
+constexpr uint32_t kGameDataParty = 0x18u;
+constexpr uint32_t kPartyPlaceMessage = 0x4CA0u;
+constexpr uint32_t kMessageTable = 0x004823DCu;
+constexpr uint32_t kMsgTableLookup = 0x0028AA30u;
 
 PS2Runtime::RecompiledFunction g_satietyUnderCap = nullptr;
 PS2Runtime::RecompiledFunction g_addLife = nullptr;
 PS2Runtime::RecompiledFunction g_trapTick = nullptr;
 PS2Runtime::RecompiledFunction g_soundPlay = nullptr;
+PS2Runtime::RecompiledFunction g_setPlacement = nullptr;
+std::atomic<bool> g_enabled{true};
+// The places traps were set, by their record's pair (the game thread's alone).
+std::map<uint32_t, std::string> g_places;
+bool g_placesLoaded = false;
+
+uint32_t readWord(const uint8_t *rdram, uint32_t address)
+{
+    uint32_t value = 0u;
+    address &= 0x1FFFFFFFu;
+    if (address != 0u && address + 4u <= PS2_RAM_SIZE)
+    {
+        std::memcpy(&value, rdram + address, sizeof(value));
+    }
+    return value;
+}
+
+uint32_t placeKey(uint16_t a, uint16_t b)
+{
+    return (static_cast<uint32_t>(a) << 16u) | b;
+}
+
+std::filesystem::path placesFile()
+{
+    return PS2Runtime::getIoPaths().mcRoot / "trap-places.txt";
+}
+
+void loadPlaces()
+{
+    if (g_placesLoaded)
+    {
+        return;
+    }
+    g_placesLoaded = true;
+    std::ifstream in(placesFile());
+    uint32_t key = 0u;
+    std::string name;
+    while (in >> std::hex >> key && std::getline(in, name))
+    {
+        if (!name.empty() && name.front() == ' ')
+        {
+            name.erase(0, 1);
+        }
+        g_places[key] = name;
+    }
+}
+
+void savePlaces()
+{
+    std::ofstream out(placesFile(), std::ios::trunc);
+    for (const auto &[key, name] : g_places)
+    {
+        out << std::hex << key << ' ' << name << '\n';
+    }
+}
+
+// The place a trap's record names, or "" when it was set before this was noted.
+std::string placeOf(const uint8_t *rdram, uint32_t data)
+{
+    loadPlaces();
+    uint16_t a = 0u, b = 0u;
+    data &= 0x1FFFFFFFu;
+    if (data == 0u || data + kRecordPlaceB + 2u > PS2_RAM_SIZE)
+    {
+        return "";
+    }
+    std::memcpy(&a, rdram + data + kRecordPlaceA, sizeof(a));
+    std::memcpy(&b, rdram + data + kRecordPlaceB, sizeof(b));
+    const auto found = g_places.find(placeKey(a, b));
+    return found == g_places.end() ? "" : found->second;
+}
+
+// The place the menu shows now, as plain text.
+std::string currentPlace(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
+    int16_t message = -1;
+    if (!party || (party & 0x1FFFFFFFu) + kPartyPlaceMessage + 2u > PS2_RAM_SIZE)
+    {
+        return "";
+    }
+    std::memcpy(&message, rdram + ((party + kPartyPlaceMessage) & 0x1FFFFFFFu), sizeof(message));
+    const uint32_t table = readWord(rdram, kMessageTable);
+    if (message < 0 || !table)
+    {
+        return "";
+    }
+    const uint32_t text = rg::callGame(rdram, ctx, runtime, kMsgTableLookup,
+                                       {table, static_cast<uint32_t>(static_cast<int32_t>(message))}) &
+                          0x1FFFFFFFu;
+    std::string name;
+    for (uint32_t i = 0; text != 0u && text + i < PS2_RAM_SIZE && i < 48u; ++i)
+    {
+        const char c = static_cast<char>(rdram[text + i]);
+        if (c == '\0' || c == '\n' || static_cast<unsigned char>(c) < 0x20u)
+        {
+            break;
+        }
+        name += c;
+    }
+    return name;
+}
+
+// a0 the trap, a1 and a2 where.
+void setPlacement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_enabled.load(std::memory_order_relaxed))
+    {
+        loadPlaces();
+        const std::string place = currentPlace(rdram, ctx, runtime);
+        const uint32_t key = placeKey(static_cast<uint16_t>(getRegU32(ctx, 5)), static_cast<uint16_t>(getRegU32(ctx, 6)));
+        if (!place.empty())
+        {
+            g_places[key] = place;
+            savePlaces();
+        }
+        std::string text = place.empty() ? "Trap set." : "Trap set at " + place + ".";
+        text += "\nInsectors come by after a few minutes. You'll\nget a message here when one is caught.";
+        rg::battlehints::say(text.c_str());
+    }
+    g_setPlacement(rdram, ctx, runtime);
+}
 // Whether each trap seen held a catch, which a change from none announces (the
 // game thread's alone).
 std::map<uint32_t, bool> g_trapCaught;
-std::atomic<bool> g_enabled{true};
 
 void satietyUnderCap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -71,7 +207,11 @@ void trapTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const auto seen = g_trapCaught.find(record);
         if (seen != g_trapCaught.end() && !seen->second && caught > 0 && g_enabled.load(std::memory_order_relaxed))
         {
-            rg::battlehints::say("An Insector is in your trap! Collect it from Items.");
+            const std::string place = placeOf(rdram, data);
+            const std::string text = place.empty() ? "An Insector is in your trap!\nCollect it from Items."
+                                                   : "An Insector is in your trap at\n" + place +
+                                                         "! Collect it from Items.";
+            rg::battlehints::say(text.c_str());
         }
         g_trapCaught[record] = caught > 0;
     }
@@ -99,7 +239,8 @@ void install(PS2Runtime &runtime)
     if (!rg::timing::hookFunction(runtime, kSatietyUnderCap, &satietyUnderCap, g_satietyUnderCap) ||
         !rg::timing::hookFunction(runtime, kAddLife, &addLife, g_addLife) ||
         !rg::timing::hookFunction(runtime, kTrapTick, &trapTick, g_trapTick) ||
-        !rg::timing::hookFunction(runtime, kSoundPlay, &soundPlay, g_soundPlay))
+        !rg::timing::hookFunction(runtime, kSoundPlay, &soundPlay, g_soundPlay) ||
+        !rg::timing::hookFunction(runtime, kSetPlacement, &setPlacement, g_setPlacement))
     {
         std::fprintf(stderr, "[rg] Insectors are raised the game's way\n");
     }
