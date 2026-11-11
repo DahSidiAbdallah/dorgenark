@@ -46,7 +46,10 @@ constexpr float kStrideBoost = 1.35f;
 // A sprinter leans into the run: the character's pitch (+0x60; +0x64 its facing, +0x68
 // its roll), which the game leaves at 0 for the party, tipped forward with the sprint.
 constexpr uint32_t kCharaPitch = 0x60u;
-constexpr float kSprintLean = 0.26f;
+constexpr float kSprintLean = 0.22f;
+// And banks into turns (+0x68, its roll): radians per radian a second of turn, at most.
+constexpr uint32_t kCharaRoll = 0x68u;
+constexpr float kBankPerTurn = 0.06f, kMostBank = 0.22f, kBankSeconds = 0.15f;
 constexpr float kSpeedUpSeconds = 0.45f;
 constexpr float kSlowDownSeconds = 0.3f;
 // How far the stick is pushed for a sprint: a run.
@@ -113,10 +116,135 @@ float eased(float share)
     return share * share * (3.0f - 2.0f * share);
 }
 
+// The party follows at the leader's pace: in the field, each other member's speed scale
+// (+0x414, 1 as the game leaves it, the move and the clock alike) is the leader's sprint,
+// and its clock the stride's share, as the leader's. Members are the party's ids (party at
+// 0x483820, its count at +0x18C, its ids from +0x190, the leader's at +0x18E), each
+// character's at +0xC.
+constexpr uint32_t kParty = 0x00483820u;
+constexpr uint32_t kPartyCount = 0x18Cu, kPartyLeader = 0x18Eu, kPartyIds = 0x190u;
+constexpr uint32_t kCharaId = 0xCu, kCharaSpeedScale = 0x414u;
+constexpr int kMostMembers = 8;
+
+bool g_alliesFollow = std::getenv("RG_ALLIES_FOLLOW") == nullptr || *std::getenv("RG_ALLIES_FOLLOW") != '0';
+
+// Each party member's character, as ActionMgrFindById last answered for its id.
+uint32_t g_memberChara[kMostMembers] = {};
+int16_t g_memberId[kMostMembers] = {-1, -1, -1, -1, -1, -1, -1, -1};
+
+int memberSlot(const uint8_t *rdram, int32_t id)
+{
+    uint32_t party = 0u;
+    int16_t count = 0;
+    if (id < 0 || !readGuest(rdram, kParty, party) || party == 0u || !readGuest(rdram, party + kPartyCount, count))
+    {
+        return -1;
+    }
+    for (int i = 0; i < std::min<int>(count, kMostMembers); ++i)
+    {
+        int16_t member = -1;
+        if (readGuest(rdram, party + kPartyIds + uint32_t(i) * 2u, member) && member == id)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool follower(const uint8_t *rdram, uint32_t chara)
+{
+    uint32_t party = 0u;
+    int16_t count = 0, leaderId = -1;
+    if (!readGuest(rdram, kParty, party) || party == 0u || !readGuest(rdram, party + kPartyCount, count) ||
+        !readGuest(rdram, party + kPartyLeader, leaderId))
+    {
+        return false;
+    }
+    for (int i = 0; i < std::min<int>(count, kMostMembers); ++i)
+    {
+        int16_t member = -1;
+        if (g_memberChara[i] == chara && readGuest(rdram, party + kPartyIds + uint32_t(i) * 2u, member) &&
+            member == g_memberId[i] && member != leaderId)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+// Their running is the AI's: AiMoveRunToTarget (0x2BE160) and AiMoveWalkOrRunToTarget
+// (0x2BE310), (ai, &chara, target, direction), set the AI's speed scale (+0x280) each step
+// from how far behind they are. While the leader sprints, a follower's is that times the
+// sprint, after the game has set it.
+constexpr uint32_t kAiRunTo = 0x002BE160u, kAiWalkOrRunTo = 0x002BE310u;
+constexpr uint32_t kAiSpeedScale = 0x280u;
+PS2Runtime::RecompiledFunction g_aiRunTo = nullptr;
+PS2Runtime::RecompiledFunction g_aiWalkOrRunTo = nullptr;
+uint32_t g_aiChara = 0u;
+
+void afterAiMove(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t ai)
+{
+    ai &= 0x1FFFFFFFu;
+    if (g_sprint <= 0.0f || ai == 0u || ai + kAiSpeedScale + 4u > PS2_RAM_SIZE || !follower(rdram, g_aiChara))
+    {
+        return;
+    }
+    float scale = 0.0f;
+    std::memcpy(&scale, rdram + ai + kAiSpeedScale, sizeof(scale));
+    scale *= 1.0f + (g_sprintBoost - 1.0f) * eased(g_sprint);
+    std::memcpy(rdram + ai + kAiSpeedScale, &scale, sizeof(scale));
+}
+
+template <PS2Runtime::RecompiledFunction *Original>
+void aiMove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t charaAt = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+    if (!g_alliesFollow || !g_field || g_sprint <= 0.0f || charaAt == 0u || charaAt + 4u > PS2_RAM_SIZE)
+    {
+        (*Original)(rdram, ctx, runtime);
+        return;
+    }
+    uint32_t chara = 0u;
+    std::memcpy(&chara, rdram + charaAt, sizeof(chara));
+    g_aiChara = chara;
+    rg::hooks::callThen(*Original, rdram, ctx, runtime, &afterAiMove, getRegU32(ctx, 4));
+}
+
 // The leader's clock while sprinting: the stride's boost, not the speed's.
 void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    const bool leader = g_sprint > 0.0f && getRegU32(ctx, 4) == g_leader && g_leader != 0u;
+    const uint32_t chara = getRegU32(ctx, 4);
+    bool leader = g_sprint > 0.0f && chara == g_leader && g_leader != 0u;
+    if (!leader && g_field && chara != g_leader && (chara & 3u) == 0u &&
+        (chara & 0x1FFFFFFFu) + 0x420u <= PS2_RAM_SIZE && follower(rdram, chara & 0x1FFFFFFFu))
+    {
+        // Their speed each step: the leader's sprint, or the game's 1 again.
+        const float speed = 1.0f + (g_sprintBoost - 1.0f) * eased(g_sprint);
+        if (!g_alliesFollow)
+        {
+            const float one = 1.0f;
+            std::memcpy(rdram + (chara & 0x1FFFFFFFu) + kCharaSpeedScale, &one, sizeof(one));
+            g_effectiveSpeedScale(rdram, ctx, runtime);
+            return;
+        }
+        std::memcpy(rdram + (chara & 0x1FFFFFFFu) + kCharaSpeedScale, &speed, sizeof(speed));
+        static const bool log = std::getenv("RG_SPRINT_LOG") != nullptr;
+        if (log && g_leader != 0u)
+        {
+            static auto last = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last > std::chrono::milliseconds(700))
+            {
+                last = now;
+                float ax = 0, az = 0, lx = 0, lz = 0;
+                readGuest(rdram, (chara & 0x1FFFFFFFu) + 0x70u, ax);
+                readGuest(rdram, (chara & 0x1FFFFFFFu) + 0x78u, az);
+                readGuest(rdram, g_leader + 0x70u, lx);
+                readGuest(rdram, g_leader + 0x78u, lz);
+                std::printf("[sprint] ally %.0f behind, sprint %.2f\n", std::hypot(ax - lx, az - lz), g_sprint);
+            }
+        }
+        leader = g_sprint > 0.0f;
+    }
     if (!leader)
     {
         g_effectiveSpeedScale(rdram, ctx, runtime);
@@ -149,22 +277,39 @@ uint32_t g_target = 0u;
 int32_t g_targetId = -1;
 bool g_lockFace = true;
 
-void afterFind(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t id)
+// data: the id, and 0x10000 when it is the locked target's; the slot in the party above.
+void afterFind(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t data)
 {
-    g_target = getRegU32(ctx, 2) & 0x1FFFFFFFu;
-    g_targetId = static_cast<int32_t>(id);
+    const uint32_t found = getRegU32(ctx, 2) & 0x1FFFFFFFu;
+    const int32_t id = static_cast<int16_t>(data & 0xFFFFu);
+    if (data & 0x10000u)
+    {
+        g_target = found;
+        g_targetId = id;
+    }
+    const int slot = static_cast<int>((data >> 20) & 0xFu) - 1;
+    if (slot >= 0 && slot < kMostMembers)
+    {
+        g_memberChara[slot] = found;
+        g_memberId[slot] = static_cast<int16_t>(id);
+    }
 }
 
 void findById(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     int32_t locked = -1;
     readGuest(rdram, kLockedTarget, locked);
-    if (locked < 0 || static_cast<int32_t>(getRegU32(ctx, 5)) != locked || !g_lockFace)
+    const int32_t id = static_cast<int32_t>(getRegU32(ctx, 5));
+    const bool target = g_lockFace && locked >= 0 && id == locked;
+    const int slot = memberSlot(rdram, id);
+    if (!target && slot < 0)
     {
         g_findById(rdram, ctx, runtime);
         return;
     }
-    rg::hooks::callThen(g_findById, rdram, ctx, runtime, &afterFind, static_cast<uint32_t>(locked));
+    const uint32_t data = (static_cast<uint32_t>(id) & 0xFFFFu) | (target ? 0x10000u : 0u) |
+                          (static_cast<uint32_t>(slot + 1) << 20);
+    rg::hooks::callThen(g_findById, rdram, ctx, runtime, &afterFind, data);
 }
 
 void faceTarget(uint8_t *rdram, uint32_t chara, float seconds)
@@ -253,6 +398,30 @@ void setSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             std::memcpy(rdram + ((g_leaned + kCharaPitch) & 0x1FFFFFFFu), &level, sizeof(level));
             g_leaned = 0u;
         }
+        // Banking into a turn: the roll follows how fast the facing turns, eased, as a
+        // runner leans into a curve; more the faster the sprint.
+        {
+            static float lastYaw = 0.0f, bank = 0.0f;
+            float yaw = 0.0f;
+            readGuest(rdram, chara + 0x64u, yaw);
+            float turn = yaw - lastYaw;
+            while (turn > 3.14159265f)
+            {
+                turn -= 6.2831853f;
+            }
+            while (turn < -3.14159265f)
+            {
+                turn += 6.2831853f;
+            }
+            lastYaw = yaw;
+            const float rate = seconds > 0.0f ? turn / seconds : 0.0f;
+            const float wanted = std::clamp(-rate * kBankPerTurn, -kMostBank, kMostBank) * eased(g_sprint);
+            bank += (wanted - bank) * std::min(1.0f, seconds / kBankSeconds);
+            if (g_sprint > 0.0f || std::fabs(bank) > 0.001f)
+            {
+                std::memcpy(rdram + ((chara + kCharaRoll) & 0x1FFFFFFFu), &bank, sizeof(bank));
+            }
+        }
         if (g_sprint > 0.0f || g_leaned != 0u)
         {
             const float pitch = g_lean * eased(g_sprint);
@@ -325,6 +494,11 @@ void install(PS2Runtime &runtime)
     if (const char *value = std::getenv("RG_LOCK_FACE"))
     {
         g_lockFace = *value != '0';
+    }
+    if (!rg::timing::hookFunction(runtime, kAiRunTo, &aiMove<&g_aiRunTo>, g_aiRunTo) ||
+        !rg::timing::hookFunction(runtime, kAiWalkOrRunTo, &aiMove<&g_aiWalkOrRunTo>, g_aiWalkOrRunTo))
+    {
+        std::fprintf(stderr, "[rg] the party doesn't sprint with the leader\n");
     }
     if (!rg::timing::hookFunction(runtime, kFindById, &findById, g_findById))
     {
