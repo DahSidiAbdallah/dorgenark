@@ -58,6 +58,10 @@ thread contexts) and a thread's call chain read from the dump with
 
 `debug\RogueGalaxy-capture.bat` sets `RG_GS_CAPTURE` to `build\captures`:
 F7 then logs the next frame, for a picture that looks wrong.
+Things drawn through what is in front of them can be lost depth: any
+launcher's log then has `depth lost N, tested after M` on the stats line,
+and the first few of those get a `[gfx] depth lost, then tested` line
+(see "Depth losses" in [the backend's README](../thirdparty/dq8-gfx/README.md)).
 `debug\RogueGalaxy-collect.bat` sets `RG_TEXTURE_DUMP` to
 `textures\collected`, for making a texture pack
 ([TEXTURE_PACKS.md](TEXTURE_PACKS.md)).
@@ -201,5 +205,5 @@ The GS backend, the VIF1 and VU1 threads, and the native VU1 work.
 | `DQ8_GFX_DUMP_TEXTURES=DIR` | Every texture as expanded, named by identity |
 | `DQ8_GFX_CHECK_GPU_TEXTURES=1` | Rebuild each texture taken from a render target the old way, by reading the target back, and report texels that differ; it stalls on every readback, so it is for checking changes |
 | `DQ8_GS_UPLOAD_TRACE=N` | Every N uploads to GS memory, how they are fed (the payload a call) |
-| `DQ8_GFX_FLUSH_ON_TRANSFER`, `DQ8_GFX_NO_CLAIM`, `DQ8_GFX_NO_PASSIVE_DEPTH`, `DQ8_GFX_PATCH_CT32_ONLY`, `DQ8_GFX_NO_COVERED_RELEASE`, `DQ8_GFX_NO_GPU_PADDING`, `DQ8_GFX_CYCLE_SNAPSHOTS`, `DQ8_GFX_NO_ROUND_TRIP`, `DQ8_GFX_CPU_LOCAL_COPY`, `DQ8_GFX_NO_UNCHANGED_SKIP` | Each, when set, puts one of the backend's optimizations back to its old behaviour, for comparing frames (the comment by each `getenv` in `thirdparty/dq8-gfx/src/gfx/backends/sdlgpu/` says which) |
+| `DQ8_GFX_FLUSH_ON_TRANSFER`, `DQ8_GFX_NO_CLAIM`, `DQ8_GFX_NO_PASSIVE_DEPTH`, `DQ8_GFX_PATCH_CT32_ONLY`, `DQ8_GFX_NO_COVERED_RELEASE`, `DQ8_GFX_NO_GPU_PADDING`, `DQ8_GFX_CYCLE_SNAPSHOTS`, `DQ8_GFX_NO_ROUND_TRIP`, `DQ8_GFX_CPU_LOCAL_COPY`, `DQ8_GFX_NO_UNCHANGED_SKIP`, `DQ8_GFX_NO_EMPTY_SPRITES`, `DQ8_GFX_NO_WHOLE_UPLOAD_SKIP`, `DQ8_GFX_NO_BLOCK_READS` | Each, when set, puts one of the backend's optimizations back to its old behaviour, for comparing frames (the comment by each `getenv` in `thirdparty/dq8-gfx/src/gfx/backends/sdlgpu/` and `gs/gs_vram.cpp` says which) |
 | `DQ8_GFX_SCREENSHOT_DIR`, `DQ8_GFX_SCREENSHOT_EVERY` | Framework: write every Nth frame as PPM |
