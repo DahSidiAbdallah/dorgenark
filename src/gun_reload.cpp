@@ -79,10 +79,46 @@ void gaugeSpend(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_spend(rdram, ctx, runtime);
 }
 
+// UnitIsActionGaugeEmpty (0x3B0610), a leaf through the units' table: who asks.
+// RG_GAUGE_PROBE=1 logs each asker once; RG_GAUGE_EMPTY=1 answers empty to all.
+constexpr uint32_t kGaugeEmpty = 0x003B0610u;
+PS2Runtime::RecompiledFunction g_gaugeEmpty = nullptr;
+
+void gaugeEmpty(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    static const bool probe = std::getenv("RG_GAUGE_PROBE") != nullptr;
+    static const bool force = std::getenv("RG_GAUGE_EMPTY") != nullptr;
+    const uint32_t ra = getRegU32(ctx, 31);
+    g_gaugeEmpty(rdram, ctx, runtime);
+    if (force)
+    {
+        setReturnS32(ctx, 1);
+    }
+    if (probe)
+    {
+        static uint32_t seen[32] = {};
+        static int count = 0;
+        bool known = false;
+        for (int i = 0; i < count; ++i)
+        {
+            known = known || seen[i] == ra;
+        }
+        if (!known && count < 32)
+        {
+            seen[count++] = ra;
+            std::fprintf(stderr, "[gauge] empty asked from %08X: %u\n", ra, getRegU32(ctx, 2));
+        }
+    }
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
 {
+    if (std::getenv("RG_GAUGE_PROBE") || std::getenv("RG_GAUGE_EMPTY"))
+    {
+        rg::timing::hookFunction(runtime, kGaugeEmpty, &gaugeEmpty, g_gaugeEmpty);
+    }
     if (const char *value = std::getenv("RG_GUN_RELOAD"))
     {
         g_enabled.store(*value != '0', std::memory_order_relaxed);
