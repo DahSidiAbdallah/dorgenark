@@ -24,4 +24,7 @@ void install(PS2Runtime &runtime);
 
 void setEnabled(bool on);
 
+// Standing on a transporter that opens the galaxy map (R1): for the button guide's line.
+bool galaxyMapHere();
+
 } // namespace rg::transportersave

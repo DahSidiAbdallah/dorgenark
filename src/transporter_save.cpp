@@ -90,6 +90,68 @@ PS2Runtime::RecompiledFunction g_pushWarp = nullptr;
 // A teleport asked for and not yet landed: the first settled field frame after it saves,
 // whatever the cooldown.
 std::atomic<bool> g_teleported{false};
+// The galaxy map from a transporter: R1 (without Triangle, which with R1 saves anywhere)
+// while standing on one that allows it asks for the game's own space menu (request 0x13,
+// SpaceMenuModeUpdate), as the ship's helm does. Allowed on the ship (location group 1)
+// and on the transporters listed by planet and function point (kGalaxyPoints);
+// RG_GALAXY_ANYWHERE=1 allows every transporter, RG_FUNCPOINT_LOG=1 prints each one
+// stepped on.
+constexpr uint32_t kPushBack = 0x001F5B50u;
+constexpr uint32_t kRequestSpaceMenu = 0x13u;
+constexpr uint32_t kPadButtons = 0x004B2574u;
+constexpr uint32_t kPadR1 = 0x8u, kPadTriangle = 0x10u;
+constexpr uint32_t kPartyPlanet = 0x4u, kPartyLocation = 0x24u, kLocationGroup = 0x10u;
+constexpr int kShipGroup = 1;
+struct GalaxyPoint
+{
+    int planet, point;
+};
+constexpr GalaxyPoint kGalaxyPoints[] = {{-1, -1}};
+std::atomic<bool> g_galaxyHere{false};
+uint32_t g_lastPad = 0u;
+
+uint32_t readU32(const uint8_t *rdram, uint32_t address);
+
+bool galaxyAllowed(const uint8_t *rdram, int point)
+{
+    static const bool anywhere = std::getenv("RG_GALAXY_ANYWHERE") != nullptr;
+    static const bool log = std::getenv("RG_FUNCPOINT_LOG") != nullptr;
+    const uint32_t party = readU32(rdram, kGameData + kGameDataParty);
+    if (party == 0u)
+    {
+        return false;
+    }
+    int16_t planet = 0, group = -1;
+    std::memcpy(&planet, rdram + ((party + kPartyPlanet) & 0x1FFFFFFFu), sizeof(planet));
+    const uint32_t location = readU32(rdram, party + kPartyLocation);
+    const uint32_t record = location != 0u ? readU32(rdram, location + kLocationGroup) : 0u;
+    if (record != 0u && (record & 0x1FFFFFFFu) + 2u <= PS2_RAM_SIZE)
+    {
+        std::memcpy(&group, rdram + (record & 0x1FFFFFFFu), sizeof(group));
+    }
+    if (log)
+    {
+        static int lastPoint = -2;
+        if (point != lastPoint)
+        {
+            lastPoint = point;
+            std::fprintf(stderr, "[rg] transporter: planet %d, location group %d, function point %d\n", planet, group,
+                         point);
+        }
+    }
+    if (anywhere || group == kShipGroup)
+    {
+        return true;
+    }
+    for (const GalaxyPoint &allowed : kGalaxyPoints)
+    {
+        if (allowed.planet == planet && allowed.point == point)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 // When it was asked for: the field must have come back after it (the far map), not be
 // the near one fading out.
 std::atomic<int64_t> g_teleportAt{0};
@@ -167,8 +229,42 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
     case Step::Idle:
     {
+        // Test: RG_TEST_SPACE=seconds opens the galaxy map (request 19) that long into the field.
+        static const float testSpace = [] {
+            const char *value = std::getenv("RG_TEST_SPACE");
+            return value ? static_cast<float>(std::atof(value)) : 0.0f;
+        }();
+        static bool testDone = false;
+        static const auto testStart = std::chrono::steady_clock::now();
+        if (testSpace > 0.0f && !testDone &&
+            std::chrono::duration<float>(std::chrono::steady_clock::now() - testStart).count() > testSpace)
+        {
+            testDone = true;
+            std::fprintf(stderr, "[rg] test: opening the space menu\n");
+            setReg(ctx, 4, 0x13u);
+            setReg(ctx, 5, 0xFFFFFFFFu);
+            ctx->pc = 0x001F5B50u;
+            return;
+        }
         const bool on = static_cast<int32_t>(readU32(rdram, kFuncPointActive)) >= 0;
         const auto now = std::chrono::steady_clock::now();
+        {
+            const bool here = on && galaxyAllowed(rdram, static_cast<int32_t>(readU32(rdram, kFuncPointActive)));
+            g_galaxyHere.store(here, std::memory_order_relaxed);
+            const uint32_t pad = readU32(rdram, kPadButtons);
+            const bool pressed = (pad & kPadR1) != 0u && (g_lastPad & kPadR1) == 0u && (pad & kPadTriangle) == 0u;
+            g_lastPad = pad;
+            if (here && pressed && now - g_fieldSince > kFieldSettle)
+            {
+                std::fprintf(stderr, "[rg] galaxy map from a transporter\n");
+                g_wasOn = on;
+                g_lastFieldFrame = now;
+                setReg(ctx, 4, kRequestSpaceMenu);
+                setReg(ctx, 5, 0xFFFFFFFFu);
+                ctx->pc = kPushBack;
+                return;
+            }
+        }
         if (now - g_lastFieldFrame > kFieldGap)
         {
             g_fieldSince = now;
@@ -392,6 +488,11 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] transporters don't save\n");
     }
+}
+
+bool galaxyMapHere()
+{
+    return g_galaxyHere.load(std::memory_order_relaxed);
 }
 
 void setEnabled(bool on)
