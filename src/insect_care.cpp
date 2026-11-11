@@ -8,6 +8,7 @@
 #include <fstream>
 #include <map>
 #include <string>
+#include <vector>
 
 #include <smmintrin.h>
 
@@ -150,6 +151,82 @@ std::string currentPlace(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     return name;
 }
 
+// The traps set out: each a stack in the bag that is a trap (InvObjCastToItem4B0, kind 5,
+// as InvCollectPlacedCages asks it), whose record says it is placed (+0x7EC not below 0,
+// as CageRecIsPlaced reads it). For each: its place and whether it holds a catch.
+constexpr uint32_t kCastToTrap = 0x003D3CD0u;
+constexpr uint32_t kRecordPlaced = 0x7ECu;
+constexpr uint32_t kPartyPool = 0x168u;
+constexpr uint32_t kPoolElements = 0x8u, kPoolStride = 0x10u, kPoolSize = 0x14u, kPoolUsed = 0x20u;
+constexpr uint32_t kBagFirst = 0x00465A08u, kBagLast = 0x00465A10u;
+constexpr uint32_t kStackPlace = 0x6u;
+
+struct Trap
+{
+    std::string place;
+    bool caught = false;
+};
+
+std::vector<Trap> trapsOut(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    std::vector<Trap> traps;
+    const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
+    const uint32_t pool = readWord(rdram, party + kPartyPool);
+    const uint32_t elements = readWord(rdram, pool + kPoolElements), stride = readWord(rdram, pool + kPoolStride);
+    const uint32_t size = readWord(rdram, pool + kPoolSize), used = readWord(rdram, pool + kPoolUsed);
+    const int32_t first = static_cast<int32_t>(readWord(rdram, kBagFirst));
+    const int32_t last = static_cast<int32_t>(readWord(rdram, kBagLast));
+    for (uint32_t index = 0u; pool && index < size && index < 4096u; ++index)
+    {
+        if (!(readWord(rdram, used + (index >> 5u) * 4u) & (1u << (index & 31u))))
+        {
+            continue;
+        }
+        const uint32_t stack = elements + stride * index;
+        const int16_t place = static_cast<int16_t>(readWord(rdram, stack + kStackPlace) & 0xFFFFu);
+        if (place < first || place > last)
+        {
+            continue;
+        }
+        const uint32_t trap = rg::callGame(rdram, ctx, runtime, kCastToTrap, {stack});
+        const uint32_t data = trap ? readWord(rdram, trap + kTrapRecord) : 0u;
+        if (!data)
+        {
+            continue;
+        }
+        float placed = -1.0f;
+        const uint32_t word = readWord(rdram, data + kRecordPlaced);
+        std::memcpy(&placed, &word, sizeof(placed));
+        if (!(placed >= 0.0f))
+        {
+            continue;
+        }
+        Trap out;
+        out.place = placeOf(rdram, data);
+        out.caught = static_cast<int16_t>(readWord(rdram, data + kRecordCaught) & 0xFFFFu) > 0;
+        traps.push_back(out);
+    }
+    return traps;
+}
+
+// "Insector traps out: 2", then a line each (two at most): where, and whether one is caught.
+std::string trapSummary(const std::vector<Trap> &traps)
+{
+    std::string text = "Insector traps out: " + std::to_string(traps.size());
+    int shown = 0;
+    for (const Trap &trap : traps)
+    {
+        if (shown++ == 2)
+        {
+            text += "\n...and " + std::to_string(traps.size() - 2u) + " more";
+            break;
+        }
+        text += "\n- " + (trap.place.empty() ? std::string("(placed earlier)") : trap.place) +
+                (trap.caught ? ": caught one!" : "");
+    }
+    return text;
+}
+
 // a0 the trap, a1 and a2 where.
 void setPlacement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -163,8 +240,11 @@ void setPlacement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             g_places[key] = place;
             savePlaces();
         }
+        // The trap counts as out once the game has placed it: one more than now.
+        const size_t out = trapsOut(rdram, ctx, runtime).size() + 1u;
         std::string text = place.empty() ? "Trap set." : "Trap set at " + place + ".";
         text += "\nInsectors come by after a few minutes. You'll\nget a message here when one is caught.";
+        text += "\nTraps out: " + std::to_string(out) + ".";
         rg::battlehints::say(text.c_str());
     }
     g_setPlacement(rdram, ctx, runtime);
@@ -197,6 +277,17 @@ void addLife(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // a0 the trap.
 void trapTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    // Once after a load (the first trap's tick in the field): where the traps are.
+    static bool listed = false;
+    if (!listed && g_enabled.load(std::memory_order_relaxed))
+    {
+        listed = true;
+        const std::vector<Trap> traps = trapsOut(rdram, ctx, runtime);
+        if (!traps.empty())
+        {
+            rg::battlehints::say(trapSummary(traps).c_str());
+        }
+    }
     const uint32_t record = getRegU32(ctx, 4) + kTrapRecord;
     uint32_t data = 0u;
     int16_t caught = 0;
