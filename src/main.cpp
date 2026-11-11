@@ -37,6 +37,7 @@
 #include "gun_reload.h"
 #include "landing_marker.h"
 #include "revelation_storage.h"
+#include "alchemax_preview.h"
 #include "menu_equip.h"
 #include "mouse_control.h"
 #include "party_tactics.h"
@@ -211,6 +212,7 @@ int run(int argc, char **argv)
     rg::gunreload::install(runtime);
     rg::landingmarker::install(runtime);
     rg::revelationstorage::install(runtime);
+    rg::alchemaxpreview::install(runtime);
     rg::menuequip::install(runtime);
     rg::partytactics::install(runtime);
     rg::pcsaves::install(runtime);

@@ -1,4 +1,4 @@
-#include "revelation_storage.h"
+﻿#include "revelation_storage.h"
 
 #include <atomic>
 #include <cstdio>
@@ -9,6 +9,7 @@
 
 #include <smmintrin.h>
 
+#include "game_call.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -121,31 +122,6 @@ void findByUniqueId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     widen(ctx);
     g_findByUniqueId(rdram, ctx, runtime);
-}
-
-// Runs a game function to its end on a copy of the context, as the game's run loop would
-// (an indirect call or a scheduler checkpoint inside it comes back here with pc set).
-uint32_t callGame(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t function,
-                  std::initializer_list<uint32_t> arguments)
-{
-    R5900Context local = *ctx;
-    int reg = 4;
-    for (const uint32_t argument : arguments)
-    {
-        setArgument(local, reg++, argument);
-    }
-    setArgument(local, 29, (getRegU32(ctx, 29) - 0x400u) & ~0xFu);
-    setArgument(local, 31, 0u);
-    local.pc = function;
-    for (int step = 0; step < 100000 && local.pc != 0u; ++step)
-    {
-        if (!runtime->hasFunction(local.pc))
-        {
-            return 0u;
-        }
-        runtime->lookupFunction(local.pc)(rdram, &local, runtime);
-    }
-    return getRegU32(&local, 2);
 }
 
 // A free place in the bag, or -1.
