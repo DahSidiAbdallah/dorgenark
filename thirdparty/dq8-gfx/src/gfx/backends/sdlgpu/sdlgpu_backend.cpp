@@ -552,6 +552,11 @@ bool spriteOneToOne(const GSPrimitiveBatch &batch) {
     if (soft || state.prim.type != GS_PRIM_SPRITE || !state.prim.fst || batch.vertexCount < 2u ||
         (batch.vertexCount & 1u) != 0u)
         return false;
+    // Sprites in the scene, tested against its depth (the glints on Zerard's floors, the
+    // torches' flames), are no 2D art: snapped to the native grid they showed in blocks.
+    const GsTestState test = gsDecodeTest(state.context.test);
+    if (test.depthTestEnabled && test.depthTest != kDepthAlways)
+        return false;
     for (uint8_t i = 0u; i + 1u < batch.vertexCount; i += 2u) {
         const GSVertex &a = batch.vertices[i], &b = batch.vertices[i + 1u];
         const double dx = std::fabs(double(b.x) - double(a.x)), dy = std::fabs(double(b.y) - double(a.y));
@@ -2998,7 +3003,11 @@ struct SdlGpuBackend::Impl {
                 // higher scales. Sprites (2D: menus, the HUD) keep the game's choice.
                 // DQ8_GFX_GAME_FILTER=1 for the game's everywhere (Rogue Galaxy: added).
                 static const bool gameFilter = std::getenv("DQ8_GFX_GAME_FILTER") != nullptr;
-                const bool forcedLinear = !gameFilter && state.prim.type != GS_PRIM_SPRITE && !state.prim.fst;
+                // A draw tested against the scene's depth is the scene's (Zerard's floor
+                // glints and torch flames are such draws with sprite UVs): smooth too.
+                const GsTestState depthTest = gsDecodeTest(context.test);
+                const bool inScene = depthTest.depthTestEnabled && depthTest.depthTest != kDepthAlways;
+                const bool forcedLinear = !gameFilter && ((state.prim.type != GS_PRIM_SPRITE && !state.prim.fst) || inScene);
                 if (largerTexture ? !largerNearest : wholeScale ? !wholeNearest : (state.linearFilter || forcedLinear))
                     control |= kFragFlagLinear;
                 if (largerTexture)
@@ -3020,7 +3029,7 @@ struct SdlGpuBackend::Impl {
                 // the outline's steps were lost and came out a pale double of the
                 // character (Rogue Galaxy: added).
                 if (state.prim.fst && color->scale > 1u && !largerTexture && !wholeScale &&
-                    (!state.linearFilter || color->psm == GS_PSM_CT16 || color->psm == GS_PSM_CT16S ||
+                    ((!state.linearFilter && !(inScene && !gameFilter)) || color->psm == GS_PSM_CT16 || color->psm == GS_PSM_CT16S ||
                      (plainTexture && spriteOneToOne(batch))))
                     control |= kFragFlagNativeGrid |
                                (std::min<uint32_t>(color->scale, 15u) << kFragTargetScaleShift);
