@@ -185,10 +185,10 @@ const Known *find(const dq8::gfx::RegionRequest &request)
 
 // The minimap's icon sheet ("minimap_icon", 64x64): its chest, a yellow dot 8x8 at
 // 0x34,0, and its people, an "S" 14x14 at 0,0x32 (MinimapDrawEntry's passes), drawn as
-// what they stand for. From build/prompt-samples, 2026-11-11.
+// what they stand for; its transporters (rings 18x18 at 0,0 lit and 0x12,0 not yet) and its
+// ways out (a diamond 16x16 at 0x24,0) drawn again at the target's size. Known by their
+// place in the sheet. The palette from build/prompt-samples, 2026-11-11.
 constexpr uint64_t kMapIconPalette = 0x272F0D1D2FD79C88ull;
-constexpr uint64_t kMapChest = 0x6286B0E2281898F7ull;
-constexpr uint64_t kMapPerson = 0xA739E2649BC38DB1ull;
 
 struct Paint
 {
@@ -242,6 +242,61 @@ Paint personAt(float x, float y)
     return kNone;
 }
 
+// A transporter: a ring of eight segments, as the game's own.
+Paint ringAt(float x, float y, Paint colour)
+{
+    const float dx = x - 0.5f, dy = y - 0.5f;
+    const float d = std::hypot(dx, dy);
+    if (d > 0.49f || d < 0.17f)
+    {
+        return kNone;
+    }
+    if (d > 0.43f || d < 0.23f)
+    {
+        return kInk;
+    }
+    const float turn = std::atan2(dy, dx) / 6.2831853f * 8.0f + 8.0f;
+    const float part = turn - std::floor(turn);
+    return part < 0.16f ? kInk : colour;
+}
+Paint ringLitAt(float x, float y)
+{
+    return ringAt(x, y, {0x30, 0xE0, 0xF8, 0x80});
+}
+Paint ringUnlitAt(float x, float y)
+{
+    return ringAt(x, y, {0xF8, 0x48, 0x38, 0x80});
+}
+
+// A way out: a doorway, an arch over a dark opening.
+Paint doorAt(float x, float y)
+{
+    const auto arch = [](float px, float py, float half, float top) {
+        if (py > 0.94f)
+        {
+            return false;
+        }
+        if (py >= top)
+        {
+            return std::fabs(px - 0.5f) <= half;
+        }
+        return std::hypot(px - 0.5f, py - top) <= half;
+    };
+    if (arch(x, y, 0.15f, 0.5f))
+    {
+        return {0x28, 0x18, 0x10, 0x80};
+    }
+    if (arch(x, y, 0.28f, 0.46f))
+    {
+        return {0xF8, 0xA0, 0x28, 0x80};
+    }
+    if (arch(x, y, 0.36f, 0.44f) && y < 0.98f)
+    {
+        return kInk;
+    }
+    return kNone;
+}
+
 bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
 {
     static const bool off = std::getenv("RG_PLAIN_MAP_ICONS") != nullptr;
@@ -250,13 +305,22 @@ bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
         return false;
     }
     Paint (*at)(float, float) = nullptr;
-    if (request.texels == kMapChest && request.width == 8u && request.height == 8u)
+    struct Icon
     {
-        at = &chestAt;
-    }
-    else if (request.texels == kMapPerson && request.width == 14u && request.height == 14u)
+        uint32_t x, y, width, height;
+        Paint (*at)(float, float);
+    };
+    static const Icon kIcons[] = {
+        {0x34, 0, 8, 8, &chestAt},      {0, 0x32, 14, 14, &personAt}, {0, 0, 18, 18, &ringLitAt},
+        {0x12, 0, 18, 18, &ringUnlitAt}, {0x24, 0, 16, 16, &doorAt},
+    };
+    for (const Icon &icon : kIcons)
     {
-        at = &personAt;
+        if (request.x == icon.x && request.y == icon.y && request.width == icon.width &&
+            request.height == icon.height)
+        {
+            at = icon.at;
+        }
     }
     if (!at)
     {

@@ -36,6 +36,12 @@ constexpr uint32_t kPersonFlags = 0x48u;
 // The corner map's window, 160 by 144 (MinimapSetNormalView): square here.
 constexpr uint32_t kSetWinSize = 0x00324C50u;
 constexpr int32_t kNormalWidth = 0xA0, kNormalHeight = 0x90, kSquare = 0x90;
+// Zoomed out: the game is given a window larger than the square, which it fills and clips
+// its icons to (a zoom of the picture alone showed past the window, where nothing is filled
+// and the icons are cut), and the composite is brought down to the square on the frame.
+constexpr int32_t kWindow = 230;
+constexpr int32_t kSourceX = 512 - kWindow - 24, kSourceY = 448 - kWindow - 34;
+constexpr float kShrink = float(kSquare) / float(kWindow);
 // Its place (MinimapSetScreenAnchorPos, -1 for the game's: the frame's width less 0xD2):
 // nearer the right edge, as far in from it as the button guide.
 constexpr uint32_t kSetAnchor = 0x00324CA0u;
@@ -46,6 +52,11 @@ constexpr uint32_t kSetXYZf = 0x0013F060u;
 // the composite they go straight onto the frame (the leader's arrow, the markers), and move
 // with the narrowed window.
 constexpr uint32_t kEmitQuadTris = 0x00324E20u;
+// MinimapEmitSprite(-, packet, a2 corner, a3 corner, x, y, t2 u, t3 v, ...): an icon as a
+// sprite, its two corners about (x, y). The chests' (u 0x34, v 0, 8 texels) and the people's
+// (0, 0x32, 14) are drawn larger: they are the smallest and the ones looked for.
+constexpr uint32_t kEmitSprite = 0x00324D30u;
+constexpr float kChestGrow = 2.2f, kPersonGrow = 1.5f;
 // MinimapIsCellExplored(map, cell, who, quadrant): whether a cell of the map has been walked.
 // "Reveal Maps": every cell answers yes, so a map shows whole from the first step in it.
 constexpr uint32_t kIsCellExplored = 0x00325550u;
@@ -73,6 +84,7 @@ PS2Runtime::RecompiledFunction g_setWinSize = nullptr;
 PS2Runtime::RecompiledFunction g_setAnchor = nullptr;
 PS2Runtime::RecompiledFunction g_setXYZf = nullptr;
 PS2Runtime::RecompiledFunction g_emitQuadTris = nullptr;
+PS2Runtime::RecompiledFunction g_emitSprite = nullptr;
 PS2Runtime::RecompiledFunction g_isCellExplored = nullptr;
 std::atomic<bool> g_reveal{true};
 // The record whose kind was lent the pointer's bit, and the next dot's colour.
@@ -85,15 +97,6 @@ std::atomic<bool> g_enabled{true};
 // (the first strip's corners, then the rest about it), and the window's alpha.
 bool g_active = false;
 int g_uvCalls = 0;
-// Each of the composite's 16 corners is its middle plus a fixed offset (the window's half
-// size, its inset edge): learnt from one whole frame, so each corner moves by the same
-// whole texels as the game's and the zoomed frame never changes size. Rounding every
-// corner about the last frame's middle made it wobble a texel as the map scrolled, and
-// the corridors' lines flickered (2026-11-07).
-constexpr int kCorners = 16;
-float g_offsetU[kCorners] = {}, g_offsetV[kCorners] = {};
-bool g_learnt = false;
-float g_uSeen[kCorners] = {}, g_vSeen[kCorners] = {};
 // The frame is shown wider than 4:3 by this much: the window narrows by it to stay square
 // on screen.
 float g_widen = 1.0f;
@@ -128,55 +131,9 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_drawEntry(rdram, ctx, runtime);
 }
 
-// a1 and a2 the texel, whole.
+// a1 and a2 the texel, whole: as the game gives them (the window itself is larger now).
 void setUV(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (g_active && inComposite(getRegU32(ctx, 31)) && g_uvCalls < kCorners)
-    {
-        const int32_t u = int32_t(getRegU32(ctx, 5)), v = int32_t(getRegU32(ctx, 6));
-        const int i = g_uvCalls++;
-        g_uSeen[i] = float(u);
-        g_vSeen[i] = float(v);
-        if (i == kCorners - 1)
-        {
-            // Learnt again whenever the composite's size changes (the map opening, a new
-            // window): the offsets of a half-open map put the leader off its middle.
-            float u0 = g_uSeen[0], u1 = u0, v0 = g_vSeen[0], v1 = v0;
-            for (int k = 1; k < kCorners; ++k)
-            {
-                u0 = std::min(u0, g_uSeen[k]);
-                u1 = std::max(u1, g_uSeen[k]);
-                v0 = std::min(v0, g_vSeen[k]);
-                v1 = std::max(v1, g_vSeen[k]);
-            }
-            static float spanU = 0.0f, spanV = 0.0f;
-            if (!g_learnt || u1 - u0 != spanU || v1 - v0 != spanV)
-            {
-                spanU = u1 - u0;
-                spanV = v1 - v0;
-                for (int k = 0; k < kCorners; ++k)
-                {
-                    g_offsetU[k] = g_uSeen[k] - 0.5f * (u0 + u1);
-                    g_offsetV[k] = g_vSeen[k] - 0.5f * (v0 + v1);
-                }
-                g_learnt = true;
-                static const bool log = std::getenv("RG_MINIMAP_LOG") != nullptr;
-                if (log)
-                {
-                    std::fprintf(stderr, "[minimap] composite %.0f..%.0f by %.0f..%.0f\n", u0, u1, v0, v1);
-                }
-            }
-        }
-        if (g_learnt)
-        {
-            // Out from the middle by the zoom, wider across by the frame's widening: a
-            // fixed whole number of texels for each corner.
-            const long du = std::lround(g_offsetU[i] * (kZoom - 1.0f));
-            const long dv = std::lround(g_offsetV[i] * (kZoom - 1.0f));
-            ctx->r[5] = _mm_set_epi64x(0, int64_t(u + du));
-            ctx->r[6] = _mm_set_epi64x(0, int64_t(v + dv));
-        }
-    }
     g_setUV(rdram, ctx, runtime);
 }
 void isCellExplored(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -188,28 +145,66 @@ void isCellExplored(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
 }
 
+// From the game's large window to the square on the frame, its right and bottom edges kept.
 float narrowed(float x)
 {
-    const float right = float(kFrameWidth - kRightMargin);
-    return float(kFrameWidth) - float(kRightMargin) / g_widen - (right - x) / g_widen;
+    const float right = float(kSourceX + kWindow);
+    return float(kFrameWidth) - float(kRightMargin) / g_widen - (right - x) * kShrink / g_widen;
+}
+float lowered(float y)
+{
+    const float bottom = float(kSourceY + kWindow);
+    return bottom - (bottom - y) * kShrink;
 }
 
 void emitQuadTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (g_active && g_widen > 1.0f && getRegU32(ctx, 31) > kCompositeLast + 8u && getRegU32(ctx, 31) < kDrawEntry + 0x4000u)
+    if (g_active && getRegU32(ctx, 31) > kCompositeLast + 8u && getRegU32(ctx, 31) < kDrawEntry + 0x4000u)
     {
         const float x = narrowed(float(int32_t(getRegU32(ctx, 10))));
+        const float y = lowered(float(int32_t(getRegU32(ctx, 11))));
         ctx->r[10] = _mm_set_epi64x(0, int64_t(int32_t(std::lround(x))));
+        ctx->r[11] = _mm_set_epi64x(0, int64_t(int32_t(std::lround(y))));
     }
     g_emitQuadTris(rdram, ctx, runtime);
+}
+
+void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t u = getRegU32(ctx, 10), v = getRegU32(ctx, 11);
+    const float grow = (u == 0x34u && v == 0u) ? kChestGrow : (u == 0u && v == 0x32u) ? kPersonGrow : 1.0f;
+    const uint32_t p = getRegU32(ctx, 6) & 0x1FFFFFFFu, q = getRegU32(ctx, 7) & 0x1FFFFFFFu;
+    if (!g_enabled.load(std::memory_order_relaxed) || grow == 1.0f || p == 0u || q == 0u ||
+        p + 8u > PS2_RAM_SIZE || q + 8u > PS2_RAM_SIZE)
+    {
+        g_emitSprite(rdram, ctx, runtime);
+        return;
+    }
+    // The corners grown about their middle for this one sprite, then as they were:
+    // the pass uses them for every icon.
+    float a[2], b[2], grownA[2], grownB[2];
+    std::memcpy(a, rdram + p, sizeof(a));
+    std::memcpy(b, rdram + q, sizeof(b));
+    for (int i = 0; i < 2; ++i)
+    {
+        const float middle = 0.5f * (a[i] + b[i]);
+        grownA[i] = middle + (a[i] - middle) * grow;
+        grownB[i] = middle + (b[i] - middle) * grow;
+    }
+    std::memcpy(rdram + p, grownA, sizeof(grownA));
+    std::memcpy(rdram + q, grownB, sizeof(grownB));
+    g_emitSprite(rdram, ctx, runtime);
+    std::memcpy(rdram + p, a, sizeof(a));
+    std::memcpy(rdram + q, b, sizeof(b));
 }
 
 // f12 and f13 the composite's corner on the frame, in pixels.
 void setXYZf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (g_active && g_widen > 1.0f && inComposite(getRegU32(ctx, 31)))
+    if (g_active && inComposite(getRegU32(ctx, 31)))
     {
         ctx->f[12] = narrowed(ctx->f[12]);
+        ctx->f[13] = lowered(ctx->f[13]);
     }
     g_setXYZf(rdram, ctx, runtime);
 }
@@ -320,7 +315,8 @@ void setWinSize(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (g_enabled.load(std::memory_order_relaxed) && int32_t(getRegU32(ctx, 5)) == kNormalWidth &&
         int32_t(getRegU32(ctx, 6)) == kNormalHeight)
     {
-        ctx->r[5] = _mm_set_epi64x(0, kSquare);
+        ctx->r[5] = _mm_set_epi64x(0, kWindow);
+        ctx->r[6] = _mm_set_epi64x(0, kWindow);
     }
     g_setWinSize(rdram, ctx, runtime);
 }
@@ -331,7 +327,8 @@ void setAnchor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (g_enabled.load(std::memory_order_relaxed) && int32_t(getRegU32(ctx, 5)) == -1 &&
         int32_t(getRegU32(ctx, 6)) == -1)
     {
-        ctx->r[5] = _mm_set_epi64x(0, kFrameWidth - kSquare - kRightMargin);
+        ctx->r[5] = _mm_set_epi64x(0, kSourceX);
+        ctx->r[6] = _mm_set_epi64x(0, kSourceY);
     }
     g_setAnchor(rdram, ctx, runtime);
 }
@@ -367,6 +364,7 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor) &&
                           rg::timing::hookFunction(runtime, kSetXYZf, &setXYZf, g_setXYZf) &&
                           rg::timing::hookFunction(runtime, kEmitQuadTris, &emitQuadTris, g_emitQuadTris) &&
+                          rg::timing::hookFunction(runtime, kEmitSprite, &emitSprite, g_emitSprite) &&
                           rg::timing::hookFunction(runtime, kIsCellExplored, &isCellExplored, g_isCellExplored);
     if (!complete)
     {
