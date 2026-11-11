@@ -42,6 +42,10 @@ constexpr uint32_t kSetAnchor = 0x00324CA0u;
 constexpr int32_t kFrameWidth = 512, kRightMargin = 24;
 // The window's corner and size in the minimap (MinimapSetScreenAnchorPos, MinimapSetWinSize).
 constexpr uint32_t kSetXYZf = 0x0013F060u;
+// MinimapEmitQuadTris(-, packet, corners x4, t2 x, t3 y, ...): an icon, about (x, y). After
+// the composite they go straight onto the frame (the leader's arrow, the markers), and move
+// with the narrowed window.
+constexpr uint32_t kEmitQuadTris = 0x00324E20u;
 // MinimapIsCellExplored(map, cell, who, quadrant): whether a cell of the map has been walked.
 // "Reveal Maps": every cell answers yes, so a map shows whole from the first step in it.
 constexpr uint32_t kIsCellExplored = 0x00325550u;
@@ -68,6 +72,7 @@ PS2Runtime::RecompiledFunction g_iterNext = nullptr;
 PS2Runtime::RecompiledFunction g_setWinSize = nullptr;
 PS2Runtime::RecompiledFunction g_setAnchor = nullptr;
 PS2Runtime::RecompiledFunction g_setXYZf = nullptr;
+PS2Runtime::RecompiledFunction g_emitQuadTris = nullptr;
 PS2Runtime::RecompiledFunction g_isCellExplored = nullptr;
 std::atomic<bool> g_reveal{true};
 // The record whose kind was lent the pointer's bit, and the next dot's colour.
@@ -183,13 +188,28 @@ void isCellExplored(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
 }
 
+float narrowed(float x)
+{
+    const float right = float(kFrameWidth - kRightMargin);
+    return float(kFrameWidth) - float(kRightMargin) / g_widen - (right - x) / g_widen;
+}
+
+void emitQuadTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_active && g_widen > 1.0f && getRegU32(ctx, 31) > kCompositeLast + 8u && getRegU32(ctx, 31) < kDrawEntry + 0x4000u)
+    {
+        const float x = narrowed(float(int32_t(getRegU32(ctx, 10))));
+        ctx->r[10] = _mm_set_epi64x(0, int64_t(int32_t(std::lround(x))));
+    }
+    g_emitQuadTris(rdram, ctx, runtime);
+}
+
 // f12 and f13 the composite's corner on the frame, in pixels.
 void setXYZf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (g_active && g_widen > 1.0f && inComposite(getRegU32(ctx, 31)))
     {
-        const float right = float(kFrameWidth - kRightMargin);
-        ctx->f[12] = float(kFrameWidth) - float(kRightMargin) / g_widen - (right - ctx->f[12]) / g_widen;
+        ctx->f[12] = narrowed(ctx->f[12]);
     }
     g_setXYZf(rdram, ctx, runtime);
 }
@@ -346,6 +366,7 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
                           rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor) &&
                           rg::timing::hookFunction(runtime, kSetXYZf, &setXYZf, g_setXYZf) &&
+                          rg::timing::hookFunction(runtime, kEmitQuadTris, &emitQuadTris, g_emitQuadTris) &&
                           rg::timing::hookFunction(runtime, kIsCellExplored, &isCellExplored, g_isCellExplored);
     if (!complete)
     {
