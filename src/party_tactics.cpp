@@ -7,7 +7,10 @@
 
 #include <smmintrin.h>
 
+#include <algorithm>
+
 #include "ps2_runtime.h"
+#include "return_hook.h"
 #include "scene_timing.h"
 
 namespace rg::partytactics
@@ -51,6 +54,25 @@ constexpr const char *kModeTexts[] = {
     nullptr, // Go All-Out has the game's own.
     "In \"Step Back,\" allies hold back\nand leave the fighting to you.",
 };
+
+// Allies heal earlier. The allies' scripts decide when to heal from what ActorGetHpById
+// (id, &max) tells them (AiCmdGetHp, the script's "how hurt"; AiCmdPickRecoveryItem, who
+// needs it most); there, in battle, a party member's HP is told a quarter lower (only the
+// missing share grows: full stays full), so the same script heals at about 60% where it
+// waited for 45%. Everything else (the HUD, the menus, the enemies' damage) sees the real HP.
+constexpr uint32_t kActorGetHpById = 0x002CD870u;
+constexpr uint32_t kPartyIdLimit = 0xCu;
+struct Range
+{
+    uint32_t first, last;
+};
+constexpr Range kHealDeciders[] = {
+    {0x002C6FE0u, 0x002C7098u}, // AiCmdGetHp
+    {0x002C3BE0u, 0x002C4344u}, // AiCmdPickRecoveryItem
+};
+constexpr float kToldShare = 0.75f;
+PS2Runtime::RecompiledFunction g_getHp = nullptr;
+std::atomic<bool> g_healEarlier{true};
 
 PS2Runtime::RecompiledFunction g_setState = nullptr;
 PS2Runtime::RecompiledFunction g_getFloat = nullptr;
@@ -160,10 +182,46 @@ void getFloat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     ctx->pc = getRegU32(ctx, 31);
 }
 
+void toldHp(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t)
+{
+    const int32_t hp = static_cast<int32_t>(getRegU32(ctx, 2));
+    if (hp > 1)
+    {
+        const int32_t told = std::max<int32_t>(1, static_cast<int32_t>(static_cast<float>(hp) * kToldShare));
+        ctx->r[2] = _mm_set_epi64x(0, told);
+    }
+}
+
+void getHp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t returnPc = getRegU32(ctx, 31), id = getRegU32(ctx, 4);
+    uint32_t mode = 0u;
+    bool decider = false;
+    for (const Range &range : kHealDeciders)
+    {
+        decider = decider || (returnPc > range.first && returnPc <= range.last + 8u);
+    }
+    if (decider && id < kPartyIdLimit && g_healEarlier.load(std::memory_order_relaxed) &&
+        read(rdram, kGameMode, mode) && mode == kModeBattle)
+    {
+        rg::hooks::callThen(g_getHp, rdram, ctx, runtime, &toldHp, 0u);
+        return;
+    }
+    g_getHp(rdram, ctx, runtime);
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
 {
+    if (const char *value = std::getenv("RG_HEAL_EARLIER"))
+    {
+        g_healEarlier.store(*value != '0', std::memory_order_relaxed);
+    }
+    if (!rg::timing::hookFunction(runtime, kActorGetHpById, &getHp, g_getHp))
+    {
+        std::fprintf(stderr, "[rg] allies heal earlier: the hook is missing, see above\n");
+    }
     g_texts = runtime.guestCalloc(4, kTextBytes);
     if (g_texts != 0u)
     {
