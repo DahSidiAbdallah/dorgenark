@@ -133,6 +133,7 @@ constexpr Description kDescriptions[] = {
     {"compass_size", "The size of the compass."},
     {"camera_distance", "How far the camera sits behind you."},
     {"faster_camera", "The stick turns the camera twice as fast."},
+    {"modern_camera", "Keeps its direction while you move."},
     {"camera_look_up", "Camera drops to the ground and looks up."},
     {"free_camera", "Move the camera freely; the party waits."},
     {"walk_mode", "[l2] walks while held, or tap to toggle."},
@@ -194,6 +195,7 @@ constexpr Row kControls[] = {
     {"mouse_speed", "Mouse Speed", Kind::Number, "%"},
     {"camera_distance", "Camera Dist.", Kind::Number, "%"},
     {"faster_camera", "Faster Camera", Kind::Switch, ""},
+    {"modern_camera", "Modern Camera", Kind::Switch, ""},
     {"camera_look_up", "Camera Look Up", Kind::Switch, ""},
     {"walk_mode", "[l2] Walk", Kind::Number, "", kWalkNames},
 };

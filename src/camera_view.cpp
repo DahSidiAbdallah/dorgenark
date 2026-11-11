@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "ps2_runtime.h"
+#include "field_pace.h"
 #include "return_hook.h"
 #include "scene_timing.h"
 
@@ -230,6 +231,68 @@ constexpr float kNearestShare = 0.55f;
 constexpr float kMostAim = 0.0f;
 constexpr uint32_t kCameraLookAtY = 0xE4u;
 std::atomic<bool> g_lookUpEnabled{true};
+
+// "Modern Camera": CameraFollowLeaderStep (0x3081E0, a0 the camera) aims at the leader
+// (+0xE0) and leaves the eye (+0xF0) where it was unless it is nearer or farther than the
+// orbit allows, so a leader running across the view is turned after, and the camera
+// swings round toward wherever they go. Here the eye is carried along by the leader's
+// own move before the step, as far across and along as they went, so the camera keeps
+// its direction and only the stick (or the mouse) turns it; and with no turn it doesn't
+// look for a clear way round by itself (kCameraNoClearYaw), it only comes nearer.
+constexpr uint32_t kFollowLeaderStep = 0x003081E0u;
+constexpr uint32_t kCameraLookAt = 0xE0u;
+constexpr uint32_t kCameraEye = 0xF0u;
+constexpr uint32_t kCharaX = 0x70u, kCharaZ = 0x78u;
+// A move past this in one frame is a warp, not a step.
+constexpr float kMostStep = 120.0f;
+PS2Runtime::RecompiledFunction g_followLeaderStep = nullptr;
+std::atomic<bool> g_modernCamera{true};
+
+void afterFollowStep(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t data)
+{
+    // The flag as it was.
+    const uint32_t camera = data & 0x1FFFFFFCu, had = data & 1u;
+    if (camera != 0u && camera + kCameraFlags + 4u <= PS2_RAM_SIZE && had == 0u)
+    {
+        uint32_t flags = 0u;
+        std::memcpy(&flags, rdram + camera + kCameraFlags, sizeof(flags));
+        flags &= ~kCameraNoClearYaw;
+        std::memcpy(rdram + camera + kCameraFlags, &flags, sizeof(flags));
+    }
+}
+
+void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t camera = getRegU32(ctx, 4) & 0x1FFFFFFFu;
+    const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
+    uint32_t mode = 0u;
+    std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
+    if (!g_modernCamera.load(std::memory_order_relaxed) || (mode != kModeField && mode != kModeBattle) ||
+        camera == 0u || leader == 0u || (camera & 3u) != 0u || camera + 0x300u > PS2_RAM_SIZE ||
+        leader + 0x80u > PS2_RAM_SIZE)
+    {
+        g_followLeaderStep(rdram, ctx, runtime);
+        return;
+    }
+    float at[3], eye[3], x = 0.0f, z = 0.0f;
+    std::memcpy(at, rdram + camera + kCameraLookAt, sizeof(at));
+    std::memcpy(eye, rdram + camera + kCameraEye, sizeof(eye));
+    std::memcpy(&x, rdram + leader + kCharaX, sizeof(x));
+    std::memcpy(&z, rdram + leader + kCharaZ, sizeof(z));
+    const float dx = x - at[0], dz = z - at[2];
+    if (std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) < kMostStep)
+    {
+        eye[0] += dx;
+        eye[2] += dz;
+        std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
+    }
+    uint32_t flags = 0u;
+    std::memcpy(&flags, rdram + camera + kCameraFlags, sizeof(flags));
+    const uint32_t had = (flags & kCameraNoClearYaw) != 0u ? 1u : 0u;
+    flags |= kCameraNoClearYaw;
+    std::memcpy(rdram + camera + kCameraFlags, &flags, sizeof(flags));
+    rg::hooks::callThen(g_followLeaderStep, rdram, ctx, runtime, &afterFollowStep, (camera & 0x1FFFFFFCu) | had);
+}
 float g_pull = 0.0f;
 
 struct OrbitCall
@@ -403,11 +466,24 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] the camera distance stays the game's\n");
     }
+    if (const char *value = std::getenv("RG_MODERN_CAMERA"))
+    {
+        g_modernCamera.store(*value != '0', std::memory_order_relaxed);
+    }
+    if (!rg::timing::hookFunction(runtime, kFollowLeaderStep, &followLeaderStep, g_followLeaderStep))
+    {
+        std::fprintf(stderr, "[rg] the camera follows as the game's does\n");
+    }
     if (!rg::timing::hookFunction(runtime, kCameraOrbitControl, &cameraOrbitControl, g_cameraOrbitControl) ||
         !installPadReads(runtime, std::make_index_sequence<std::size(kPadReads)>{}))
     {
         std::fprintf(stderr, "[rg] the camera turns at the game's speed\n");
     }
+}
+
+void setModern(bool on)
+{
+    g_modernCamera.store(on, std::memory_order_relaxed);
 }
 
 void setFieldOfView(int degrees)

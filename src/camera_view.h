@@ -54,5 +54,8 @@ void setFasterTurn(bool on);
 // "Camera Look Up": the field camera goes down to the ground and in, looking up at what it
 // follows, and stays where it is left.
 void setLookUp(bool on);
+// "Modern Camera": the camera keeps its direction as the leader moves, and turns only by
+// the stick or the mouse (the game's swings round after the leader).
+void setModern(bool on);
 
 } // namespace rg::cameraview

@@ -444,6 +444,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::sceneblur::setDepthBlur(on);
     else if (key == "button_guide")
         rg::landingmarker::setGuideEnabled(on);
+    else if (key == "modern_camera")
+        rg::cameraview::setModern(on);
     else if (key == "camera_look_up")
         rg::cameraview::setLookUp(on);
     else if (key == "mouse_control")
@@ -872,6 +874,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "The stick turns the camera twice as fast, exploring, in battle and in the first-person view. Otherwise "
          "it turns at the game's speed, at 60 frames a second as at 30.",
          false},
+        {"modern_camera", "Modern camera",
+         "The camera keeps its direction as you move and turns only by the mouse or the stick, as in recent "
+         "third-person games. Off: the game's own, which swings round after the leader.",
+         true},
         {"camera_look_up", "Camera look up",
          "The field camera can go down to the ground and look up at the party, by the mouse or the stick, and stays "
          "at the angle you leave it.",
