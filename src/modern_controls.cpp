@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include <SDL3/SDL_keyboard.h>
+
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -22,6 +24,10 @@ constexpr int kSecond = 3;
 constexpr uint8_t kSelect = 0x01u;
 constexpr uint8_t kStart = 0x08u;
 constexpr uint8_t kTriangle = 0x10u;
+constexpr uint8_t kCircle = 0x20u;
+// Esc is Circle's second key (back, in the menus); exploring, Circle jumps, so Esc there
+// opens the menu, as Start does (upstream found the same, 2026-11).
+bool g_escIsMenu = false;
 
 PS2Runtime::RecompiledFunction g_scePadRead = nullptr;
 std::atomic<bool> g_field{false};
@@ -46,6 +52,24 @@ void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const bool field = mode == kModeField;
     g_field.store(field, std::memory_order_relaxed);
     uint8_t *report = rdram + data;
+    {
+        const bool *keys = SDL_GetKeyboardState(nullptr);
+        const bool esc = keys && keys[SDL_SCANCODE_ESCAPE];
+        const bool otherCircleKey = keys && keys[SDL_SCANCODE_C];
+        if (esc && field && !otherCircleKey)
+        {
+            g_escIsMenu = true;
+        }
+        else if (!esc)
+        {
+            g_escIsMenu = false;
+        }
+        if (g_escIsMenu && (report[kSecond] & kCircle) == 0u)
+        {
+            report[kSecond] |= kCircle;
+            report[kFirst] &= static_cast<uint8_t>(~kStart);
+        }
+    }
     const bool start = (report[kFirst] & kStart) == 0u;
     const bool select = (report[kFirst] & kSelect) == 0u;
     // Taken in the field, kept until let go.

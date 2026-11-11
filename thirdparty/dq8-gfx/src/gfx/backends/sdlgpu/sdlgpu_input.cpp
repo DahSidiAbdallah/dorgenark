@@ -328,6 +328,9 @@ void SdlPadInput::noteDevice(int device, const char *what, int detail) {
 }
 
 void SdlPadInput::handleEvent(const SDL_Event &event) {
+    if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+        event.button.which == SDL_TOUCH_MOUSEID)
+        return;
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
         const bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         if (down)
@@ -347,6 +350,11 @@ void SdlPadInput::handleEvent(const SDL_Event &event) {
             m_pressed |= mask;
         return;
     }
+    // A touch screen's taps and drags come as the mouse too (a Steam Deck's screen): not
+    // the mouse (Rogue Galaxy: added, after upstream's review of its own).
+    if ((event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which == SDL_TOUCH_MOUSEID) ||
+        (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.which == SDL_TOUCH_MOUSEID))
+        return;
     if (event.type == SDL_EVENT_MOUSE_MOTION) {
         // A nudge of the desk is not a switch to the mouse (Rogue Galaxy: added): the
         // prompts would flip back and forth while a controller is in hand.
@@ -365,8 +373,12 @@ void SdlPadInput::handleEvent(const SDL_Event &event) {
         return;
     }
     if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+        // One press a whole notch: a touchpad or a fine wheel sends parts of one, each
+        // of which pressed before (upstream's finding; SDL's integer_y counts notches).
+        if (event.wheel.integer_y == 0)
+            return;
         noteDevice(1, "mouse wheel", 0);
-        m_pressed |= event.wheel.y > 0.0f ? m_mouse.wheelUp : event.wheel.y < 0.0f ? m_mouse.wheelDown : 0u;
+        m_pressed |= event.wheel.integer_y > 0 ? m_mouse.wheelUp : m_mouse.wheelDown;
         return;
     }
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && m_config.keyboardEnabled) {
