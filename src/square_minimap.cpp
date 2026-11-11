@@ -212,7 +212,8 @@ void setRGBAQ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (g_active)
     {
         const uint32_t ra = getRegU32(ctx, 31);
-        if (ra == kPeopleColourReturn)
+        // The orb's colour for those with one; a shopkeeper keeps the game's own.
+        if (ra == kPeopleColourReturn && g_lent != 0u)
         {
             ctx->r[5] = _mm_set_epi64x(0, g_dot[0]);
             ctx->r[6] = _mm_set_epi64x(0, g_dot[1]);

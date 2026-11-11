@@ -343,7 +343,7 @@ bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
         Paint (*at)(float, float);
     };
     static const Icon kIcons[] = {
-        {0x34, 0, 8, 8, &chestAt},      {0, 0x32, 14, 14, &shopAt}, {0x10, 0x32, 14, 14, &personAt}, {0, 0, 18, 18, &ringLitAt},
+        {0x34, 0, 8, 8, &chestAt},      {0x10, 0x32, 14, 14, &personAt}, {0, 0, 18, 18, &ringLitAt},
         {0x12, 0, 18, 18, &ringUnlitAt}, {0x24, 0, 16, 16, &doorAt},
     };
     for (const Icon &icon : kIcons)
