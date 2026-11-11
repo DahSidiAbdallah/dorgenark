@@ -1010,7 +1010,8 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     rg::landingmarker::setGuideEnabled(true);
     rg::landingmarker::setObjectiveEnabled(true);
     rg::landingmarker::setEnabled(true);
-    rg::letters::setEnabled(true);
+    // The game's own letters: the traced ones looked soft to Dah (2026-11-13).
+    rg::letters::setEnabled(false);
     rg::inventory::setStackLimit99(true);
     host.setGameOption = &applyGameOption;
     host.gameOptionState = [](const std::string &key) { return key == "free_camera" && rg::freecamera::enabled(); };

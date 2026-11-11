@@ -83,6 +83,11 @@ enum class Step
     Released,
     Scene,
     Done,
+    // The galaxy map's gate, as the helm's (FieldExploreModeUpdate's case 9).
+    GalaxyScene,
+    GalaxyReset,
+    GalaxyInit,
+    GalaxyFire,
 };
 
 PS2Runtime::RecompiledFunction g_field = nullptr;
@@ -107,6 +112,17 @@ struct GalaxyPoint
     int planet, point;
 };
 constexpr GalaxyPoint kGalaxyPoints[] = {{-1, -1}};
+// The helm asks the story first: with flag 0xA3 set and 0xA4 not it does something else
+// (a story flight), and otherwise it fires the space menu's event triggers
+// (ActionPacketInitSpaceMenu, EventFireTriggers) and opens the map only if none took it.
+constexpr uint32_t kPacketReset = 0x003E3D00u;
+constexpr uint32_t kPacketInitSpaceMenu = 0x003E39F0u;
+constexpr uint32_t kFireTriggers = 0x003E2660u;
+constexpr uint32_t kGameDataStateWord = 0x10u;
+constexpr uint32_t kStateFlagBits = 0x28u;
+constexpr uint32_t kPacketBytes = 0x400u;
+uint32_t g_packet = 0u;
+uint32_t g_galaxyScene = 0u;
 std::atomic<bool> g_galaxyHere{false};
 uint32_t g_lastPad = 0u;
 
@@ -114,7 +130,8 @@ uint32_t readU32(const uint8_t *rdram, uint32_t address);
 
 bool galaxyAllowed(const uint8_t *rdram, int point)
 {
-    static const bool anywhere = std::getenv("RG_GALAXY_ANYWHERE") != nullptr;
+    // Every transporter (Dah, 2026-11-13); RG_GALAXY_LISTED=1 for the ship's and the listed only.
+    static const bool anywhere = std::getenv("RG_GALAXY_LISTED") == nullptr;
     static const bool log = std::getenv("RG_FUNCPOINT_LOG") != nullptr;
     const uint32_t party = readU32(rdram, kGameData + kGameDataParty);
     if (party == 0u)
@@ -138,6 +155,21 @@ bool galaxyAllowed(const uint8_t *rdram, int point)
             std::fprintf(stderr, "[rg] transporter: planet %d, location group %d, function point %d\n", planet, group,
                          point);
         }
+    }
+    // The story's own flight pending: not now.
+    const uint32_t state = readU32(rdram, kGameData + kGameDataStateWord);
+    const auto flag = [&](uint32_t index) {
+        uint64_t word = 0u;
+        const uint32_t at = (state + kStateFlagBits + (index >> 6) * 8u) & 0x1FFFFFFFu;
+        if (state != 0u && at + 8u <= PS2_RAM_SIZE)
+        {
+            std::memcpy(&word, rdram + at, sizeof(word));
+        }
+        return ((word >> (index & 0x3Fu)) & 1u) != 0u;
+    };
+    if (g_packet == 0u || (flag(0xA3u) && !flag(0xA4u)))
+    {
+        return false;
     }
     if (anywhere || group == kShipGroup)
     {
@@ -256,12 +288,11 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             g_lastPad = pad;
             if (here && pressed && now - g_fieldSince > kFieldSettle)
             {
-                std::fprintf(stderr, "[rg] galaxy map from a transporter\n");
                 g_wasOn = on;
                 g_lastFieldFrame = now;
-                setReg(ctx, 4, kRequestSpaceMenu);
-                setReg(ctx, 5, 0xFFFFFFFFu);
-                ctx->pc = kPushBack;
+                g_returnTo = getRegU32(ctx, 31);
+                std::memcpy(g_arguments, &ctx->r[4], sizeof(g_arguments));
+                call(ctx, Step::GalaxyScene, kCurrentScene);
                 return;
             }
         }
@@ -400,6 +431,37 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     case Step::Done:
         break;
+    case Step::GalaxyScene:
+        g_galaxyScene = v0;
+        setReg(ctx, 4, g_packet);
+        call(ctx, Step::GalaxyReset, kPacketReset);
+        return;
+    case Step::GalaxyReset:
+        setReg(ctx, 4, g_packet);
+        setReg(ctx, 5, g_galaxyScene);
+        setReg(ctx, 6, 1u);
+        setReg(ctx, 7, 1u);
+        call(ctx, Step::GalaxyInit, kPacketInitSpaceMenu);
+        return;
+    case Step::GalaxyInit:
+        setReg(ctx, 4, g_packet);
+        setReg(ctx, 5, 0u);
+        call(ctx, Step::GalaxyFire, kFireTriggers);
+        return;
+    case Step::GalaxyFire:
+        if (v0 == 0u)
+        {
+            // No event took it: the map, and back to the field's caller.
+            std::fprintf(stderr, "[rg] galaxy map from a transporter\n");
+            g_step = Step::Idle;
+            setReg(ctx, 4, kRequestSpaceMenu);
+            setReg(ctx, 5, 0xFFFFFFFFu);
+            setReg(ctx, 31, g_returnTo);
+            ctx->pc = kPushBack;
+            return;
+        }
+        std::fprintf(stderr, "[rg] galaxy map: the story has something to say first\n");
+        break;
     }
     // All done: the field's update as it was entered.
     g_step = Step::Idle;
@@ -476,6 +538,7 @@ void install(PS2Runtime &runtime)
         g_heap = 0u;
         std::fprintf(stderr, "[rg] autosave: no room or no save icon, transporters don't save\n");
     }
+    g_packet = runtime.guestCalloc(1, kPacketBytes, 64u);
     if (const char *value = std::getenv("RG_AUTOSAVE_NOW"))
     {
         g_testNow = *value != '0';
