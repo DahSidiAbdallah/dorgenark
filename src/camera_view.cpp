@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -247,11 +248,60 @@ constexpr uint32_t kCharaX = 0x70u, kCharaZ = 0x78u;
 constexpr float kMostStep = 120.0f;
 PS2Runtime::RecompiledFunction g_followLeaderStep = nullptr;
 std::atomic<bool> g_modernCamera{true};
+// The follow is eased: what the camera looks at trails the leader by a moment (kLagSeconds
+// to close most of a gap, never more than kMostLag behind), eye and aim moved together so
+// the direction holds. It is taken off again before the game's step, which works from the
+// true places. RG_CAMERA_LAG=0 for none.
+constexpr float kLagSeconds = 0.07f;
+constexpr float kMostLag = 22.0f;
+float g_lag[2] = {0.0f, 0.0f};
+float g_trueAt[2] = {0.0f, 0.0f};
+uint32_t g_lagCamera = 0u;
+bool g_lagOn = true;
+std::chrono::steady_clock::time_point g_lagClock;
+
+void shiftCamera(uint8_t *rdram, uint32_t camera, float x, float z)
+{
+    for (const uint32_t field : {kCameraLookAt, kCameraEye})
+    {
+        float v[3];
+        std::memcpy(v, rdram + camera + field, sizeof(v));
+        v[0] += x;
+        v[2] += z;
+        std::memcpy(rdram + camera + field, v, sizeof(v));
+    }
+}
 
 void afterFollowStep(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t data)
 {
     // The flag as it was.
     const uint32_t camera = data & 0x1FFFFFFCu, had = data & 1u;
+    if (camera != 0u && camera + 0x300u <= PS2_RAM_SIZE && g_lagOn)
+    {
+        // How far the leader went this step, left behind and then caught up with.
+        float at[3];
+        std::memcpy(at, rdram + camera + kCameraLookAt, sizeof(at));
+        const auto now = std::chrono::steady_clock::now();
+        const float seconds = std::clamp(std::chrono::duration<float>(now - g_lagClock).count(), 0.0f, 0.1f);
+        g_lagClock = now;
+        const float keep = std::exp(-seconds / kLagSeconds);
+        const float moved[2] = {at[0] - g_trueAt[0], at[2] - g_trueAt[1]};
+        const bool same = g_lagCamera == camera && std::hypot(moved[0], moved[1]) < kMostStep;
+        for (int i = 0; i < 2; ++i)
+        {
+            g_lag[i] = same ? (g_lag[i] - moved[i]) * keep : 0.0f;
+        }
+        const float length = std::hypot(g_lag[0], g_lag[1]);
+        if (length > kMostLag)
+        {
+            g_lag[0] *= kMostLag / length;
+            g_lag[1] *= kMostLag / length;
+        }
+        g_trueAt[0] = at[0];
+        g_trueAt[1] = at[2];
+        g_lagCamera = camera;
+        shiftCamera(rdram, camera, g_lag[0], g_lag[1]);
+    }
     if (camera != 0u && camera + kCameraFlags + 4u <= PS2_RAM_SIZE && had == 0u)
     {
         uint32_t flags = 0u;
@@ -273,6 +323,11 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         g_followLeaderStep(rdram, ctx, runtime);
         return;
+    }
+    // The ease of the step before comes off first: the true places.
+    if (g_lagCamera == camera && (g_lag[0] != 0.0f || g_lag[1] != 0.0f))
+    {
+        shiftCamera(rdram, camera, -g_lag[0], -g_lag[1]);
     }
     float at[3], eye[3], x = 0.0f, z = 0.0f;
     std::memcpy(at, rdram + camera + kCameraLookAt, sizeof(at));
@@ -465,6 +520,10 @@ void install(PS2Runtime &runtime)
         !rg::timing::hookFunction(runtime, kCameraSetDefaultParams, &cameraSetDefaultParams, g_cameraSetDefaultParams))
     {
         std::fprintf(stderr, "[rg] the camera distance stays the game's\n");
+    }
+    if (const char *value = std::getenv("RG_CAMERA_LAG"))
+    {
+        g_lagOn = *value != '0';
     }
     if (const char *value = std::getenv("RG_MODERN_CAMERA"))
     {

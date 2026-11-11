@@ -392,8 +392,6 @@ void applyGameOption(const std::string &key, bool on)
         rg::texturePack::setPackEnabled(key.substr(13), on);
     else if (key == "japanese_voices")
         rg::voicelanguage::setEnabled(on);
-    else if (key == "sharp_letters")
-        rg::letters::setEnabled(on);
     else if (key == "save_anywhere")
         rg::saveanywhere::setEnabled(on);
     else if (key == "director_cut_balance")
@@ -404,20 +402,14 @@ void applyGameOption(const std::string &key, bool on)
         rg::dcbalance::setPartyAi(on);
     else if (key == "full_bag_to_storage")
         rg::inventory::setFullBagToStorage(on);
-    else if (key == "stack_limit_99")
-        rg::inventory::setStackLimit99(on);
     else if (key == "bigger_bag")
         rg::inventory::setBiggerBag(on);
-    else if (key == "map_chests")
-        rg::mapchests::setEnabled(on);
     else if (key == "dev_tools")
         rg::devtools::setEnabled(on);
     else if (key == "native_renderer")
         rg::nativerenderer::setPreferred(on);
     else if (key == "free_camera")
         rg::freecamera::setEnabled(on);
-    else if (key == "faster_camera")
-        rg::cameraview::setFasterTurn(on);
     else if (key == "fast_transporter")
         rg::quickscenes::setFastTransporter(on);
     else if (key == "keep_items")
@@ -432,22 +424,10 @@ void applyGameOption(const std::string &key, bool on)
         rg::gunreload::setEnabled(on);
     else if (key == "separate_gun_gauge")
         rg::gunreload::setSeparateGauge(on);
-    else if (key == "landing_marker")
-        rg::landingmarker::setEnabled(on);
-    else if (key == "objective_marker")
-        rg::landingmarker::setObjectiveEnabled(on);
     else if (key == "calm_completed")
         rg::transporterreward::setCalm(on);
-    else if (key == "reveal_maps")
-        rg::squareminimap::setReveal(on);
     else if (key == "distance_blur")
         rg::sceneblur::setDepthBlur(on);
-    else if (key == "button_guide")
-        rg::landingmarker::setGuideEnabled(on);
-    else if (key == "modern_camera")
-        rg::cameraview::setModern(on);
-    else if (key == "camera_look_up")
-        rg::cameraview::setLookUp(on);
     else if (key == "mouse_control")
         rg::mousecontrol::setEnabled(on);
     else if (key == "quick_equipment")
@@ -822,7 +802,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"widescreen", "Widescreen",
          "The game draws a wider view, and the HUD over the scene and the movies fit it; with Display > Aspect "
          "ratio on Auto the picture fills the window, whatever its shape, once a game is loaded.",
-         false},
+         true},
         {"field_of_view", "Field of view",
          "How wide the camera sees while exploring and in battle, in degrees across a 4:3 picture (the game's is "
          "52); a wide picture adds to it. Scenes keep their own camera.",
@@ -831,17 +811,8 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "How far away the scenery and the objects are still drawn, against the game's (1.0x), the fog thinned "
          "in step. Most of Salgin has no limit to raise; the open areas gain more. From the next map loaded.",
          false, 100, 400, 100, kTimes, 25},
-        {"sharp_letters", "Sharp letters",
-         "Above 1x, the game's letters are traced into smooth outlines and drawn at the internal resolution, "
-         "with a round black border, instead of enlarged as blocks. Each new letter is made the first time it "
-         "shows, in a frame or two.",
-         true},
         {"calm_completed", "Calm completed planets",
          "A planet whose transporters have all been found has no random battles.",
-         true},
-        {"reveal_maps", "Reveal maps",
-         "The minimap and the full map show a whole area from the first step in it, instead of only the "
-         "parts already walked.",
          true},
         {"distance_blur", "Distance blur",
          "The game's depth of field: what is far from the camera is drawn from a half-size copy of the frame, "
@@ -870,18 +841,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"camera_distance", "Camera distance",
          "How far the camera stays from the party, against the game's (1.0x).",
          false, 70, 160, 100, kTimes, 5},
-        {"faster_camera", "Faster camera rotation",
-         "The stick turns the camera twice as fast, exploring, in battle and in the first-person view. Otherwise "
-         "it turns at the game's speed, at 60 frames a second as at 30.",
-         false},
-        {"modern_camera", "Modern camera",
-         "The camera keeps its direction as you move and turns only by the mouse or the stick, as in recent "
-         "third-person games. Off: the game's own, which swings round after the leader.",
-         true},
-        {"camera_look_up", "Camera look up",
-         "The field camera can go down to the ground and look up at the party, by the mouse or the stick, and stays "
-         "at the angle you leave it.",
-         true},
         {"walk_mode", "L2 walk",
          "In the field the party's leader runs at any tilt of the stick, and walks only with L2: while it is held "
          "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
@@ -896,21 +855,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"instant_loading_recap", "Show the loading recap at once",
          "When a game loads, the story so far appears whole instead of line by line, and Press X comes as soon as "
          "it has loaded.",
-         false},
-        {"button_guide", "Button guide",
-         "A short list in the corner of what the buttons do while exploring and in battle, with your keyboard's "
-         "keys or your controller's buttons.",
-         true},
-        {"objective_marker", "Objective marker",
-         "In the field, an arrow and a distance show the story markers the game puts on your map in this location; "
-         "off screen, the arrow sits at the edge and points the way.",
-         true},
-        {"landing_marker", "Landing marker",
-         "While you're in the air, an arrow on the ground shows the spot directly below you.",
-         true},
-        {"map_chests", "Chests on the map",
-         "The chests not yet opened show on the maps in the parts you have explored, as the game shows them once "
-         "every save point of a planet is activated. Nothing is saved: the planet's own completion still comes.",
          false},
         {"insect_care", "Easy Insector care",
          "Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up "
@@ -996,10 +940,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "How many of an item a drop gives, 1 being the game's; the results screen shows the number given. "
          "Each item's own limit still applies.",
          false, 1, 10, 1, "x%d", 1},
-        {"stack_limit_99", "Item limit 99",
-         "Every item that stacks can be carried up to 99 in the bag. The game holds some to 20, 30 or 50, healing "
-         "items and boosts among them. Off again, nothing carried is lost; more just cannot be added.",
-         false},
         {"bigger_bag", "Seventh bag page",
          "The bag gets a seventh page: 280 spaces instead of 240. The transporter's storage keeps its 320. A save "
          "made with it still loads without it: the seventh page's items are kept, hidden, until it is on again. "
@@ -1060,6 +1000,18 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     rg::transportersave::setEnabled(true);
     rg::pcsaves::setEnabled(true);
     rg::battlehints::setEnabled(true);
+    // And these (2026-11-12): the camera as one thing, the maps whole with their chests, the
+    // guide and the markers, the letters, and items held to 99.
+    rg::cameraview::setModern(true);
+    rg::cameraview::setLookUp(true);
+    rg::cameraview::setFasterTurn(false);
+    rg::squareminimap::setReveal(true);
+    rg::mapchests::setEnabled(true);
+    rg::landingmarker::setGuideEnabled(true);
+    rg::landingmarker::setObjectiveEnabled(true);
+    rg::landingmarker::setEnabled(true);
+    rg::letters::setEnabled(true);
+    rg::inventory::setStackLimit99(true);
     host.setGameOption = &applyGameOption;
     host.gameOptionState = [](const std::string &key) { return key == "free_camera" && rg::freecamera::enabled(); };
     host.setGameNumber = &applyGameNumber;
