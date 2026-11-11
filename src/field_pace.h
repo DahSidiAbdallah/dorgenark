@@ -30,4 +30,7 @@ void setSprintEnabled(bool on);
 // The character the player controls, as PlayerControlUpdate last set its speed; 0 before.
 uint32_t leader();
 
+// The enemy locked on in battle, where it stands: false with none.
+bool lockedTarget(const uint8_t *rdram, float &x, float &z);
+
 } // namespace rg::fieldpace

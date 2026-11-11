@@ -341,6 +341,42 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         eye[2] += dz;
         std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
     }
+    // Lock-on: the camera comes round behind the leader, the locked enemy ahead, and stays
+    // there (kLockTurn a second), so the enemy is never out of view and forward is toward it.
+    {
+        static const float kLockTurn = 3.5f;
+        static auto clock = std::chrono::steady_clock::now();
+        const auto now = std::chrono::steady_clock::now();
+        const float seconds = std::clamp(std::chrono::duration<float>(now - clock).count(), 0.0f, 0.1f);
+        clock = now;
+        float tx = 0.0f, tz = 0.0f;
+        if (mode == kModeBattle && rg::fieldpace::lockedTarget(rdram, tx, tz))
+        {
+            std::memcpy(eye, rdram + camera + kCameraEye, sizeof(eye));
+            const float ex = eye[0] - x, ez = eye[2] - z;
+            const float radius = std::hypot(ex, ez);
+            const float wx = x - tx, wz = z - tz;
+            if (radius > 1.0f && std::hypot(wx, wz) > 20.0f)
+            {
+                const float pi = 3.14159265f;
+                const float current = std::atan2(ex, ez);
+                float turn = std::atan2(wx, wz) - current;
+                while (turn > pi)
+                {
+                    turn -= 2.0f * pi;
+                }
+                while (turn < -pi)
+                {
+                    turn += 2.0f * pi;
+                }
+                const float step = kLockTurn * seconds;
+                const float angle = current + std::clamp(turn, -step, step);
+                eye[0] = x + radius * std::sin(angle);
+                eye[2] = z + radius * std::cos(angle);
+                std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
+            }
+        }
+    }
     uint32_t flags = 0u;
     std::memcpy(&flags, rdram + camera + kCameraFlags, sizeof(flags));
     const uint32_t had = (flags & kCameraNoClearYaw) != 0u ? 1u : 0u;

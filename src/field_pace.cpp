@@ -341,6 +341,19 @@ void install(PS2Runtime &runtime)
     }
 }
 
+bool lockedTarget(const uint8_t *rdram, float &x, float &z)
+{
+    int32_t locked = -1;
+    readGuest(rdram, kLockedTarget, locked);
+    if (!g_lockFace || g_field || locked < 0 || locked != g_targetId || g_target == 0u ||
+        g_target + 0x80u > PS2_RAM_SIZE)
+    {
+        return false;
+    }
+    return readGuest(rdram, g_target + kCharaPosX, x) && readGuest(rdram, g_target + kCharaPosZ, z) &&
+           std::isfinite(x) && std::isfinite(z);
+}
+
 uint32_t leader()
 {
     return g_leader;
