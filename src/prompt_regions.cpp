@@ -1,4 +1,4 @@
-#include "prompt_regions.h"
+﻿#include "prompt_regions.h"
 
 #include <algorithm>
 #include <atomic>
@@ -187,7 +187,8 @@ const Known *find(const dq8::gfx::RegionRequest &request)
 // The minimap's icon sheet ("minimap_icon", 64x64): its chest, a yellow dot 8x8 at
 // 0x34,0, and its people, an "S" 14x14 at 0,0x32 (MinimapDrawEntry's passes), drawn as
 // what they stand for; its transporters (rings 18x18 at 0,0 lit and 0x12,0 not yet) and its
-// ways out (a diamond 16x16 at 0x24,0) drawn again at the target's size. Known by their
+// ways out (a diamond 16x16 at 0x24,0), stars (0,0x22), insect cages (0x20,0x12) and the
+// objective's arrow (0x10,0x12) drawn again at the target's size. Known by their
 // place in the sheet. The palette from build/prompt-samples, 2026-11-11.
 constexpr uint64_t kMapIconPalette = 0x272F0D1D2FD79C88ull;
 
@@ -329,12 +330,132 @@ Paint doorAt(float x, float y)
     return kNone;
 }
 
+// Whether (x, y) is inside a polygon of n points.
+bool insidePolygon(const float (*points)[2], int n, float x, float y)
+{
+    bool inside = false;
+    for (int i = 0, j = n - 1; i < n; j = i++)
+    {
+        const float xi = points[i][0], yi = points[i][1], xj = points[j][0], yj = points[j][1];
+        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi)
+        {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+// A star (0,0x22 16x16): bold, five points, a dark edge.
+bool insideStar(float x, float y, float scale)
+{
+    float points[10][2];
+    for (int i = 0; i < 10; ++i)
+    {
+        const float radius = (i % 2 == 0 ? 0.46f : 0.21f) * scale;
+        const float angle = -1.5707963f + float(i) * 0.62831853f;
+        points[i][0] = 0.5f + radius * std::cos(angle);
+        points[i][1] = 0.54f + radius * std::sin(angle);
+    }
+    return insidePolygon(points, 10, x, y);
+}
+Paint starAt(float x, float y)
+{
+    if (insideStar(x, y, 0.82f))
+    {
+        // Light, so the game's own tint (a blue) shows bright against the corridors.
+        return y < 0.5f ? Paint{0xFF, 0xFF, 0xFF, 0x80} : Paint{0xD8, 0xF0, 0xFF, 0x80};
+    }
+    if (insideStar(x, y, 1.08f))
+    {
+        return kInk;
+    }
+    return kNone;
+}
+
+// An insect cage (0x20,0x12 18x18): green bars under a domed top, a dark edge.
+Paint cageAt(float x, float y)
+{
+    const Paint green{0x58, 0xF0, 0x60, 0x80}, light{0xB8, 0xFF, 0xA0, 0x80};
+    const float left = 0.16f, right = 0.84f, top = 0.34f, bottom = 0.9f;
+    const auto dome = [](float px, float py, float grow) {
+        const float dx = (px - 0.5f) / (0.34f + grow), dy = (py - 0.36f) / (0.24f + grow);
+        return py <= 0.36f && dx * dx + dy * dy <= 1.0f;
+    };
+    const bool body = x >= left && x <= right && y >= top && y <= bottom;
+    const bool ring = std::hypot(x - 0.5f, y - 0.08f) <= 0.07f && std::hypot(x - 0.5f, y - 0.08f) >= 0.02f;
+    if (ring)
+    {
+        return light;
+    }
+    if (dome(x, y, 0.0f))
+    {
+        return dome(x, y, -0.09f) ? kInk : light;
+    }
+    if (body)
+    {
+        // The base and the rails, and four bars between.
+        if (y > bottom - 0.12f || y < top + 0.06f)
+        {
+            return green;
+        }
+        const float across = (x - left) / (right - left) * 5.0f;
+        return across - std::floor(across) < 0.38f || x > right - 0.08f ? green : kInk;
+    }
+    if (dome(x, y, 0.08f) || (x >= left - 0.08f && x <= right + 0.08f && y >= top - 0.02f && y <= bottom + 0.08f) ||
+        std::hypot(x - 0.5f, y - 0.08f) <= 0.12f)
+    {
+        return kInk;
+    }
+    return kNone;
+}
+
+// The objective (0x10,0x12 16x16): the game's red arrow, bolder, with a dark edge.
+bool insideArrow(float x, float y, float grow)
+{
+    const float head[3][2] = {{0.5f, 0.06f - grow}, {0.92f + grow, 0.56f + grow * 0.5f}, {0.08f - grow, 0.56f + grow * 0.5f}};
+    if (insidePolygon(head, 3, x, y))
+    {
+        return true;
+    }
+    return std::fabs(x - 0.5f) <= 0.17f + grow && y >= 0.5f && y <= 0.94f + grow;
+}
+Paint arrowAt(float x, float y)
+{
+    if (insideArrow(x, y, 0.0f))
+    {
+        return x < 0.5f ? Paint{0xFF, 0x70, 0x60, 0x80} : Paint{0xE8, 0x28, 0x20, 0x80};
+    }
+    if (insideArrow(x, y, 0.07f))
+    {
+        return kInk;
+    }
+    return kNone;
+}
+
 bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
 {
     static const bool off = std::getenv("RG_PLAIN_MAP_ICONS") != nullptr;
     if (off || request.clut != kMapIconPalette)
     {
         return false;
+    }
+    // RG_MAP_ICON_DUMP: each place in the sheet kept once as a picture, named by its place.
+    static const bool dump = std::getenv("RG_MAP_ICON_DUMP") != nullptr;
+    if (dump && request.full)
+    {
+        char name[96];
+        std::snprintf(name, sizeof(name), "%s/icon_%02X_%02X_%ux%u.png", kSampleDirectory, request.x, request.y,
+                      request.width, request.height);
+        std::lock_guard<std::mutex> lock(g_sampleMutex);
+        if (g_sampled.insert(name).second)
+        {
+            std::vector<uint8_t> copy(request.full, request.full + size_t(request.width) * request.height * 4u);
+            for (size_t index = 3; index < copy.size(); index += 4)
+            {
+                copy[index] = static_cast<uint8_t>(std::min(255u, copy[index] * 2u));
+            }
+            stbi_write_png(name, int(request.width), int(request.height), 4, copy.data(), int(request.width * 4u));
+        }
     }
     Paint (*at)(float, float) = nullptr;
     struct Icon
@@ -344,7 +465,8 @@ bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
     };
     static const Icon kIcons[] = {
         {0x34, 0, 8, 8, &chestAt},      {0x10, 0x32, 14, 14, &personAt}, {0, 0, 18, 18, &ringLitAt},
-        {0x12, 0, 18, 18, &ringUnlitAt}, {0x24, 0, 16, 16, &doorAt},
+        {0x12, 0, 18, 18, &ringUnlitAt}, {0x24, 0, 16, 16, &doorAt},    {0, 0x22, 16, 16, &starAt},
+        {0x20, 0x12, 18, 18, &cageAt},   {0x10, 0x12, 16, 16, &arrowAt},
     };
     for (const Icon &icon : kIcons)
     {
