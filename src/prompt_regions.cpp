@@ -37,8 +37,9 @@ std::set<std::string> g_sampled;
 void sample(const dq8::gfx::RegionRequest &request)
 {
     static const bool off = [] {
+        // Only when asked for (RG_PROMPT_SAMPLES=1): it asks about every region drawn.
         const char *value = std::getenv("RG_PROMPT_SAMPLES");
-        return value && *value == '0';
+        return !(value && *value == '1');
     }();
     if (std::getenv("RG_PROMPT_LOG"))
     {
@@ -349,8 +350,9 @@ bool wantsPalette(uint64_t clut)
     }
     // While samples are still wanted, every region drawn in battle is asked about.
     static const bool off = [] {
+        // Only when asked for (RG_PROMPT_SAMPLES=1): it asks about every region drawn.
         const char *value = std::getenv("RG_PROMPT_SAMPLES");
-        return value && *value == '0';
+        return !(value && *value == '1');
     }();
     static const uint32_t sampleMode = [] {
         const char *value = std::getenv("RG_PROMPT_SAMPLE_MODE");

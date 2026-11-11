@@ -191,6 +191,7 @@ constexpr Row kGameplay[] = {
     {"instant_loading_recap", "Quick Loading Recap", Kind::Switch, ""},
     {"insect_care", "Easy Insector Care", Kind::Switch, ""},
     {"factory_autobuild", "Factory Autobuild", Kind::Switch, ""},
+    {"calm_completed", "Calm Completed Planets", Kind::Switch, ""},
 };
 constexpr Row kExtrasBattle[] = {
     {"action_gauge", "Action Gauge", Kind::Number, "%"},
@@ -209,7 +210,6 @@ constexpr Row kExtrasItems[] = {
     {"always_drop", "Always Drop Items", Kind::Switch, ""},
     {"drop_amount", "Items per Drop", Kind::Number, "x"},
     {"bigger_bag", "Bag Page 7 (Next Start)", Kind::Switch, ""},
-    {"calm_completed", "Calm Completed Planets", Kind::Switch, ""},
 };
 
 struct Page

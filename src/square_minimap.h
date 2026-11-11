@@ -2,7 +2,7 @@
 
 class PS2Runtime;
 
-// The field's corner map as a panel (the menu's "Modern minimap"), after Ocarina of Time's
+// The field's corner map as a panel, after Ocarina of Time's
 // remake: north up as the game has it, zoomed out so more of the corridors fit, on a
 // solid ground with a darker border instead of fading into the scene.
 //
@@ -11,8 +11,12 @@ class PS2Runtime;
 // corridors and the icons into it about the leader, then puts it on the screen (0x327FD4 to
 // 0x3285EC) as four triangle strips: the window's rectangle, its outer edge at alpha 0 and
 // an inset one at the window's alpha, so it fades out at its edges. Here the clear is the
-// panel's colour, the strips' texture coordinates reach further about their middle (the
-// zoom), and their outer edge is dark and opaque instead of clear: the border.
+// panel's colour, the game's window is made larger than the square and the strips are
+// brought down to it on the frame (the zoom: the game fills and clips to its window), and
+// their outer edge is dark and opaque instead of clear: the border. On a frame shown wider
+// than 4:3 the square narrows by as much, and the icons the game draws straight onto the
+// frame move with it. The chests and the people are drawn larger (their icons' art is
+// prompt_regions.cpp's).
 namespace rg::squareminimap
 {
 

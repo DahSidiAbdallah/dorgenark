@@ -17,7 +17,6 @@ namespace
 {
 
 constexpr uint32_t kDrawEntry = 0x00325720u;
-constexpr uint32_t kSetUV = 0x0013ED60u;
 constexpr uint32_t kSetRGBAQ = 0x0013EE40u;
 // The composite's texture filter (GsPktSetTexFilter from 0x327D28, nearest): zoomed out,
 // nearest drops the corridors' thin edges into steps; filtered, they stay smooth.
@@ -68,15 +67,11 @@ constexpr uint32_t kCompositeLast = 0x003285ECu;
 constexpr uint32_t kView = 0x11Cu;
 constexpr uint32_t kGameMode = 0x004B51A0u;
 constexpr uint32_t kModeField = 6u;
-// The corner map's middle in its picture's texels: 100..260 by 111..255 at the game's own
-// zoom; its picture spans about 0..320 each way.
-constexpr float kZoom = 1.6f;
 // The panel: Rogue Galaxy's menu navy, and its border.
 constexpr uint32_t kPanelR = 0x14u, kPanelG = 0x1Cu, kPanelB = 0x34u;
 constexpr uint32_t kBorderShade = 0x38u;
 
 PS2Runtime::RecompiledFunction g_drawEntry = nullptr;
-PS2Runtime::RecompiledFunction g_setUV = nullptr;
 PS2Runtime::RecompiledFunction g_setRGBAQ = nullptr;
 PS2Runtime::RecompiledFunction g_setTexFilter = nullptr;
 PS2Runtime::RecompiledFunction g_iterNext = nullptr;
@@ -93,10 +88,8 @@ int16_t g_lentKind = 0;
 uint32_t g_dot[3] = {0x80u, 0x80u, 0x80u};
 std::atomic<bool> g_enabled{true};
 
-// The game thread's: the corner map is being drawn now; its composite's texture middle
-// (the first strip's corners, then the rest about it), and the window's alpha.
+// The game thread's: the corner map is being drawn now, and the window's alpha.
 bool g_active = false;
-int g_uvCalls = 0;
 // The frame is shown wider than 4:3 by this much: the window narrows by it to stay square
 // on screen.
 float g_widen = 1.0f;
@@ -118,7 +111,6 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
     g_active = g_enabled.load(std::memory_order_relaxed) && view == 0u && mode == kModeField;
-    g_uvCalls = 0;
     if (g_active)
     {
         // Square on screen: on a frame shown wider than 4:3 a frame pixel is wider than
@@ -131,11 +123,6 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_drawEntry(rdram, ctx, runtime);
 }
 
-// a1 and a2 the texel, whole: as the game gives them (the window itself is larger now).
-void setUV(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-{
-    g_setUV(rdram, ctx, runtime);
-}
 void isCellExplored(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_isCellExplored(rdram, ctx, runtime);
@@ -356,7 +343,6 @@ void install(PS2Runtime &runtime)
         g_enabled.store(*value != '0', std::memory_order_relaxed);
     }
     const bool complete = rg::timing::hookFunction(runtime, kDrawEntry, &drawEntry, g_drawEntry) &&
-                          rg::timing::hookFunction(runtime, kSetUV, &setUV, g_setUV) &&
                           rg::timing::hookFunction(runtime, kSetRGBAQ, &setRGBAQ, g_setRGBAQ) &&
                           rg::timing::hookFunction(runtime, kSetTexFilter, &setTexFilter, g_setTexFilter) &&
                           rg::timing::hookFunction(runtime, kIterNext, &iterNext, g_iterNext) &&

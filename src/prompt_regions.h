@@ -18,7 +18,7 @@ class SdlGpuBackend;
 //
 // RG_PROMPT_LOG=1 prints each region it answers. In battle, the small regions drawn are
 // kept as pictures in build/prompt-samples (a few hundred at most, each once), for
-// finding the battle's buttons among them; RG_PROMPT_SAMPLES=0 keeps none.
+// finding the battle's buttons among them, with RG_PROMPT_SAMPLES=1 only.
 namespace rg::prompts
 {
 
