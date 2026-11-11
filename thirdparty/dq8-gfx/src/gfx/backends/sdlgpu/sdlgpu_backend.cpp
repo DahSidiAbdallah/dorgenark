@@ -2992,7 +2992,14 @@ struct SdlGpuBackend::Impl {
                 // texels, as an upscaled target is (Rogue Galaxy: added).
                 // Unless the host asked for its texels as they are (a pack of
                 // pixel art: kRegionNearest).
-                if (largerTexture ? !largerNearest : wholeScale ? !wholeNearest : state.linearFilter)
+                // Smooth on every 3D texture whatever the game asks, as PCSX2's
+                // "Bilinear (Forced excluding sprite)": a texture the game samples
+                // nearest (water, floors, fire in Rogue Galaxy) came out in blocks at
+                // higher scales. Sprites (2D: menus, the HUD) keep the game's choice.
+                // DQ8_GFX_GAME_FILTER=1 for the game's everywhere (Rogue Galaxy: added).
+                static const bool gameFilter = std::getenv("DQ8_GFX_GAME_FILTER") != nullptr;
+                const bool forcedLinear = !gameFilter && state.prim.type != GS_PRIM_SPRITE && !state.prim.fst;
+                if (largerTexture ? !largerNearest : wholeScale ? !wholeNearest : (state.linearFilter || forcedLinear))
                     control |= kFragFlagLinear;
                 if (largerTexture)
                     textureScale = static_cast<float>(largerScale);

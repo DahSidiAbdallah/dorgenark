@@ -177,6 +177,8 @@ bool follower(const uint8_t *rdram, uint32_t chara)
 // sprint, after the game has set it.
 constexpr uint32_t kAiRunTo = 0x002BE160u, kAiWalkOrRunTo = 0x002BE310u;
 constexpr uint32_t kAiSpeedScale = 0x280u;
+constexpr uint32_t kCharaMoveFlags = 0x568u;
+constexpr uint64_t kMoveFlagMoving = 1u, kMoveFlagRunning = 2u;
 PS2Runtime::RecompiledFunction g_aiRunTo = nullptr;
 PS2Runtime::RecompiledFunction g_aiWalkOrRunTo = nullptr;
 uint32_t g_aiChara = 0u;
@@ -190,8 +192,39 @@ void afterAiMove(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t ai)
     }
     float scale = 0.0f;
     std::memcpy(&scale, rdram + ai + kAiSpeedScale, sizeof(scale));
+    const float before = scale;
     scale *= 1.0f + (g_sprintBoost - 1.0f) * eased(g_sprint);
     std::memcpy(rdram + ai + kAiSpeedScale, &scale, sizeof(scale));
+    // Close behind, the game moves them at a jog (the move flag, 1, without the run's, 2,
+    // at +0x568); at the sprint's pace that is a jog's legs over a run's ground, and they
+    // looked to lag. Moving at all, they run.
+    const uint32_t chara = g_aiChara & 0x1FFFFFFFu;
+    uint64_t flags = 0u;
+    if (chara != 0u && chara + kCharaMoveFlags + 8u <= PS2_RAM_SIZE && readGuest(rdram, chara + kCharaMoveFlags, flags) &&
+        (flags & kMoveFlagMoving) != 0u && eased(g_sprint) > 0.5f)
+    {
+        flags |= kMoveFlagRunning;
+        std::memcpy(rdram + chara + kCharaMoveFlags, &flags, sizeof(flags));
+    }
+    static const bool log = std::getenv("RG_ALLY_LOG") != nullptr;
+    if (log)
+    {
+        static uint32_t first = 0u;
+        static int n = 0;
+        if (first == 0u)
+        {
+            first = g_aiChara;
+        }
+        if (g_aiChara == first && ++n % 4 == 0)
+        {
+            float x = 0, z = 0, lx = 0, lz = 0;
+            readGuest(rdram, g_aiChara + 0x70u, x);
+            readGuest(rdram, g_aiChara + 0x78u, z);
+            readGuest(rdram, g_leader + 0x70u, lx);
+            readGuest(rdram, g_leader + 0x78u, lz);
+            std::printf("[ally] game %.2f -> %.2f, %.0f behind\n", before, scale, std::hypot(x - lx, z - lz));
+        }
+    }
 }
 
 template <PS2Runtime::RecompiledFunction *Original>

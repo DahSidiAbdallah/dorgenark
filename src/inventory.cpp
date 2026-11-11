@@ -157,6 +157,32 @@ PS2Runtime::RecompiledFunction g_iterInit = nullptr;
 std::atomic<bool> g_biggerBagPreferred{false};
 // Fixed by install().
 bool g_biggerBag = false;
+
+// The page that asks for an item (the Think menu, the "?" spots): its state, at the
+// word gp-0x83C (0x484934), keeps its page at +0x11 and how many tabs it has at +0x10,
+// a fixed 6 set as it opens (normal_ThinkMenuOpenState, 0x521004). Its tab callback
+// (0x520850) asks PadIsTriggered (0x1839F0) for L1 first, from 0x52088C: there, with the
+// seventh page, the count is 7, so R1 and L1 reach it and wrap after it.
+constexpr uint32_t kPadIsTriggered = 0x001839F0u;
+constexpr uint32_t kThinkTabsReturn = 0x00520894u;
+constexpr uint32_t kThinkState = 0x00484934u;
+constexpr uint32_t kThinkTabCount = 0x10u;
+PS2Runtime::RecompiledFunction g_padIsTriggered = nullptr;
+
+void padIsTriggered(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_biggerBag && getRegU32(ctx, 31) == kThinkTabsReturn)
+    {
+        uint32_t state = 0u;
+        std::memcpy(&state, rdram + kThinkState, sizeof(state));
+        state &= 0x1FFFFFFFu;
+        if (state != 0u && state + 0x12u <= PS2_RAM_SIZE && rdram[state + kThinkTabCount] == 6u)
+        {
+            rdram[state + kThinkTabCount] = 7u;
+        }
+    }
+    g_padIsTriggered(rdram, ctx, runtime);
+}
 // The slots PartyDeserialize's buffer had, put back once it returns.
 std::vector<std::pair<uint32_t, int16_t>> g_loadedSlots;
 // The equippable weapons the list being built has.
@@ -628,7 +654,8 @@ void install(PS2Runtime &runtime)
         !rg::timing::hookFunction(runtime, kMenuItemSelectTab, &menuItemSelectTab, g_menuItemSelectTab) ||
         !rg::timing::hookFunction(runtime, kItemIsEquippableBy, &itemIsEquippableBy, g_itemIsEquippableBy) ||
         !rg::timing::hookFunction(runtime, kIterInit, &iterInit, g_iterInit) ||
-        !rg::timing::hookFunction(runtime, kUiSetSpritePosSizeUv, &uiSetSpritePosSizeUv, g_uiSetSpritePosSizeUv))
+        !rg::timing::hookFunction(runtime, kUiSetSpritePosSizeUv, &uiSetSpritePosSizeUv, g_uiSetSpritePosSizeUv) ||
+        !rg::timing::hookFunction(runtime, kPadIsTriggered, &padIsTriggered, g_padIsTriggered))
     {
         std::fprintf(stderr, "[rg] bigger bag: some hooks are missing, the bag stays as it is\n");
         return;

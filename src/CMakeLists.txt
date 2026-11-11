@@ -124,6 +124,7 @@ add_executable(roguegalaxy
     vu1_native.cpp
     gif_events.cpp
     vu0_flags.cpp
+    vu0_native.cpp
     overlay/overlay_manager.cpp
     debug/call_trace.cpp
     debug/crash_report.cpp
@@ -159,7 +160,8 @@ target_compile_definitions(roguegalaxy PRIVATE RG_APP_VERSION="${PROJECT_VERSION
 # The native VU1 programs match the VU1 to the bit, which needs the products
 # and sums rounded apart; an -march with FMA would fuse them.
 if(NOT MSVC)
-    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/vu1_native.cpp" PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/vu1_native.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/vu0_native.cpp"
+                                PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 # tools/vu1/oracle: replays an RG_VU1_REPLAY recording through VU1 without the
