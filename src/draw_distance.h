@@ -18,7 +18,8 @@ class PS2Runtime;
 // from 5 to 10000 or 4500.
 //
 // The menu's game number `draw_distance`, a percentage, scales the far
-// distances and the fog as they are read; the near ones stay. The fog thins
+// distances and the fog as they are read; the near ones stay. Above 100% it also
+// widens the NPCs' load range (700, 30 at most) and how far chests show (1000). The fog thins
 // in step, so what comes into view has the haze the game gave the same share
 // of the distance. From the next map loaded.
 namespace rg::drawdistance
