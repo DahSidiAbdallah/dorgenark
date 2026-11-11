@@ -133,6 +133,89 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         0u);
 }
 
+// Lock-on faces its target: in battle, with a target locked (TargetMngGetTargetId's word,
+// 0x482A4C, -1 for none) and the stick let go, the leader turns to it, at kFaceRate, where
+// the game left them facing wherever they last ran. Running is left alone: the game has no
+// sidestep to show. The target's character is whatever ActionMgrFindById (0x233B50, a1 the
+// id) last answered for that id. A turn is CharaSetYaw's stores: the yaw at +0x64 and
+// +0x14, its direction at +0x440 and +0x450. RG_LOCK_FACE=0 for the game's.
+constexpr uint32_t kFindById = 0x00233B50u;
+constexpr uint32_t kLockedTarget = 0x00482A4Cu;
+constexpr uint32_t kCharaYaw = 0x64u, kCharaBaseYaw = 0x14u, kCharaDirA = 0x440u, kCharaDirB = 0x450u;
+constexpr uint32_t kCharaPosX = 0x70u, kCharaPosZ = 0x78u;
+constexpr float kFaceRate = 9.0f;
+PS2Runtime::RecompiledFunction g_findById = nullptr;
+uint32_t g_target = 0u;
+int32_t g_targetId = -1;
+bool g_lockFace = true;
+
+void afterFind(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t id)
+{
+    g_target = getRegU32(ctx, 2) & 0x1FFFFFFFu;
+    g_targetId = static_cast<int32_t>(id);
+}
+
+void findById(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    int32_t locked = -1;
+    readGuest(rdram, kLockedTarget, locked);
+    if (locked < 0 || static_cast<int32_t>(getRegU32(ctx, 5)) != locked || !g_lockFace)
+    {
+        g_findById(rdram, ctx, runtime);
+        return;
+    }
+    rg::hooks::callThen(g_findById, rdram, ctx, runtime, &afterFind, static_cast<uint32_t>(locked));
+}
+
+void faceTarget(uint8_t *rdram, uint32_t chara, float seconds)
+{
+    int32_t locked = -1;
+    readGuest(rdram, kLockedTarget, locked);
+    chara &= 0x1FFFFFFFu;
+    if (!g_lockFace || g_field || g_running || locked < 0 || locked != g_targetId || g_target == 0u ||
+        g_target == chara || chara == 0u || chara + 0x460u > PS2_RAM_SIZE || g_target + 0x80u > PS2_RAM_SIZE)
+    {
+        return;
+    }
+    float x = 0.0f, z = 0.0f, tx = 0.0f, tz = 0.0f, yaw = 0.0f;
+    readGuest(rdram, chara + kCharaPosX, x);
+    readGuest(rdram, chara + kCharaPosZ, z);
+    readGuest(rdram, g_target + kCharaPosX, tx);
+    readGuest(rdram, g_target + kCharaPosZ, tz);
+    readGuest(rdram, chara + kCharaYaw, yaw);
+    const float dx = tx - x, dz = tz - z;
+    if (!std::isfinite(dx) || !std::isfinite(dz) || !std::isfinite(yaw) || std::hypot(dx, dz) < 1.0f)
+    {
+        return;
+    }
+    const float pi = 3.14159265f;
+    float turn = std::atan2(dx, dz) - yaw;
+    while (turn > pi)
+    {
+        turn -= 2.0f * pi;
+    }
+    while (turn < -pi)
+    {
+        turn += 2.0f * pi;
+    }
+    static const bool log = std::getenv("RG_LOCK_LOG") != nullptr;
+    if (log)
+    {
+        static int count = 0;
+        if (++count % 60 == 1)
+        {
+            std::fprintf(stderr, "[lock] target %d, turn %.2f\n", locked, turn);
+        }
+    }
+    const float step = kFaceRate * seconds;
+    yaw += std::clamp(turn, -step, step);
+    const float dir[4] = {std::sin(yaw), 0.0f, std::cos(yaw), 0.0f};
+    std::memcpy(rdram + chara + kCharaYaw, &yaw, sizeof(yaw));
+    std::memcpy(rdram + chara + kCharaBaseYaw, &yaw, sizeof(yaw));
+    std::memcpy(rdram + chara + kCharaDirA, dir, sizeof(dir));
+    std::memcpy(rdram + chara + kCharaDirB, dir, sizeof(dir));
+}
+
 // The leader's speed, as the game sets it, times the sprint's share of its boost.
 void setSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -144,6 +227,7 @@ void setSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         float seconds = std::chrono::duration<float>(now - g_sprintClock).count();
         g_sprintClock = now;
         seconds = std::clamp(seconds, 0.0f, 0.1f);
+        faceTarget(rdram, getRegU32(ctx, 4), seconds);
         const bool sprinting = g_sprintWanted && g_running;
         g_sprint = sprinting ? std::min(1.0f, g_sprint + seconds / kSpeedUpSeconds)
                              : std::max(0.0f, g_sprint - seconds / kSlowDownSeconds);
@@ -237,6 +321,14 @@ void install(PS2Runtime &runtime)
     if (const char *boost = std::getenv("RG_SPRINT_BOOST"))
     {
         g_sprintBoost = std::clamp(static_cast<float>(std::atof(boost)), 1.0f, 3.0f);
+    }
+    if (const char *value = std::getenv("RG_LOCK_FACE"))
+    {
+        g_lockFace = *value != '0';
+    }
+    if (!rg::timing::hookFunction(runtime, kFindById, &findById, g_findById))
+    {
+        std::fprintf(stderr, "[rg] lock-on doesn't turn the leader\n");
     }
     const bool complete =
         rg::timing::hookFunction(runtime, kStickX, &stickX, g_stickX) &&

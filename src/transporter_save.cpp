@@ -124,6 +124,8 @@ constexpr uint32_t kPacketBytes = 0x400u;
 uint32_t g_packet = 0u;
 uint32_t g_galaxyScene = 0u;
 std::atomic<bool> g_galaxyHere{false};
+// The story's own flight is pending: the button is there, and says so.
+bool g_galaxyBlocked = false;
 uint32_t g_lastPad = 0u;
 
 uint32_t readU32(const uint8_t *rdram, uint32_t address);
@@ -167,7 +169,8 @@ bool galaxyAllowed(const uint8_t *rdram, int point)
         }
         return ((word >> (index & 0x3Fu)) & 1u) != 0u;
     };
-    if (g_packet == 0u || (flag(0xA3u) && !flag(0xA4u)))
+    g_galaxyBlocked = flag(0xA3u) && !flag(0xA4u);
+    if (g_packet == 0u)
     {
         return false;
     }
@@ -286,7 +289,11 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             const uint32_t pad = readU32(rdram, kPadButtons);
             const bool pressed = (pad & kPadR1) != 0u && (g_lastPad & kPadR1) == 0u && (pad & kPadTriangle) == 0u;
             g_lastPad = pad;
-            if (here && pressed && now - g_fieldSince > kFieldSettle)
+            if (here && pressed && g_galaxyBlocked)
+            {
+                rg::landingmarker::showNote("Can't leave right now", 3.0f);
+            }
+            else if (here && pressed && now - g_fieldSince > kFieldSettle)
             {
                 g_wasOn = on;
                 g_lastFieldFrame = now;
