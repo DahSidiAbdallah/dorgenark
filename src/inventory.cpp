@@ -27,8 +27,13 @@ constexpr uint32_t kInvAddItemRepeat = 0x003C47B0u;
 // The adds that fall back to the overflow when the bag has no room, by
 // their return addresses: an item found. InvAddItemRepeat's (chests, event
 // commands and rewards, Insectron prizes), ScriptFnInvAddItem's and
-// BattleCalcResults' three (the spoils).
-constexpr uint32_t kFoundItemAdds[] = {0x003C480Cu, 0x003D9B18u, 0x003A2308u, 0x003A248Cu, 0x003A2A7Cu};
+// BattleCalcResults' three (the spoils), and ShopBuyItem's (a purchase).
+constexpr uint32_t kFoundItemAdds[] = {0x003C480Cu, 0x003D9B18u, 0x003A2308u, 0x003A248Cu, 0x003A2A7Cu, 0x003CE5CCu};
+// InvAddItemChecked(inventory, item id, count, kind, remainder out): whether there is room,
+// as the shop asks it before a purchase (its quantity screen twice, its list once): asked
+// of the bag then the storage, so a full bag doesn't stop a purchase that the storage takes.
+constexpr uint32_t kInvAddItemChecked = 0x003C6460u;
+constexpr uint32_t kShopRoomChecks[] = {0x0050D2C0u, 0x0050D4ACu, 0x0050E178u};
 constexpr uint32_t kRepeatAdd = 0x003C480Cu;
 // PartyCharaEquipDefaultsMaybe, which gives a character its equipment
 // through InvAddItemRepeat and equips it: not an item found, and equipment
@@ -257,8 +262,8 @@ void invAddItemRepeat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // (inventory, item id, kind, count, slot, check only, remainder out): an item
 // found, added to the bag for real, goes to the bag then the storage. The bag
 // comes first either way, so only what it has no room for changes, and it
-// reaches the overflow only when the storage is full too. Other adds (a
-// shop's, the Factory's, equipment given) keep the bag alone.
+// reaches the overflow only when the storage is full too. A purchase does
+// the same. Other adds (the Factory's, equipment given) keep the bag alone.
 bool toStorage(R5900Context *ctx)
 {
     if (!g_fullBagToStorage.load(std::memory_order_relaxed) ||
@@ -272,6 +277,19 @@ bool toStorage(R5900Context *ctx)
         return false;
     }
     return std::find(std::begin(kFoundItemAdds), std::end(kFoundItemAdds), returnPc) != std::end(kFoundItemAdds);
+}
+
+PS2Runtime::RecompiledFunction g_invAddItemChecked = nullptr;
+
+void invAddItemChecked(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t returnPc = getRegU32(ctx, 31);
+    if (g_fullBagToStorage.load(std::memory_order_relaxed) && static_cast<int32_t>(getRegU32(ctx, 7)) == kKindBag &&
+        std::find(std::begin(kShopRoomChecks), std::end(kShopRoomChecks), returnPc) != std::end(kShopRoomChecks))
+    {
+        setRegS32(ctx, 7, kKindBagThenStorage);
+    }
+    g_invAddItemChecked(rdram, ctx, runtime);
 }
 
 void invAddItemCore(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -630,6 +648,7 @@ void install(PS2Runtime &runtime)
     }
     if (!rg::timing::hookFunction(runtime, kItemDefGetStackLimit, &itemDefGetStackLimit, g_itemDefGetStackLimit) ||
         !rg::timing::hookFunction(runtime, kInvAddItemCore, &invAddItemCore, g_invAddItemCore) ||
+        !rg::timing::hookFunction(runtime, kInvAddItemChecked, &invAddItemChecked, g_invAddItemChecked) ||
         !rg::timing::hookFunction(runtime, kInvAddItemRepeat, &invAddItemRepeat, g_invAddItemRepeat))
     {
         std::fprintf(stderr, "[rg] inventory options: some hooks are missing, see above\n");
