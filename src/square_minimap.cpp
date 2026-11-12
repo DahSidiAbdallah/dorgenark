@@ -92,6 +92,10 @@ PS2Runtime::RecompiledFunction g_isCellExplored = nullptr;
 // The objective, from the minimap's star: 0 on this floor, 1 above, -1 below; and when seen.
 std::atomic<int> g_objectiveFloor{0};
 std::atomic<double> g_objectiveSeen{-1.0};
+// The current floor's height range (below, above), seen on every pass of the corner map, so an
+// objective too far for the map to draw its star still gets its floor (the readout's arrow).
+std::atomic<float> g_floorLow{0.0f}, g_floorHigh{0.0f};
+std::atomic<double> g_floorSeen{-1.0};
 std::atomic<bool> g_reveal{true};
 // The record whose kind was lent the pointer's bit, and the next dot's colour.
 uint32_t g_lent = 0u;
@@ -206,6 +210,21 @@ void noteObjective(const uint8_t *rdram, R5900Context *ctx, uint32_t v)
 
 void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    {
+        const uint32_t ra = getRegU32(ctx, 31), sp = getRegU32(ctx, 29) & 0x1FFFFFFFu;
+        if (g_active && ra > kDrawEntry && ra <= kCompositeLast && sp + 0x7C4u <= PS2_RAM_SIZE)
+        {
+            float low = 0.0f, high = 0.0f;
+            std::memcpy(&high, rdram + sp + 0x7BCu, sizeof(high));
+            std::memcpy(&low, rdram + sp + 0x7C0u, sizeof(low));
+            if (std::isfinite(low) && std::isfinite(high) && low < high)
+            {
+                g_floorLow.store(low, std::memory_order_relaxed);
+                g_floorHigh.store(high, std::memory_order_relaxed);
+                g_floorSeen.store(secondsNow(), std::memory_order_relaxed);
+            }
+        }
+    }
     uint32_t u = getRegU32(ctx, 10);
     const uint32_t v = getRegU32(ctx, 11);
     // The game's people marker is its shop letter, for the shopkeepers (kind 2|4); the
@@ -425,6 +444,23 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
     }
+}
+
+int floorOf(float height, bool &known)
+{
+    known = secondsNow() - g_floorSeen.load(std::memory_order_relaxed) < 0.5;
+    if (!known)
+    {
+        return 0;
+    }
+    const float low = g_floorLow.load(std::memory_order_relaxed), high = g_floorHigh.load(std::memory_order_relaxed);
+    return height > high ? 1 : height < low ? -1 : 0;
+}
+
+void floorRange(float &low, float &high)
+{
+    low = g_floorLow.load(std::memory_order_relaxed);
+    high = g_floorHigh.load(std::memory_order_relaxed);
 }
 
 int objectiveFloor()

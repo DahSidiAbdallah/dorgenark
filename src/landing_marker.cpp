@@ -228,15 +228,37 @@ void objectiveArrows(uint8_t *rdram, const View &view, int count)
         // The arrow tells the floor, as the corner map's star does by its colour: up or down
         // to an objective on another floor, across toward one on this floor. The readout's
         // place on the screen (at the edge when off it) still shows which way it lies.
-        const int floor = rg::squareminimap::objectiveFloor();
+        static const bool floorLog = std::getenv("RG_FLOOR_LOG") != nullptr;
+        if (floorLog)
+        {
+            static int every = 0;
+            if (every++ % 30 == 0)
+            {
+                float low = 0.0f, high = 0.0f;
+                rg::squareminimap::floorRange(low, high);
+                std::fprintf(stderr, "[floor] objective y %.1f leader y %.1f range %.1f..%.1f star %d\n", position[1], leaderY, low,
+                             high, rg::squareminimap::objectiveFloor());
+            }
+        }
+        // The floor by the objective's height against the floor the corner map shows (its
+        // range seen on every pass): the star alone, drawn only when the objective is near
+        // enough for the map, left far objectives' arrows pointing sideways (Dah, 1271m away
+        // on a tower, 25000 units above a floor of -1200..2000).
+        bool floorKnown = false;
+        int floor = rg::squareminimap::floorOf(position[1], floorKnown);
+        if (!floorKnown)
+        {
+            floor = rg::squareminimap::objectiveFloor();
+        }
         const char *arrow = floor > 0 ? "[ar-u]" : floor < 0 ? "[ar-d]" : screenX < centreX ? "[ar-l]" : "[ar-r]";
         const int x = static_cast<int>(screenX), y = static_cast<int>(screenY);
         Draw &draw = g_draws[g_drawCount];
         draw.x = std::min(std::max(x - kHalfWidth, kEdgeLeft), static_cast<int>(view.sizeX) - kEdgeRight);
         draw.y = std::min(std::max(y - kHeight, kEdgeY), static_cast<int>(view.sizeY) - kEdgeY);
-        draw.r = 0xFFu;
-        draw.g = 0xD0u;
-        draw.b = 0x40u;
+        // Coloured as the corner map's star: yellow on its floor, blue on another.
+        draw.r = floor == 0 ? 0xFFu : 0x20u;
+        draw.g = floor == 0 ? 0xD0u : 0x80u;
+        draw.b = floor == 0 ? 0x40u : 0xFFu;
         char text[kTextBytes] = {};
         std::snprintf(text, sizeof(text), "%s %dm", arrow, static_cast<int>(metres));
         std::memcpy(rdram + ((g_texts + static_cast<uint32_t>(g_drawCount) * kTextBytes) & 0x1FFFFFFFu), text,

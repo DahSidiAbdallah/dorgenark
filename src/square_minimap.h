@@ -31,5 +31,9 @@ void setReveal(bool on);
 // Where the objective is, as the corner map's star last showed it (yellow on this floor,
 // blue off it): 1 a floor above, -1 below, 0 on this floor or no star shown lately.
 int objectiveFloor();
+// A height against the floor the corner map shows: 1 above it, -1 below, 0 on it; known is
+// false while no map was drawn in the last half second.
+int floorOf(float height, bool &known);
+void floorRange(float &low, float &high);
 
 } // namespace rg::squareminimap
