@@ -244,11 +244,13 @@ void objectiveArrows(uint8_t *rdram, const View &view, int count)
         // range seen on every pass): the star alone, drawn only when the objective is near
         // enough for the map, left far objectives' arrows pointing sideways (Dah, 1271m away
         // on a tower, 25000 units above a floor of -1200..2000).
+        // The game's own answer first (the map's block and floor check, made for far
+        // objectives too); the height against the floor only when no map was drawn lately.
         bool floorKnown = false;
-        int floor = rg::squareminimap::floorOf(position[1], floorKnown);
+        int floor = rg::squareminimap::objectiveFloor(&floorKnown);
         if (!floorKnown)
         {
-            floor = rg::squareminimap::objectiveFloor();
+            floor = rg::squareminimap::floorOf(position[1], leaderY, floorKnown);
         }
         const char *arrow = floor > 0 ? "[ar-u]" : floor < 0 ? "[ar-d]" : screenX < centreX ? "[ar-l]" : "[ar-r]";
         const int x = static_cast<int>(screenX), y = static_cast<int>(screenY);

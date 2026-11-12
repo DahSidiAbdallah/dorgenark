@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "ps2_runtime.h"
+#include "return_hook.h"
 #include "scene_timing.h"
 #include "widescreen.h"
 
@@ -206,6 +207,45 @@ void noteObjective(const uint8_t *rdram, R5900Context *ctx, uint32_t v)
     }
     g_objectiveFloor.store(floor, std::memory_order_relaxed);
     g_objectiveSeen.store(secondsNow(), std::memory_order_relaxed);
+}
+
+
+// The game's own here-or-elsewhere for the objective, on every pass of a map, near or far:
+// MinimapDrawEntry asks MinimapCheckBlockNameMaybe (0x325030, returning to 0x3277C4) whether
+// the objective's block is the one the map shows, before it looks whether the star fits on the
+// map; the star is "here" (yellow) when it is and its height (the place at sp+0x140, +4) lies in
+// the floor's range (sp+0x7C0 below, sp+0x7BC above). The same answer, without the star.
+constexpr uint32_t kBlockCheck = 0x00325030u, kBlockCheckStarReturn = 0x003277C4u;
+PS2Runtime::RecompiledFunction g_blockCheck = nullptr;
+
+void afterBlockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *, uint32_t sp)
+{
+    sp &= 0x1FFFFFFFu;
+    if (sp + 0x7C4u > PS2_RAM_SIZE)
+        return;
+    const bool sameBlock = getRegU32(ctx, 2) != 0u;
+    uint32_t place = 0u;
+    float low = 0.0f, high = 0.0f, height = 0.0f;
+    std::memcpy(&place, rdram + sp + 0x140u, sizeof(place));
+    std::memcpy(&high, rdram + sp + 0x7BCu, sizeof(high));
+    std::memcpy(&low, rdram + sp + 0x7C0u, sizeof(low));
+    place &= 0x1FFFFFFFu;
+    if (place == 0u || place + 8u > PS2_RAM_SIZE)
+        return;
+    std::memcpy(&height, rdram + place + 4u, sizeof(height));
+    const bool here = sameBlock && low < height && height <= high;
+    g_objectiveFloor.store(here ? 0 : height > 0.5f * (low + high) ? 1 : -1, std::memory_order_relaxed);
+    g_objectiveSeen.store(secondsNow(), std::memory_order_relaxed);
+}
+
+void blockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (getRegU32(ctx, 31) == kBlockCheckStarReturn)
+    {
+        rg::hooks::callThen(g_blockCheck, rdram, ctx, runtime, &afterBlockCheck, getRegU32(ctx, 29));
+        return;
+    }
+    g_blockCheck(rdram, ctx, runtime);
 }
 
 void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -439,21 +479,24 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSetXYZf, &setXYZf, g_setXYZf) &&
                           rg::timing::hookFunction(runtime, kEmitQuadTris, &emitQuadTris, g_emitQuadTris) &&
                           rg::timing::hookFunction(runtime, kEmitSprite, &emitSprite, g_emitSprite) &&
-                          rg::timing::hookFunction(runtime, kIsCellExplored, &isCellExplored, g_isCellExplored);
+                          rg::timing::hookFunction(runtime, kIsCellExplored, &isCellExplored, g_isCellExplored) &&
+                          rg::timing::hookFunction(runtime, kBlockCheck, &blockCheck, g_blockCheck);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
     }
 }
 
-int floorOf(float height, bool &known)
+int floorOf(float height, float leaderHeight, bool &known)
 {
-    known = secondsNow() - g_floorSeen.load(std::memory_order_relaxed) < 0.5;
+    const float low = g_floorLow.load(std::memory_order_relaxed), high = g_floorHigh.load(std::memory_order_relaxed);
+    // A range that doesn't hold the leader is another pass's (one was -1200..2000 with the
+    // leader at 6962): no answer then.
+    known = secondsNow() - g_floorSeen.load(std::memory_order_relaxed) < 0.5 && low < leaderHeight && leaderHeight <= high;
     if (!known)
     {
         return 0;
     }
-    const float low = g_floorLow.load(std::memory_order_relaxed), high = g_floorHigh.load(std::memory_order_relaxed);
     return height > high ? 1 : height < low ? -1 : 0;
 }
 
@@ -463,9 +506,14 @@ void floorRange(float &low, float &high)
     high = g_floorHigh.load(std::memory_order_relaxed);
 }
 
-int objectiveFloor()
+int objectiveFloor(bool *known)
 {
-    if (secondsNow() - g_objectiveSeen.load(std::memory_order_relaxed) > 0.5)
+    const bool fresh = secondsNow() - g_objectiveSeen.load(std::memory_order_relaxed) <= 0.5;
+    if (known)
+    {
+        *known = fresh;
+    }
+    if (!fresh)
     {
         return 0;
     }
