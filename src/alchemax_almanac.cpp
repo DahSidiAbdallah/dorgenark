@@ -89,7 +89,7 @@ constexpr uint32_t kDefKind = 0x2u, kDefOwner = 0x8u, kDefName = 0xCu;
 constexpr uint32_t kCombineLookup = 0x003C4280u;
 constexpr uint32_t kFusionTable = 0x18DCu; // below gp
 constexpr uint32_t kInvCountById = 0x003C78D0u;
-constexpr int32_t kKindBagThenStorage = 10;
+constexpr int32_t kKindBag = 0, kKindBagThenStorage = 10;
 constexpr uint32_t kGameData = 0x004B8B30u;
 constexpr uint32_t kGameDataParty = 0x18u;
 
@@ -345,7 +345,22 @@ void buildEntries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         }
         return it->second > 0;
     };
+    // Toady takes weapons only from the bag: among recipes as near, the one with more of its
+    // weapons in the bag is shown (Cross can fuse it straight away).
+    std::map<uint16_t, int32_t> bag;
+    const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
+    const auto inBag = [&](uint16_t id) {
+        auto it = bag.find(id);
+        if (it == bag.end())
+        {
+            it = bag.emplace(id, static_cast<int32_t>(callGame(rdram, ctx, runtime, kInvCountById,
+                                                               {party, id, static_cast<uint32_t>(kKindBag), 0u})))
+                     .first;
+        }
+        return it->second > 0;
+    };
     std::map<uint16_t, Entry> byResult;
+    std::map<uint16_t, int> rankOf;
     for (const Recipe &recipe : g_recipes)
     {
         const auto a = defs.find(recipe.a), b = defs.find(recipe.b), result = defs.find(recipe.result);
@@ -354,10 +369,12 @@ void buildEntries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
             continue;
         }
         const Status status = static_cast<Status>(static_cast<int>(has(recipe.a)) + static_cast<int>(has(recipe.b)));
+        const int rank = static_cast<int>(status) * 3 + (status == kNone ? 0 : static_cast<int>(inBag(recipe.a)) + static_cast<int>(inBag(recipe.b)));
         Entry &entry = byResult[recipe.result];
-        if (entry.result == 0u || status > entry.status)
+        if (entry.result == 0u || rank > rankOf[recipe.result])
         {
             entry = {result->second, a->second, b->second, status};
+            rankOf[recipe.result] = rank;
         }
     }
     g_entries.clear();

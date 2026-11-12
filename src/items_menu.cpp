@@ -33,6 +33,8 @@ constexpr uint32_t kGameDataParty = 0x18u;
 constexpr uint32_t kStackItem = 0x10u;
 constexpr int32_t kKindBag = 0, kKindBagThenStorage = 10;
 constexpr uint32_t kNameBytes = 96u;
+// "Binding Frost  x1  +1 stored" (13 letters) already reached the owner's mark.
+constexpr size_t kLongName = 10u;
 
 PS2Runtime::RecompiledFunction g_setTextString = nullptr;
 // A set Insector Trap's description: MenuItemInfoPopupShow writes "set at" with the area's
@@ -115,8 +117,13 @@ void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             const int32_t stored = count(kKindBagThenStorage) - bag;
             char *name = reinterpret_cast<char *>(rdram + kNameBuffer);
             const size_t length = strnlen(name, kNameBytes - 1u);
-            // Short, so it clears the owner's name on the right of an equipment's line.
-            if (stored > 0)
+            // Short, so it clears the owner's mark and name on the right of an equipment's line:
+            // a long name keeps only the numbers ("x1 (+1)").
+            if (stored > 0 && length > kLongName)
+            {
+                std::snprintf(name + length, kNameBytes - length, "  x%d (+%d)", bag, stored);
+            }
+            else if (stored > 0)
             {
                 std::snprintf(name + length, kNameBytes - length, "  x%d  +%d stored", bag, stored);
             }

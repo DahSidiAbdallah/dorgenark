@@ -37,6 +37,9 @@ constexpr uint32_t kSetSpeedScale = 0x00238230u;
 constexpr uint32_t kFromPlayerControlA = 0x001FCD7Cu;
 constexpr uint32_t kFromPlayerControlB = 0x001FCD90u;
 constexpr float kSprintBoost = 1.8f;
+// A sprinting follower further behind than kFollowGap runs faster, by up to kCatchUpBoost once
+// kCatchUpRange further back (units on the ground; they follow some 26 to 35 behind).
+constexpr float kFollowGap = 35.0f, kCatchUpRange = 40.0f, kCatchUpBoost = 0.35f;
 // The character's clock (CharaGetEffectiveSpeedScale, 0x213DD0, which SceneObjsStep
 // steps it by) is the same speed scale: its legs would whirl as if fast-forwarded. While
 // sprinting it gets this much of the boost instead, so strides lengthen more than they
@@ -294,7 +297,21 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             }
         }
         // Their speed each step: the leader's sprint, or the game's 1 again.
-        const float speed = 1.0f + (g_sprintBoost - 1.0f) * eased(g_sprint);
+        float speed = 1.0f + (g_sprintBoost - 1.0f) * eased(g_sprint);
+        // Catching up: at the same boost a follower ran 2.9 a frame to the sprinting leader's
+        // 3.15, and set off ten frames late, so the gap grew from 26 to 69 (RG_ALLY_FRAMES,
+        // 2026-11-12). Past the usual following distance it runs up to a third faster, more
+        // the further behind it is.
+        if (g_sprint > 0.0f && g_leader != 0u)
+        {
+            float ax = 0.0f, az = 0.0f, lx = 0.0f, lz = 0.0f;
+            readGuest(rdram, (chara & 0x1FFFFFFFu) + 0x70u, ax);
+            readGuest(rdram, (chara & 0x1FFFFFFFu) + 0x78u, az);
+            readGuest(rdram, (g_leader & 0x1FFFFFFFu) + 0x70u, lx);
+            readGuest(rdram, (g_leader & 0x1FFFFFFFu) + 0x78u, lz);
+            const float behind = std::clamp((std::hypot(ax - lx, az - lz) - kFollowGap) / kCatchUpRange, 0.0f, 1.0f);
+            speed *= 1.0f + kCatchUpBoost * behind * eased(g_sprint);
+        }
         if (!g_alliesFollow)
         {
             const float one = 1.0f;
