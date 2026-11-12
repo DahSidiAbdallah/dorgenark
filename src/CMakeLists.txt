@@ -92,6 +92,7 @@ add_executable(roguegalaxy
     landing_marker.cpp
     revelation_storage.cpp
     alchemax_preview.cpp
+    items_menu.cpp
     menu_equip.cpp
     mouse_control.cpp
     party_tactics.cpp
