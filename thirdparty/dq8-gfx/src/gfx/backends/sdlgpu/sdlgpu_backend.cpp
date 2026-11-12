@@ -967,6 +967,9 @@ struct SdlGpuBackend::Impl {
     // off the worker's time in the streets; DQ8_GFX_NO_COVERED_RELEASE=1
     // patches every page, as before.
     const bool coveredRelease = std::getenv("DQ8_GFX_NO_COVERED_RELEASE") == nullptr;
+    // DQ8_GFX_NO_IDLE_INVALIDATE: a patched host write leaves idle surfaces alone, as before
+    // (GsTargetCache::invalidateIdle).
+    const bool noIdleInvalidate = std::getenv("DQ8_GFX_NO_IDLE_INVALIDATE") != nullptr;
     // DQ8_GFX_NO_GPU_PADDING: a feedback snapshot's padding rows come from
     // local memory, resolving the target that owns them, as before.
     const bool noGpuPadding = std::getenv("DQ8_GFX_NO_GPU_PADDING") != nullptr;
@@ -1775,7 +1778,7 @@ struct SdlGpuBackend::Impl {
     void invalidatePages(const GsPageSet &pages) {
         if (!patchingHostWrite)
             targets->invalidate(pages);
-        else
+        else if (!noIdleInvalidate)
             targets->invalidateIdle(pages);
         if (textures)
             textures->invalidate(pages, GsTextureCache::InvalidationSource::HostWrite);

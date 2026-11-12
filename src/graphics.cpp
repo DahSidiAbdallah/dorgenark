@@ -1202,9 +1202,12 @@ void Setup::install(PS2Runtime &runtime)
         // The queue counts an upload's bytes in full, and the game uploads
         // about 4 MB of textures a frame: at the framework's 4 MiB the VIF1
         // thread spent a sixth of its time waiting for the worker to drain.
-        constexpr size_t kQueueBytes = 16u * 1024u * 1024u;
+        // RG_GS_QUEUE_MB=N: another size, to measure.
+        size_t queueBytes = 16u * 1024u * 1024u;
+        if (const std::string mb = env("RG_GS_QUEUE_MB", ""); !mb.empty())
+            queueBytes = static_cast<size_t>(std::max(1, std::atoi(mb.c_str()))) * 1024u * 1024u;
         backend = std::make_unique<GSThreadedBackend>(debug::timeGsBackend(std::move(backend), "worker"),
-                                                      kQueueBytes);
+                                                      queueBytes);
     }
     backend = paceOnFlips(serveDepthReadsLocally(
         debug::censusGsBackend(debug::timeGsBackend(std::move(backend), "frontend"))));
