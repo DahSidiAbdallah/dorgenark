@@ -311,12 +311,12 @@ void preview(uint8_t *rdram, const R5900Context *ctx, uint32_t menu)
         }
         if (more > 0)
         {
-            text += "\n(" + std::to_string(more) + " more)  Almanac (A)";
+            text += "\n(" + std::to_string(more) + " more)  Almanac (A)  Guide (#)";
         }
     }
     if (more == 0)
     {
-        text += "\nAlmanac (A)";
+        text += "\nAlmanac (A)  Guide (#)";
     }
     show(rdram, ctx, menu, text);
 }

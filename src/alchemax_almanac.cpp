@@ -568,6 +568,33 @@ int cursorCell(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uin
 
 void refreshInfo(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
 
+// Toady's guide: Square while you pick a weapon has him explain the fusion in his own bubble,
+// a page at a time (Cross on, Circle away). The first time his picking starts, he says it is
+// there (kept beside the memory card, toady-guide-seen.txt).
+constexpr const char *kToadyHint = "Almanac (A)  Guide (#)";
+constexpr const char *kGuidePages[] = {
+    "Here's how it works!\nFeed me two weapons and I'll mix 'em\ninto a brand-new one!",
+    "Pick one weapon, then a second.\nThe ones I can mix with it stay bright.\nBoth go in my belly, so choose well!",
+    "Some weapons are too rich for me.\nMy big brother can handle those!",
+    "Press (A) for my Almanac: every weapon\nI can make, and what goes in.\nOn one marked (X) Fuse, just press (X)!",
+};
+constexpr int kGuidePageCount = static_cast<int>(sizeof(kGuidePages) / sizeof(kGuidePages[0]));
+int g_guidePage = -1;
+bool g_guideSeenChecked = false, g_guideSeen = false;
+
+std::filesystem::path guideSeenFile()
+{
+    return PS2Runtime::getIoPaths().mcRoot / "toady-guide-seen.txt";
+}
+
+void showGuidePage(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t menu)
+{
+    std::string text = kGuidePages[g_guidePage];
+    text += "\n" + std::to_string(g_guidePage + 1) + "/" + std::to_string(kGuidePageCount) +
+            (g_guidePage + 1 < kGuidePageCount ? "  (X) Next  (O) Close" : "  (X) Close");
+    say(rdram, ctx, runtime, menu, text);
+}
+
 // Fusing from the page. Cross on a result you can make picks its two weapons as you would by
 // hand: Toady's update (menu, button; 2 the confirm) takes the bag's stack at the cursor,
 // InvFindByCategoryIndex(party, 0, tab, column, row, 0) with the tab at the grid's +0x11, so the
@@ -688,7 +715,7 @@ void closeAlmanac(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, 
     {
         callGame(rdram, ctx, runtime, kPageRefresh, {grid, 0x67u, 0x76u, 0x74u, 0x77u, 0x31u, 0x30u});
     }
-    say(rdram, ctx, runtime, menu, "Almanac (A)");
+    say(rdram, ctx, runtime, menu, kToadyHint);
 }
 
 void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -752,6 +779,51 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         g_combineUpdate(rdram, ctx, runtime);
         return;
+    }
+    // The guide: his update gets no button while it is up, and his bubble stays.
+    if (g_guidePage >= 0 || (!g_open && pressed(rdram, kSquare)))
+    {
+        R5900Context look = *ctx;
+        if (g_guidePage < 0)
+        {
+            g_guidePage = 0;
+            showGuidePage(rdram, &look, runtime, menu);
+        }
+        else if (pressed(rdram, kCross) && g_guidePage + 1 < kGuidePageCount)
+        {
+            ++g_guidePage;
+            showGuidePage(rdram, &look, runtime, menu);
+        }
+        else if (pressed(rdram, kCross | kCircle | kSquare | kTriangle))
+        {
+            g_guidePage = -1;
+            say(rdram, &look, runtime, menu, kToadyHint);
+        }
+        writeWord(rdram, menu + kBubbleTimer, kBubbleFrames);
+        strip(rdram, kSquare | kL1 | kR1 | kCross | kTriangle | kCircle);
+        ctx->r[5] = _mm_set_epi64x(0, static_cast<int32_t>(kNoButton));
+        g_combineUpdate(rdram, ctx, runtime);
+        return;
+    }
+    // The first time he waits for a pick, he says where the guide is.
+    if (!g_open && !g_guideSeen)
+    {
+        if (!g_guideSeenChecked)
+        {
+            g_guideSeenChecked = true;
+            std::error_code missing;
+            g_guideSeen = std::filesystem::exists(guideSeenFile(), missing);
+        }
+        if (!g_guideSeen)
+        {
+            g_guideSeen = true;
+            std::ofstream(guideSeenFile()) << "1\n";
+            g_combineUpdate(rdram, ctx, runtime);
+            R5900Context look = *ctx;
+            writeWord(rdram, menu + kBubbleTimer, kBubbleFrames);
+            say(rdram, &look, runtime, menu, std::string("New to this? Press (#)\nand I'll tell you how it works!\n") + kToadyHint);
+            return;
+        }
     }
     if (!g_open)
     {
@@ -1003,7 +1075,7 @@ void install(PS2Runtime &runtime)
 
 bool isOpen()
 {
-    return g_open;
+    return g_open || g_guidePage >= 0;
 }
 
 } // namespace rg::alchemaxalmanac
