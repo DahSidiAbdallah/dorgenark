@@ -46,8 +46,9 @@ constexpr uint32_t kBubbleFrames = 600u;
 // The item grid ([gp-0x2DFC] = 0x482374 holds it): MenuItemGridDrawCell(grid, 0x76, stack, cell)
 // puts the icon of the stack's item (its +0x10, the item's +0x2C) in a cell, and
 // MenuItemGridCellSetEmpty(grid, 0x76, cell) clears one. UiSetSpriteFlags(list, widget, flags,
-// 1 set / -1 clear, cell): 0x10 is the dimming Toady gives what can't be picked (with 0x20 on
-// the counts, 0x77), as MenuWeaponCombineGridHighlightMatching does. MenuItemPageRefresh(grid,
+// 1 set / -1 clear, cell, 0): UiDrawSprite reads the sprite's +0x1C: 0x200 draws it faint (its
+// alpha held to 0x26), the game's look for what can't be had, used here as the silhouette;
+// 0x10 is Toady's blink and 0x8 full colour (MenuWeaponCombineGridHighlightMatching's). MenuItemPageRefresh(grid,
 // 0x67, 0x76, 0x74, 0x77, 0x31, 0x30) draws the page again from the bag (menu_equip.cpp's).
 constexpr uint32_t kMenuItemGrid = 0x00482374u;
 constexpr uint32_t kDrawCell = 0x002A4D30u;
@@ -55,8 +56,16 @@ constexpr uint32_t kCellEmpty = 0x002A4C80u;
 constexpr uint32_t kSetSpriteFlags = 0x00290BD0u;
 constexpr uint32_t kSetSubItemFlags = 0x0028EF30u;
 constexpr uint32_t kPageRefresh = 0x002A03D0u;
+// The grid's counts: UiGetWidgetSubItem([grid], 0x77, 0), as MenuFillItemCounts finds them.
+constexpr uint32_t kGetSubItem = 0x0028F2B0u;
+constexpr uint32_t kGetSprite = 0x0028FE10u; // UiGetWidgetSprite(list, widget, 0)
+// The marks layer (0x74): its flag 8 is the glow Toady puts behind a weapon that matches.
+constexpr uint32_t kMarks = 0x74u, kGlow = 0x75u, kFlagGlow = 0x8u;
+// A sprite's shown bit (+0x1C, 2, as MenuItemGridDrawCell sets it): the marks' glow is drawn
+// from the bag item's own icon, so it is hidden outright while the Almanac covers the grid.
+constexpr uint32_t kFlagShown = 0x2u;
 constexpr uint32_t kIcons = 0x76u, kCounts = 0x77u;
-constexpr uint32_t kFlagsAll = 0x238u, kFlagDim = 0x10u, kFlagCountDim = 0x20u;
+constexpr uint32_t kFlagsAll = 0x238u, kFlagDim = 0x200u, kFlagCountDim = 0x20u;
 constexpr int kCells = 40, kColumns = 8;
 
 // The game's buttons (+4 this frame, +0x5C the frame before, +0x24C a lock), as menu_equip.cpp.
@@ -124,6 +133,11 @@ int g_page = 0;
 Filter g_filter = kAll;
 uint32_t g_fakeStack = 0u, g_text = 0u;
 int g_lastCell = -1, g_lastPage = -1;
+// The result under the cursor, and whether it is within reach (named), for the description box.
+uint32_t g_cursorResult = 0u;
+bool g_cursorKnown = false;
+// Toady's combine menu, for the description box's hook.
+uint32_t g_menu = 0u;
 
 uint32_t readWord(const uint8_t *rdram, uint32_t address)
 {
@@ -144,6 +158,7 @@ int16_t readHalf(const uint8_t *rdram, uint32_t address)
 // A widget of the menu's layout by its id (the list from [0x482360], as menu_equip.cpp walks it).
 constexpr uint32_t kMenuLayout = 0x00482360u;
 constexpr uint32_t kWidgetSubItems = 0x24u;
+constexpr uint32_t kWidgetNext = 0x8u, kWidgetRed = 0x30u;
 uint32_t readWordFree(const uint8_t *rdram, uint32_t address);
 uint32_t findWidget(const uint8_t *rdram, uint16_t id)
 {
@@ -434,12 +449,24 @@ void drawPage(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint
     }
     // The counts (widget 0x77's sub-items, 0x20 apart): blank, as MenuFillItemCounts leaves an
     // empty cell's (+8 the number, +0x1C and +0x1E zero).
-    const uint32_t countsWidget = findWidget(rdram, kCounts);
-    const uint32_t counts = countsWidget ? readWord(rdram, countsWidget + kWidgetSubItems) & 0x1FFFFFFFu : 0u;
+    const uint32_t counts = callGame(rdram, ctx, runtime, kGetSubItem, {readWord(rdram, grid), kCounts, 0u}) & 0x1FFFFFFFu;
+    // The marks layer's sprites (0x74, 0x20 apart): MenuItemGridMarkInUse shows an equipped
+    // weapon's highlight by giving its sprite a size (+4, +6); none while the Almanac is up.
+    // The same for the glow over a picked or matching weapon (0x75), drawn from the bag item's own
+    // icon on top of the cell.
+    for (const uint32_t layer : {kMarks, kGlow})
+    {
+        const uint32_t sprites = callGame(rdram, ctx, runtime, kGetSprite, {readWord(rdram, grid), layer, 0u}) & 0x1FFFFFFFu;
+        for (int cell = 0; sprites && cell < kCells && sprites + (cell + 1) * 0x20u <= PS2_RAM_SIZE; ++cell)
+        {
+            std::memset(rdram + sprites + cell * 0x20u + 4u, 0, 4u);
+        }
+    }
     for (int cell = 0; cell < kCells; ++cell)
     {
         const size_t at = static_cast<size_t>(g_page * kCells + cell);
-        callGame(rdram, ctx, runtime, kSetSpriteFlags, {widgets, kIcons, kFlagsAll, 0xFFFFFFFFu, static_cast<uint32_t>(cell)});
+        callGame(rdram, ctx, runtime, kSetSpriteFlags, {widgets, kIcons, kFlagsAll, 0xFFFFFFFFu, static_cast<uint32_t>(cell), 0u});
+        callGame(rdram, ctx, runtime, kSetSpriteFlags, {widgets, kMarks, kFlagGlow | kFlagShown, 0xFFFFFFFFu, static_cast<uint32_t>(cell), 0u});
         if (counts && counts + (cell + 1) * 0x20u <= PS2_RAM_SIZE)
         {
             std::memset(rdram + counts + cell * 0x20u + 8u, 0, 8u);
@@ -447,16 +474,34 @@ void drawPage(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint
         }
         if (at >= g_shown.size())
         {
-            callGame(rdram, ctx, runtime, kCellEmpty, {grid, kIcons, static_cast<uint32_t>(cell)});
+            callGame(rdram, ctx, runtime, kCellEmpty, {grid, kIcons, static_cast<uint32_t>(cell), 0u});
             continue;
         }
         const Entry &entry = g_entries[g_shown[at]];
         writeWord(rdram, g_fakeStack + 0x10u, entry.result);
-        callGame(rdram, ctx, runtime, kDrawCell, {grid, kIcons, g_fakeStack, static_cast<uint32_t>(cell)});
+        callGame(rdram, ctx, runtime, kDrawCell, {grid, kIcons, g_fakeStack, static_cast<uint32_t>(cell), 0u});
         if (entry.status != kReady)
         {
-            callGame(rdram, ctx, runtime, kSetSpriteFlags, {widgets, kIcons, kFlagDim, 1u, static_cast<uint32_t>(cell)});
+            callGame(rdram, ctx, runtime, kSetSpriteFlags, {widgets, kIcons, kFlagDim, 1u, static_cast<uint32_t>(cell), 0u});
         }
+    }
+    // Toady's "pick one" pulse: while you choose, the game swings the icon widget's red (+0x30,
+    // a float, 1.0 to about 1.8) on every icon at once. On the Almanac it reads as every entry
+    // blinking, so the colour is held at 1.0 while it is up (the bag's page gets it back).
+    uint32_t node = readWord(rdram, readWord(rdram, grid)) & 0x1FFFFFFFu;
+    for (int n = 0; node && n < 4096; ++n)
+    {
+        const uint32_t widget = readWord(rdram, node) & 0x1FFFFFFFu;
+        if (!widget)
+        {
+            break;
+        }
+        if ((readWord(rdram, widget) & 0xFFFFu) == kIcons)
+        {
+            writeWord(rdram, widget + kWidgetRed, 0x3F800000u);
+            break;
+        }
+        node = readWord(rdram, node + kWidgetNext) & 0x1FFFFFFFu;
     }
 }
 
@@ -471,6 +516,8 @@ void describe(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint
     {
         const Entry &entry = g_entries[g_shown[at]];
         const bool known = entry.status == kReady;
+        g_cursorResult = entry.result;
+        g_cursorKnown = known;
         text += "\n" + (known ? nameOf(rdram, entry.result) : std::string("???"));
         text += "\n" + nameOf(rdram, entry.a) + " + " + nameOf(rdram, entry.b);
         if (entry.status == kMissingOne)
@@ -496,15 +543,18 @@ int cursorCell(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uin
     return readHalf(rdram, entry + 0x16u) * kColumns + readHalf(rdram, entry + 0x14u);
 }
 
+void refreshInfo(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
+
 void closeAlmanac(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t menu)
 {
     g_open = false;
+    refreshInfo(rdram, ctx, runtime);
     const uint32_t grid = readWord(rdram, kMenuItemGrid);
     const uint32_t widgets = readWord(rdram, menu + kMenuWidgets);
     for (int cell = 0; cell < kCells && widgets; ++cell)
     {
-        callGame(rdram, ctx, runtime, kSetSpriteFlags, {widgets, kIcons, kFlagsAll, 0xFFFFFFFFu, static_cast<uint32_t>(cell)});
-        callGame(rdram, ctx, runtime, kSetSubItemFlags, {widgets, kCounts, kFlagCountDim, 0xFFFFFFFFu, static_cast<uint32_t>(cell)});
+        callGame(rdram, ctx, runtime, kSetSpriteFlags, {widgets, kIcons, kFlagsAll, 0xFFFFFFFFu, static_cast<uint32_t>(cell), 0u});
+        callGame(rdram, ctx, runtime, kSetSubItemFlags, {widgets, kCounts, kFlagCountDim, 0xFFFFFFFFu, static_cast<uint32_t>(cell), 0u});
     }
     if (grid)
     {
@@ -519,6 +569,7 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint8_t step = menu && menu + kMenuStep < PS2_RAM_SIZE ? rdram[menu + kMenuStep] : 0u;
     const bool picking = step == 1u || step == 2u;
     readButtons(rdram);
+    g_menu = menu;
     if (g_log)
     {
         static uint8_t lastStep = 0xFFu;
@@ -550,6 +601,7 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             R5900Context after = *ctx;
             drawPage(rdram, &after, runtime, menu);
             describe(rdram, &after, runtime, menu, cursorCell(rdram, &after, runtime, menu));
+            refreshInfo(rdram, &after, runtime);
         }
         return;
     }
@@ -592,9 +644,118 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (redraw || cell != g_lastCell || g_page != g_lastPage)
     {
         describe(rdram, &after, runtime, menu, cell);
+        if (redraw)
+        {
+            refreshInfo(rdram, &after, runtime);
+        }
         g_lastCell = cell;
         g_lastPage = g_page;
     }
+}
+
+// The description box: MenuItemInfoPopupShow(menu, stack, ...) shows a stack's item; with the
+// Almanac up, the stack is a copy of the bag's one under the cursor (its object as the game
+// made it) pointing at the cell's result, so the box describes that, as the game would. A
+// result not yet within reach stays unnamed: the box is left empty.
+constexpr uint32_t kInfoPopupShow = 0x002A33E0u;
+constexpr uint32_t kStackBytes = 0x30u;
+constexpr uint32_t kInfoFrameFill = 0x002A65F0u;
+PS2Runtime::RecompiledFunction g_infoPopupShow = nullptr;
+uint32_t g_infoStack = 0u;
+// The game's last call (a0 to t3 and f12), to show the box again when the page changes under a
+// still cursor; and a real stack to copy, a weapon's when one was seen (the box asks the stack
+// object for its name and owner).
+uint32_t g_infoArgs[8] = {};
+float g_infoF12 = 0.0f;
+bool g_infoSeen = false;
+uint32_t g_template = 0u;
+bool g_templateWeapon = false;
+
+void infoPopupShow(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t stack = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+    if (stack != (g_infoStack & 0x1FFFFFFFu))
+    {
+        for (int i = 0; i < 8; ++i)
+        {
+            g_infoArgs[i] = getRegU32(ctx, 4 + i);
+        }
+        g_infoF12 = ctx->f[12];
+        g_infoSeen = true;
+        if (stack && stack + kStackBytes <= PS2_RAM_SIZE)
+        {
+            const uint32_t item = readWord(rdram, stack + 0x10u) & 0x1FFFFFFFu;
+            const bool weapon = item && item + 4u <= PS2_RAM_SIZE && rdram[item + 2u] == 0u;
+            if (weapon || !g_templateWeapon)
+            {
+                g_template = stack;
+                g_templateWeapon = weapon;
+            }
+        }
+    }
+    if (g_open)
+    {
+        if (!g_infoStack)
+        {
+            g_infoStack = runtime->guestMalloc(kStackBytes, 16u);
+        }
+        // The game shows the box from inside its update, the cursor already moved: the cell is
+        // read here, as describe() reads it after.
+        const int cell = g_menu ? cursorCell(rdram, ctx, runtime, g_menu) : -1;
+        const size_t at = static_cast<size_t>(g_page * kCells + cell);
+        const bool onEntry = cell >= 0 && at < g_shown.size();
+        g_cursorResult = onEntry ? g_entries[g_shown[at]].result : 0u;
+        g_cursorKnown = onEntry && g_entries[g_shown[at]].status == kReady;
+        if (g_infoStack && g_template && g_cursorResult && g_cursorKnown)
+        {
+            if (stack != (g_infoStack & 0x1FFFFFFFu))
+            {
+                std::memcpy(rdram + (g_infoStack & 0x1FFFFFFFu), rdram + g_template, kStackBytes);
+            }
+            writeWord(rdram, g_infoStack + 0x10u, g_cursorResult);
+            ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(g_infoStack)));
+        }
+        else
+        {
+            // Not yet within reach: the box is left empty, as for an empty cell.
+            ctx->r[5] = _mm_setzero_si128();
+        }
+    }
+    g_infoPopupShow(rdram, ctx, runtime);
+}
+
+// L1 / R1 turn the bag's tab through MenuItemTabCycleCb (0x2B14E0), called by the grid's input
+// before Toady's update sees the press. With the Almanac up they turn its pages instead: the
+// callback answers 1 (handled) and leaves the bag's tab as it was.
+constexpr uint32_t kTabCycle = 0x002B14E0u;
+PS2Runtime::RecompiledFunction g_tabCycle = nullptr;
+
+void tabCycle(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_open)
+    {
+        ctx->r[2] = _mm_set_epi64x(0, 1);
+        ctx->pc = getRegU32(ctx, 31);
+        return;
+    }
+    g_tabCycle(rdram, ctx, runtime);
+}
+
+// Shows the box again as the game last asked (the hook above picks what it describes).
+void refreshInfo(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (!g_infoSeen)
+    {
+        return;
+    }
+    R5900Context call = *ctx;
+    call.f[12] = g_infoF12;
+    // t0 points at the caller's own frame: a struct 0x2A65F0 fills just before the call, made
+    // again here in the scratch memory.
+    const uint32_t frame = callScratch(ctx);
+    callGame(rdram, ctx, runtime, kInfoFrameFill, {frame});
+    callGame(rdram, &call, runtime, kInfoPopupShow,
+             {g_infoArgs[0], g_infoArgs[1], g_infoArgs[2], g_infoArgs[3], frame, g_infoArgs[5], g_infoArgs[6], g_infoArgs[7]});
 }
 
 void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -620,7 +781,9 @@ void install(PS2Runtime &runtime)
         g_testFrames = 0;
         rg::timing::hookFunction(runtime, kItemGridState, &itemGrid, g_itemGrid);
     }
-    if (!rg::timing::hookFunction(runtime, kCombineUpdate, &combineUpdate, g_combineUpdate))
+    if (!rg::timing::hookFunction(runtime, kCombineUpdate, &combineUpdate, g_combineUpdate) ||
+        !rg::timing::hookFunction(runtime, kInfoPopupShow, &infoPopupShow, g_infoPopupShow) ||
+        !rg::timing::hookFunction(runtime, kTabCycle, &tabCycle, g_tabCycle))
     {
         std::fprintf(stderr, "[rg] Alchemax almanac: a hook is missing, see above\n");
     }
