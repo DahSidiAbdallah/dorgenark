@@ -193,8 +193,11 @@ void afterAiMove(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t ai)
     float scale = 0.0f;
     std::memcpy(&scale, rdram + ai + kAiSpeedScale, sizeof(scale));
     const float before = scale;
-    scale *= 1.0f + (g_sprintBoost - 1.0f) * eased(g_sprint);
-    std::memcpy(rdram + ai + kAiSpeedScale, &scale, sizeof(scale));
+    // The sprint's pace comes once, from the character's own speed scale (+0x414, set each
+    // frame in effectiveSpeedScale). Multiplying the AI's speed too made followers run at the
+    // boost squared: they overshot the leader, the game's catch-up braked them, and they
+    // surged and stalled every few frames (measured 2026-11-12: 0.1 to 2.4 a frame against
+    // the leader's steady 3.15), which looked like lag.
     // Close behind, the game moves them at a jog (the move flag, 1, without the run's, 2,
     // at +0x568); at the sprint's pace that is a jog's legs over a run's ground, and they
     // looked to lag. Moving at all, they run.
@@ -259,6 +262,35 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             {
                 moveFlags |= kMoveFlagRunning;
                 std::memcpy(rdram + c + kCharaMoveFlags, &moveFlags, sizeof(moveFlags));
+            }
+        }
+        // RG_ALLY_FRAMES: the first follower's place at each call, with the time, to see whether
+        // it moves every frame or every other.
+        static const bool frameLog = std::getenv("RG_ALLY_FRAMES") != nullptr;
+        if (frameLog)
+        {
+            static uint32_t first = 0u;
+            static int lines = 0;
+            if (first == 0u)
+            {
+                first = chara;
+            }
+            if (chara == first && lines < 240 && g_sprint > 0.5f)
+            {
+                ++lines;
+                float x = 0.0f, z = 0.0f, lx = 0.0f, lz = 0.0f;
+                readGuest(rdram, (chara & 0x1FFFFFFFu) + 0x70u, x);
+                readGuest(rdram, (chara & 0x1FFFFFFFu) + 0x78u, z);
+                readGuest(rdram, (g_leader & 0x1FFFFFFFu) + 0x70u, lx);
+                readGuest(rdram, (g_leader & 0x1FFFFFFFu) + 0x78u, lz);
+                const auto now = std::chrono::steady_clock::now().time_since_epoch();
+                std::fprintf(stderr, "[allyframe] %lld ally %.2f %.2f leader %.2f %.2f sprint %.2f\n",
+                             static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(now).count()),
+                             x, z, lx, lz, g_sprint);
+                if (lines == 240)
+                {
+                    std::fflush(stderr);
+                }
             }
         }
         // Their speed each step: the leader's sprint, or the game's 1 again.
