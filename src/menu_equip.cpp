@@ -1,4 +1,4 @@
-#include "menu_equip.h"
+﻿#include "menu_equip.h"
 
 #include <fstream>
 #include <map>
@@ -309,6 +309,8 @@ constexpr uint32_t kDefName = 0xCu;
 constexpr uint32_t kDefSellPrice = 0x1Cu;
 // The price, in the free column under the hints; which plans use it, on the name's line.
 constexpr int kPriceY = 274;
+// The page's category, in the free space over the first hint.
+constexpr int kPageY = kItemHintY - 28;
 constexpr int kPlansX = 264;
 constexpr int kPlansY = 358;
 constexpr uint32_t kDetailBytes = 72u;
@@ -423,6 +425,9 @@ uint32_t g_itemNotice = 0u;
 uint32_t g_newWord = 0u;
 int g_filter = 0;
 uint32_t g_detailText = 0u;
+// The page's category, over the hints: the kind its first item is, and a + when the page runs
+// on into another (the Arrange by category of items_menu.cpp puts each kind together).
+uint32_t g_pageText = 0u;
 uint32_t g_priceText = 0u;
 PS2Runtime::RecompiledFunction g_blueprintGridBuild = nullptr;
 // An item's id to the plans the player has that name it. The table is in memory only while
@@ -646,6 +651,7 @@ void eachStack(const uint8_t *rdram, Visit visit);
 uint64_t stackKey(const uint8_t *rdram, uint32_t stack);
 void applyFilter(uint8_t *rdram);
 void writeDetail(uint8_t *rdram);
+void writePage(uint8_t *rdram);
 uint32_t findEntry(const uint8_t *rdram, uint16_t tag);
 void stripButtons(uint8_t *rdram, uint32_t mask);
 void hideHeldButtons(uint8_t *rdram);
@@ -1217,6 +1223,69 @@ void applyFilter(uint8_t *rdram)
     }
 }
 
+// The page's category, as items_menu.cpp's Arrange orders the kinds: the first item's, and
+// a + when the page holds another kind too. Empty for a page with nothing on it.
+const char *kindWord(int8_t kind)
+{
+    switch (kind)
+    {
+    case 4: return "Recovery";
+    case 5: case 7: return "Battle";
+    case 0: return "Weapons";
+    case 1: return "Sub-wpn";
+    case 2: return "Clothes";
+    case 3: return "Shields";
+    case 11: return "Material";
+    case 10: return "Relics";
+    case 21: return "Foods";
+    case 12: case 13: return "Insectr";
+    default: return "Other";
+    }
+}
+
+void writePage(uint8_t *rdram)
+{
+    if (g_pageText == 0u)
+    {
+        return;
+    }
+    char text[kDetailBytes] = {};
+    int32_t first = 0, last = -1;
+    bool overflow = false;
+    if (shownPlaces(rdram, first, last, overflow) && !overflow)
+    {
+        int32_t lowest = last + 1;
+        int8_t firstKind = -1;
+        bool mixed = false;
+        std::vector<int8_t> kinds;
+        eachStack(rdram, [&](uint32_t stack) {
+            const int32_t place = stackPlace(rdram, stack);
+            uint32_t def = 0u;
+            int8_t kind = -1;
+            if (place < first || place > last || !read(rdram, stack + kStackItem, def) ||
+                !read(rdram, def + kDefKind, kind))
+            {
+                return;
+            }
+            kinds.push_back(kind);
+            if (place < lowest)
+            {
+                lowest = place;
+                firstKind = kind;
+            }
+        });
+        for (const int8_t kind : kinds)
+        {
+            mixed = mixed || std::strcmp(kindWord(kind), kindWord(firstKind)) != 0;
+        }
+        if (!kinds.empty())
+        {
+            std::snprintf(text, sizeof(text), "%s%s", kindWord(firstKind), mixed ? "+" : "");
+        }
+    }
+    std::memcpy(rdram + (g_pageText & 0x1FFFFFFFu), text, sizeof(text));
+}
+
 // "Sells for 320. Plans: Foo, Bar" for the item under the cursor.
 void writeDetail(uint8_t *rdram)
 {
@@ -1493,7 +1562,8 @@ void showItemHints(uint8_t *rdram)
         {
             int x, y;
             uint32_t text;
-        } lines2[] = {{kItemHintX, kPriceY, g_priceText}, {kPlansX, kPlansY, g_detailText}};
+        } lines2[] = {{kItemHintX, kPriceY, g_priceText}, {kPlansX, kPlansY, g_detailText}, {kItemHintX, kPageY, g_pageText}};
+        writePage(rdram);
         for (const auto &line : lines2)
         {
             const int16_t x = static_cast<int16_t>(line.x - static_cast<int>(atX));
@@ -1513,7 +1583,7 @@ void showItemHints(uint8_t *rdram)
     {
         eachStack(rdram, [&](uint32_t stack) {
             const int32_t place = stackPlace(rdram, stack);
-            if (place < first || place > last || place - first >= kBagPageSlots || count >= kItemNameLines + kItemsMarkedCount + kBagPageSlots + 2 ||
+            if (place < first || place > last || place - first >= kBagPageSlots || count >= kItemNameLines + kItemsMarkedCount + kBagPageSlots + 3 ||
                 g_newStacks.count(stackKey(rdram, stack)) == 0u)
             {
                 return;
@@ -2310,7 +2380,8 @@ void install(PS2Runtime &runtime)
         g_hintStrings[index] = guestText(runtime, kHintCells[index].text);
     }
     g_hintList = runtime.guestCalloc(kAlliesCount + 1, kTextBytes);
-    g_itemHintList = runtime.guestCalloc(kItemNameLines + kItemsMarkedCount + kBagPageSlots + 3, kTextBytes);
+    g_itemHintList = runtime.guestCalloc(kItemNameLines + kItemsMarkedCount + kBagPageSlots + 4, kTextBytes);
+    g_pageText = runtime.guestCalloc(1, kDetailBytes);
     g_detailText = runtime.guestCalloc(1, kDetailBytes);
     g_priceText = runtime.guestCalloc(1, kDetailBytes);
     loadPlanUse();
