@@ -1,29 +1,21 @@
 #pragma once
 
-#include <cstdint>
-#include <vector>
-
 class PS2Runtime;
 
-// The Alchemax Almanac (Toady's combine screen): every fusion the game's table knows, shown
-// as the game's own icons, in full when you own both weapons and as a silhouette otherwise,
-// with filters, and fused from the page through the game's own confirm.
+// The Alchemax Almanac, on Toady's combine screen: Triangle turns the item grid into every
+// result the game's fusion table knows (40 a page, L1 / R1), each the game's own icon, dimmed
+// as Toady dims what can't be picked until you hold both weapons of its recipe. Square
+// filters (All, Ready now, Missing one); the message line names the result and its recipe
+// ("???" until you can make it). Triangle or Circle goes back to the bag. The recipes come
+// from the game's own lookup (WeaponCombineLookup over every pair of a character's weapons)
+// and are kept beside the memory card, as the table loads only with some areas' data.
 namespace rg::alchemaxalmanac
 {
-
-// A recipe: two weapons' definitions, the one they make, and their owner.
-struct Fusion
-{
-    uint32_t a;
-    uint32_t b;
-    uint32_t result;
-    uint16_t owner;
-};
 
 // After loadELF().
 void install(PS2Runtime &runtime);
 
-// The recipes, once the combine screen has been opened (game thread).
-const std::vector<Fusion> &fusions();
+// Whether the Almanac is up (game thread): the preview keeps off the message line then.
+bool isOpen();
 
 } // namespace rg::alchemaxalmanac

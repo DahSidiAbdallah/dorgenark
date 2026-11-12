@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "alchemax_almanac.h"
 #include "game_call.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
@@ -56,7 +57,7 @@ constexpr uint32_t kStackItem = 0x10u;
 constexpr uint32_t kItemName = 0xCu;
 constexpr uint32_t kItemOwner = 0x8u;
 
-constexpr int kMostLines = 3;
+constexpr int kMostLines = 2;
 constexpr uint32_t kTextBytes = 256u;
 
 PS2Runtime::RecompiledFunction g_update = nullptr;
@@ -170,7 +171,8 @@ constexpr uint32_t kMsgTableLookup = 0x0028AA30u;
 constexpr uint32_t kMessageTable = 0x2D98u; // below gp
 constexpr uint32_t kToadyLine = 0x400u;
 constexpr uint32_t kPad = 0x004B2570u, kPadButtons = 0x4u;
-constexpr uint32_t kButtonCross = 0x4000u;
+// The game's own button word at +4 (as menu_equip.cpp reads it): Cross 0x40.
+constexpr uint32_t kButtonCross = 0x40u;
 uint32_t g_quietCursor = 0u;
 uint32_t g_padBefore = 0u;
 
@@ -309,8 +311,12 @@ void preview(uint8_t *rdram, const R5900Context *ctx, uint32_t menu)
         }
         if (more > 0)
         {
-            text += "\n(" + std::to_string(more) + " more)";
+            text += "\n(" + std::to_string(more) + " more)  Almanac (A)";
         }
+    }
+    if (more == 0)
+    {
+        text += "\nAlmanac (A)";
     }
     show(rdram, ctx, menu, text);
 }
@@ -319,7 +325,7 @@ void update(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t menu = getRegU32(ctx, 4);
     g_update(rdram, ctx, runtime);
-    if (g_enabled.load(std::memory_order_relaxed) && menu)
+    if (g_enabled.load(std::memory_order_relaxed) && menu && !rg::alchemaxalmanac::isOpen())
     {
         // On the context as the update left it: its own registers are not needed past here.
         R5900Context after = *ctx;
