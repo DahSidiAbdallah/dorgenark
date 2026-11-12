@@ -1,11 +1,14 @@
-#include "items_menu.h"
+﻿#include "items_menu.h"
 
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
+#include <algorithm>
 
 #include "game_call.h"
+#include "return_hook.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -67,20 +70,124 @@ void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             const int32_t stored = count(kKindBagThenStorage) - bag;
             char *name = reinterpret_cast<char *>(rdram + kNameBuffer);
             const size_t length = strnlen(name, kNameBytes - 1u);
-            if (bag > 0 || stored > 0)
+            // Short, so it clears the owner's name on the right of an equipment's line.
+            if (stored > 0)
             {
-                std::snprintf(name + length, kNameBytes - length, "   Bag %d  Storage %d", bag,
-                              stored > 0 ? stored : 0);
+                std::snprintf(name + length, kNameBytes - length, "  x%d  +%d stored", bag, stored);
+            }
+            else if (bag > 0)
+            {
+                std::snprintf(name + length, kNameBytes - length, "  x%d", bag);
             }
         }
     }
     g_setTextString(rdram, ctx, runtime);
 }
 
+// Arrange by category. The Items menu's Arrange (MenuItemCmdPopupSelectState) has the game
+// organize the bag, InvOrganize(party, 0, -1, mode): stacks merged and packed. Then the bag's
+// stacks are laid out in category order, their places (+6) rewritten as the game's own moves
+// do it (InvMoveItem swaps two stacks' +6): Recovery, Battle, Weapons, Sub-weapons, Clothes,
+// Shields, Materials, Relics, Foods and bait, Insectron, the rest; within a kind by item, the
+// bigger stack first. An item's kind is its +2.
+constexpr uint32_t kInvOrganize = 0x003C50C0u;
+constexpr uint32_t kBagFirst = 0x00465A08u, kBagLast = 0x00465A10u;
+constexpr uint32_t kStackPlace = 0x6u, kStackCount = 0x14u;
+PS2Runtime::RecompiledFunction g_organize = nullptr;
+// The Arrange popup's choices: 1 Display items first (mode 0x23), 2 Display equipment first (0x13).
+constexpr uint32_t kModeEquipmentFirst = 0x13u;
+
+int kindRank(int8_t kind)
+{
+    switch (kind)
+    {
+    case 4: return 0;           // recovery
+    case 5: case 7: return 1;   // battle items, crystals
+    case 0: return 2;           // weapons
+    case 1: return 3;           // sub-weapons
+    case 2: return 4;           // clothes
+    case 3: return 5;           // shields
+    case 11: return 6;          // materials
+    case 10: return 7;          // relics
+    case 21: return 8;          // foods and bait
+    case 12: case 13: return 9; // traps, cages, feed
+    default: return 10;
+    }
+}
+
+void arrangeByCategory(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t data)
+{
+    // data: the organize's kind (0 the bag) and mode (0x23 items first, 0x13 equipment first).
+    const uint32_t kind = data >> 8u;
+    const bool equipmentFirst = (data & 0xFFu) == kModeEquipmentFirst;
+    if (!g_enabled.load(std::memory_order_relaxed) || kind != 0u)
+    {
+        return;
+    }
+    const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
+    const uint32_t pool = readWord(rdram, party + 0x168u);
+    const uint32_t elements = readWord(rdram, pool + 0x8u), stride = readWord(rdram, pool + 0x10u);
+    const uint32_t size = readWord(rdram, pool + 0x14u), used = readWord(rdram, pool + 0x20u);
+    const int32_t first = static_cast<int32_t>(readWord(rdram, kBagFirst));
+    const int32_t last = static_cast<int32_t>(readWord(rdram, kBagLast));
+    struct Entry
+    {
+        uint32_t stack;
+        int rank;
+        int16_t id, count, place;
+    };
+    std::vector<Entry> bag;
+    for (uint32_t index = 0u; pool && index < size && index < 4096u; ++index)
+    {
+        if (!(readWord(rdram, used + (index >> 5u) * 4u) & (1u << (index & 31u))))
+        {
+            continue;
+        }
+        const uint32_t stack = (elements + stride * index) & 0x1FFFFFFFu;
+        const int16_t place = static_cast<int16_t>(readWord(rdram, stack + kStackPlace) & 0xFFFFu);
+        const uint32_t item = readWord(rdram, stack + kStackItem) & 0x1FFFFFFFu;
+        if (place < first || place > last || !item)
+        {
+            continue;
+        }
+        int rank = kindRank(static_cast<int8_t>(rdram[item + 2u]));
+        if (equipmentFirst)
+        {
+            // Weapons, sub-weapons, clothes and shields (ranks 2 to 5) first, the rest after.
+            rank = (rank >= 2 && rank <= 5) ? rank - 2 : rank + 4;
+        }
+        bag.push_back({stack, rank,
+                       static_cast<int16_t>(readWord(rdram, item) & 0xFFFFu),
+                       static_cast<int16_t>(readWord(rdram, stack + kStackCount) & 0xFFFFu), place});
+    }
+    std::stable_sort(bag.begin(), bag.end(), [](const Entry &a, const Entry &b) {
+        if (a.rank != b.rank) return a.rank < b.rank;
+        if (a.id != b.id) return a.id < b.id;
+        if (a.count != b.count) return a.count > b.count;
+        return a.place < b.place;
+    });
+    int16_t place = static_cast<int16_t>(first);
+    for (const Entry &entry : bag)
+    {
+        std::memcpy(rdram + entry.stack + kStackPlace, &place, sizeof(place));
+        ++place;
+    }
+}
+
+void organize(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    rg::hooks::callThen(g_organize, rdram, ctx, runtime, &arrangeByCategory,
+                        (getRegU32(ctx, 5) << 8u) | (getRegU32(ctx, 7) & 0xFFu));
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
 {
+    if (!rg::timing::hookFunction(runtime, kInvOrganize, &organize, g_organize))
+    {
+        std::fprintf(stderr, "[rg] Items menu: Arrange by category is missing, see above\n");
+    }
     if (const char *value = std::getenv("RG_ITEMS_MENU"))
     {
         g_enabled.store(*value != '0', std::memory_order_relaxed);
