@@ -248,6 +248,99 @@ void aiMove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     rg::hooks::callThen(*Original, rdram, ctx, runtime, &afterAiMove, getRegU32(ctx, 4));
 }
 
+// A follower's facing (sine and cosine at +0x440 and +0x448, copied at +0x450 and +0x458)
+// changes only on the AI's logic frames, every other frame, while the leader's changes every
+// frame: running through a turn, an ally's body swung in 30 fps steps, "as if on a lower
+// frame rate" (Dah; RG_ALLY_DUMP, 2026-11-12). On the frame the game turns it, the halfway
+// facing is shown; the next frame, the game's own, before its next logic frame reads it.
+constexpr uint32_t kFacing[4] = {0x440u, 0x448u, 0x450u, 0x458u};
+struct Facing
+{
+    uint32_t chara = 0u;
+    float shownSin = 0.0f, shownCos = 0.0f; // what was left in the record last frame
+    float targetSin = 0.0f, targetCos = 0.0f;
+    bool pending = false, known = false;
+};
+Facing g_facing[4];
+
+void smoothFacing(uint8_t *rdram, uint32_t c)
+{
+    Facing *slot = nullptr;
+    for (Facing &f : g_facing)
+    {
+        if (f.chara == c)
+        {
+            slot = &f;
+            break;
+        }
+    }
+    if (!slot)
+    {
+        for (Facing &f : g_facing)
+        {
+            if (f.chara == 0u)
+            {
+                slot = &f;
+                break;
+            }
+        }
+        if (!slot)
+        {
+            slot = &g_facing[0];
+        }
+        *slot = Facing{};
+        slot->chara = c;
+    }
+    float s = 0.0f, k = 0.0f;
+    readGuest(rdram, c + kFacing[0], s);
+    readGuest(rdram, c + kFacing[1], k);
+    const auto write = [&](float ws, float wk) {
+        for (int i = 0; i < 4; i += 2)
+        {
+            std::memcpy(rdram + c + kFacing[i], &ws, sizeof(ws));
+            std::memcpy(rdram + c + kFacing[i + 1], &wk, sizeof(wk));
+        }
+        slot->shownSin = ws;
+        slot->shownCos = wk;
+    };
+    const bool gameTurned = !slot->known || s != slot->shownSin || k != slot->shownCos;
+    if (gameTurned && slot->known)
+    {
+        // Halfway, on the unit circle; a turn of more than about a right angle is a new
+        // heading (a stop, a reversal) and is taken at once.
+        const float dot = s * slot->shownSin + k * slot->shownCos;
+        if (dot > 0.7f)
+        {
+            float hs = s + slot->shownSin, hk = k + slot->shownCos;
+            const float length = std::sqrt(hs * hs + hk * hk);
+            if (length > 1e-4f)
+            {
+                slot->targetSin = s;
+                slot->targetCos = k;
+                slot->pending = true;
+                write(hs / length, hk / length);
+                return;
+            }
+        }
+        slot->pending = false;
+        slot->shownSin = s;
+        slot->shownCos = k;
+        return;
+    }
+    if (!slot->known)
+    {
+        slot->known = true;
+        slot->shownSin = s;
+        slot->shownCos = k;
+        return;
+    }
+    if (slot->pending)
+    {
+        slot->pending = false;
+        write(slot->targetSin, slot->targetCos);
+    }
+}
+
 // The leader's clock while sprinting: the stride's boost, not the speed's.
 void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -266,6 +359,7 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 moveFlags |= kMoveFlagRunning;
                 std::memcpy(rdram + c + kCharaMoveFlags, &moveFlags, sizeof(moveFlags));
             }
+            smoothFacing(rdram, c);
         }
         // RG_ALLY_FRAMES: the first follower's place at each call, with the time, to see whether
         // it moves every frame or every other.
@@ -290,6 +384,27 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 std::fprintf(stderr, "[allyframe] %lld ally %.2f %.2f leader %.2f %.2f sprint %.2f\n",
                              static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(now).count()),
                              x, z, lx, lz, g_sprint);
+                // RG_ALLY_DUMP: both records' first 0x800 bytes, to find what changes at half rate.
+                static const bool dump = std::getenv("RG_ALLY_DUMP") != nullptr;
+                for (const uint32_t who : {chara & 0x1FFFFFFFu, g_leader & 0x1FFFFFFFu})
+                {
+                    if (!dump || who + 0x800u > PS2_RAM_SIZE)
+                        continue;
+                    static char text[16 + 0x200 * 9 + 2];
+                    size_t at = static_cast<size_t>(std::snprintf(text, sizeof(text), "[allydump] %s",
+                                                                  who == (g_leader & 0x1FFFFFFFu) ? "L" : "A"));
+                    static const char hex[] = "0123456789abcdef";
+                    for (uint32_t i = 0; i < 0x800u; i += 4u)
+                    {
+                        uint32_t v = 0u;
+                        std::memcpy(&v, rdram + who + i, 4u);
+                        text[at++] = ' ';
+                        for (int s = 28; s >= 0; s -= 4)
+                            text[at++] = hex[(v >> s) & 0xFu];
+                    }
+                    text[at++] = '\n';
+                    std::fwrite(text, 1, at, stderr);
+                }
                 if (lines == 240)
                 {
                     std::fflush(stderr);
