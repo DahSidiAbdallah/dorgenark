@@ -228,6 +228,8 @@ std::string trapSummary(const std::vector<Trap> &traps)
 }
 
 // a0 the trap, a1 and a2 where.
+std::string catchLine(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t record);
+
 void setPlacement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (g_enabled.load(std::memory_order_relaxed))
@@ -243,7 +245,15 @@ void setPlacement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         // The trap counts as out once the game has placed it: one more than now.
         const size_t out = trapsOut(rdram, ctx, runtime).size() + 1u;
         std::string text = place.empty() ? "Trap set" : "Trap set at " + place;
-        text += " (" + std::to_string(out) + " out).\nThe Info Edge alarm tells you of a catch.";
+        text += " (" + std::to_string(out) + " out).";
+        // What can come here, by the game's own catch rules (the party stands on the trap).
+        R5900Context call = *ctx;
+        const std::string line = catchLine(rdram, &call, runtime, getRegU32(ctx, 4));
+        if (!line.empty())
+        {
+            text += "\n" + line;
+        }
+        text += "\nThe Info Edge alarm tells you of a catch.";
         rg::battlehints::say(text.c_str());
     }
     g_setPlacement(rdram, ctx, runtime);
@@ -451,6 +461,31 @@ bool visitorsHere(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, 
     }
     return !out.empty();
 }
+// One line for the trap-set message: how many kinds of Insector can come to this spot and how
+// many this trap can catch; "Nothing seems to live here." when the area has no spawn list.
+std::string catchLine(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t record)
+{
+    record &= 0x1FFFFFFFu;
+    if (!record || record + 0x1Cu > PS2_RAM_SIZE)
+        return std::string();
+    const uint32_t trapDef = itemDef(rdram, ctx, runtime, static_cast<uint16_t>(readHalf(rdram, readWord(rdram, record + 0x10u))));
+    const uint32_t foodAt = readWord(rdram, record + 0x18u) & 0x1FFFFFFFu;
+    const uint16_t food = foodAt ? static_cast<uint16_t>(readHalf(rdram, foodAt + 2u)) : 0u;
+    std::vector<Visitor> visitors;
+    bool listed = false;
+    if (!visitorsHere(rdram, ctx, runtime, trapDef, food, visitors, &listed))
+    {
+        return listed ? "Nothing lives at this spot." : "Nothing seems to live here.";
+    }
+    int catchable = 0;
+    for (const Visitor &v : visitors)
+        catchable += v.chance > 0;
+    char line[80];
+    std::snprintf(line, sizeof(line), "Insectors here: %d kind%s, this trap catches %d.", static_cast<int>(visitors.size()),
+                  visitors.size() == 1u ? "" : "s", catchable);
+    return line;
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
