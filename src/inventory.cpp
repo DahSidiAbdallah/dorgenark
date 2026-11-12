@@ -498,6 +498,22 @@ void menuItemSelectTab(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const int16_t section = readS16(rdram, kMenuSection);
     const uint32_t grid = readU32(rdram, kMenuItemGrid) & 0x1FFFFFFFu;
+    static const bool tabLog = std::getenv("RG_TAB_LOG") != nullptr;
+    if (tabLog)
+    {
+        std::fprintf(stderr, "[tab] select %d mode %d from %08X section %d tabs %d tab %d\n", static_cast<int32_t>(getRegU32(ctx, 4)),
+                     static_cast<int32_t>(getRegU32(ctx, 5)), getRegU32(ctx, 31), section, grid ? static_cast<int8_t>(rdram[grid + 0x10u]) : -1,
+                     grid ? static_cast<int8_t>(rdram[grid + kGridTab]) : -1);
+        std::fflush(stderr);
+    }
+    // The seventh page remembered (9): MenuItemOpenState took it for a section and opened tab
+    // 6 in the sections' mode (1), the SP page's layout over the seventh page's items; it opens
+    // as a page of the bag, the mode the tabs' cycle uses (0) (Dah, 2026-11-12).
+    if (g_biggerBag && inside(kMenuItemOpenState, getRegU32(ctx, 31)) &&
+        static_cast<int32_t>(getRegU32(ctx, 4)) == kFirstSection && section == kSeventhPageRemembered)
+    {
+        setRegS32(ctx, 5, 0);
+    }
     if (g_biggerBag && inside(kMenuItemOpenState, getRegU32(ctx, 31)) &&
         static_cast<int32_t>(getRegU32(ctx, 4)) == kFirstSection && section >= kFirstSection &&
         section <= kLastSection && grid)
