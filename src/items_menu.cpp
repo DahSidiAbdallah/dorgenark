@@ -88,9 +88,147 @@ void trapDescription(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, boo
     std::memcpy(buffer, line, std::strlen(line) + 1u);
 }
 
+// The trap's commands explained. MenuItemCmdLabelsSet (0x2A6060..0x2A65EC) looks each row's
+// label up (MsgTableLookup 0x28AA30), row by row; MenuItemCmdSetRowHighlight (0x2A1800, a3 the
+// row) moves the highlight. While a trap command is highlighted, the description box (the
+// widget MenuItemInfoPopupShow writes from 0x2A3794 or 0x2A37B0) says what it does; the item's
+// own text comes back when the grid runs again (MenuItemGridState 0x2B1E10). Facts from the
+// game's own lines ("Choose the food to place in the...", "This is a forcible recovery that
+// will abandon the Insector you've caught and the food...").
+constexpr uint32_t kMsgLookup = 0x0028AA30u;
+constexpr uint32_t kLabelsFirst = 0x002A6060u, kLabelsEnd = 0x002A65ECu;
+constexpr uint32_t kRowHighlight = 0x002A1800u;
+constexpr uint32_t kGridState = 0x002B1E10u;
+constexpr uint32_t kDescriptionReturns[] = {0x002A379Cu, 0x002A37B8u};
+PS2Runtime::RecompiledFunction g_msgLookup = nullptr, g_rowHighlight = nullptr, g_gridState = nullptr;
+std::vector<std::string> g_labels;
+uint32_t g_descList = 0u, g_descWidget = 0u, g_descLine = 0u, g_descBuffer = 0u;
+std::string g_descOriginal, g_nameShown;
+uint32_t g_nameLine = 0u, g_nameBuffer = 0u;
+bool g_explaining = false;
+
+const char *explainCommand(const std::string &label)
+{
+    if (label == "Setup")
+        return "Set the trap down where you stand. The food\ninside draws Insectors in a few minutes.";
+    if (label == "Place Food")
+        return "Choose the food to put in the trap: it is\nwhat draws the Insectors to it.";
+    if (label == "Discard Food")
+        return "Throw away the food in this trap.";
+    // RG_ITEMS_EXPLAIN_TEST: Move explained as Setup, to see the box on a save with no trap.
+    static const bool testMove = std::getenv("RG_ITEMS_EXPLAIN_TEST") != nullptr;
+    if (testMove && label == "Move")
+        return explainCommand("Setup");
+    if (label == "Recover")
+        return "Pick the trap up again. A forced recovery (it\nasks first) loses the food and any Insector.";
+    return nullptr;
+}
+
+void showDescription(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, const std::string &text)
+{
+    if (!g_descList || !g_descWidget)
+        return;
+    if (!g_descBuffer)
+        g_descBuffer = runtime->guestMalloc(kDescriptionBytes, 16u);
+    if (!g_descBuffer)
+        return;
+    // The name first, as the game writes the box: a write of the description alone left
+    // the name line empty.
+    if (!g_nameBuffer)
+        g_nameBuffer = runtime->guestMalloc(kNameBytes, 16u);
+    if (g_nameBuffer && !g_nameShown.empty())
+    {
+        const size_t n = std::min<size_t>(g_nameShown.size(), kNameBytes - 1u);
+        std::memcpy(rdram + (g_nameBuffer & 0x1FFFFFFFu), g_nameShown.data(), n);
+        rdram[(g_nameBuffer & 0x1FFFFFFFu) + n] = 0u;
+        callGame(rdram, ctx, runtime, kSetTextString, {g_descList, g_descWidget, g_nameBuffer, g_nameLine});
+    }
+    const size_t length = std::min<size_t>(text.size(), kDescriptionBytes - 1u);
+    std::memcpy(rdram + (g_descBuffer & 0x1FFFFFFFu), text.data(), length);
+    rdram[(g_descBuffer & 0x1FFFFFFFu) + length] = 0u;
+    callGame(rdram, ctx, runtime, kSetTextString, {g_descList, g_descWidget, g_descBuffer, g_descLine});
+}
+
+void afterLookup(uint8_t *rdram, R5900Context *ctx, PS2Runtime *, uint32_t)
+{
+    const uint32_t text = getRegU32(ctx, 2) & 0x1FFFFFFFu;
+    if (text && text + 1u < PS2_RAM_SIZE)
+        g_labels.emplace_back(reinterpret_cast<const char *>(rdram + text), strnlen(reinterpret_cast<const char *>(rdram + text), 40u));
+}
+
+void msgLookup(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t from = getRegU32(ctx, 31);
+    if (g_enabled.load(std::memory_order_relaxed) && from >= kLabelsFirst && from < kLabelsEnd)
+    {
+        rg::hooks::callThen(g_msgLookup, rdram, ctx, runtime, &afterLookup, 0u);
+        return;
+    }
+    g_msgLookup(rdram, ctx, runtime);
+}
+
+void rowHighlight(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const int row = static_cast<int16_t>(getRegU32(ctx, 7) & 0xFFFFu);
+    g_rowHighlight(rdram, ctx, runtime);
+    static const bool log = std::getenv("RG_ITEMS_LOG") != nullptr;
+    if (log)
+    {
+        std::string all;
+        for (const std::string &label : g_labels)
+            all += label + "|";
+        std::fprintf(stderr, "[items] row %d of %zu: %s\n", row, g_labels.size(), all.c_str());
+    }
+    if (!g_enabled.load(std::memory_order_relaxed) || row < 0 || static_cast<size_t>(row) >= g_labels.size())
+        return;
+    R5900Context call = *ctx;
+    if (const char *text = explainCommand(g_labels[static_cast<size_t>(row)]))
+    {
+        showDescription(rdram, &call, runtime, text);
+        g_explaining = true;
+    }
+    else if (g_explaining)
+    {
+        showDescription(rdram, &call, runtime, g_descOriginal);
+        g_explaining = false;
+    }
+}
+
+void gridState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    // Back on the grid: the labels of the next popup start afresh, the item's text returns.
+    g_labels.clear();
+    if (g_explaining)
+    {
+        g_explaining = false;
+        R5900Context call = *ctx;
+        showDescription(rdram, &call, runtime, g_descOriginal);
+    }
+    g_gridState(rdram, ctx, runtime);
+}
+
 void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t returnPc = getRegU32(ctx, 31);
+    static const bool textLog = std::getenv("RG_ITEMS_LOG") != nullptr;
+    if (textLog && returnPc >= 0x002A33E0u && returnPc < 0x002A3900u)
+    {
+        const uint32_t t = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        std::fprintf(stderr, "[items] text ra %08X list %08X widget %u: %.60s\n", returnPc, getRegU32(ctx, 4), getRegU32(ctx, 5),
+                     t && t < PS2_RAM_SIZE ? reinterpret_cast<const char *>(rdram + t) : "-");
+    }
+    for (const uint32_t at : kDescriptionReturns)
+    {
+        const uint32_t text = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        if (returnPc == at && text && text + 1u < PS2_RAM_SIZE)
+        {
+            g_descList = getRegU32(ctx, 4);
+            g_descWidget = getRegU32(ctx, 5);
+            g_descLine = getRegU32(ctx, 7);
+            g_descOriginal.assign(reinterpret_cast<const char *>(rdram + text),
+                                  strnlen(reinterpret_cast<const char *>(rdram + text), kDescriptionBytes - 1u));
+        }
+    }
     if (g_enabled.load(std::memory_order_relaxed) && (returnPc == kTrapHereReturn || returnPc == kTrapElsewhereReturn))
     {
         trapDescription(rdram, ctx, runtime, returnPc == kTrapHereReturn);
@@ -131,6 +269,15 @@ void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             {
                 std::snprintf(name + length, kNameBytes - length, "  x%d", bag);
             }
+        }
+    }
+    if (returnPc == kNameShownReturn)
+    {
+        const uint32_t t = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        if (t && t + 1u < PS2_RAM_SIZE)
+        {
+            g_nameShown.assign(reinterpret_cast<const char *>(rdram + t), strnlen(reinterpret_cast<const char *>(rdram + t), kNameBytes - 1u));
+            g_nameLine = getRegU32(ctx, 7);
         }
     }
     g_setTextString(rdram, ctx, runtime);
@@ -244,7 +391,10 @@ void install(PS2Runtime &runtime)
     {
         g_enabled.store(*value != '0', std::memory_order_relaxed);
     }
-    if (!rg::timing::hookFunction(runtime, kSetTextString, &setTextString, g_setTextString))
+    if (!rg::timing::hookFunction(runtime, kSetTextString, &setTextString, g_setTextString) ||
+        !rg::timing::hookFunction(runtime, kMsgLookup, &msgLookup, g_msgLookup) ||
+        !rg::timing::hookFunction(runtime, kRowHighlight, &rowHighlight, g_rowHighlight) ||
+        !rg::timing::hookFunction(runtime, kGridState, &gridState, g_gridState))
     {
         std::fprintf(stderr, "[rg] Items menu: a hook is missing, see above\n");
     }
