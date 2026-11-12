@@ -6,7 +6,9 @@ class PS2Runtime;
 // result the game's fusion table knows (40 a page, L1 / R1), each the game's own icon, dimmed
 // as Toady dims what can't be picked until you hold both weapons of its recipe. Square
 // filters (All, Ready now, Missing one); the message line names the result and its recipe
-// ("???" until you can make it). Triangle or Circle goes back to the bag. The recipes come
+// ("???" until you can make it), the description box describes it. Cross on one you can make
+// picks its two weapons from the bag for you, up to Toady's own Feed choice. Triangle or Circle
+// goes back to the bag. The recipes come
 // from the game's own lookup (WeaponCombineLookup over every pair of a character's weapons)
 // and are kept beside the memory card, as the table loads only with some areas' data.
 namespace rg::alchemaxalmanac

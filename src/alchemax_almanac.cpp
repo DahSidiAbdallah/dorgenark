@@ -1,4 +1,4 @@
-﻿#include "alchemax_almanac.h"
+#include "alchemax_almanac.h"
 
 #include <algorithm>
 #include <atomic>
@@ -138,6 +138,11 @@ uint32_t g_cursorResult = 0u;
 bool g_cursorKnown = false;
 // Toady's combine menu, for the description box's hook.
 uint32_t g_menu = 0u;
+// The game's last call of the description box (a0 to t3 and f12), to show it again when the
+// page changes under a still cursor.
+uint32_t g_infoArgs[8] = {};
+float g_infoF12 = 0.0f;
+bool g_infoSeen = false;
 
 uint32_t readWord(const uint8_t *rdram, uint32_t address)
 {
@@ -506,7 +511,8 @@ void drawPage(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint
 }
 
 // The message line: where you are, then the result under the cursor.
-void describe(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t menu, int cell)
+void describe(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t menu, int cell,
+              const std::string &note = std::string())
 {
     char head[96];
     std::snprintf(head, sizeof(head), "Almanac %d/%d  %s", g_page + 1, pageCount(), kFilterNames[g_filter]);
@@ -518,9 +524,9 @@ void describe(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint
         const bool known = entry.status == kReady;
         g_cursorResult = entry.result;
         g_cursorKnown = known;
-        text += "\n" + (known ? nameOf(rdram, entry.result) : std::string("???"));
-        text += "\n" + nameOf(rdram, entry.a) + " + " + nameOf(rdram, entry.b);
-        if (entry.status == kMissingOne)
+        text += "\n" + (known ? nameOf(rdram, entry.result) + "  (X) Fuse" : std::string("???"));
+        text += "\n" + (note.empty() ? nameOf(rdram, entry.a) + " + " + nameOf(rdram, entry.b) : note);
+        if (note.empty() && entry.status == kMissingOne)
         {
             text += " (have one)";
         }
@@ -544,6 +550,111 @@ int cursorCell(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uin
 }
 
 void refreshInfo(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
+
+// Fusing from the page. Cross on a result you can make picks its two weapons as you would by
+// hand: Toady's update (menu, button; 2 the confirm) takes the bag's stack at the cursor,
+// InvFindByCategoryIndex(party, 0, tab, column, row, 0) with the tab at the grid's +0x11, so the
+// bag is turned to each weapon's tab (MenuItemSelectTab(tab, 0, 0)), the cursor set on its cell,
+// and the confirm handed to the update; first A, then B once the game asks for the second.
+// Its own confirmation follows.
+constexpr uint32_t kInvFindByCategoryIndex = 0x003C86E0u;
+constexpr uint32_t kSelectTab = 0x002B3550u;
+constexpr uint32_t kGridTabs = 0x10u, kGridTab = 0x11u;
+constexpr int kRows = 5;
+// Toady's update's button: -1 none, 1 confirm, 6 another face button.
+constexpr uint32_t kConfirm = 1u, kNoButton = 0xFFFFFFFFu;
+
+struct Spot
+{
+    int tab = -1, column = 0, row = 0;
+    uint32_t stack = 0u;
+};
+
+// A weapon Toady won't take ("Too rich for my blood!"): his update asks the stack's virtual
+// +0x48 before a first pick and takes the weapon only when it answers 2; his big brother fuses
+// the others.
+bool tooRich(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t stack)
+{
+    const uint32_t table = readWord(rdram, stack) & 0x1FFFFFFFu;
+    const uint32_t function = table ? readWord(rdram, table + 0x48u) : 0u;
+    return function && callGame(rdram, ctx, runtime, function, {stack}) != 2u;
+}
+int g_fuseStage = 0, g_fuseWait = 0;
+uint8_t g_fuseFirstStep = 0u;
+bool g_fuseLeft = false;
+int g_fuseTalk = 0;
+constexpr uint8_t kStepTalk = 6u;
+constexpr int kFuseTalkFrames = 30, kFuseSettleFrames = 10, kFuseTimeout = 600;
+constexpr uint32_t kMenuBusy = 0x60u;
+Spot g_spotA, g_spotB;
+
+// Where in the bag a weapon lies (not at avoid): false when it is only in storage.
+bool findInBag(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t item, const Spot &avoid, Spot &out)
+{
+    const uint32_t grid = readWord(rdram, kMenuItemGrid) & 0x1FFFFFFFu;
+    const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
+    if (!grid || !party)
+    {
+        return false;
+    }
+    const int tabs = std::min<int>(rdram[grid + kGridTabs], 8);
+    for (int tab = 0; tab < tabs; ++tab)
+    {
+        for (int row = 0; row < kRows; ++row)
+        {
+            for (int column = 0; column < kColumns; ++column)
+            {
+                if (tab == avoid.tab && row == avoid.row && column == avoid.column)
+                {
+                    continue;
+                }
+                const uint32_t stack = callGame(rdram, ctx, runtime, kInvFindByCategoryIndex,
+                                                {party, 0u, static_cast<uint32_t>(tab), static_cast<uint32_t>(column),
+                                                 static_cast<uint32_t>(row), 0u}) & 0x1FFFFFFFu;
+                if (stack && (readWord(rdram, stack + 0x10u) & 0x1FFFFFFFu) == (item & 0x1FFFFFFFu))
+                {
+                    out = {tab, column, row, stack};
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// One pick: the bag on the spot's tab and cell, then Toady's update with the confirm.
+void pickSpot(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t menu, const Spot &spot)
+{
+    const uint32_t grid = readWord(rdram, kMenuItemGrid) & 0x1FFFFFFFu;
+    if (grid && static_cast<int>(static_cast<int8_t>(rdram[grid + kGridTab])) != spot.tab)
+    {
+        callGame(rdram, ctx, runtime, kSelectTab, {static_cast<uint32_t>(spot.tab), 0u, 0u});
+    }
+    const uint32_t entry = callGame(rdram, ctx, runtime, kFindEntryByTag, {readWord(rdram, menu + kMenuEntries), 3u}) & 0x1FFFFFFFu;
+    if (entry)
+    {
+        const int16_t column = static_cast<int16_t>(spot.column), row = static_cast<int16_t>(spot.row);
+        std::memcpy(rdram + entry + 0x14u, &column, 2u);
+        std::memcpy(rdram + entry + 0x16u, &row, 2u);
+    }
+    if (g_log)
+    {
+        std::fprintf(stderr, "[almanac] fuse pick tab %d cell %d,%d (step %u)\n", spot.tab, spot.column, spot.row,
+                     rdram[menu + kMenuStep]);
+    }
+    strip(rdram, kCross | kCircle | kTriangle | kSquare);
+    ctx->r[5] = _mm_set_epi64x(0, kConfirm);
+    g_combineUpdate(rdram, ctx, runtime);
+    // The cursor was set, not moved: the description box is shown for the picked weapon here
+    // (its stack and cell, t3).
+    if (g_infoSeen && spot.stack)
+    {
+        g_infoArgs[1] = spot.stack;
+        g_infoArgs[7] = static_cast<uint32_t>(spot.row * kColumns + spot.column);
+        R5900Context after = *ctx;
+        refreshInfo(rdram, &after, runtime);
+    }
+}
 
 void closeAlmanac(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t menu)
 {
@@ -579,6 +690,47 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             lastStep = step;
         }
     }
+    if (g_fuseStage && menu && !g_open)
+    {
+        if (g_fuseStage == 1 && picking)
+        {
+            g_fuseFirstStep = step;
+            g_fuseLeft = false;
+            g_fuseTalk = 0;
+            g_fuseStage = 2;
+            g_fuseWait = 0;
+            pickSpot(rdram, ctx, runtime, menu, g_spotA);
+            return;
+        }
+        // Toady eats the first weapon and talks (steps 3 and 6) before asking for the second.
+        if (g_fuseStage == 2 && !picking)
+        {
+            g_fuseLeft = true;
+            // His line waits for the confirm, as at the start: half a second to read it, then on.
+            if (step == kStepTalk && ++g_fuseTalk >= kFuseTalkFrames)
+            {
+                g_fuseTalk = 0;
+                strip(rdram, kCross | kCircle | kTriangle | kSquare);
+                ctx->r[5] = _mm_set_epi64x(0, kConfirm);
+                g_combineUpdate(rdram, ctx, runtime);
+                return;
+            }
+        }
+        // Then the second pick, once he listens again (his update skips the buttons while +0x60
+        // is set) and a few frames on.
+        if (g_fuseStage == 2 && picking && (g_fuseLeft || step != g_fuseFirstStep) && rdram[menu + kMenuBusy] == 0u &&
+            ++g_fuseTalk >= kFuseSettleFrames)
+        {
+            g_fuseStage = 0;
+            pickSpot(rdram, ctx, runtime, menu, g_spotB);
+            return;
+        }
+        // The game went elsewhere (a message, the picks undone): leave it be.
+        if (++g_fuseWait > kFuseTimeout)
+        {
+            g_fuseStage = 0;
+        }
+    }
     if (!menu || (!picking && !g_open))
     {
         g_combineUpdate(rdram, ctx, runtime);
@@ -594,6 +746,7 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             g_filter = kAll;
             applyFilter();
             g_open = true;
+            ctx->r[5] = _mm_set_epi64x(0, static_cast<int32_t>(kNoButton));
         }
         g_combineUpdate(rdram, ctx, runtime);
         if (g_open)
@@ -612,6 +765,7 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (pressed(rdram, kTriangle | kCircle))
     {
         strip(rdram, kTriangle | kCircle | kCross);
+        ctx->r[5] = _mm_set_epi64x(0, static_cast<int32_t>(kNoButton));
         g_combineUpdate(rdram, ctx, runtime);
         R5900Context after = *ctx;
         closeAlmanac(rdram, &after, runtime, menu);
@@ -633,15 +787,60 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_page = (g_page + pageCount() - 1) % pageCount();
         redraw = true;
     }
-    // Fusing from the page is still to come: Cross is kept from the game here, so it doesn't
-    // pick the bag's item hidden under the cell.
+    // Cross fuses the result under the cursor (it is kept from the game, which would pick the
+    // bag's item hidden under the cell).
+    std::string fuseNote;
+    if (pressed(rdram, kCross))
+    {
+        R5900Context look = *ctx;
+        const int cell = cursorCell(rdram, &look, runtime, menu);
+        const size_t at = static_cast<size_t>(g_page * kCells + cell);
+        if (cell >= 0 && at < g_shown.size())
+        {
+            const Entry &entry = g_entries[g_shown[at]];
+            Spot a, b;
+            if (entry.status != kReady)
+            {
+                fuseNote = "You need both weapons first.";
+            }
+            else if (!findInBag(rdram, &look, runtime, entry.a, Spot{}, a) ||
+                     !findInBag(rdram, &look, runtime, entry.b, a, b))
+            {
+                fuseNote = "Take both weapons out of storage first.";
+            }
+            else if (tooRich(rdram, &look, runtime, a.stack) || tooRich(rdram, &look, runtime, b.stack))
+            {
+                fuseNote = "Too rich for Toady: his big brother fuses this.";
+            }
+            else
+            {
+                g_spotA = a;
+                g_spotB = b;
+                g_fuseStage = 1;
+                g_fuseWait = 0;
+                strip(rdram, kSquare | kL1 | kR1 | kCross | kTriangle | kCircle);
+                ctx->r[5] = _mm_set_epi64x(0, static_cast<int32_t>(kNoButton));
+                g_combineUpdate(rdram, ctx, runtime);
+                R5900Context after = *ctx;
+                closeAlmanac(rdram, &after, runtime, menu);
+                return;
+            }
+        }
+    }
     strip(rdram, kSquare | kL1 | kR1 | kCross | kTriangle | kCircle);
+    ctx->r[5] = _mm_set_epi64x(0, static_cast<int32_t>(kNoButton));
     g_combineUpdate(rdram, ctx, runtime);
     R5900Context after = *ctx;
     // The game's own frame may have redrawn its grid: ours again over it, every frame.
     drawPage(rdram, &after, runtime, menu);
     const int cell = cursorCell(rdram, &after, runtime, menu);
-    if (redraw || cell != g_lastCell || g_page != g_lastPage)
+    if (!fuseNote.empty())
+    {
+        describe(rdram, &after, runtime, menu, cell, fuseNote);
+        g_lastCell = cell;
+        g_lastPage = g_page;
+    }
+    else if (redraw || cell != g_lastCell || g_page != g_lastPage)
     {
         describe(rdram, &after, runtime, menu, cell);
         if (redraw)
@@ -662,12 +861,8 @@ constexpr uint32_t kStackBytes = 0x30u;
 constexpr uint32_t kInfoFrameFill = 0x002A65F0u;
 PS2Runtime::RecompiledFunction g_infoPopupShow = nullptr;
 uint32_t g_infoStack = 0u;
-// The game's last call (a0 to t3 and f12), to show the box again when the page changes under a
-// still cursor; and a real stack to copy, a weapon's when one was seen (the box asks the stack
-// object for its name and owner).
-uint32_t g_infoArgs[8] = {};
-float g_infoF12 = 0.0f;
-bool g_infoSeen = false;
+// A real stack to copy, a weapon's when one was seen (the box asks the stack object for its
+// name and owner).
 uint32_t g_template = 0u;
 bool g_templateWeapon = false;
 
