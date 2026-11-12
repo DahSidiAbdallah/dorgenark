@@ -2568,6 +2568,23 @@ struct SdlGpuBackend::Impl {
             ++stats.emptySprites;
             return;
         }
+        // A triangle of no area covers no pixel either. The VU1 programs emit
+        // ones with all three corners on one point but their STQ across the
+        // whole texture, reading the bloom buffer at 0x2A00 as CT24 over its
+        // 448 rows: refused by the GPU path, that buffer came back from the
+        // GPU about once a frame for nothing drawn. Dropped: the readback wait
+        // at 4x fell from 3.4 ms a frame to 0.04, the worker from 89% busy to
+        // 53% (Rogue Galaxy: added). DQ8_GFX_NO_EMPTY_SPRITES keeps these too.
+        if (!noEmptySpriteDrop && batch.vertexCount == 3u &&
+            (state.prim.type == GS_PRIM_TRIANGLE || state.prim.type == GS_PRIM_TRISTRIP ||
+             state.prim.type == GS_PRIM_TRIFAN)) {
+            const auto &p0 = batch.vertices[0], &p1 = batch.vertices[1], &p2 = batch.vertices[2];
+            const double area = (double(p1.x) - p0.x) * (double(p2.y) - p0.y) - (double(p2.x) - p0.x) * (double(p1.y) - p0.y);
+            if (area == 0.0) {
+                ++stats.emptySprites;
+                return;
+            }
+        }
         if (last.valid && std::memcmp(&state, &last.state, sizeof(state)) == 0 && submitSameState(batch))
             return;
         last.valid = false;
