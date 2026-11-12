@@ -206,6 +206,11 @@ public:
 
     // Records that local memory changed under `pages`.
     void invalidate(const GsPageSet &pages, bool preserveOwned = false);
+    // A host write patched into the targets the GPU is drawing leaves the
+    // other surfaces over its pages, the ones holding no drawing of their own
+    // (gpuDirty empty), behind local memory: they take it again at their next
+    // use instead of being sampled as they were.
+    void invalidateIdle(const GsPageSet &pages);
     // A host write that replaces whole pages a colour target owns: those
     // pages go back to local memory (uploaded again before the target's
     // next use, if it has one) instead of being patched block by block.

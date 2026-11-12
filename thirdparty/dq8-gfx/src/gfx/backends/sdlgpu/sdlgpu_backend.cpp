@@ -1739,6 +1739,8 @@ struct SdlGpuBackend::Impl {
     void invalidatePages(const GsPageSet &pages) {
         if (!patchingHostWrite)
             targets->invalidate(pages);
+        else
+            targets->invalidateIdle(pages);
         if (textures)
             textures->invalidate(pages, GsTextureCache::InvalidationSource::HostWrite);
     }

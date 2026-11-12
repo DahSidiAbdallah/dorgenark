@@ -667,6 +667,24 @@ void GsTargetCache::invalidate(const GsPageSet &pages, bool preserveOwned) {
     }
 }
 
+// Rogue Galaxy: added. The torch glow is uploaded each frame at 0x2a80, over
+// a 64x64 buffer the game drew a frame part into earlier and a bloom buffer;
+// the upload was patched into the bloom buffer (the GPU drawing it), so the
+// idle 64x64 surface was never told and the glow was sampled from its old
+// picture: a square of flame where the glow should be, at 4x (F7, 2026-11-12).
+void GsTargetCache::invalidateIdle(const GsPageSet &pages) {
+    for (auto &candidate : m_surfaces) {
+        GsSurface &surface = *candidate;
+        if (surface.depth || !surface.gpuDirty.empty() || (surface.pages & pages).none())
+            continue;
+        const GsRegion written = regionForPages(surface, pages);
+        if (written.empty())
+            continue;
+        surface.needsUpload.merge(written);
+        traceSurface("invalidate-idle", surface);
+    }
+}
+
 // The whole texture goes, whatever part of it the write or the growth hit:
 // the loss is all that draws had written into it (Rogue Galaxy: added).
 void GsTargetCache::noteDepthLost(GsSurface &surface, const GsPageSet *pages, uint32_t grownWidth,
