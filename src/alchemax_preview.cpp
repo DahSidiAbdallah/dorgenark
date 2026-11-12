@@ -63,6 +63,8 @@ PS2Runtime::RecompiledFunction g_update = nullptr;
 std::atomic<bool> g_enabled{true};
 PS2Runtime *g_runtime = nullptr;
 uint32_t g_text = 0u;
+// Whether the line on show is ours (a preview) rather than Toady's own.
+bool g_shownOurs = false;
 // The game thread's: what the line was last made for.
 uint32_t g_lastCursor = 0u, g_lastPicked = 0u, g_lastMenu = 0u;
 uint8_t g_lastStep = 0u;
@@ -158,14 +160,55 @@ void show(uint8_t *rdram, const R5900Context *ctx, uint32_t menu, const std::str
     std::snprintf(buffer, sizeof(buffer), "%s", line.c_str());
     std::memcpy(rdram + (g_text & 0x1FFFFFFFu), buffer, sizeof(buffer));
     callGame(rdram, ctx, g_runtime, kShowMessage, {menu, g_text, 0u});
+    g_shownOurs = true;
+}
+
+// Toady's own line on the screen, as the update shows it (message 0x400 of the table at
+// [gp-0x2D98]): put back when a weapon is picked, so the bubble doesn't cover the game's
+// Stats / Back popup, and kept until the cursor moves to another weapon.
+constexpr uint32_t kMsgTableLookup = 0x0028AA30u;
+constexpr uint32_t kMessageTable = 0x2D98u; // below gp
+constexpr uint32_t kToadyLine = 0x400u;
+constexpr uint32_t kPad = 0x004B2570u, kPadButtons = 0x4u;
+constexpr uint32_t kButtonCross = 0x4000u;
+uint32_t g_quietCursor = 0u;
+uint32_t g_padBefore = 0u;
+
+void showToadyLine(uint8_t *rdram, const R5900Context *ctx, uint32_t menu)
+{
+    const uint32_t table = readU32(rdram, getRegU32(ctx, 28) - kMessageTable);
+    const uint32_t text = table ? callGame(rdram, ctx, g_runtime, kMsgTableLookup, {table, kToadyLine}) : 0u;
+    if (text)
+    {
+        callGame(rdram, ctx, g_runtime, kShowMessage, {menu, text, 0u});
+    }
+    g_shownOurs = false;
 }
 
 void preview(uint8_t *rdram, const R5900Context *ctx, uint32_t menu)
 {
     uint8_t step = 0u;
+    const uint32_t pad = readU32(rdram, kPad + kPadButtons);
+    const bool crossPressed = (pad & kButtonCross) && !(g_padBefore & kButtonCross);
+    g_padBefore = pad;
     if (!read(rdram, menu + kMenuStep, step) || (step != kStepPickFirst && step != kStepPickSecond))
     {
+        if (g_shownOurs)
+        {
+            showToadyLine(rdram, ctx, menu);
+        }
         g_lastCursor = 0u;
+        return;
+    }
+    if (crossPressed)
+    {
+        // A weapon picked: the game's popup opens; the bubble steps aside until the cursor
+        // moves on.
+        if (g_shownOurs)
+        {
+            showToadyLine(rdram, ctx, menu);
+        }
+        g_quietCursor = g_lastCursor;
         return;
     }
     const uint32_t party = readU32(rdram, kGameData + kGameDataParty);
@@ -204,6 +247,11 @@ void preview(uint8_t *rdram, const R5900Context *ctx, uint32_t menu)
     g_lastPicked = picked;
     g_lastMenu = menu;
     g_lastStep = step;
+    if (cursor != 0u && cursor == g_quietCursor)
+    {
+        return;
+    }
+    g_quietCursor = 0u;
     if (!cursor || !callGame(rdram, ctx, g_runtime, kItemIsWeapon, {cursor}))
     {
         return;
