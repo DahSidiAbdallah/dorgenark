@@ -4,6 +4,7 @@
 #include <string>
 
 class PS2Runtime;
+struct R5900Context;
 
 // Insectors that are easy to raise (the menu's "Easy Insector Care").
 //
@@ -32,6 +33,13 @@ void setEnabled(bool on);
 
 // Where a trap's record (its +0x18) was set, as noted when it was set ("Juraika: Path to the
 // Ruins"), or "" when that was before the place was noted (game thread).
+// Where a trap stands now (the party's spot), from the game's own catch rules: on Setup, how
+// many kinds live here and this trap can catch, and how its food suits them; with foodPage,
+// the foods they like. Empty when record is no trap.
+std::string trapHint(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t record, bool foodPage);
+
+// RG_TRAP_HINT_LOG: what can come to a trap where the party stands.
+void logVisitors(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
 std::string trapPlace(const uint8_t *rdram, uint32_t record);
 
 } // namespace rg::insectcare

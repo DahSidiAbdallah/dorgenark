@@ -319,6 +319,139 @@ void soundPlay(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_soundPlay(rdram, ctx, runtime);
 }
 
+
+// Where to set a trap: the game's own choice, as CageRecRollCatchesMaybe (0x3E8510) makes it.
+// The party's area (+4) has circle zones (+0x3C of them, PartyLookupRadiusZoneMaybe 0x3CB060)
+// and keyed ones (+0x3A, 0x3CB0B0); the spawn list ([[[gamedata+8]+0x98]+0x10]+0x88, walked
+// with IterInit/IterReset/IterNext) gives the first entry of this area (+2) for a zone the
+// party stands in (+4), circles first, else one for the whole area (zone below 0). Its groups
+// (+0xA of them at +0x14; each +2 Insectors at +4, 4 bytes: id, -, weight index) say who
+// comes. An Insector's data (ItemDefGetInsectData 0x40E0B0) has its chance per trap type
+// (+0x20, the trap's +3), its favourite food (+0x2A, a sure catch) and two liked ones (+0x26,
+// +0x28); any other food takes 30 off. Insector 0x424A comes only to food 0x410D.
+constexpr uint32_t kRadiusZone = 0x003CB060u, kKeyedZone = 0x003CB0B0u;
+constexpr uint32_t kIterInit = 0x00370170u, kIterReset = 0x003700F0u, kIterNext = 0x00370040u;
+constexpr uint32_t kInsectData = 0x0040E0B0u;
+constexpr uint32_t kItemLookup = 0x70u;
+constexpr uint16_t kPickyInsect = 0x424Au, kPickyFood = 0x410Du;
+
+int16_t readHalf(const uint8_t *rdram, uint32_t address)
+{
+    int16_t value = 0;
+    address &= 0x1FFFFFFFu;
+    if (address != 0u && address + 2u <= PS2_RAM_SIZE)
+        std::memcpy(&value, rdram + address, sizeof(value));
+    return value;
+}
+
+uint32_t itemDef(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint16_t id)
+{
+    const uint32_t table = readWord(rdram, readWord(rdram, readWord(rdram, kGameData + 8u) + 0x40u) + 8u);
+    const uint32_t method = table ? readWord(rdram, readWord(rdram, table) + kItemLookup) : 0u;
+    return method ? callGame(rdram, ctx, runtime, method, {table, id}) & 0x1FFFFFFFu : 0u;
+}
+
+std::string defName(const uint8_t *rdram, uint32_t def)
+{
+    const uint32_t text = def ? readWord(rdram, def + 0xCu) & 0x1FFFFFFFu : 0u;
+    if (!text || text + 48u >= PS2_RAM_SIZE)
+        return std::string();
+    return std::string(reinterpret_cast<const char *>(rdram + text), strnlen(reinterpret_cast<const char *>(rdram + text), 40u));
+}
+
+struct Visitor
+{
+    uint16_t id = 0;
+    int chance = 0;         // with this trap
+    uint16_t foods[3] = {}; // favourite, liked, liked
+};
+
+// The Insectors that can come to a trap set here; false when none can.
+bool visitorsHere(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t trapDef, uint16_t food,
+                  std::vector<Visitor> &out, bool *listed = nullptr)
+{
+    if (listed)
+        *listed = false;
+    const uint32_t party = readWord(rdram, kGameData + kGameDataParty) & 0x1FFFFFFFu;
+    if (!party)
+        return false;
+    const int16_t area = readHalf(rdram, party + 4u);
+    std::vector<int16_t> circles, keyed;
+    for (int i = 0; i < readHalf(rdram, party + 0x3Cu) && i < 64; ++i)
+        if (const uint32_t zone = callGame(rdram, ctx, runtime, kRadiusZone, {party, static_cast<uint32_t>(i)}))
+            circles.push_back(readHalf(rdram, zone));
+    for (int i = 0; i < readHalf(rdram, party + 0x3Au) && i < 64; ++i)
+        if (const uint32_t zone = callGame(rdram, ctx, runtime, kKeyedZone, {party, static_cast<uint32_t>(i)}))
+            keyed.push_back(readHalf(rdram, zone));
+    const uint32_t catalog = readWord(rdram, readWord(rdram, readWord(rdram, kGameData + 8u) + 0x98u) + 0x10u) & 0x1FFFFFFFu;
+    if (!catalog)
+        return false;
+    const uint32_t iterator = callScratch(ctx);
+    callGame(rdram, ctx, runtime, kIterInit, {iterator, catalog + 0x88u});
+    callGame(rdram, ctx, runtime, kIterReset, {iterator});
+    uint32_t inCircle = 0u, inKeyed = 0u, anywhere = 0u;
+    const auto has = [](const std::vector<int16_t> &zones, int16_t z) {
+        for (const int16_t zone : zones)
+            if (zone == z)
+                return true;
+        return false;
+    };
+    for (int n = 0; n < 4096; ++n)
+    {
+        const uint32_t entry = callGame(rdram, ctx, runtime, kIterNext, {iterator}) & 0x1FFFFFFFu;
+        if (!entry)
+            break;
+        if (listed)
+            *listed = true;
+        if (readHalf(rdram, entry + 2u) != area)
+            continue;
+        const int16_t zone = readHalf(rdram, entry + 4u);
+        if (zone < 0)
+        {
+            if (!anywhere)
+                anywhere = entry;
+        }
+        else if (!inCircle && has(circles, zone))
+            inCircle = entry;
+        else if (!inKeyed && has(keyed, zone))
+            inKeyed = entry;
+    }
+    const uint32_t entry = inCircle ? inCircle : inKeyed ? inKeyed : anywhere;
+    if (!entry)
+        return false;
+    const int8_t trapType = trapDef ? static_cast<int8_t>(rdram[trapDef + 3u]) : 0;
+    const int16_t groups = readHalf(rdram, entry + 0xAu);
+    const uint32_t list = readWord(rdram, entry + 0x14u);
+    for (int g = 0; g < groups && g < 32; ++g)
+    {
+        const uint32_t group = readWord(rdram, list + static_cast<uint32_t>(g) * 4u) & 0x1FFFFFFFu;
+        const int16_t count = group ? readHalf(rdram, group + 2u) : 0;
+        const uint32_t members = group ? readWord(rdram, group + 4u) & 0x1FFFFFFFu : 0u;
+        for (int k = 0; k < count && k < 64 && members; ++k)
+        {
+            const uint16_t id = static_cast<uint16_t>(readHalf(rdram, members + static_cast<uint32_t>(k) * 4u));
+            if (id == kPickyInsect && food != kPickyFood)
+                continue;
+            bool seen = false;
+            for (const Visitor &v : out)
+                seen = seen || v.id == id;
+            if (seen)
+                continue;
+            const uint32_t def = itemDef(rdram, ctx, runtime, id);
+            const uint32_t data = def ? callGame(rdram, ctx, runtime, kInsectData, {def}) & 0x1FFFFFFFu : 0u;
+            if (!data)
+                continue;
+            Visitor v;
+            v.id = id;
+            v.chance = readHalf(rdram, data + 0x20u + static_cast<uint32_t>(trapType) * 2u);
+            v.foods[0] = static_cast<uint16_t>(readHalf(rdram, data + 0x2Au));
+            v.foods[1] = static_cast<uint16_t>(readHalf(rdram, data + 0x26u));
+            v.foods[2] = static_cast<uint16_t>(readHalf(rdram, data + 0x28u));
+            out.push_back(v);
+        }
+    }
+    return !out.empty();
+}
 } // namespace
 
 void install(PS2Runtime &runtime)
@@ -335,6 +468,124 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] Insectors are raised the game's way\n");
     }
+}
+
+
+std::string trapHint(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t record, bool foodPage)
+{
+    record &= 0x1FFFFFFFu;
+    if (!record || record + 0x1Cu > PS2_RAM_SIZE)
+        return std::string();
+    const uint32_t trapDef = itemDef(rdram, ctx, runtime, static_cast<uint16_t>(readHalf(rdram, readWord(rdram, record + 0x10u))));
+    const uint32_t foodAt = readWord(rdram, record + 0x18u) & 0x1FFFFFFFu;
+    const uint16_t food = foodAt ? static_cast<uint16_t>(readHalf(rdram, foodAt + 2u)) : 0u;
+    std::vector<Visitor> visitors;
+    bool listed = false;
+    if (!visitorsHere(rdram, ctx, runtime, trapDef, food, visitors, &listed))
+    {
+        // An empty spawn list says nothing (the game loads it with an area that has
+        // Insectors): the command's plain explanation then.
+        return listed ? "No Insectors live around here.\nTry setting a trap somewhere else." : std::string();
+    }
+    int catchable = 0, favourite = 0, liked = 0;
+    std::vector<uint16_t> foods;
+    for (const Visitor &v : visitors)
+    {
+        if (v.chance <= 0)
+            continue;
+        ++catchable;
+        favourite += food != 0u && food == v.foods[0];
+        liked += food != 0u && food != v.foods[0] && (food == v.foods[1] || food == v.foods[2]);
+        for (const uint16_t f : v.foods)
+        {
+            bool seen = f == 0u;
+            for (const uint16_t g : foods)
+                seen = seen || g == f;
+            if (!seen)
+                foods.push_back(f);
+        }
+    }
+    if (catchable == 0)
+        return "This trap can't catch what lives here:\ntry another kind of trap.";
+    if (foodPage)
+    {
+        std::string text = "Foods they like here:";
+        size_t width = text.size();
+        int lines = 0;
+        for (const uint16_t f : foods)
+        {
+            const std::string name = defName(rdram, itemDef(rdram, ctx, runtime, f));
+            if (name.empty())
+                continue;
+            if (width + name.size() + 2u > 44u)
+            {
+                if (++lines == 2)
+                    break;
+                text += ",\n";
+                width = 0u;
+            }
+            else if (width)
+            {
+                text += text.back() == ':' ? " " : ", ";
+            }
+            text += name;
+            width += name.size() + 2u;
+        }
+        return text;
+    }
+    char line[96];
+    std::snprintf(line, sizeof(line), "Here: %d kind%s of Insector, %d this trap\ncan catch.", static_cast<int>(visitors.size()),
+                  visitors.size() == 1u ? "" : "s", catchable);
+    std::string text = line;
+    text += food == 0u ? " Place food in it first." : favourite ? " Its food is a favourite!" : liked ? " Its food suits them." : " Its food suits none.";
+    return text;
+}
+
+
+void logVisitors(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    std::vector<Visitor> visitors;
+    const uint32_t party = readWord(rdram, kGameData + kGameDataParty) & 0x1FFFFFFFu;
+    std::fprintf(stderr, "[traphint] area %d circles %d keyed %d\n", readHalf(rdram, party + 4u), readHalf(rdram, party + 0x3Cu),
+                 readHalf(rdram, party + 0x3Au));
+    {
+        const uint32_t catalog = readWord(rdram, readWord(rdram, readWord(rdram, kGameData + 8u) + 0x98u) + 0x10u) & 0x1FFFFFFFu;
+        int entries = 0;
+        std::map<int, int> areas;
+        if (catalog)
+        {
+            const uint32_t iterator = callScratch(ctx);
+            callGame(rdram, ctx, runtime, kIterInit, {iterator, catalog + 0x88u});
+            callGame(rdram, ctx, runtime, kIterReset, {iterator});
+            for (int n = 0; n < 4096; ++n)
+            {
+                const uint32_t entry = callGame(rdram, ctx, runtime, kIterNext, {iterator}) & 0x1FFFFFFFu;
+                if (!entry)
+                    break;
+                ++entries;
+                ++areas[readHalf(rdram, entry + 2u)];
+            }
+        }
+        std::string list;
+        for (const auto &[area, count] : areas)
+            list += " " + std::to_string(area) + "x" + std::to_string(count);
+        std::fprintf(stderr, "[traphint] catalog %08X entries %d areas:%s\n", catalog, entries, list.c_str());
+    }
+    std::fflush(stderr);
+    if (!visitorsHere(rdram, ctx, runtime, 0u, 0u, visitors))
+    {
+        std::fprintf(stderr, "[traphint] none here\n");
+        return;
+    }
+    for (const Visitor &v : visitors)
+    {
+        std::fprintf(stderr, "[traphint] %04x %s chance(type0) %d foods %s / %s / %s\n", v.id,
+                     defName(rdram, itemDef(rdram, ctx, runtime, v.id)).c_str(), v.chance,
+                     defName(rdram, itemDef(rdram, ctx, runtime, v.foods[0])).c_str(),
+                     defName(rdram, itemDef(rdram, ctx, runtime, v.foods[1])).c_str(),
+                     defName(rdram, itemDef(rdram, ctx, runtime, v.foods[2])).c_str());
+    }
+    std::fflush(stderr);
 }
 
 std::string trapPlace(const uint8_t *rdram, uint32_t record)

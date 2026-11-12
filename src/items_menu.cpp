@@ -104,6 +104,7 @@ PS2Runtime::RecompiledFunction g_msgLookup = nullptr, g_rowHighlight = nullptr, 
 std::vector<std::string> g_labels;
 uint32_t g_descList = 0u, g_descWidget = 0u, g_descLine = 0u, g_descBuffer = 0u;
 std::string g_descOriginal, g_nameShown;
+uint32_t g_descStack = 0u; // the stack the box describes
 uint32_t g_nameLine = 0u, g_nameBuffer = 0u;
 bool g_explaining = false;
 
@@ -182,7 +183,21 @@ void rowHighlight(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (!g_enabled.load(std::memory_order_relaxed) || row < 0 || static_cast<size_t>(row) >= g_labels.size())
         return;
     R5900Context call = *ctx;
-    if (const char *text = explainCommand(g_labels[static_cast<size_t>(row)]))
+    const std::string &label = g_labels[static_cast<size_t>(row)];
+    // Setup and Place Food: the game's catch rules for where the party stands now.
+    std::string hint;
+    if ((label == "Setup" || label == "Place Food") && g_descStack)
+    {
+        const uint32_t trap = callGame(rdram, &call, runtime, kCastToTrap, {g_descStack});
+        const uint32_t record = trap ? readWord(rdram, trap + kTrapRecord) : 0u;
+        hint = record ? rg::insectcare::trapHint(rdram, &call, runtime, record, label == "Place Food") : std::string();
+    }
+    if (!hint.empty())
+    {
+        showDescription(rdram, &call, runtime, hint);
+        g_explaining = true;
+    }
+    else if (const char *text = explainCommand(label))
     {
         showDescription(rdram, &call, runtime, text);
         g_explaining = true;
@@ -209,6 +224,17 @@ void gridState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    // RG_TRAP_HINT_LOG: at the first menu text, what can come to a trap where the party stands.
+    static const bool trapLog = std::getenv("RG_TRAP_HINT_LOG") != nullptr;
+    static uint32_t loggedArea = 0xFFFFFFFFu;
+    const uint32_t partyNow = readWord(rdram, kGameData + kGameDataParty);
+    const uint32_t areaNow = partyNow ? readWord(rdram, partyNow + 4u) & 0xFFFFu : 0u;
+    if (trapLog && areaNow != loggedArea)
+    {
+        loggedArea = areaNow;
+        R5900Context call = *ctx;
+        rg::insectcare::logVisitors(rdram, &call, runtime);
+    }
     const uint32_t returnPc = getRegU32(ctx, 31);
     static const bool textLog = std::getenv("RG_ITEMS_LOG") != nullptr;
     if (textLog && returnPc >= 0x002A33E0u && returnPc < 0x002A3900u)
@@ -225,6 +251,7 @@ void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             g_descList = getRegU32(ctx, 4);
             g_descWidget = getRegU32(ctx, 5);
             g_descLine = getRegU32(ctx, 7);
+            g_descStack = getRegU32(ctx, 18);
             g_descOriginal.assign(reinterpret_cast<const char *>(rdram + text),
                                   strnlen(reinterpret_cast<const char *>(rdram + text), kDescriptionBytes - 1u));
         }
