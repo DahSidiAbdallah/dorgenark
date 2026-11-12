@@ -337,6 +337,11 @@ void install(PS2Runtime &runtime)
     }
 }
 
+std::string trapPlace(const uint8_t *rdram, uint32_t record)
+{
+    return placeOf(rdram, record);
+}
+
 void setEnabled(bool on)
 {
     g_enabled.store(on, std::memory_order_relaxed);

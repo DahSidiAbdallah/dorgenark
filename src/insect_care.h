@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <string>
+
 class PS2Runtime;
 
 // Insectors that are easy to raise (the menu's "Easy Insector Care").
@@ -26,5 +29,9 @@ namespace rg::insectcare
 void install(PS2Runtime &runtime);
 
 void setEnabled(bool on);
+
+// Where a trap's record (its +0x18) was set, as noted when it was set ("Juraika: Path to the
+// Ruins"), or "" when that was before the place was noted (game thread).
+std::string trapPlace(const uint8_t *rdram, uint32_t record);
 
 } // namespace rg::insectcare

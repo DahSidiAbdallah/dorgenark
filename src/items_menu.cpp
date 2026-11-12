@@ -4,10 +4,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 #include <algorithm>
 
 #include "game_call.h"
+#include "insect_care.h"
 #include "return_hook.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
@@ -33,6 +35,17 @@ constexpr int32_t kKindBag = 0, kKindBagThenStorage = 10;
 constexpr uint32_t kNameBytes = 96u;
 
 PS2Runtime::RecompiledFunction g_setTextString = nullptr;
+// A set Insector Trap's description: MenuItemInfoPopupShow writes "set at" with the area's
+// name when the trap is in the current area (its UiSetTextString returning to 0x2A36E0), or
+// only the planet when it is elsewhere (0x2A377C), into its menu's +0x72. To it are added
+// whether the trap holds a catch (the record's +4) and, from elsewhere, the area noted when it
+// was set. The item is a trap through InvObjCastToItem4B0 (kind 5), its record at +0x18.
+constexpr uint32_t kTrapHereReturn = 0x002A36E0u;
+constexpr uint32_t kTrapElsewhereReturn = 0x002A377Cu;
+constexpr uint32_t kCastToTrap = 0x003D3CD0u;
+constexpr uint32_t kTrapRecord = 0x18u;
+constexpr uint32_t kRecordCaught = 0x4u;
+constexpr uint32_t kDescriptionBytes = 160u;
 std::atomic<bool> g_enabled{true};
 
 uint32_t readWord(const uint8_t *rdram, uint32_t address)
@@ -46,8 +59,40 @@ uint32_t readWord(const uint8_t *rdram, uint32_t address)
     return value;
 }
 
+void trapDescription(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool here)
+{
+    const uint32_t text = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+    const uint32_t trap = callGame(rdram, ctx, runtime, kCastToTrap, {getRegU32(ctx, 18)});
+    const uint32_t record = trap ? readWord(rdram, trap + kTrapRecord) : 0u;
+    if (!text || !record || text + kDescriptionBytes > PS2_RAM_SIZE)
+    {
+        return;
+    }
+    const bool caught = static_cast<int16_t>(readWord(rdram, record + kRecordCaught) & 0xFFFFu) > 0;
+    const std::string place = here ? std::string() : rg::insectcare::trapPlace(rdram, record);
+    char *buffer = reinterpret_cast<char *>(rdram + text);
+    char line[kDescriptionBytes] = {};
+    if (!place.empty())
+    {
+        std::snprintf(line, sizeof(line), "Set at %s.", place.c_str());
+    }
+    else
+    {
+        std::snprintf(line, sizeof(line), "%s", buffer);
+    }
+    const size_t length = strnlen(line, sizeof(line) - 1u);
+    std::snprintf(line + length, sizeof(line) - length, "\n%s",
+                  caught ? "An Insector is inside!" : "Nothing caught yet.");
+    std::memcpy(buffer, line, std::strlen(line) + 1u);
+}
+
 void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    const uint32_t returnPc = getRegU32(ctx, 31);
+    if (g_enabled.load(std::memory_order_relaxed) && (returnPc == kTrapHereReturn || returnPc == kTrapElsewhereReturn))
+    {
+        trapDescription(rdram, ctx, runtime, returnPc == kTrapHereReturn);
+    }
     if (g_enabled.load(std::memory_order_relaxed) && getRegU32(ctx, 31) == kNameShownReturn &&
         (getRegU32(ctx, 6) & 0x1FFFFFFFu) == kNameBuffer)
     {
