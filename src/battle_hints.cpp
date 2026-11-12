@@ -1,6 +1,7 @@
 #include "battle_hints.h"
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -23,7 +24,7 @@ constexpr uint32_t kBattleUnitOnHit = 0x003B2210u;
 constexpr uint32_t kObjectStep = 0x002CF580u;
 constexpr uint32_t kMesShowText = 0x00278E90u;
 // How long the game's own tips stay up, in frames.
-constexpr uint32_t kShowFrames = 0x5Au;
+constexpr uint32_t kShowFrames = 0x5Au, kLongestFrames = 360u;
 // What the game is doing: exploring the field, or in a battle.
 constexpr uint32_t kGameMode = 0x004B51A0u;
 constexpr uint32_t kModeField = 6u;
@@ -133,7 +134,10 @@ void objectStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         std::memcpy(rdram + (g_text & 0x1FFFFFFFu), g_pendingText, sizeof(g_pendingText));
         setRegister(ctx, 4, g_text);
         setRegister(ctx, 5, 0u);
-        setRegister(ctx, 6, kShowFrames);
+        // Long enough to read: the game's 90 frames for a line, more for a longer message (a
+        // trap's message of three lines went before it could be read; Dah, 2026-11-12).
+        const size_t length = strnlen(g_pendingText, sizeof(g_pendingText));
+        setRegister(ctx, 6, std::clamp<uint32_t>(static_cast<uint32_t>(length) * 4u, kShowFrames, kLongestFrames));
         // No position of its own (negative), as the game's tips.
         ctx->f[12] = -1.0f;
         ctx->f[13] = -1.0f;

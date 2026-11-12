@@ -242,9 +242,8 @@ void setPlacement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         }
         // The trap counts as out once the game has placed it: one more than now.
         const size_t out = trapsOut(rdram, ctx, runtime).size() + 1u;
-        std::string text = place.empty() ? "Trap set." : "Trap set at " + place + ".";
-        text += "\nThe food inside draws Insectors in a few minutes;\nthe Info Edge alarm tells you when one is caught.";
-        text += "\nTraps out: " + std::to_string(out) + ".";
+        std::string text = place.empty() ? "Trap set" : "Trap set at " + place;
+        text += " (" + std::to_string(out) + " out).\nThe Info Edge alarm tells you of a catch.";
         rg::battlehints::say(text.c_str());
     }
     g_setPlacement(rdram, ctx, runtime);
