@@ -114,10 +114,88 @@ void gaugeEmpty(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
 }
 
+// RG_GUN_PROBE=1 (test only): the action scripts' gauge command (CharaCmdUseAtg
+// 0x22B840: a0 the action, a2 its kind), the gauge's one-off use (0x214010: a0 the
+// character) and the gun's shot command (CharaCmdGunShoot 0x228F80), each call logged
+// with its result and the gauge (+0x1C4) and spent flag (+0x1C8).
+PS2Runtime::RecompiledFunction g_useAtg = nullptr, g_useOnce = nullptr, g_gunShoot = nullptr;
+PS2Runtime::RecompiledFunction g_joBullet = nullptr;
+PS2Runtime::RecompiledFunction g_getGauge = nullptr;
+void getGauge(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    g_getGauge(rdram, ctx, runtime);
+    static uint32_t seen[64] = {};
+    static int count = 0;
+    for (int i = 0; i < count; ++i)
+        if (seen[i] == ra)
+            return;
+    if (count < 64)
+    {
+        seen[count++] = ra;
+        std::fprintf(stderr, "[gunprobe] getGauge from %08X -> %d\n", ra, static_cast<int32_t>(getRegU32(ctx, 2)));
+    }
+}
+int g_probeLines = 0;
+void probeLine(const char *what, uint8_t *rdram, uint32_t chara, R5900Context *ctx, uint32_t ra)
+{
+    if (g_probeLines++ > 400)
+        return;
+    float gauge = -1.0f;
+    uint8_t spent = 0xFF;
+    read(rdram, chara + 0x1C4u, gauge);
+    read(rdram, chara + 0x1C8u, spent);
+    std::fprintf(stderr, "[gunprobe] %s from %08X a0 %08X a1 %08X a2 %d -> %d | gauge %.0f spent %u\n", what, ra,
+                 getRegU32(ctx, 4), getRegU32(ctx, 5), static_cast<int32_t>(getRegU32(ctx, 6)),
+                 static_cast<int32_t>(getRegU32(ctx, 2)), gauge, spent & 1u);
+}
+uint32_t g_probeChara = 0u;
+void useAtg(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    R5900Context before = *ctx;
+    g_useAtg(rdram, ctx, runtime);
+    before.r[2] = ctx->r[2];
+    probeLine("useAtg", rdram, g_probeChara, &before, ra);
+}
+void useOnce(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    g_probeChara = getRegU32(ctx, 4);
+    R5900Context before = *ctx;
+    g_useOnce(rdram, ctx, runtime);
+    before.r[2] = ctx->r[2];
+    probeLine("useOnce", rdram, g_probeChara, &before, ra);
+}
+void joBullet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    R5900Context before = *ctx;
+    g_joBullet(rdram, ctx, runtime);
+    before.r[2] = ctx->r[2];
+    probeLine("joBullet", rdram, g_probeChara, &before, ra);
+}
+void gunShoot(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    R5900Context before = *ctx;
+    g_gunShoot(rdram, ctx, runtime);
+    before.r[2] = ctx->r[2];
+    probeLine("gunShoot", rdram, g_probeChara, &before, ra);
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
 {
+    if (std::getenv("RG_GUN_PROBE"))
+    {
+        rg::timing::hookFunction(runtime, 0x0022B840u, &useAtg, g_useAtg);
+        rg::timing::hookFunction(runtime, 0x00214010u, &useOnce, g_useOnce);
+        rg::timing::hookFunction(runtime, 0x00228F80u, &gunShoot, g_gunShoot);
+        rg::timing::hookFunction(runtime, 0x00229760u, &joBullet, g_joBullet);
+        rg::timing::hookFunction(runtime, 0x002EF660u, &getGauge, g_getGauge);
+    }
     rg::timing::hookFunction(runtime, kGaugeEmpty, &gaugeEmpty, g_gaugeEmpty);
     if (const char *value = std::getenv("RG_GUN_RELOAD"))
     {
@@ -129,6 +207,11 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] guns reload the game's way\n");
     }
+}
+
+bool separateGauge()
+{
+    return g_separate.load(std::memory_order_relaxed);
 }
 
 void setSeparateGauge(bool on)

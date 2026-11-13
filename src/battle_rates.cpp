@@ -1,4 +1,5 @@
 #include "battle_rates.h"
+#include "gun_reload.h"
 
 #include "transporter_reward.h"
 
@@ -7,10 +8,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
 
 #include <smmintrin.h>
 
 #include "ps2_runtime.h"
+#include "Stubs/Pad.h"
 #include "scene_timing.h"
 
 namespace rg::battlerates
@@ -51,6 +54,10 @@ constexpr uint32_t kWeaponAttrReturn = 0x003A2EE8u;
 // CharaActionGaugeSpend(chara, kind), and the gauge it takes from.
 constexpr uint32_t kActionGaugeSpend = 0x003ABCA0u;
 constexpr uint32_t kActionGauge = 0x1C4u;
+// The gauge's flags (bit 0: spent).
+constexpr uint32_t kGaugeFlags = 0x1C8u;
+constexpr uint32_t kActionGaugeMax = 0x00465CD0u;
+constexpr uint32_t kButtonSquare = 0x80u;
 // InvAddItemCore(inventory, id, place, count, ...), its calls for a drop
 // (the bag, then the storage when the bag is full), and the results' items:
 // how many kinds, then an entry of an id and a count (99 at most) each.
@@ -67,6 +74,12 @@ PS2Runtime::RecompiledFunction g_encounterDistTick = nullptr;
 PS2Runtime::RecompiledFunction g_battleCalcResults = nullptr;
 PS2Runtime::RecompiledFunction g_partyAddMoney = nullptr;
 PS2Runtime::RecompiledFunction g_actionGaugeRegen = nullptr;
+constexpr uint32_t kUnitActionGaugeRegen = 0x003BD520u;
+PS2Runtime::RecompiledFunction g_unitActionGaugeRegen = nullptr;
+// The gauge's setter (UnitSetActionGauge, 0x3B6580: a0 the unit, f12 the value; it
+// clamps to the maximum at 0x465CD0 and keeps the spent flag at +0x1C8).
+constexpr uint32_t kSetActionGauge = 0x003B6580u;
+PS2Runtime::RecompiledFunction g_setActionGauge = nullptr;
 PS2Runtime::RecompiledFunction g_randFloat = nullptr;
 PS2Runtime::RecompiledFunction g_weaponAddGrowth = nullptr;
 PS2Runtime::RecompiledFunction g_weaponAddAttr = nullptr;
@@ -252,14 +265,110 @@ bool inParty(const uint8_t *rdram, uint32_t chara)
     return false;
 }
 
-void actionGaugeRegen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+void actionGaugeRegenWith(PS2Runtime::RecompiledFunction original, uint8_t *rdram, R5900Context *ctx,
+                          PS2Runtime *runtime)
 {
     const int percent = g_actionGauge.load(std::memory_order_relaxed);
     if (percent != 100 && inParty(rdram, getRegU32(ctx, 4)))
     {
         ctx->f[12] *= static_cast<float>(percent) / 100.0f;
     }
-    g_actionGaugeRegen(rdram, ctx, runtime);
+    original(rdram, ctx, runtime);
+}
+
+// Each frame, before UnitBaseUpdate (0x3B0BF0, a0 the unit) runs for a unit: the gun's
+// button lifts the spent flag (below).
+void gaugeBeforeUpdate(uint8_t *rdram, uint32_t unit)
+{
+    // RG_GUN_PROBE (test only): the unit's gauge, its flags (+0x1C8, bit 0 spent) and
+    // the pad's buttons, every 120 frames. Lifting the spent flag and lending the gauge
+    // while the gun's button was held did not let the gun fire on a spent gauge
+    // (2026-11-13): what stops it is still to find.
+    if (rg::gunreload::separateGauge() && inParty(rdram, unit))
+    {
+        uint32_t buttons = 0u;
+        const uint32_t chara = unit & 0x1FFFFFFFu;
+        uint8_t flags = 0u;
+        if (readGuest(rdram, chara + kGaugeFlags, flags))
+        {
+            // The pad's last packet as the game got it: byte 3 is L2 R2 L1 R1 Triangle
+            // Circle Cross Square, low when held (the game's word at 0x4B2574 is the
+            // field's only).
+            const uint8_t byte3 = ps2_stubs::getPadDebugSnapshot().ports[0][0].lastData[3];
+            buttons = static_cast<uint8_t>(~byte3);
+            const bool gun = (buttons & kButtonSquare) != 0u;
+            static const bool probe = std::getenv("RG_GUN_PROBE") != nullptr;
+            static int frames = 0;
+            if (probe && (++frames % 120) == 0)
+            {
+                float g = 0.0f;
+                readGuest(rdram, chara + kActionGauge, g);
+                std::fprintf(stderr, "[gunprobe] unit %08X buttons %08X flags %02X gauge %.0f\n", chara, buttons, flags, g);
+            }
+        }
+    }
+}
+
+// And after it: RG_GAUGE_DRAIN (test only) and the full gauge, through the setter.
+void gaugeAfterUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t unit)
+{
+    // RG_GAUGE_DRAIN=1 (test only): the party's gauge kept at 0 through its setter.
+    static const bool drain = std::getenv("RG_GAUGE_DRAIN") != nullptr;
+    if (drain && inParty(rdram, unit))
+    {
+        static bool told = false;
+        if (!told && g_setActionGauge)
+        {
+            told = true;
+            R5900Context call = *ctx;
+            call.f[12] = 0.0f;
+            call.r[4] = _mm_set_epi64x(0, unit);
+            g_setActionGauge(rdram, &call, runtime);
+            float after = -1.0f;
+            readGuest(rdram, unit + kActionGauge, after);
+            std::fprintf(stderr, "[gunprobe] setter to 0 left %.0f\n", after);
+        }
+        const float zero = 0.0f;
+        std::memcpy(rdram + ((unit + kActionGauge) & 0x1FFFFFFFu), &zero, sizeof(zero));
+        rdram[(unit + kGaugeFlags) & 0x1FFFFFFFu] |= 1u;
+    }
+    // Full Action Gauge: kept at the most the setter allows (it clamps to the maximum at
+    // 0x465CD0) every frame, whatever spent it (the attacks' cost alone was put back
+    // before, and the gauge still ran out slowly).
+    if (g_fullActionGauge.load(std::memory_order_relaxed) && inParty(rdram, unit))
+    {
+        int32_t most = 0;
+        if (readGuest(rdram, kActionGaugeMax, most) && most > 0)
+        {
+            const float full = static_cast<float>(most);
+            std::memcpy(rdram + ((unit + kActionGauge) & 0x1FFFFFFFu), &full, sizeof(full));
+            rdram[(unit + kGaugeFlags) & 0x1FFFFFFFu] &= static_cast<uint8_t>(~1u);
+        }
+    }
+}
+
+PS2Runtime::RecompiledFunction g_unitBaseUpdate = nullptr;
+constexpr uint32_t kUnitBaseUpdate = 0x003B0BF0u;
+
+void unitBaseUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t unit = getRegU32(ctx, 4);
+    gaugeBeforeUpdate(rdram, unit);
+    R5900Context saved = *ctx;
+    g_unitBaseUpdate(rdram, ctx, runtime);
+    gaugeAfterUpdate(rdram, &saved, runtime, unit);
+}
+
+// Two classes' refills (0x3B6490 and UnitActionGaugeRegen 0x3BD520, the party's), the
+// same arguments: both go through the same handler.
+void actionGaugeRegen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    actionGaugeRegenWith(g_actionGaugeRegen, rdram, ctx, runtime);
+}
+
+void unitActionGaugeRegen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    actionGaugeRegenWith(g_unitActionGaugeRegen, rdram, ctx, runtime);
 }
 
 // An attack's cost, put back.
@@ -288,6 +397,7 @@ void setFrom(const char *name, void (*set)(int))
 
 void install(PS2Runtime &runtime)
 {
+    g_setActionGauge = runtime.lookupFunction(kSetActionGauge);
     setFrom("RG_ENCOUNTER_RATE", &setEncounterRate);
     setFrom("RG_BATTLE_EXPERIENCE", &setExperience);
     setFrom("RG_BATTLE_MONEY", &setMoney);
@@ -302,6 +412,8 @@ void install(PS2Runtime &runtime)
         rg::timing::hookFunction(runtime, kBattleCalcResults, &battleCalcResults, g_battleCalcResults) &&
         rg::timing::hookFunction(runtime, kPartyAddMoney, &partyAddMoney, g_partyAddMoney) &&
         rg::timing::hookFunction(runtime, kActionGaugeRegen, &actionGaugeRegen, g_actionGaugeRegen) &&
+        rg::timing::hookFunction(runtime, kUnitActionGaugeRegen, &unitActionGaugeRegen, g_unitActionGaugeRegen) &&
+        rg::timing::hookFunction(runtime, kUnitBaseUpdate, &unitBaseUpdate, g_unitBaseUpdate) &&
         rg::timing::hookFunction(runtime, kRandFloat, &randFloat, g_randFloat) &&
         rg::timing::hookFunction(runtime, kWeaponAddGrowth, &weaponAddGrowth, g_weaponAddGrowth) &&
         rg::timing::hookFunction(runtime, kWeaponAddAttr, &weaponAddAttr, g_weaponAddAttr) &&

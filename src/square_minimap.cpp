@@ -34,6 +34,8 @@ constexpr uint32_t kPeopleNextReturn = 0x00327080u;
 constexpr uint32_t kPeopleColourReturn = 0x00327044u;
 constexpr uint32_t kPersonKind = 0x08u;
 constexpr uint32_t kPersonFlags = 0x48u;
+// +0x56 bit 0: the people's pass also wants it (Silma still had no dot with the others lent).
+constexpr uint32_t kPersonShown = 0x56u;
 // The corner map's window, 160 by 144 (MinimapSetNormalView): square here.
 constexpr uint32_t kSetWinSize = 0x00324C50u;
 constexpr int32_t kNormalWidth = 0xA0, kNormalHeight = 0x90, kSquare = 0x90;
@@ -102,6 +104,7 @@ std::atomic<bool> g_reveal{true};
 uint32_t g_lent = 0u;
 int16_t g_lentKind = 0;
 int32_t g_lentFlags = 0;
+uint8_t g_lentShown = 0;
 uint32_t g_dot[3] = {0x80u, 0x80u, 0x80u};
 std::atomic<bool> g_enabled{true};
 
@@ -370,6 +373,7 @@ void giveBack(uint8_t *rdram)
     {
         std::memcpy(rdram + g_lent + kPersonKind, &g_lentKind, sizeof(g_lentKind));
         std::memcpy(rdram + g_lent + kPersonFlags, &g_lentFlags, sizeof(g_lentFlags));
+        rdram[g_lent + kPersonShown] = g_lentShown;
         g_lent = 0u;
     }
 }
@@ -420,11 +424,29 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     // An orb is drawn without the map's bit (+0x48 bit 0; NpcObjDrawIcons reads only
     // +0x48 & 0x3E): Silma, a blue orb in the Gladius tower, had none and no dot. The
     // bit is lent with the pointer's kind and given back with the next person.
-    if (orbColour(flags, g_dot) && (!(kind & 6) || !(flags & 1)))
+    const uint8_t shown = rdram[person + kPersonShown];
+    // Each person with an orb the pass meets, logged once (at most 32): who it lets
+    // through and what their record says ("[orb] ...", for Silma's case).
+    if (flags & 0x1E)
+    {
+        static uint32_t seen[32] = {};
+        static int count = 0;
+        bool known = false;
+        for (int i = 0; i < count; ++i)
+            known = known || seen[i] == person;
+        if (!known && count < 32)
+        {
+            seen[count++] = person;
+            std::fprintf(stderr, "[orb] person %08X kind %d flags %X shown %u\n", person, kind, flags, shown);
+        }
+    }
+    if (orbColour(flags, g_dot) && (!(kind & 6) || !(flags & 1) || !(shown & 1)))
     {
         g_lent = person;
         g_lentKind = kind;
         g_lentFlags = flags;
+        g_lentShown = shown;
+        rdram[person + kPersonShown] = static_cast<uint8_t>(shown | 1u);
         const int16_t lent = static_cast<int16_t>(kind | 2);
         std::memcpy(rdram + person + kPersonKind, &lent, sizeof(lent));
         const int32_t shown = flags | 1;

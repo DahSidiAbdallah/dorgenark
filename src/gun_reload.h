@@ -27,5 +27,7 @@ void install(PS2Runtime &runtime);
 
 void setEnabled(bool on);
 void setSeparateGauge(bool on);
+// Whether the gun spends its ammo alone (the separate gauges).
+bool separateGauge();
 
 } // namespace rg::gunreload
