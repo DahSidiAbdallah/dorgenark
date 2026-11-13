@@ -685,7 +685,7 @@ public:
         // (once per code image and entry), its MSCNTs run the chunks; or the
         // MSCAL is the chunk (drawsAtCall).
         const rg::vu1native::Program *native = nullptr;
-        // This chunk's mode: skip's, but one chunk in kVerifyEvery is checked
+        // This chunk's mode: skip's, but with RG_VU1_VERIFY_EVERY one chunk in N is checked
         // instead (the VU1 runs it and draws it; the native build is compared),
         // so a native program that differs anywhere in play shows in the log.
         rg::vu1native::Mode mode = g_nativeMode;
@@ -728,6 +728,29 @@ public:
                 // chunk after native ones starts from the registers the last VU1
                 // run left. In play faint shadows flashed on the characters, gone
                 // with the native VU1 off. RG_VU1_NATIVE_SHADOWS=1 keeps them native.
+                // RG_VU1_NATIVE_EXCLUDE=strip,outline,overlay,particles,projector:
+                // those kinds on the VU1 too (for finding which one misbehaves).
+                static const uint32_t excluded = [] {
+                    uint32_t mask = 0u;
+                    const char *value = std::getenv("RG_VU1_NATIVE_EXCLUDE");
+                    const std::string list = value ? value : "";
+                    const std::pair<const char *, rg::vu1native::Kind> names[] = {
+                        {"strip", rg::vu1native::Kind::Strip},       {"outline", rg::vu1native::Kind::Outline},
+                        {"overlay", rg::vu1native::Kind::Overlay},   {"particles", rg::vu1native::Kind::Particles},
+                        {"projector", rg::vu1native::Kind::Projector}};
+                    for (const auto &[name, kind] : names)
+                    {
+                        if (list.find(name) != std::string::npos)
+                        {
+                            mask |= 1u << static_cast<uint32_t>(kind);
+                        }
+                    }
+                    return mask;
+                }();
+                if (!reason && (excluded & (1u << static_cast<uint32_t>(m_nativeProgram->kind))) != 0u)
+                {
+                    reason = "excluded by RG_VU1_NATIVE_EXCLUDE";
+                }
                 static const bool nativeShadows = std::getenv("RG_VU1_NATIVE_SHADOWS") != nullptr;
                 if (!reason && !nativeShadows && g_nativeMode != rg::vu1native::Mode::Check &&
                     m_nativeProgram->kind == rg::vu1native::Kind::Shadow)
@@ -745,7 +768,16 @@ public:
                 else
                 {
                     native = m_nativeProgram;
-                    if (g_nativeMode == rg::vu1native::Mode::Skip && m_verifyCount++ % kVerifyEvery == 0u)
+                    // RG_VU1_VERIFY_EVERY=N: one chunk in N checked (off unless set).
+                    // On by default it made the characters flash: frame by frame at
+                    // 2x in the tower, 19 frames of 240 had a one-frame dark patch
+                    // on them with it, none without it or with the VU1 alone.
+                    static const uint32_t verifyEvery = [] {
+                        const char *value = std::getenv("RG_VU1_VERIFY_EVERY");
+                        return value ? static_cast<uint32_t>(std::strtoul(value, nullptr, 10)) : 0u;
+                    }();
+                    if (g_nativeMode == rg::vu1native::Mode::Skip && verifyEvery != 0u &&
+                        m_verifyCount++ % verifyEvery == 0u)
                     {
                         mode = rg::vu1native::Mode::Check;
                     }
@@ -992,7 +1024,6 @@ private:
     uint32_t m_nativePC = 0u;
     uint32_t m_checkCount = 0u;
     uint32_t m_verifyCount = 0u;
-    static constexpr uint32_t kVerifyEvery = 64u;
     rg::vu1native::Monitor m_nativeMonitor{g_nativeMode};
     std::vector<std::vector<uint8_t>> m_nativePackets;
     GSNativeMesh m_nativeMesh;
