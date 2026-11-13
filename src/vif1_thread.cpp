@@ -685,6 +685,10 @@ public:
         // (once per code image and entry), its MSCNTs run the chunks; or the
         // MSCAL is the chunk (drawsAtCall).
         const rg::vu1native::Program *native = nullptr;
+        // This chunk's mode: skip's, but one chunk in kVerifyEvery is checked
+        // instead (the VU1 runs it and draws it; the native build is compared),
+        // so a native program that differs anywhere in play shows in the log.
+        rg::vu1native::Mode mode = g_nativeMode;
         if (g_nativeMode != rg::vu1native::Mode::Off)
         {
             if (!resume)
@@ -720,6 +724,10 @@ public:
                 else
                 {
                     native = m_nativeProgram;
+                    if (g_nativeMode == rg::vu1native::Mode::Skip && m_verifyCount++ % kVerifyEvery == 0u)
+                    {
+                        mode = rg::vu1native::Mode::Check;
+                    }
                     if (gpu)
                     {
                         rg::vu1native::buildMesh(*native, memory.getVU1Data(), top, m_nativePackets, m_nativeMesh);
@@ -733,9 +741,9 @@ public:
             }
             m_nativeMonitor.tick();
         }
-        if (!native || (g_nativeMode != rg::vu1native::Mode::Skip && g_nativeMode != rg::vu1native::Mode::Gpu))
+        if (!native || (mode != rg::vu1native::Mode::Skip && mode != rg::vu1native::Mode::Gpu))
         {
-            if (native && g_nativeMode == rg::vu1native::Mode::Check)
+            if (native && mode == rg::vu1native::Mode::Check)
             {
                 m_vu1Packets.clear();
                 t_vu1Packets = &m_vu1Packets;
@@ -743,7 +751,7 @@ public:
                 m_checkData.assign(memory.getVU1Data(), memory.getVU1Data() + PS2_VU1_DATA_SIZE);
                 m_checkState = vu1.state();
             }
-            t_dropVu1Packets = native && g_nativeMode == rg::vu1native::Mode::Replace;
+            t_dropVu1Packets = native && mode == rg::vu1native::Mode::Replace;
             static const bool replay = rg::vu1replay::enabled();
             if (replay)
             {
@@ -769,7 +777,7 @@ public:
         }
         if (native)
         {
-            if (g_nativeMode == rg::vu1native::Mode::Check)
+            if (mode == rg::vu1native::Mode::Check)
             {
                 const char *kind = m_nativeMonitor.check(*native, m_vu1Packets, m_nativePackets);
                 if (!kind && !rg::vu1native::memoryEffectsMatch(*native, m_checkData.data(), top,
@@ -792,12 +800,12 @@ public:
                 {
                     deliverPacket(m_runtime.gs(), packet.data(), static_cast<uint32_t>(packet.size()));
                 }
-                if (g_nativeMode == rg::vu1native::Mode::Gpu && rg::vu1native::hasMesh(*native))
+                if (mode == rg::vu1native::Mode::Gpu && rg::vu1native::hasMesh(*native))
                 {
                     deliverMesh(m_runtime.gs(), m_nativeMesh);
                 }
                 // What the VU1 would have left in its memory, where it did not run.
-                if (g_nativeMode != rg::vu1native::Mode::Replace)
+                if (mode != rg::vu1native::Mode::Replace)
                 {
                     rg::vu1native::applyMemoryEffects(*native, memory.getVU1Data(), top);
                 }
@@ -962,6 +970,8 @@ private:
     uint64_t m_nativeGeneration = ~0ull;
     uint32_t m_nativePC = 0u;
     uint32_t m_checkCount = 0u;
+    uint32_t m_verifyCount = 0u;
+    static constexpr uint32_t kVerifyEvery = 64u;
     rg::vu1native::Monitor m_nativeMonitor{g_nativeMode};
     std::vector<std::vector<uint8_t>> m_nativePackets;
     GSNativeMesh m_nativeMesh;

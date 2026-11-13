@@ -10,6 +10,7 @@
 #include <limits>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #include <xmmintrin.h>
@@ -1674,7 +1675,12 @@ void buildMesh(const Program &program, const uint8_t *data, uint32_t top,
 Mode modeFromEnvironment()
 {
     const char *value = std::getenv("RG_VU1_NATIVE");
-    if (!value || std::strcmp(value, "0") == 0)
+    // Skip unless set: the native builds instead of the VU1 where they exist (output
+    // identical: check mode, 1.9 million chunks in the Gladius tower, differ 0; VU1
+    // thread 54% -> 40% busy at 5x). RG_VU1_NATIVE=0 leaves everything to the VU1.
+    if (!value)
+        return Mode::Skip;
+    if (std::strcmp(value, "0") == 0)
         return Mode::Off;
     if (std::strcmp(value, "check") == 0)
         return Mode::Check;
@@ -1760,22 +1766,28 @@ void Monitor::tick()
     {
         left += " [" + reason + "]=" + std::to_string(count);
     }
-    std::fprintf(stderr, "[vu1native] %s: native chunks%s; left to the VU1%s", 
-                 m_mode == Mode::Check  ? "check"
-                 : m_mode == Mode::Skip ? "skip"
-                 : m_mode == Mode::Gpu  ? "gpu"
-                                        : "replace",
-                 line.empty() ? " none" : line.c_str(), left.empty() ? " none" : left.c_str());
-    if (m_mode == Mode::Check)
+    // Written from a thread of its own: on the VIF1 thread the write to the log
+    // held it ~65 ms each time (a long frame every other second).
+    std::string out = std::string("[vu1native] ") +
+                      (m_mode == Mode::Check  ? "check"
+                       : m_mode == Mode::Skip ? "skip"
+                       : m_mode == Mode::Gpu  ? "gpu"
+                                              : "replace") +
+                      ": native chunks" + (line.empty() ? std::string(" none") : line) + "; left to the VU1" +
+                      (left.empty() ? std::string(" none") : left);
+    if (m_mode == Mode::Check || m_checked != 0u)
     {
-        std::fprintf(stderr, "; checked %llu, differ %llu", static_cast<unsigned long long>(m_checked),
-                     static_cast<unsigned long long>(m_differ));
+        out += "; checked " + std::to_string(m_checked) + ", differ " + std::to_string(m_differ);
         for (const auto &[kind, count] : m_kinds)
         {
-            std::fprintf(stderr, " [%s]=%llu", kind.c_str(), static_cast<unsigned long long>(count));
+            out += " [" + kind + "]=" + std::to_string(count);
         }
     }
-    std::fprintf(stderr, "\n");
+    out += "\n";
+    std::thread([text = std::move(out)] {
+        std::fwrite(text.data(), 1u, text.size(), stderr);
+        std::fflush(stderr);
+    }).detach();
 }
 
 } // namespace rg::vu1native
