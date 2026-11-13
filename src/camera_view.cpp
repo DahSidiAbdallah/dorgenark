@@ -24,6 +24,13 @@ namespace
 constexpr uint32_t kViewSetProjection = 0x00143000u;
 constexpr uint32_t kCameraSetPresetParams = 0x00309100u;
 constexpr uint32_t kCameraSetDefaultParams = 0x00309260u;
+// The other writers of a camera's distances: a mode's (CameraModeSetupZoom and
+// CameraModeSetupMaybe, through CameraApplyMode) and a whole camera's copy
+// (CameraObjAssign, dst a0, src a1). Unseen, they put the game's own distances back
+// and the setting went with them until the next area.
+constexpr uint32_t kCameraModeSetupZoom = 0x00308A60u;
+constexpr uint32_t kCameraModeSetupMaybe = 0x00308DF0u;
+constexpr uint32_t kCameraObjAssign = 0x002F72A0u;
 constexpr uint32_t kCameraOrbitControl = 0x00161260u;
 // The sticks, left and right and up and down (PadGetAnalogLXNorm, LYNorm,
 // RXNorm and RYNorm), and the calls to them of the cameras that turn by a
@@ -57,6 +64,9 @@ PS2Runtime::RecompiledFunction g_viewSetProjection = nullptr;
 PS2Runtime::RecompiledFunction g_cameraSetPresetParams = nullptr;
 PS2Runtime::RecompiledFunction g_cameraSetDefaultParams = nullptr;
 PS2Runtime::RecompiledFunction g_cameraOrbitControl = nullptr;
+PS2Runtime::RecompiledFunction g_cameraModeSetupZoom = nullptr;
+PS2Runtime::RecompiledFunction g_cameraModeSetupMaybe = nullptr;
+PS2Runtime::RecompiledFunction g_cameraObjAssign = nullptr;
 PS2Runtime::RecompiledFunction g_padReads[std::size(kPadReads)] = {};
 std::atomic<int> g_fieldOfView{kGameFieldOfView};
 std::atomic<int> g_distance{100};
@@ -184,6 +194,63 @@ void cameraSetDefaultParams(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     const uint32_t camera = getRegU32(ctx, 4);
     g_cameraSetDefaultParams(rdram, ctx, runtime);
     distancesWritten(rdram, camera + kDistanceBlock);
+}
+
+void cameraModeSetupZoom(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t camera = getRegU32(ctx, 4);
+    g_cameraModeSetupZoom(rdram, ctx, runtime);
+    distancesWritten(rdram, camera + kDistanceBlock);
+}
+
+void cameraModeSetupMaybe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t camera = getRegU32(ctx, 4);
+    g_cameraModeSetupMaybe(rdram, ctx, runtime);
+    distancesWritten(rdram, camera + kDistanceBlock);
+}
+
+// A camera copied onto another: the copy's distances are the source's, at the
+// source's percentage, so it takes the source's base too.
+void cameraObjAssign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t to = (getRegU32(ctx, 4) + kDistanceBlock) & 0x1FFFFFFFu;
+    const uint32_t from = (getRegU32(ctx, 5) + kDistanceBlock) & 0x1FFFFFFFu;
+    g_cameraObjAssign(rdram, ctx, runtime);
+    if (to == 0u || to + 8u > PS2_RAM_SIZE || to == from)
+    {
+        return;
+    }
+    const Distances *source = nullptr;
+    for (const Distances &known : g_cameras)
+    {
+        if (known.block == from)
+        {
+            source = &known;
+        }
+    }
+    if (!source)
+    {
+        distancesWritten(rdram, to);
+        return;
+    }
+    Distances *target = nullptr;
+    for (Distances &known : g_cameras)
+    {
+        if (known.block == to)
+        {
+            target = &known;
+        }
+    }
+    if (!target)
+    {
+        target = &g_cameras[g_nextCamera];
+        g_nextCamera = (g_nextCamera + 1u) % g_cameras.size();
+    }
+    const Distances copy = *source;
+    *target = copy;
+    target->block = to;
+    writeDistances(rdram, *target, g_distance.load(std::memory_order_relaxed));
 }
 
 // What a frame's turn by the stick is multiplied by: the frame's share of a
@@ -553,7 +620,10 @@ void install(PS2Runtime &runtime)
         std::fprintf(stderr, "[rg] the field of view stays the game's\n");
     }
     if (!rg::timing::hookFunction(runtime, kCameraSetPresetParams, &cameraSetPresetParams, g_cameraSetPresetParams) ||
-        !rg::timing::hookFunction(runtime, kCameraSetDefaultParams, &cameraSetDefaultParams, g_cameraSetDefaultParams))
+        !rg::timing::hookFunction(runtime, kCameraSetDefaultParams, &cameraSetDefaultParams, g_cameraSetDefaultParams) ||
+        !rg::timing::hookFunction(runtime, kCameraModeSetupZoom, &cameraModeSetupZoom, g_cameraModeSetupZoom) ||
+        !rg::timing::hookFunction(runtime, kCameraModeSetupMaybe, &cameraModeSetupMaybe, g_cameraModeSetupMaybe) ||
+        !rg::timing::hookFunction(runtime, kCameraObjAssign, &cameraObjAssign, g_cameraObjAssign))
     {
         std::fprintf(stderr, "[rg] the camera distance stays the game's\n");
     }
