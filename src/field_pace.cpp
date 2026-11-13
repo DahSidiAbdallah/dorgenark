@@ -359,7 +359,9 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 moveFlags |= kMoveFlagRunning;
                 std::memcpy(rdram + c + kCharaMoveFlags, &moveFlags, sizeof(moveFlags));
             }
-            smoothFacing(rdram, c);
+            static const bool smooth = std::getenv("RG_ALLY_SMOOTH") == nullptr || *std::getenv("RG_ALLY_SMOOTH") != '0';
+            if (smooth)
+                smoothFacing(rdram, c);
         }
         // RG_ALLY_FRAMES: the first follower's place at each call, with the time, to see whether
         // it moves every frame or every other.
