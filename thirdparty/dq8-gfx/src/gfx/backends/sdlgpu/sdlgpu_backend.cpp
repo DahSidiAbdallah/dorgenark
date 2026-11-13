@@ -5385,13 +5385,14 @@ void SdlGpuBackend::Initialize(uint8_t *vram, uint32_t vramSize) {
     // DQ8_GFX_EFFECT_SCALE=N (Rogue Galaxy: added): Rogue Galaxy's two blur
     // buffers, 192x192 at 0x2C40 (a zoom streak, twenty passes of it added
     // to itself a frame) and 0x3800 (a glow, six), at scale N, 2 unless set;
-    // 0 keeps them at the scene's. DQ8_GFX_EFFECT_BASES=hex,hex names others.
+    // 0 keeps them at the scene's; and the bloom buffer at 0x2A00 (see
+    // GsTargetCache). DQ8_GFX_EFFECT_BASES=hex,hex names others.
     {
         const char *scaleValue = std::getenv("DQ8_GFX_EFFECT_SCALE");
         const uint32_t effectScale = scaleValue ? static_cast<uint32_t>(std::strtoul(scaleValue, nullptr, 10)) : 2u;
         std::vector<uint32_t> bases;
         const char *baseValue = std::getenv("DQ8_GFX_EFFECT_BASES");
-        for (const char *cursor = baseValue ? baseValue : "2c40,3800"; *cursor;) {
+        for (const char *cursor = baseValue ? baseValue : "2a00,2c40,3800"; *cursor;) {
             char *end = nullptr;
             const unsigned long base = std::strtoul(cursor, &end, 16);
             if (end == cursor)
