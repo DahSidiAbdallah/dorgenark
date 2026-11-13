@@ -142,15 +142,23 @@ constexpr Range kMenuDrawItemTabs{0x002A4EE0u, 0x002A53F0u};
 constexpr Range kShopSellTabs{0x0050E980u, 0x0050EC78u};
 constexpr Range kThinkMenuTabs{0x00520500u, 0x005207F4u};
 constexpr uint32_t kWidgetSprites = 0x20u;
-// With seven pages the item tabs ran from just past L1's icon to 39 short of R1's
-// (in the 640-wide layout: icons 64-96 and 432-464, tabs 97-393): MenuDrawItemTabs'
-// tab sprites (UiSetSpritePosSizeUv, returning to these) and their page numbers
-// (UiSetNumberPos 0x290F60, from 0x2A5124 and 0x2A51DC) go this far right, an even
-// gap each side.
+// In the bag a "?" spot opens (RevelationItemSelect and its Open, calling
+// MenuDrawItemTabs from these), seven pages and no SP tab ran the tabs from just
+// past L1's icon to 39 short of R1's (640-wide layout: icons 64-96 and 432-464, tabs
+// 97-393). There MenuDrawItemTabs' tab sprites (UiSetSpritePosSizeUv, returning to
+// these), the current tab's marks (UiSetWidgetPos 0x290F60) and the page counts
+// (text entries, x at +0, written before TextEntryAdd 0x3C7BA0 from 0x2A530C with
+// the entry in s1 and from 0x2A5388 in s0) go this far right: an even gap each side.
+// The Items menu's row, with its SP tab, stays as it is.
 constexpr int32_t kItemTabShift = 19;
+constexpr uint32_t kMenuDrawItemTabsEntry = 0x002A4EE0u;
+constexpr uint32_t kRevelationTabCalls[] = {0x00346CE4u, 0x00347254u};
 constexpr uint32_t kItemTabSpriteReturns[] = {0x002A4FB8u, 0x002A4FF0u, 0x002A503Cu, 0x002A5074u};
 constexpr uint32_t kUiSetNumberPos = 0x00290F60u;
 constexpr uint32_t kItemTabNumberReturns[] = {0x002A512Cu, 0x002A51E4u};
+constexpr uint32_t kTextEntryAdd = 0x003C7BA0u;
+constexpr uint32_t kTabCountReturnS1 = 0x002A5314u;
+constexpr uint32_t kTabCountReturnS0 = 0x002A5390u;
 constexpr uint32_t kWidgetNext = 0x8u;
 constexpr uint32_t kSpriteSize = 0x20u;
 constexpr uint32_t kItemTabSprites = 16u;
@@ -203,12 +211,16 @@ std::vector<std::pair<uint32_t, int16_t>> g_loadedSlots;
 unsigned g_equippable = 0u;
 PS2Runtime::RecompiledFunction g_uiSetSpritePosSizeUv = nullptr;
 PS2Runtime::RecompiledFunction g_uiSetNumberPos = nullptr;
+PS2Runtime::RecompiledFunction g_menuDrawItemTabs = nullptr;
+PS2Runtime::RecompiledFunction g_textEntryAdd = nullptr;
+// The game thread's: MenuDrawItemTabs is drawing the "?" bag's row.
+bool g_revelationTabs = false;
 
 template <size_t N>
 void shiftItemTab(R5900Context *ctx, const uint32_t (&returns)[N])
 {
     const uint32_t returnPc = getRegU32(ctx, 31);
-    if (std::find(std::begin(returns), std::end(returns), returnPc) != std::end(returns))
+    if (g_revelationTabs && std::find(std::begin(returns), std::end(returns), returnPc) != std::end(returns))
         ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(getRegU32(ctx, 6)) + kItemTabShift));
 }
 
@@ -216,6 +228,34 @@ void uiSetNumberPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     shiftItemTab(ctx, kItemTabNumberReturns);
     g_uiSetNumberPos(rdram, ctx, runtime);
+}
+
+void menuDrawItemTabs(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t returnPc = getRegU32(ctx, 31);
+    // RG_TAB_SHIFT_ALL=1 shifts the Items menu's row too (to check the shift without a "?" spot).
+    static const bool all = std::getenv("RG_TAB_SHIFT_ALL") != nullptr;
+    g_revelationTabs = g_biggerBag && (all || std::find(std::begin(kRevelationTabCalls), std::end(kRevelationTabCalls),
+                                                returnPc) != std::end(kRevelationTabCalls));
+    g_menuDrawItemTabs(rdram, ctx, runtime);
+    g_revelationTabs = false;
+}
+
+void textEntryAdd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t returnPc = getRegU32(ctx, 31);
+    if (g_revelationTabs && (returnPc == kTabCountReturnS1 || returnPc == kTabCountReturnS0))
+    {
+        const uint32_t entry = getRegU32(ctx, returnPc == kTabCountReturnS1 ? 17 : 16) & 0x1FFFFFFFu;
+        if (entry != 0u && entry + 2u <= PS2_RAM_SIZE)
+        {
+            int16_t x = 0;
+            std::memcpy(&x, rdram + entry, sizeof(x));
+            x = static_cast<int16_t>(x + kItemTabShift);
+            std::memcpy(rdram + entry, &x, sizeof(x));
+        }
+    }
+    g_textEntryAdd(rdram, ctx, runtime);
 }
 // The layouts' lists we copied, by address, and our copy of each: a menu
 // opened again reloads its layout, often where it was.
@@ -716,6 +756,8 @@ void install(PS2Runtime &runtime)
         !rg::timing::hookFunction(runtime, kIterInit, &iterInit, g_iterInit) ||
         !rg::timing::hookFunction(runtime, kUiSetSpritePosSizeUv, &uiSetSpritePosSizeUv, g_uiSetSpritePosSizeUv) ||
         !rg::timing::hookFunction(runtime, kUiSetNumberPos, &uiSetNumberPos, g_uiSetNumberPos) ||
+        !rg::timing::hookFunction(runtime, kMenuDrawItemTabsEntry, &menuDrawItemTabs, g_menuDrawItemTabs) ||
+        !rg::timing::hookFunction(runtime, kTextEntryAdd, &textEntryAdd, g_textEntryAdd) ||
         !rg::timing::hookFunction(runtime, kPadIsTriggered, &padIsTriggered, g_padIsTriggered))
     {
         std::fprintf(stderr, "[rg] bigger bag: some hooks are missing, the bag stays as it is\n");
