@@ -18,6 +18,9 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdarg>
+#include <string>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -98,6 +101,52 @@ uint32_t statsInterval() {
         return every;
     }();
     return interval;
+}
+
+// The stats lines go out on a thread of their own (Rogue Galaxy: added). Written
+// from the GS worker, the second's report to the log file held it ~85 ms at 5x:
+// one long frame every second (the bench's "longest frame" sat at 82-95 ms).
+void statsPrintf(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    char small[4096];
+    va_list copy;
+    va_copy(copy, args);
+    const int length = std::vsnprintf(small, sizeof(small), format, copy);
+    va_end(copy);
+    std::string text;
+    if (length >= static_cast<int>(sizeof(small))) {
+        text.resize(static_cast<size_t>(length));
+        std::vsnprintf(text.data(), static_cast<size_t>(length) + 1u, format, args);
+    } else if (length > 0) {
+        text.assign(small, static_cast<size_t>(length));
+    }
+    va_end(args);
+    static std::mutex mutex;
+    static std::condition_variable wake;
+    static std::vector<std::string> queue;
+    static const bool started = [] {
+        std::thread([] {
+            for (;;) {
+                std::vector<std::string> batch;
+                {
+                    std::unique_lock<std::mutex> lock(mutex);
+                    wake.wait(lock, [] { return !queue.empty(); });
+                    batch.swap(queue);
+                }
+                for (const std::string &line : batch)
+                    std::fwrite(line.data(), 1u, line.size(), stderr);
+                std::fflush(stderr);
+            }
+        }).detach();
+        return true;
+    }();
+    (void)started;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        queue.push_back(std::move(text));
+    }
+    wake.notify_one();
 }
 
 // SDL3 GPU normalises every backend onto a Y-up clip space, so a GS window
@@ -3989,7 +4038,7 @@ struct SdlGpuBackend::Impl {
         static SdlGpuStats previousReasons{};
         static uint64_t previousUploadMerges = 0u;
         const auto d = [](uint64_t now, uint64_t before) { return static_cast<unsigned long long>(now - before); };
-        std::fprintf(stderr,
+        statsPrintf(
                      "[gfx] same-state primitives %llu of %llu submitted | flushes: settle=%llu transfer=%llu "
                      "snapshot=%llu alias=%llu texread=%llu feedback=%llu localcopy=%llu present=%llu "
                      "rewrite=%llu of %llu | covered-releases=%llu (%llu pages) | native strips=%llu (on the CPU %llu, "
@@ -4016,10 +4065,10 @@ struct SdlGpuBackend::Impl {
         if (const auto &extra = statsExtraLine()) {
             const std::string line = extra();
             if (!line.empty())
-                std::fprintf(stderr, "  %s\n", line.c_str());
+                statsPrintf("  %s\n", line.c_str());
         }
 
-        std::fprintf(stderr,
+        statsPrintf(
                      "[gfx] %.1f fps (backend %.0f%% of wall) over %u frames | transfers=%llu (%llu KiB, "
                      "%llu forced flushes) draws=%llu passes=%llu flushes=%llu submits=%llu | resolves=%llu "
                      "(%llu Kpx) refreshes=%llu (%llu Kpx) | tex builds=%llu "
@@ -4183,7 +4232,7 @@ struct SdlGpuBackend::Impl {
             std::snprintf(buf, sizeof(buf), " | longest frame %.1f ms", longestPresentGap * 1e3);
             longestPresentGap = 0.0;
             line += buf;
-            std::fprintf(stderr, "%s\n", line.c_str());
+            statsPrintf("%s\n", line.c_str());
         }
 
         previous = stats;
