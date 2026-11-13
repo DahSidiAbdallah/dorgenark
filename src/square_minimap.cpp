@@ -101,6 +101,7 @@ std::atomic<bool> g_reveal{true};
 // The record whose kind was lent the pointer's bit, and the next dot's colour.
 uint32_t g_lent = 0u;
 int16_t g_lentKind = 0;
+int32_t g_lentFlags = 0;
 uint32_t g_dot[3] = {0x80u, 0x80u, 0x80u};
 std::atomic<bool> g_enabled{true};
 
@@ -368,6 +369,7 @@ void giveBack(uint8_t *rdram)
     if (g_lent != 0u)
     {
         std::memcpy(rdram + g_lent + kPersonKind, &g_lentKind, sizeof(g_lentKind));
+        std::memcpy(rdram + g_lent + kPersonFlags, &g_lentFlags, sizeof(g_lentFlags));
         g_lent = 0u;
     }
 }
@@ -415,12 +417,18 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     int32_t flags = 0;
     std::memcpy(&kind, rdram + person + kPersonKind, sizeof(kind));
     std::memcpy(&flags, rdram + person + kPersonFlags, sizeof(flags));
-    if ((flags & 1) && orbColour(flags, g_dot) && !(kind & 6))
+    // An orb is drawn without the map's bit (+0x48 bit 0; NpcObjDrawIcons reads only
+    // +0x48 & 0x3E): Silma, a blue orb in the Gladius tower, had none and no dot. The
+    // bit is lent with the pointer's kind and given back with the next person.
+    if (orbColour(flags, g_dot) && (!(kind & 6) || !(flags & 1)))
     {
         g_lent = person;
         g_lentKind = kind;
+        g_lentFlags = flags;
         const int16_t lent = static_cast<int16_t>(kind | 2);
         std::memcpy(rdram + person + kPersonKind, &lent, sizeof(lent));
+        const int32_t shown = flags | 1;
+        std::memcpy(rdram + person + kPersonFlags, &shown, sizeof(shown));
     }
 }
 
