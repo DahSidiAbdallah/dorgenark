@@ -5414,7 +5414,7 @@ void SdlGpuBackend::Initialize(uint8_t *vram, uint32_t vramSize) {
         const uint32_t effectScale = scaleValue ? static_cast<uint32_t>(std::strtoul(scaleValue, nullptr, 10)) : 2u;
         std::vector<uint32_t> bases;
         const char *baseValue = std::getenv("DQ8_GFX_EFFECT_BASES");
-        for (const char *cursor = baseValue ? baseValue : "2a00,2c40,3800"; *cursor;) {
+        for (const char *cursor = baseValue ? baseValue : "2c40,3800"; *cursor;) {
             char *end = nullptr;
             const unsigned long base = std::strtoul(cursor, &end, 16);
             if (end == cursor)
