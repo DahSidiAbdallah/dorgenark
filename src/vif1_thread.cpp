@@ -713,21 +713,26 @@ public:
                 // clipping of triangles across the eye plane does not match
                 // the VU1's on every driver.
                 const char *reason = rg::vu1native::declineChunk(*m_nativeProgram, memory.getVU1Data(), top, false);
-                // The object setup stays the VU1's where the VU1 would not run
-                // otherwise: in play (the first tower's throne room, a boss and
-                // its cutscenes) its native VU1 memory differed (2 of the sampled
-                // checks), and the weapons drawn after it went astray. About 70
-                // runs a frame.
+                // RG_VU1_NATIVE_SETUP=0 / RG_VU1_NATIVE_SHADOWS=0: the object setup or
+                // the shadow volumes on the VU1. Both were moved there after the
+                // sampled check reported object-setup differences and the characters
+                // flashed; both came from the sampled check itself (its VU1 run
+                // starts from the registers the last VU1 run left), now off. A full
+                // check (every chunk, the VU1 always run) found none in 1.9 million
+                // chunks. On the VU1 the object setup was most of the VIF1 thread's
+                // remaining VU1 work in play (921,000 runs in a session).
+                const auto zero = [](const char *name) {
+                    const char *value = std::getenv(name);
+                    return value && *value == '0';
+                };
+                static const bool setupOnVu1 = zero("RG_VU1_NATIVE_SETUP");
+                static const bool shadowsOnVu1 = zero("RG_VU1_NATIVE_SHADOWS");
                 if (!reason && g_nativeMode != rg::vu1native::Mode::Check &&
-                    m_nativeProgram->kind == rg::vu1native::Kind::Base)
+                    ((setupOnVu1 && m_nativeProgram->kind == rg::vu1native::Kind::Base) ||
+                     (shadowsOnVu1 && m_nativeProgram->kind == rg::vu1native::Kind::Shadow)))
                 {
-                    reason = "object setup (left to the VU1)";
+                    reason = "left to the VU1 (RG_VU1_NATIVE_SETUP/SHADOWS=0)";
                 }
-                // The shadow volumes too, every chunk: some of theirs go to the VU1
-                // anyway (a skinning entry native code does not read), and a VU1
-                // chunk after native ones starts from the registers the last VU1
-                // run left. In play faint shadows flashed on the characters, gone
-                // with the native VU1 off. RG_VU1_NATIVE_SHADOWS=1 keeps them native.
                 // RG_VU1_NATIVE_EXCLUDE=strip,outline,overlay,particles,projector:
                 // those kinds on the VU1 too (for finding which one misbehaves).
                 static const uint32_t excluded = [] {
@@ -750,12 +755,6 @@ public:
                 if (!reason && (excluded & (1u << static_cast<uint32_t>(m_nativeProgram->kind))) != 0u)
                 {
                     reason = "excluded by RG_VU1_NATIVE_EXCLUDE";
-                }
-                static const bool nativeShadows = std::getenv("RG_VU1_NATIVE_SHADOWS") != nullptr;
-                if (!reason && !nativeShadows && g_nativeMode != rg::vu1native::Mode::Check &&
-                    m_nativeProgram->kind == rg::vu1native::Kind::Shadow)
-                {
-                    reason = "shadow volume (left to the VU1)";
                 }
                 if (reason)
                 {
