@@ -288,6 +288,26 @@ GsRegion opaqueSpriteBounds(const GSPrimitiveBatch &batch, const GsSurface &surf
             clipped(std::max(y0, y1), context.scissor.y0, context.scissor.y1 + 1u)};
 }
 
+// RG_COPY_LOG: snapshot copies by buffer, summed, a line every 3000 copies.
+void noteCopy(uint32_t base, uint64_t pixels) {
+    static const bool log = std::getenv("RG_COPY_LOG") != nullptr;
+    if (!log)
+        return;
+    static std::map<uint32_t, std::pair<uint64_t, uint64_t>> totals;
+    static uint64_t count = 0u;
+    auto &t = totals[base];
+    ++t.first;
+    t.second += pixels;
+    if (++count % 3000u == 0u) {
+        std::fprintf(stderr, "[copies]");
+        for (const auto &[b, v] : totals)
+            std::fprintf(stderr, " %05x:%llux/%lluMpx", b, static_cast<unsigned long long>(v.first),
+                         static_cast<unsigned long long>(v.second / 1000000u));
+        std::fprintf(stderr, "\n");
+        totals.clear();
+    }
+}
+
 bool samplesFitSurface(const GSPrimitiveBatch &batch, const GsSurface &surface,
                        GsRegion *coverage = nullptr) {
     const auto &state = batch.state;
@@ -2152,6 +2172,7 @@ struct SdlGpuBackend::Impl {
         SDL_CopyGPUTextureToTexture(copy, &source, &destination, copyWidth, copyHeight, 1u, cycleSnapshots);
         SDL_EndGPUCopyPass(copy);
         ++stats.feedbackCopies;
+        noteCopy(surface.base, uint64_t(copyWidth) * copyHeight);
         return snapshot;
     }
 
@@ -2418,6 +2439,7 @@ struct SdlGpuBackend::Impl {
                 return nullptr;
             }
         }
+        noteCopy(surface.base, uint64_t(surface.width) * surface.height * surface.scale * surface.scale);
         ++stats.feedbackCopies;
         return feedbackTexture;
     }
