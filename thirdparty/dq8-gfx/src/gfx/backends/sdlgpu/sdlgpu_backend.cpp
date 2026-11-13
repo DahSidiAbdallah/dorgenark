@@ -3944,6 +3944,16 @@ struct SdlGpuBackend::Impl {
             const double gap = std::chrono::duration<double>(presented - previousPresent).count();
             previousPresent = presented;
             longestPresentGap = std::max(longestPresentGap, gap);
+            // DQ8_GFX_HITCH_LOG=ms: each frame longer than that, with its place in
+            // the stats interval (Rogue Galaxy: added, for hunting stutters).
+            static const double hitchMs = [] {
+                const char *value = std::getenv("DQ8_GFX_HITCH_LOG");
+                return value != nullptr ? std::atof(value) : 0.0;
+            }();
+            if (hitchMs > 0.0 && gap * 1e3 > hitchMs)
+                statsPrintf("[hitch] %.1f ms at present %llu (%llu into the interval)\n", gap * 1e3,
+                            static_cast<unsigned long long>(stats.presents),
+                            static_cast<unsigned long long>(interval ? stats.presents % interval : 0u));
             if (const auto &observe = presentObserver())
                 observe(gap);
         }
