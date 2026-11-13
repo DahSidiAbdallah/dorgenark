@@ -668,11 +668,7 @@ void setSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             g_leaned = 0u;
         }
         // Banking into a turn: the roll follows how fast the facing turns, eased, as a
-        // runner leans into a curve; more the faster the sprint. Off unless RG_SPRINT_BANK=1:
-        // the game never rolls the party, and the sword on the leader's back does not follow
-        // the roll, so it swung out through the body.
-        static const bool banks = std::getenv("RG_SPRINT_BANK") != nullptr && *std::getenv("RG_SPRINT_BANK") == '1';
-        if (banks)
+        // runner leans into a curve; more the faster the sprint.
         {
             static float lastYaw = 0.0f, bank = 0.0f;
             float yaw = 0.0f;
