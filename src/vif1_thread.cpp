@@ -723,6 +723,17 @@ public:
                 {
                     reason = "object setup (left to the VU1)";
                 }
+                // The shadow volumes too, every chunk: some of theirs go to the VU1
+                // anyway (a skinning entry native code does not read), and a VU1
+                // chunk after native ones starts from the registers the last VU1
+                // run left. In play faint shadows flashed on the characters, gone
+                // with the native VU1 off. RG_VU1_NATIVE_SHADOWS=1 keeps them native.
+                static const bool nativeShadows = std::getenv("RG_VU1_NATIVE_SHADOWS") != nullptr;
+                if (!reason && !nativeShadows && g_nativeMode != rg::vu1native::Mode::Check &&
+                    m_nativeProgram->kind == rg::vu1native::Kind::Shadow)
+                {
+                    reason = "shadow volume (left to the VU1)";
+                }
                 if (reason)
                 {
                     m_nativeMonitor.declined(*m_nativeProgram, reason);
