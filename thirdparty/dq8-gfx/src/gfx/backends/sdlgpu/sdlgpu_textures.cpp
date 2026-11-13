@@ -1074,12 +1074,24 @@ void GsTextureCache::markClutReads(const GsTextureKey &key, GsPageSet &pages) co
 bool GsTextureCache::expandFromTarget(const GsTextureKey &key, Entry &entry, GsRegion region,
                                       bool &handled, std::string &error) {
     handled = false;
-    if ((key.psm & 0x3fu) != GS_PSM_T8 || (key.tbp0 & 31u) != 0u)
+    // PSMT4 too (Rogue Galaxy: added): the first tower's throne room reads a
+    // 64x64 CT32 target back as a 4-bit texture about 4 times a frame, and
+    // each readback waited for the GPU (up to 13 ms a frame in play).
+    // DQ8_GFX_NO_T4_FROM_TARGET=1 leaves those to the readback.
+    static const bool noFourBit = std::getenv("DQ8_GFX_NO_T4_FROM_TARGET") != nullptr;
+    const bool fourBit = (key.psm & 0x3fu) == GS_PSM_T4 && !noFourBit;
+    if (((key.psm & 0x3fu) != GS_PSM_T8 && !fourBit) || (key.tbp0 & 31u) != 0u)
         return true;
     GsPageSet texelPages;
     markTexelPages(key, texelPages);
     GsSurface *target = m_targets.nativeOwner(texelPages, true);
     if (!target)
+        return true;
+    // 4-bit texels only from a target at its native size: from an upscaled one
+    // (the scene buffer read as a 512x512 PSMT4 at 0x2BA0) about 1% of texels
+    // came out unlike the readback's (DQ8_GFX_CHECK_GPU_TEXTURES); the 64x64
+    // native one matched exactly.
+    if (fourBit && target->scale > 1u)
         return true;
 
     // The palette is still read on the CPU; only the texels come from the
@@ -1122,9 +1134,10 @@ bool GsTextureCache::expandFromTarget(const GsTextureKey &key, Entry &entry, GsR
     const SDL_Rect rect{int(region.x0), int(region.y0), int(region.width()), int(region.height())};
     const std::array<uint32_t, 4> pages{key.tbp0 >> 5u, std::max<uint32_t>(key.tbw >> 1u, 1u),
                                         target->base >> 5u,
-                                        target->bufferWidth | (std::max(target->scale, 1u) << 16u)};
-    if (!m_device.expandIndexed8(target->texture, m_clutRgba.data(), entry.texture, key.width,
-                                 key.height, rect, pages, error))
+                                        target->bufferWidth | (std::max(target->scale, 1u) << 16u) |
+                                            (fourBit ? 0x80000000u : 0u)};
+    if (!m_device.expandIndexed8(target->texture, m_clutRgba.data(), static_cast<uint32_t>(m_clutRgba.size()),
+                                 entry.texture, key.width, key.height, rect, pages, error))
         return false;
     ++m_stats.expandedFromTargets;
     handled = true;

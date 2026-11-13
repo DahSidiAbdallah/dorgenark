@@ -713,6 +713,16 @@ public:
                 // clipping of triangles across the eye plane does not match
                 // the VU1's on every driver.
                 const char *reason = rg::vu1native::declineChunk(*m_nativeProgram, memory.getVU1Data(), top, false);
+                // The object setup stays the VU1's where the VU1 would not run
+                // otherwise: in play (the first tower's throne room, a boss and
+                // its cutscenes) its native VU1 memory differed (2 of the sampled
+                // checks), and the weapons drawn after it went astray. About 70
+                // runs a frame.
+                if (!reason && g_nativeMode != rg::vu1native::Mode::Check &&
+                    m_nativeProgram->kind == rg::vu1native::Kind::Base)
+                {
+                    reason = "object setup (left to the VU1)";
+                }
                 if (reason)
                 {
                     m_nativeMonitor.declined(*m_nativeProgram, reason);

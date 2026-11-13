@@ -195,10 +195,12 @@ public:
                            uint32_t width, uint32_t height, bool destination16, uint32_t scale,
                            const SDL_Rect *scissor, std::string &error);
 
-    // Builds an 8-bit indexed texture from the CT32 target holding its bytes,
-    // through `palette` (256 RGBA8). `pages`: the texture's base page and pages
-    // per row, then the target's; the target must cover every page read.
-    bool expandIndexed8(SDL_GPUTexture *target, const uint32_t *palette, SDL_GPUTexture *destination,
+    // Builds an 8-bit (or, with bit 31 of pages[3], 4-bit) indexed texture from
+    // the CT32 target holding its bytes, through `palette` (`paletteCount`
+    // RGBA8: 256, or 16). `pages`: the texture's base page and pages per row,
+    // then the target's; the target must cover every page read.
+    bool expandIndexed8(SDL_GPUTexture *target, const uint32_t *palette, uint32_t paletteCount,
+                        SDL_GPUTexture *destination,
                         uint32_t width, uint32_t height, const SDL_Rect &region,
                         const std::array<uint32_t, 4> &pages, std::string &error);
 
