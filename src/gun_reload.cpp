@@ -79,8 +79,11 @@ void gaugeSpend(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_spend(rdram, ctx, runtime);
 }
 
-// UnitIsActionGaugeEmpty (0x3B0610), a leaf through the units' table: who asks.
-// RG_GAUGE_PROBE=1 logs each asker once; RG_GAUGE_EMPTY=1 answers empty to all.
+// UnitIsActionGaugeEmpty (0x3B0610), a leaf through the units' table (slot 0x270): who
+// asks. Each asker told "empty" is logged once, always (at most 32 lines, "[gauge]
+// empty for ..."), to find the check that still stops the gun when the gauge is spent
+// with the separate gauges on. RG_GAUGE_PROBE=1 logs every asker once, empty or not;
+// RG_GAUGE_EMPTY=1 answers empty to all.
 constexpr uint32_t kGaugeEmpty = 0x003B0610u;
 PS2Runtime::RecompiledFunction g_gaugeEmpty = nullptr;
 
@@ -94,7 +97,7 @@ void gaugeEmpty(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         setReturnS32(ctx, 1);
     }
-    if (probe)
+    if (probe || getRegU32(ctx, 2) != 0u)
     {
         static uint32_t seen[32] = {};
         static int count = 0;
@@ -106,7 +109,7 @@ void gaugeEmpty(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (!known && count < 32)
         {
             seen[count++] = ra;
-            std::fprintf(stderr, "[gauge] empty asked from %08X: %u\n", ra, getRegU32(ctx, 2));
+            std::fprintf(stderr, "[gauge] empty for %08X: %u\n", ra, getRegU32(ctx, 2));
         }
     }
 }
@@ -115,10 +118,7 @@ void gaugeEmpty(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void install(PS2Runtime &runtime)
 {
-    if (std::getenv("RG_GAUGE_PROBE") || std::getenv("RG_GAUGE_EMPTY"))
-    {
-        rg::timing::hookFunction(runtime, kGaugeEmpty, &gaugeEmpty, g_gaugeEmpty);
-    }
+    rg::timing::hookFunction(runtime, kGaugeEmpty, &gaugeEmpty, g_gaugeEmpty);
     if (const char *value = std::getenv("RG_GUN_RELOAD"))
     {
         g_enabled.store(*value != '0', std::memory_order_relaxed);
