@@ -2646,6 +2646,23 @@ struct SdlGpuBackend::Impl {
         // GPU about once a frame for nothing drawn. Dropped: the readback wait
         // at 4x fell from 3.4 ms a frame to 0.04, the worker from 89% busy to
         // 53% (Rogue Galaxy: added). DQ8_GFX_NO_EMPTY_SPRITES keeps these too.
+        // DQ8_GFX_SKIP_FBP=hex,hex: drop draws into those frame buffers (a GPU
+        // cost meter only; the picture breaks). Rogue Galaxy: added.
+        static const std::vector<uint32_t> skipFbp = [] {
+            std::vector<uint32_t> list;
+            if (const char *value = std::getenv("DQ8_GFX_SKIP_FBP"))
+                for (const char *cursor = value; *cursor;) {
+                    char *end = nullptr;
+                    list.push_back(static_cast<uint32_t>(std::strtoul(cursor, &end, 16)));
+                    cursor = (*end == ',') ? end + 1 : end;
+                    if (end == cursor && *end != '\0')
+                        break;
+                }
+            return list;
+        }();
+        if (!skipFbp.empty() &&
+            std::find(skipFbp.begin(), skipFbp.end(), state.context.frame.fbp) != skipFbp.end())
+            return;
         if (!noEmptySpriteDrop && batch.vertexCount == 3u &&
             (state.prim.type == GS_PRIM_TRIANGLE || state.prim.type == GS_PRIM_TRISTRIP ||
              state.prim.type == GS_PRIM_TRIFAN)) {
