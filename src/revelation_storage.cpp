@@ -10,6 +10,7 @@
 #include <smmintrin.h>
 
 #include "game_call.h"
+#include "landing_marker.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -43,6 +44,7 @@ constexpr Range kRevelation[] = {
     {0x00346F40u, 0x003472F8u}, // RevelationItemSelectOpen
     {0x00346AF0u, 0x00346F34u}, // RevelationItemSelect
     {0x003E97C0u, 0x003E9A9Cu}, // SkillFlowCountByItem
+    {0x003E9580u, 0x003E97B0u}, // SkillFlowHasLearnable (the menu's and the characters' glow)
 };
 // RevelationItemSelectOpen's look for the spot's item (InvFindInCategoryRange): the picker
 // shows the bag's pages, so an item only in the storage is brought into the bag first.
@@ -106,8 +108,15 @@ void widen(R5900Context *ctx)
     }
 }
 
+void moveBackDisplaced(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
 void hasItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    if (fromRevelation(ctx) && getRegU32(ctx, 31) != kPickerFindReturn)
+    {
+        R5900Context call = *ctx;
+        moveBackDisplaced(rdram, &call, runtime);
+    }
     widen(ctx);
     g_hasItem(rdram, ctx, runtime);
 }
@@ -124,15 +133,25 @@ void findByUniqueId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_findByUniqueId(rdram, ctx, runtime);
 }
 
-// A free place in the bag, or -1.
-int32_t freeBagPlace(const uint8_t *rdram)
+// The storage's first and last places, in the same range table as the bag's.
+constexpr uint32_t kStorageFirst = 0x00465A38u;
+constexpr uint32_t kStorageLast = 0x00465A40u;
+
+// A bag item moved to the storage to make room, to go back to its place once that is
+// free again (the borrowed item used up): its stack and its bag place, 0/-1 for none.
+uint32_t g_displaced = 0u;
+int32_t g_displacedPlace = -1;
+
+// A free place between the places at `firstAt` and `lastAt` (the bag's or the
+// storage's), or -1; `holder`, when given, gets the stack at the range's last place.
+int32_t freePlace(const uint8_t *rdram, uint32_t firstAt, uint32_t lastAt, uint32_t *holder = nullptr)
 {
     uint32_t party = 0u, pool = 0u, elements = 0u, stride = 0u, size = 0u, used = 0u;
     int32_t first = 0, last = -1;
     if (!read(rdram, kGameData + kGameDataParty, party) || !read(rdram, party + kPartyPool, pool) ||
         !read(rdram, pool + kPoolElements, elements) || !read(rdram, pool + kPoolStride, stride) ||
         !read(rdram, pool + kPoolSize, size) || !read(rdram, pool + kPoolUsed, used) ||
-        !read(rdram, kBagFirst, first) || !read(rdram, kBagLast, last) || last < first)
+        !read(rdram, firstAt, first) || !read(rdram, lastAt, last) || last < first)
     {
         return -1;
     }
@@ -145,6 +164,10 @@ int32_t freeBagPlace(const uint8_t *rdram)
             read(rdram, elements + stride * index + kStackPlace, place) && place >= first && place <= last)
         {
             taken[static_cast<size_t>(place - first)] = true;
+            if (holder && place == last)
+            {
+                *holder = elements + stride * index;
+            }
         }
     }
     for (int32_t place = first; place <= last; ++place)
@@ -155,6 +178,34 @@ int32_t freeBagPlace(const uint8_t *rdram)
         }
     }
     return -1;
+}
+
+// The displaced bag item back to its place once the place is free (the borrowed item
+// placed and used up); left in the storage while the place is taken.
+void moveBackDisplaced(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_displaced == 0u || g_displacedPlace < 0)
+    {
+        return;
+    }
+    int32_t first = 0, last = -1;
+    int16_t at = -1;
+    if (!read(rdram, kStorageFirst, first) || !read(rdram, kStorageLast, last) ||
+        !read(rdram, g_displaced + kStackPlace, at) || at < first || at > last)
+    {
+        g_displaced = 0u; // no longer in the storage: left as it is
+        return;
+    }
+    // Its own place if free, or else the bag's first free one.
+    const int32_t back = freePlace(rdram, kBagFirst, kBagLast);
+    uint32_t party = 0u;
+    if (back >= 0 && read(rdram, kGameData + kGameDataParty, party))
+    {
+        callGame(rdram, ctx, runtime, kInvMoveItem,
+                 {party, g_displaced, static_cast<uint32_t>(back), 0xFFFFFFFFu, 0u, 0u, 0u, 0u});
+        g_displaced = 0u;
+        g_displacedPlace = -1;
+    }
 }
 
 void findInRange(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -176,11 +227,28 @@ void findInRange(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const uint32_t stack = callGame(rdram, ctx, runtime, kInvFindInCategoryRange,
                                         {party, item, static_cast<uint32_t>(kKindBagThenStorage),
                                          getRegU32(ctx, 7), getRegU32(ctx, 8), getRegU32(ctx, 9)});
-        const int32_t place = stack != 0u ? freeBagPlace(rdram) : -1;
+        uint32_t lastStack = 0u;
+        int32_t place = stack != 0u ? freePlace(rdram, kBagFirst, kBagLast, &lastStack) : -1;
+        // A full bag: its last place's item goes to the storage for the moment, and comes
+        // back once its place is free again (moveBackDisplaced).
+        int32_t last = -1;
+        if (stack != 0u && place < 0 && lastStack != 0u && g_displaced == 0u && read(rdram, kBagLast, last))
+        {
+            const int32_t spare = freePlace(rdram, kStorageFirst, kStorageLast);
+            if (spare >= 0)
+            {
+                callGame(rdram, ctx, runtime, kInvMoveItem,
+                         {party, lastStack, static_cast<uint32_t>(spare), 0xFFFFFFFFu, 0u, 0u, 0u, 0u});
+                g_displaced = lastStack;
+                g_displacedPlace = last;
+                place = freePlace(rdram, kBagFirst, kBagLast);
+            }
+        }
         if (place >= 0)
         {
             callGame(rdram, ctx, runtime, kInvMoveItem,
                      {party, stack, static_cast<uint32_t>(place), 0xFFFFFFFFu, 0u, 0u, 0u, 0u});
+            rg::landingmarker::showNote("Brought from the Item Storage", 2.5f);
             std::fprintf(stderr, "[rg] Revelation Flow: item %04X brought from the storage to the bag\n",
                          item & 0xFFFFu);
         }
