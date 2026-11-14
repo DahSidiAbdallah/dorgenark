@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 #include <cstdlib>
 #include <cstring>
 
@@ -402,6 +403,73 @@ bool orbColour(int32_t flags, uint32_t (&rgb)[3])
     return any;
 }
 
+// The people with an orb the world draws (NpcObjDrawIcons looks each one's record up
+// with NpcInfoGet, 0x41C2A0, returning to 0x2FBB8C), kept a few seconds after the last
+// sighting: many are not in the minimap's own list of people (Silma, a blue orb in the
+// Gladius Towers, was not), so the people's pass is handed them after its list, and
+// draws them as it draws its own, in the orb's colour, always, like a shop or a chest.
+constexpr uint32_t kNpcInfoGet = 0x0041C2A0u;
+constexpr uint32_t kOrbIconsLookupReturn = 0x002FBB8Cu;
+constexpr auto kOrbKeep = std::chrono::seconds(3);
+PS2Runtime::RecompiledFunction g_npcInfoGet = nullptr;
+struct OrbPerson
+{
+    uint32_t record;
+    std::chrono::steady_clock::time_point seen;
+};
+std::vector<OrbPerson> g_orbPeople;    // the game thread's
+std::vector<uint32_t> g_passPeople;    // who this pass has drawn
+
+void npcInfoGet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    g_npcInfoGet(rdram, ctx, runtime);
+    const uint32_t record = getRegU32(ctx, 2) & 0x1FFFFFFFu;
+    if (ra != kOrbIconsLookupReturn || record == 0u || record + 0x58u > PS2_RAM_SIZE)
+    {
+        return;
+    }
+    int32_t flags = 0;
+    std::memcpy(&flags, rdram + record + kPersonFlags, sizeof(flags));
+    if ((flags & 0x1E) == 0)
+    {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    for (OrbPerson &known : g_orbPeople)
+    {
+        if (known.record == record)
+        {
+            known.seen = now;
+            return;
+        }
+    }
+    if (g_orbPeople.size() < 64u)
+    {
+        g_orbPeople.push_back({record, now});
+    }
+}
+
+// The next orb person this pass has not drawn, or 0 (and the pass's list is cleared).
+uint32_t nextOrbPerson(const uint8_t *rdram)
+{
+    const auto now = std::chrono::steady_clock::now();
+    for (const OrbPerson &orb : g_orbPeople)
+    {
+        int32_t flags = 0;
+        std::memcpy(&flags, rdram + orb.record + kPersonFlags, sizeof(flags));
+        if (now - orb.seen > kOrbKeep || (flags & 0x1E) == 0 ||
+            std::find(g_passPeople.begin(), g_passPeople.end(), orb.record) != g_passPeople.end())
+        {
+            continue;
+        }
+        g_passPeople.push_back(orb.record);
+        return orb.record;
+    }
+    g_passPeople.clear();
+    return 0u;
+}
+
 void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
@@ -411,6 +479,17 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     }
     giveBack(rdram);
+    {
+        const uint32_t own = getRegU32(ctx, 2) & 0x1FFFFFFFu;
+        if (own != 0u)
+        {
+            g_passPeople.push_back(own);
+        }
+        else if (const uint32_t orb = nextOrbPerson(rdram))
+        {
+            ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(orb | 0x00000000u));
+        }
+    }
     g_dot[0] = g_dot[1] = g_dot[2] = 0x80u;
     const uint32_t person = getRegU32(ctx, 2) & 0x1FFFFFFFu;
     if (person == 0u || person + 0x58u > PS2_RAM_SIZE)
@@ -504,6 +583,7 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSetRGBAQ, &setRGBAQ, g_setRGBAQ) &&
                           rg::timing::hookFunction(runtime, kSetTexFilter, &setTexFilter, g_setTexFilter) &&
                           rg::timing::hookFunction(runtime, kIterNext, &iterNext, g_iterNext) &&
+                          rg::timing::hookFunction(runtime, kNpcInfoGet, &npcInfoGet, g_npcInfoGet) &&
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
                           rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor) &&
                           rg::timing::hookFunction(runtime, kSetXYZf, &setXYZf, g_setXYZf) &&
