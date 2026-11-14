@@ -111,6 +111,8 @@ std::atomic<bool> g_enabled{true};
 
 // The game thread's: the corner map is being drawn now, and the window's alpha.
 bool g_active = false;
+// The people's part (orb people and their dots): the corner map and the full-screen one.
+bool g_people = false;
 // The frame is shown wider than 4:3 by this much: the window narrows by it to stay square
 // on screen.
 float g_widen = 1.0f;
@@ -132,6 +134,7 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
     g_active = g_enabled.load(std::memory_order_relaxed) && view == 0u && mode == kModeField;
+    g_people = mode == kModeField;
     if (g_active)
     {
         // Square on screen: on a frame shown wider than 4:3 a frame pixel is wider than
@@ -331,6 +334,12 @@ void setXYZf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // a1..a3 the colour, t0 the alpha.
 void setRGBAQ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    if (g_people && !g_active && getRegU32(ctx, 31) == kPeopleColourReturn && g_lent != 0u)
+    {
+        ctx->r[5] = _mm_set_epi64x(0, g_dot[0]);
+        ctx->r[6] = _mm_set_epi64x(0, g_dot[1]);
+        ctx->r[7] = _mm_set_epi64x(0, g_dot[2]);
+    }
     if (g_active)
     {
         const uint32_t ra = getRegU32(ctx, 31);
@@ -474,7 +483,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
     g_iterNext(rdram, ctx, runtime);
-    if (!g_active || ra != kPeopleNextReturn)
+    if (!g_people || ra != kPeopleNextReturn)
     {
         return;
     }
