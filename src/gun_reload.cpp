@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "game_call.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -210,10 +211,71 @@ void tryStart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
 }
 
+// "Invalid Now" (Dah: only in boss fights): CharaCanUseSpecialWeaponRelated (0x3AD020,
+// a0 the character) decides it from the sub-weapon (the character's vfunc 0x390, made a
+// special weapon by InvObjCastToSpecialWeapon 0x3D3D50): +0x4BC of the character above
+// 0, else the weapon's vfunc 0xD8 above 0, else not the weapon's vfunc 0x108 with the
+// character's vfunc 0x5C. Each time its answer for a character changes, every piece is
+// logged ("[invalid]"), so a boss fight's F7 mark has the reason next to it.
+constexpr uint32_t kCanUseSpecial = 0x003AD020u;
+constexpr uint32_t kCastSpecial = 0x003D3D50u;
+PS2Runtime::RecompiledFunction g_canUse = nullptr;
+
+uint32_t virtualOf(const uint8_t *rdram, uint32_t object, uint32_t slot)
+{
+    uint32_t table = 0u, function = 0u;
+    return read(rdram, object, table) && read(rdram, table + slot, function) ? function : 0u;
+}
+
+void canUseSpecial(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t chara = getRegU32(ctx, 4);
+    g_canUse(rdram, ctx, runtime);
+    const uint32_t result = getRegU32(ctx, 2);
+    static uint32_t charas[8] = {};
+    static uint32_t results[8] = {};
+    int slot = -1;
+    for (int i = 0; i < 8 && slot < 0; ++i)
+        if (charas[i] == chara)
+            slot = i;
+    for (int i = 0; i < 8 && slot < 0; ++i)
+        if (charas[i] == 0u)
+        {
+            slot = i;
+            charas[i] = chara;
+            results[i] = ~result;
+        }
+    if (slot < 0 || results[slot] == result)
+        return;
+    results[slot] = result;
+    uint8_t ammo = 0u;
+    int32_t id = -1;
+    read(rdram, chara + 0x4BCu, ammo);
+    read(rdram, chara + 0xCu, id);
+    const R5900Context &call = *ctx;
+    const uint32_t getWeapon = virtualOf(rdram, chara, 0x390u);
+    const uint32_t item = getWeapon ? rg::callGame(rdram, &call, runtime, getWeapon, {chara}) : 0u;
+    int32_t d8 = -1, check = -1, arg = -1;
+    if (item != 0u)
+    {
+        const uint32_t weapon = rg::callGame(rdram, &call, runtime, kCastSpecial, {item});
+        if (const uint32_t f = virtualOf(rdram, weapon, 0xD8u))
+            d8 = static_cast<int32_t>(rg::callGame(rdram, &call, runtime, f, {weapon}));
+        if (const uint32_t f = virtualOf(rdram, chara, 0x5Cu))
+            arg = static_cast<int32_t>(rg::callGame(rdram, &call, runtime, f, {chara}));
+        if (const uint32_t f = virtualOf(rdram, weapon, 0x108u))
+            check = static_cast<int32_t>(rg::callGame(rdram, &call, runtime, f, {weapon, static_cast<uint32_t>(arg)}));
+    }
+    std::fprintf(stderr,
+                 "[invalid] chara %d (%08X): answer %u | +0x4BC %u, sub-weapon %08X, its 0xD8 %d, 0x108(%d) %d\n",
+                 id, chara, result, ammo, item, d8, arg, check);
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
 {
+    rg::timing::hookFunction(runtime, kCanUseSpecial, &canUseSpecial, g_canUse);
     if (std::getenv("RG_GUN_PROBE"))
     {
         rg::timing::hookFunction(runtime, 0x00216700u, &tryStart, g_tryStart);
