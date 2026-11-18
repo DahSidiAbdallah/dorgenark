@@ -2633,6 +2633,15 @@ struct SdlGpuBackend::Impl {
     // widening gives it back its shape; a sprite as wide as the screen (a backdrop, a
     // fade) is left to fill it, a piece touching a side keeps that side, and scissors
     // follow the rest.
+    // The buffers shown lately, at every place a frame's buffer is chosen (the
+    // native path returns early): the one on screen and the one being drawn.
+    void noteShown(uint32_t fbp) {
+        if (fbp != shownFbpA.load(std::memory_order_relaxed)) {
+            shownFbpB.store(shownFbpA.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            shownFbpA.store(fbp, std::memory_order_relaxed);
+        }
+    }
+
     bool squeezeMenu(const GSPrimitiveBatch &batch, GSPrimitiveBatch &out) {
         if (!squeeze2DQuery || batch.vertexCount == 0u)
             return false;
@@ -2642,7 +2651,8 @@ struct SdlGpuBackend::Impl {
         const GSContext &context = batch.state.context;
         const uint32_t fbp = context.frame.fbp;
         static int logged = 0;
-        if (std::getenv("DQ8_GFX_SQUEEZE_LOG") && logged < 20) {
+        static unsigned calls = 0;
+        if (std::getenv("DQ8_GFX_SQUEEZE_LOG") && logged < 20 && ++calls % 400u == 0u) {
             ++logged;
             std::fprintf(stderr, "[squeeze] %.3f fbp %x shown %x %x\n", squeeze, fbp,
                          shownFbpA.load(std::memory_order_relaxed), shownFbpB.load(std::memory_order_relaxed));
@@ -5135,6 +5145,7 @@ struct SdlGpuBackend::Impl {
         frame.width = width;
         frame.height = height;
         frame.displayFbp = frame.sourceFbp = circuit1.fbp;
+        noteShown(frame.displayFbp);
         if (!window || gsScreenshotEnabled()) {
             // The display consumer can read its immutable slot after later GS
             // work has started, without observing either live display circuit.
@@ -5240,6 +5251,7 @@ struct SdlGpuBackend::Impl {
                 frame.height = only.height * factor;
                 frame.rowPitchBytes = 0u;
                 frame.displayFbp = only.fbp;
+                noteShown(frame.displayFbp);
                 frame.sourceFbp = only.fbp;
                 frame.mode = GSPresentationMode::BackendNative;
                 ++stats.nativePresents;
@@ -5263,6 +5275,7 @@ struct SdlGpuBackend::Impl {
             frame.height = std::max(circuit1.height, circuit2.height) * factor;
             frame.rowPitchBytes = frame.width * 4u;
             frame.displayFbp = circuit1.fbp;
+            noteShown(frame.displayFbp);
             frame.sourceFbp = fbp1;
         } else {
             const GsDisplaySetup &primary = circuit1.valid ? circuit1 : circuit2;
@@ -5274,14 +5287,11 @@ struct SdlGpuBackend::Impl {
             frame.height = primary.height * factor;
             frame.rowPitchBytes = frame.width * 4u;
             frame.displayFbp = primary.fbp;
+            noteShown(frame.displayFbp);
             frame.sourceFbp = sourceFbp;
             frame.usedPreferred = usedPreferred;
         }
 
-        if (frame.displayFbp != shownFbpA.load(std::memory_order_relaxed)) {
-            shownFbpB.store(shownFbpA.load(std::memory_order_relaxed), std::memory_order_relaxed);
-            shownFbpA.store(frame.displayFbp, std::memory_order_relaxed);
-        }
         stage.pmode = pmode;
         stage.circuit1 = circuit1;
         stage.circuit2 = circuit2;
