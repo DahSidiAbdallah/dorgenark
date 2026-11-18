@@ -235,6 +235,11 @@ public:
     // 4:3, -1 unknown.
     using GameWidescreenQuery = int (*)();
     void setGameWidescreenQuery(GameWidescreenQuery query);
+    // A full-screen menu shown wide (Rogue Galaxy: added): the factor its 2D is
+    // narrowed by, about the middle, on the shown buffers (0 for none); read on the
+    // drawing thread.
+    using Squeeze2DQuery = float (*)();
+    void setSqueeze2DQuery(Squeeze2DQuery query);
     // The image SdlGpuSides::Image shows; before the window presents (Rogue
     // Galaxy: added).
     void setSideImageLoader(SdlGpuSideImageLoader loader);

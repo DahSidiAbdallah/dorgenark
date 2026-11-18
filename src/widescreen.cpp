@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -245,6 +246,28 @@ bool wide()
            !(g_menusStandard.load(std::memory_order_relaxed) && menuShown());
 }
 
+float menuSqueeze()
+{
+    static const bool log = std::getenv("DQ8_GFX_SQUEEZE_LOG") != nullptr;
+    if (log)
+    {
+        static auto last = std::chrono::steady_clock::time_point{};
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last > std::chrono::seconds(2))
+        {
+            last = now;
+            std::fprintf(stderr, "[squeeze] enabled %d standard %d menu %d aspect %.3f\n",
+                         g_enabled.load() ? 1 : 0, g_menusStandard.load() ? 1 : 0, menuShown() ? 1 : 0,
+                         g_aspect.load());
+        }
+    }
+    if (!g_enabled.load(std::memory_order_relaxed) || g_menusStandard.load(std::memory_order_relaxed) ||
+        !menuShown())
+        return 0.0f;
+    const float aspect = g_aspect.load(std::memory_order_relaxed);
+    return aspect > 4.0f / 3.0f + 0.01f ? (4.0f / 3.0f) / aspect : 0.0f;
+}
+
 bool menuStandardNow()
 {
     return g_enabled.load(std::memory_order_relaxed) && g_menusStandard.load(std::memory_order_relaxed) &&
@@ -268,6 +291,13 @@ float shownAspect()
 
 void setAspect(float aspect)
 {
+    // RG_TEST_ASPECT=1.778 (tests): a hidden window keeps a 4:3 shape.
+    static const float forced = [] {
+        const char *value = std::getenv("RG_TEST_ASPECT");
+        return value ? static_cast<float>(std::atof(value)) : 0.0f;
+    }();
+    if (forced > 0.0f)
+        aspect = forced;
     g_aspect.store(std::clamp(aspect, 4.0f / 3.0f, 32.0f / 9.0f), std::memory_order_relaxed);
 }
 

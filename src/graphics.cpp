@@ -1064,7 +1064,9 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     // And Display > Borders: Black, Blurred, Image.
     rg::settingspages::setRange("sides", 0, 2, 1, 0);
     // Part of the game now, no longer options (the settings cleanup, 2026-11-06).
-    rg::widescreen::setMenusStandard(true);
+    // Full-screen menus wide, their 2D keeping its shape (Dah, 2026-11-18: truly
+    // widescreen, not stretched nor at 4:3).
+    rg::widescreen::setMenusStandard(false);
     rg::quickscenes::setFastTransporter(true);
     rg::inventory::setFullBagToStorage(true);
     rg::gunreload::setEnabled(true);
@@ -1191,6 +1193,7 @@ Setup::Setup(PS2Runtime &runtime)
         // Aspect ratio Auto follows the Widescreen option.
         sdl->setGameWidescreenQuery(
             [] { return rg::widescreen::wide() ? 1 : rg::widescreen::menuStandardNow() ? 2 : 0; });
+        sdl->setSqueeze2DQuery([] { return rg::widescreen::menuSqueeze(); });
         // Packs and Sharp letters share the backend's one slot for larger art.
         rg::letters::installRenderer(*sdl);
         rg::texturePack::install(

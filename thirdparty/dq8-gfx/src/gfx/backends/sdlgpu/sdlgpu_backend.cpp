@@ -1359,6 +1359,11 @@ struct SdlGpuBackend::Impl {
     SdlGpuDisplayOptions displayOptions{};
     SDL_GPUPresentMode appliedPresentMode = SDL_GPU_PRESENTMODE_VSYNC;
     SdlGpuBackend::GameWidescreenQuery widescreenQuery = nullptr;
+    // Wide menus (Rogue Galaxy: added): the game's answer of how much to narrow the
+    // 2D drawn on the shown buffers (0 none), and those buffers, the last two shown
+    // (the one on screen and the one being drawn).
+    SdlGpuBackend::Squeeze2DQuery squeeze2DQuery = nullptr;
+    std::atomic<uint32_t> shownFbpA{0xffffffffu}, shownFbpB{0xffffffffu};
     size_t lastDisplayedSlot = SIZE_MAX;
     std::chrono::steady_clock::time_point refreshHeldSince{};
     bool refreshHeldReported = false;
@@ -2623,7 +2628,65 @@ struct SdlGpuBackend::Impl {
         submitOne(copy);
     }
 
-    void submitOne(const GSPrimitiveBatch &batch) {
+    // A full-screen menu shown wide (Rogue Galaxy: added): what is drawn on a shown
+    // buffer is narrowed by the squeeze about the buffer's middle, so the presenter's
+    // widening gives it back its shape; a sprite as wide as the screen (a backdrop, a
+    // fade) is left to fill it, a piece touching a side keeps that side, and scissors
+    // follow the rest.
+    bool squeezeMenu(const GSPrimitiveBatch &batch, GSPrimitiveBatch &out) {
+        if (!squeeze2DQuery || batch.vertexCount == 0u)
+            return false;
+        const float squeeze = squeeze2DQuery();
+        if (!(squeeze > 0.0f && squeeze < 1.0f))
+            return false;
+        const GSContext &context = batch.state.context;
+        const uint32_t fbp = context.frame.fbp;
+        static int logged = 0;
+        if (std::getenv("DQ8_GFX_SQUEEZE_LOG") && logged < 20) {
+            ++logged;
+            std::fprintf(stderr, "[squeeze] %.3f fbp %x shown %x %x\n", squeeze, fbp,
+                         shownFbpA.load(std::memory_order_relaxed), shownFbpB.load(std::memory_order_relaxed));
+        }
+        if (fbp != shownFbpA.load(std::memory_order_relaxed) && fbp != shownFbpB.load(std::memory_order_relaxed))
+            return false;
+        const float width = static_cast<float>(std::max<uint32_t>(context.frame.fbw, 1u) * 64u);
+        const float offsetX = static_cast<float>(context.xyoffset.ofx) / 16.0f;
+        const float middle = offsetX + width * 0.5f;
+        if (batch.state.prim.type == GS_PRIM_SPRITE && batch.vertexCount >= 2u &&
+            std::abs(batch.vertices[1].x - batch.vertices[0].x) >= width * 0.9f)
+            return false;
+        out = batch;
+        // A large piece touching a side of the screen keeps that side, so the
+        // backdrop's edge tiles and borders stretch out to fill what the narrowing
+        // frees; a small one (an icon's glow) keeps its shape.
+        float top = out.vertices[0].y, bottom = top;
+        for (uint8_t i = 1u; i < out.vertexCount; ++i) {
+            top = std::min(top, out.vertices[i].y);
+            bottom = std::max(bottom, out.vertices[i].y);
+        }
+        const bool large = bottom - top >= 64.0f;
+        for (uint8_t i = 0u; i < out.vertexCount; ++i) {
+            const float x = out.vertices[i].x - offsetX;
+            if (large && x <= 1.0f)
+                out.vertices[i].x = offsetX + std::min(x, 0.0f);
+            else if (large && x >= width - 1.0f)
+                out.vertices[i].x = offsetX + std::max(x, width);
+            else
+                out.vertices[i].x = middle + (out.vertices[i].x - middle) * squeeze;
+        }
+        const float half = width * 0.5f;
+        if (context.scissor.x1 - context.scissor.x0 + 1u < static_cast<uint32_t>(width * 0.9f)) {
+            out.state.context.scissor.x0 =
+                static_cast<uint32_t>(std::max(0.0f, half + (float(context.scissor.x0) - half) * squeeze));
+            out.state.context.scissor.x1 =
+                static_cast<uint32_t>(std::max(0.0f, half + (float(context.scissor.x1) - half) * squeeze));
+        }
+        return true;
+    }
+
+    void submitOne(const GSPrimitiveBatch &input) {
+        GSPrimitiveBatch squeezed;
+        const GSPrimitiveBatch &batch = squeezeMenu(input, squeezed) ? squeezed : input;
         ++stats.primitivesSubmitted;
         // Numbered as a frame log numbers them (from the frame's start), so
         // a traced move can be put next to the batch that made it.
@@ -5215,6 +5278,10 @@ struct SdlGpuBackend::Impl {
             frame.usedPreferred = usedPreferred;
         }
 
+        if (frame.displayFbp != shownFbpA.load(std::memory_order_relaxed)) {
+            shownFbpB.store(shownFbpA.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            shownFbpA.store(frame.displayFbp, std::memory_order_relaxed);
+        }
         stage.pmode = pmode;
         stage.circuit1 = circuit1;
         stage.circuit2 = circuit2;
@@ -5945,6 +6012,10 @@ void SdlGpuBackend::setSideImageLoader(SdlGpuSideImageLoader loader) {
 
 void SdlGpuBackend::setGameWidescreenQuery(GameWidescreenQuery query) {
     m_impl->widescreenQuery = query;
+}
+
+void SdlGpuBackend::setSqueeze2DQuery(Squeeze2DQuery query) {
+    m_impl->squeeze2DQuery = query;
 }
 
 void SdlGpuBackend::setRegionReplacements(RegionLookup lookup, RegionPalettes palettes) {
