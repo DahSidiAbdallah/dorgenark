@@ -33,10 +33,10 @@ TEMPLATE = 'hb0080'
 # Page n of sheet k is the picture hb90kn. Keep in step with src/help_sheets.cpp.
 SHEETS = [
     ('More Combos', [
-        ('Mid-combo, push toward your|target and press {X}!',
-         'You dash in with a step-in strike, and|the combo carries on from its middle.',
+        ('After the 2nd hit, push toward|your target and press {X}!',
+         'You dash in with a step-in strike, and|the combo carries on to its end.',
          ('hb0011', (72, 97, 440, 280))),  # Basic Battle Controls (2): toe to toe
-        ('Mid-combo, pull away from your|target and press {X}!',
+        ('For the last hit, pull away from|your target and press {X}!',
          'Your fighter finishes the combo with a|heavy blow, whatever the weapon.',
          ('hb0010', (287, 99, 438, 191))),  # Basic Battle Controls (1): a slash
         ('Press {O} just as the last hit|of a combo lands!',

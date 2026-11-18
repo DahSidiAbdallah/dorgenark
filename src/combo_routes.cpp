@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 #include <string>
@@ -22,13 +23,13 @@
 // ActCfgLoadText (0x23B1D0: a0 the text, a1 its size) parses it in one go when the
 // character is built. With more combos on, the text is edited where it lies (its
 // comment lines dropped, which leaves more room than the links take, the rest blanked):
-// - each link into hit 3, 4 or 5 of the string is preceded by the same link into the
-//   step-in strike: mid-string, attacking toward the target dashes in;
-// - the step-in strike's link to hit 1 is preceded by one to hit 3: after the dash the
-//   string carries on from its middle;
+// - the link into hit 3 of the string is preceded by the same link into the step-in
+//   strike: after hit 2, attacking toward the target dashes in;
+// - the step-in strike's link to hit 1 is preceded by one to hit 4: after the dash the
+//   string carries on to its end;
 // - the down attack's link to hit 1 is preceded by one to the step-in strike;
 // - a heavy finisher: the down attack copied as a new action, started by the attack
-//   with the stick away from the target (MOVE_CHR_B), linked before those step-in links;
+//   with the stick away from the target (MOVE_CHR_B), in place of the string's hit 5;
 // - a launcher: the string's last hit allows a jump from 35% of its swing, into the
 //   jump attacks.
 // Simon (c003) has no sword string and is left as he is. Ability-sword sets map these
@@ -97,7 +98,7 @@ std::string transform(const std::string &text, int &added)
         actions.insert(quotedAfter(text.substr(at, end == std::string::npos ? std::string::npos : end - at), 0));
     }
     const bool hasStep = actions.count(kStep) != 0u;
-    const bool hasThird = actions.count(kAttack + "3") != 0u;
+    const bool hasFourth = actions.count(kAttack + "4") != 0u;
     // The heavy finisher: a copy of the character's down attack under a name of its own,
     // started by the attack with the stick away from the target.
     const std::string downBlock = actionBlock(text, kDown);
@@ -150,16 +151,22 @@ std::string transform(const std::string &text, int &added)
         if (cnct != std::string::npos && (comment == std::string::npos || comment > cnct))
         {
             const std::string target = lastQuoted(line);
-            if (target == kAttack + "3" || target == kAttack + "4" || target == kAttack + "5")
+            // Once a string each, so that holding the stick toward the enemy (or away)
+            // while attacking, as players do, still runs the string to its end: the
+            // dash-in in place of hit 3, carrying on into hit 4; the heavy finisher in
+            // place of hit 5.
+            if (target == kAttack + "3" && hasStep)
             {
-                if (hasHeavy)
-                    copyWith(target, kHeavy);
-                if (hasStep)
-                    copyWith(target, kStep);
+                copyWith(target, kStep);
                 ++stringLinks;
             }
-            else if (act == kStep && hasThird && target == kAttack + "1")
-                copyWith(target, kAttack + "3");
+            else if (target == kAttack + "5" && hasHeavy)
+            {
+                copyWith(target, kHeavy);
+                ++stringLinks;
+            }
+            else if (act == kStep && hasFourth && target == kAttack + "1")
+                copyWith(target, kAttack + "4");
             else if (act == kDown && hasStep && target == kAttack + "1")
                 copyWith(target, kStep);
         }
@@ -217,6 +224,8 @@ void load(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void install(PS2Runtime &runtime)
 {
+    if (const char *value = std::getenv("RG_MORE_COMBOS"))
+        g_enabled.store(*value != '0', std::memory_order_relaxed);
     if (!rg::timing::hookFunction(runtime, kActCfgLoadText, &load, g_load))
     {
         std::fprintf(stderr, "[rg] more combos: not installed\n");

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "Stubs/Pad.h"
@@ -164,6 +165,15 @@ void startDodge(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
+    static const bool log = std::getenv("RG_MOTION_LOG") != nullptr;
+    if (log && getRegU32(ctx, 4) == rg::smoothmove::leader())
+    {
+        char name[16] = {};
+        const uint32_t at = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        if (at != 0u && at + sizeof(name) < PS2_RAM_SIZE)
+            std::memcpy(name, rdram + at, sizeof(name) - 1);
+        std::fprintf(stderr, "[motion] %s from %08X\n", name, ra);
+    }
     if (!g_ours && Clock::now() < g_dodgeUntil && getRegU32(ctx, 4) == rg::smoothmove::leader())
     {
         ctx->pc = ra;
