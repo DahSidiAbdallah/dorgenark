@@ -46,6 +46,8 @@ bool menuStandardNow();
 // Such a menu shown wide (menus not standard): what its 2D is narrowed by about the
 // middle so it keeps its shape, 4:3 over the shown shape; 0 when none is up.
 float menuSqueeze();
+// The frame shown wide: wide(), or a screen before the game shown wide and narrowed.
+bool frameWide();
 
 // The option is on and the game is past the screens before it: the frame
 // is drawn wide.

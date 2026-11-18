@@ -1192,7 +1192,7 @@ Setup::Setup(PS2Runtime &runtime)
         dq8::gfx::setPresentObserver(&debug::noteFrameTime);
         // Aspect ratio Auto follows the Widescreen option.
         sdl->setGameWidescreenQuery(
-            [] { return rg::widescreen::wide() ? 1 : rg::widescreen::menuStandardNow() ? 2 : 0; });
+            [] { return rg::widescreen::frameWide() ? 1 : rg::widescreen::menuStandardNow() ? 2 : 0; });
         sdl->setSqueeze2DQuery([] { return rg::widescreen::menuSqueeze(); });
         // Packs and Sharp letters share the backend's one slot for larger art.
         rg::letters::installRenderer(*sdl);

@@ -69,6 +69,8 @@ std::atomic<bool> g_enabled{false};
 // Full-screen menus at 4:3 (the menu's `menus_standard`): their 2D art is drawn for 4:3.
 std::atomic<bool> g_menusStandard{true};
 const uint8_t *g_rdram = nullptr;
+// When a movie's picture was last placed (its two corners' calls).
+std::atomic<std::chrono::steady_clock::rep> g_movieAt{0};
 // GetGameMode's word, and the modes that are a full-screen menu: the main menu (17), the
 // transporter's (20: save, teleport, item storage).
 constexpr uint32_t kGameMode = 0x004B51A0u;
@@ -188,6 +190,8 @@ void gsPktSetXyzPixel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t ra = getRegU32(ctx, 31);
     const int32_t width = argument(ctx, kWidthRegister);
     const int32_t height = argument(ctx, kHeightRegister);
+    if (ra == kMovieTopLeftReturn || ra == kMovieBottomRightReturn)
+        g_movieAt.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
     if ((ra == kMovieTopLeftReturn || ra == kMovieBottomRightReturn) && wide() && width > 0 && height > 0)
     {
         const bool bottomRight = ra == kMovieBottomRightReturn;
@@ -239,12 +243,32 @@ void install(PS2Runtime &runtime)
     }
 }
 
+// The screens before the game (the title overlay's: opening, title, load list) and the
+// loading screen's recap: drawn for 4:3 alone; shown wide, narrowed like the menus.
+bool earlyScreen()
+{
+    // Not while a movie plays: its picture is drawn whole, the movies' own way.
+    const auto movie = std::chrono::steady_clock::time_point(
+        std::chrono::steady_clock::duration(g_movieAt.load(std::memory_order_relaxed)));
+    if (std::chrono::steady_clock::now() - movie < std::chrono::milliseconds(300))
+        return false;
+    return rg::loading::active() || std::strcmp(rg::overlay::residentName(), "title") == 0;
+}
+
+bool frameWide()
+{
+    return wide() || (g_enabled.load(std::memory_order_relaxed) && !g_menusStandard.load(std::memory_order_relaxed) &&
+                      earlyScreen() && g_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.01f);
+}
+
 bool wide()
 {
     return g_enabled.load(std::memory_order_relaxed) && !rg::loading::active() &&
            std::strcmp(rg::overlay::residentName(), "title") != 0 &&
            !(g_menusStandard.load(std::memory_order_relaxed) && menuShown());
 }
+
+bool earlyScreen();
 
 float menuSqueeze()
 {
@@ -262,7 +286,7 @@ float menuSqueeze()
         }
     }
     if (!g_enabled.load(std::memory_order_relaxed) || g_menusStandard.load(std::memory_order_relaxed) ||
-        !menuShown())
+        !(menuShown() || earlyScreen()))
         return 0.0f;
     const float aspect = g_aspect.load(std::memory_order_relaxed);
     return aspect > 4.0f / 3.0f + 0.01f ? (4.0f / 3.0f) / aspect : 0.0f;
