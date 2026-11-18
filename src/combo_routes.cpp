@@ -223,6 +223,11 @@ void install(PS2Runtime &runtime)
     }
 }
 
+bool enabled()
+{
+    return g_enabled.load(std::memory_order_relaxed);
+}
+
 void setEnabled(bool on)
 {
     g_enabled.store(on, std::memory_order_relaxed);

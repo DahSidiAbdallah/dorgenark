@@ -9,4 +9,5 @@ namespace rg::comboroutes
 void install(PS2Runtime &runtime);
 // On by default; takes effect when a character's actions are next loaded.
 void setEnabled(bool on);
+bool enabled();
 } // namespace rg::comboroutes

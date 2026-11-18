@@ -16,6 +16,7 @@
 #include "scene_timing.h"
 #include "square_minimap.h"
 #include "lock_on.h"
+#include "combo_routes.h"
 #include "transporter_save.h"
 
 namespace rg::landingmarker
@@ -72,7 +73,7 @@ constexpr int kEdgeY = 24;
 constexpr int kMaxMarkers = 16;
 constexpr uint32_t kMarkerBytes = 16u;
 // The button guide: two layers (its shadow, then it) of up to five lines.
-constexpr int kGuideLines = 10;
+constexpr int kGuideLines = 14;
 constexpr int kMaxDraws = kMaxMarkers + 5 + 2 * kGuideLines;
 constexpr uint32_t kTextBytes = 24u;
 
@@ -323,7 +324,8 @@ void plainLandingText(uint8_t *rdram)
 constexpr const char *kFieldGuide[] = {"(X): Talk",   "(O): Jump", "(#): Shoot",  "[r2]: Sprint", "[l2]: Walk",
                                        "[rs]: Camera", "[r3]: Look", "[l3]: Switch", "[tri]: Map", "(A): Menu", "[sel]: Pause", "[r1]: Travel"};
 constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): Jump", "[r1]: Guard",
-                                        "[r2]: Sprint/Dodge", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Next Target"};
+                                        "[r2]: Sprint/Dodge", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Target",
+                                        "[ar-u](X): Dash In", "[ar-d](X): Finisher", "(X)x5(O): Launch"};
 constexpr int kGuideLine = 18;
 constexpr int kGuideShadow = 2;
 // From the right edge, at the top: the compass, the minimap and the party's bars are
@@ -339,6 +341,12 @@ constexpr int kBattleGuideY = 40;
 bool lineShown(const char *line)
 {
     namespace art = rg::buttons::art;
+    // The combos' lines (combo_routes.h): mid-string, the stick toward or away from the
+    // target with the attack, and a jump on the string's last hit.
+    if (std::strstr(line, ": Dash In") || std::strstr(line, ": Finisher") || std::strstr(line, ": Launch"))
+    {
+        return rg::comboroutes::enabled();
+    }
     if (std::strncmp(line, "[sel]", 5) == 0)
     {
         return art::promptDrawn(art::kPromptSelect);
