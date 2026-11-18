@@ -79,6 +79,7 @@ constexpr uint32_t kCompositeLast = 0x003285ECu;
 constexpr uint32_t kView = 0x11Cu;
 constexpr uint32_t kGameMode = 0x004B51A0u;
 constexpr uint32_t kModeField = 6u;
+constexpr uint32_t kModeBattle = 7u;
 // The panel: Rogue Galaxy's menu navy, and its border.
 constexpr uint32_t kPanelR = 0x14u, kPanelG = 0x1Cu, kPanelB = 0x34u;
 constexpr uint32_t kBorderShade = 0x38u;
@@ -113,6 +114,9 @@ std::atomic<bool> g_enabled{true};
 bool g_active = false;
 // The people's part (orb people and their dots): the corner map and the full-screen one.
 bool g_people = false;
+// Exploring now: only then do the orb people seen go stale (in a menu the world, and
+// so its orb icons, is not drawn).
+bool g_inField = true;
 // The frame is shown wider than 4:3 by this much: the window narrows by it to stay square
 // on screen.
 float g_widen = 1.0f;
@@ -134,7 +138,10 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
     g_active = g_enabled.load(std::memory_order_relaxed) && view == 0u && mode == kModeField;
-    g_people = mode == kModeField;
+    // The people and orbs on every map but the battle's: the corner's, the whole map's
+    // and the transporter's (its menu runs in another game mode).
+    g_people = mode != kModeBattle;
+    g_inField = mode == kModeField;
     if (g_active)
     {
         // Square on screen: on a frame shown wider than 4:3 a frame pixel is wider than
@@ -396,7 +403,7 @@ bool orbColour(int32_t flags, uint32_t (&rgb)[3])
         int32_t bit;
         uint32_t r, g, b;
     };
-    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x98, 0x30}, {0x4, 0x40, 0xB0, 0xFF}, {0x8, 0x50, 0xF0, 0x60},
+    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x58, 0x08}, {0x4, 0x40, 0xB0, 0xFF}, {0x8, 0x50, 0xF0, 0x60},
                              {0x10, 0xF0, 0x50, 0xF0}};
     bool any = false;
     for (const Orb &orb : kOrbs)
@@ -467,7 +474,7 @@ uint32_t nextOrbPerson(const uint8_t *rdram)
     {
         int32_t flags = 0;
         std::memcpy(&flags, rdram + orb.record + kPersonFlags, sizeof(flags));
-        if (now - orb.seen > kOrbKeep || (flags & 0x1E) == 0 ||
+        if ((g_inField && now - orb.seen > kOrbKeep) || (flags & 0x1E) == 0 ||
             std::find(g_passPeople.begin(), g_passPeople.end(), orb.record) != g_passPeople.end())
         {
             continue;
