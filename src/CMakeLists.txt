@@ -100,6 +100,7 @@ add_executable(roguegalaxy
     pc_saves.cpp
     transporter_save.cpp
     field_pace.cpp
+    smooth_move.cpp
     libc_rand.cpp
     loading_screen.cpp
     map_chests.cpp

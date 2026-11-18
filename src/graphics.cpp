@@ -28,6 +28,7 @@
 #include "transporter_save.h"
 #include "keep_items.h"
 #include "field_pace.h"
+#include "smooth_move.h"
 #include "button_art.h"
 #include "button_glyphs.h"
 #include "modern_controls.h"
@@ -444,6 +445,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::partytactics::setKeepDistance(on);
     else if (key == "full_action_gauge")
         rg::battlerates::setFullActionGauge(on);
+    else if (key == "smooth_turning")
+        rg::smoothmove::setSmoothTurning(on);
     else if (key == "always_drop")
         rg::battlerates::setAlwaysDrop(on);
 }
@@ -847,6 +850,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
          "in battle.",
          false, 0, 1, 0, "", 1, true, false, "", {"Hold", "Toggle"}},
+        {"smooth_turning", "Smooth turning",
+         "While exploring, the party's leader turns smoothly toward where you push instead of snapping round. "
+         "Off: the game's own turning.",
+         true},
         {"instant_text", "Instant text",
          "Dialogue and messages appear a page at a time instead of letter by letter, as the game itself does "
          "where a scene asks for it; the pauses written into the text stay.",
