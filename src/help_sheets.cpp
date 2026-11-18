@@ -16,8 +16,8 @@
 // The menu's list is helpsheet_data_EN.txt, read by HelpSheetDataLoad (0x350450: a0 the
 // text, a1 its size): HELPSHEET_DATA_NUM, then a line a sheet (id, sort order, pages,
 // the flag that makes it shown, the flag of its being read, title, picture file, its
-// texture). Ours are added to it, in place: its comment lines dropped, which leaves the
-// room. They use the flags of "Basic Battle Controls" (350 shown, 400 read), which every
+// texture). Ours are added to it, its comment lines dropped, and the game reads the
+// result from a buffer of ours. They use the flags of "Basic Battle Controls" (350 shown, 400 read), which every
 // player has from the first battle, so no flag of the game's is newly used.
 //
 // Their pictures are made from the player's disc by tools/help_sheets/make_sheets.py
@@ -49,12 +49,17 @@ constexpr Sheet kSheets[] = {
     {3, "HELPSHEET_DATA\t61, 205, 3, 350, 400, \"More Combos\", \"?/hb900%d_?.img\", \"hb900%d\";\r\n"},
     {2, "HELPSHEET_DATA\t62, 206, 2, 350, 400, \"Dodging and Hit Impact\", \"?/hb901%d_?.img\", \"hb901%d\";\r\n"},
     {2, "HELPSHEET_DATA\t63, 207, 2, 350, 400, \"Lock-On Upgrades\", \"?/hb902%d_?.img\", \"hb902%d\";\r\n"},
+    {2, "HELPSHEET_DATA\t64, 501, 2, 350, 400, \"Saving and Fast Travel\", \"?/hb903%d_?.img\", \"hb903%d\";\r\n"},
+    {2, "HELPSHEET_DATA\t65, 208, 2, 350, 400, \"Sprinting and Walking\", \"?/hb904%d_?.img\", \"hb904%d\";\r\n"},
+    {2, "HELPSHEET_DATA\t66, 506, 2, 350, 400, \"Map Upgrades\", \"?/hb905%d_?.img\", \"hb905%d\";\r\n"},
 };
 constexpr int kMaxPages = 10;
 
 PS2Runtime::RecompiledFunction g_dataLoad = nullptr;
 PS2Runtime::RecompiledFunction g_request = nullptr;
 PS2Runtime::RecompiledFunction g_getData = nullptr;
+constexpr uint32_t kListBytes = 16u * 1024u;
+uint32_t g_list = 0u;
 // [sheet * kMaxPages + page], empty when missing.
 std::vector<std::vector<uint8_t>> g_pictures;
 int g_pending = -1;
@@ -119,10 +124,14 @@ void dataLoad(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         for (size_t i = 0; i < std::size(kSheets); ++i)
             if (sheetReady(i))
                 out += kSheets[i].line;
-        if (added > 0 && out.size() <= size)
+        // The list handed over from a buffer of ours, kept for good (the parsed table
+        // may point into its text): longer than the game's file once ours are added.
+        if (added > 0 && g_list != 0u && out.size() < kListBytes)
         {
-            std::memcpy(rdram + text, out.data(), out.size());
-            std::memset(rdram + text + out.size(), ' ', size - out.size());
+            std::memcpy(rdram + (g_list & 0x1FFFFFFFu), out.data(), out.size());
+            rdram[(g_list & 0x1FFFFFFFu) + out.size()] = 0u;
+            ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(g_list));
+            ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(out.size()));
             std::fprintf(stderr, "[help] %d sheets added to the Help menu\n", added);
         }
         else if (added == 0)
@@ -177,6 +186,7 @@ void getData(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void install(PS2Runtime &runtime)
 {
+    g_list = runtime.guestMalloc(kListBytes);
     if (!rg::timing::hookFunction(runtime, kHelpSheetDataLoad, &dataLoad, g_dataLoad) ||
         !rg::timing::hookFunction(runtime, kLoaderRequestFile, &request, g_request) ||
         !rg::timing::hookFunction(runtime, kLoaderGetData, &getData, g_getData))

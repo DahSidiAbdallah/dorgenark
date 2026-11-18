@@ -27,29 +27,61 @@ WIDTH, HEIGHT = 512, 448
 TEMPLATE = 'hb0080'
 
 # Each sheet: its title and pages; each page its caption in the oval, the green lines
-# and whether the scene is mirrored. Lines are parted by |. Buttons are written {X} (Cross), {O} (Circle),
-# {R2} and {UP}, and drawn as the game's sheets draw them. Page n of sheet k is the
-# picture hb90kn. Keep in step with the list lines in src/help_sheets.cpp.
+# and its scene: a part of one of the game's own sheets that shows the topic, cropped
+# clear of that sheet's words. Lines are parted by |. Buttons are written {X} (Cross),
+# {O} (Circle), {UP} and by name ({R2}, {START}), drawn as the game's sheets draw them.
+# Page n of sheet k is the picture hb90kn. Keep in step with src/help_sheets.cpp.
 SHEETS = [
     ('More Combos', [
         ('Mid-combo, push toward your|target and press {X}!',
-         'You dash in with a step-in strike, and|the combo carries on from its middle.', True),
+         'You dash in with a step-in strike, and|the combo carries on from its middle.',
+         ('hb0011', (72, 97, 440, 280))),  # Basic Battle Controls (2): toe to toe
         ('Mid-combo, pull away from your|target and press {X}!',
-         'Your fighter finishes the combo with a|heavy blow, whatever the weapon.', False),
+         'Your fighter finishes the combo with a|heavy blow, whatever the weapon.',
+         ('hb0010', (287, 99, 438, 191))),  # Basic Battle Controls (1): a slash
         ('Press {O} just as the last hit|of a combo lands!',
-         'You launch straight up into your|jumping slashes.', True),
+         'You launch straight up into your|jumping slashes.',
+         ('hb0050', (290, 225, 440, 340))),  # Jumping Slashes: a hit from the air
     ]),
     ('Dodging and Hit Impact', [
         ('Tap {R2} in battle to dodge!',
-         'You hop away along the stick, or back with|the stick at rest. Hold {R2} to sprint.', False),
+         'You hop away along the stick, or back with|the stick at rest. Hold {R2} to sprint.',
+         ('hb0010', (287, 292, 438, 374))),  # Basic Battle Controls (1): a leap
         ('Blows now land with weight!',
-         'Each hit freezes the fight for a split|second, and the controller rumbles.', True),
+         'Each hit freezes the fight for a split|second, and the controller rumbles.',
+         ('hb0080', (72, 96, 440, 250))),  # The Lock-On Function (1): the blow's flash
     ]),
     ('Lock-On Upgrades', [
         ('Red arrows now mark the enemy|you are locked on to!',
-         'Lock on with {UP}, as before.', True),
+         'Lock on with {UP}, as before.',
+         ('hb0081', (160, 105, 245, 262))),  # The Lock-On Function (2): locked on
         ('When your target falls,|the lock moves on by itself!',
-         'It goes to the nearest enemy, and a far|nearer one takes over without a press.', False),
+         'It goes to the nearest enemy, and a far|nearer one takes over without a press.',
+         ('hb0081', (265, 105, 437, 262))),  # The Lock-On Function (2): switching targets
+    ]),
+    ('Saving and Fast Travel', [
+        ('Hold {R1} and press {START} to open|the transporter menu anywhere!',
+         'Turn on Save Anywhere in Settings first.|Save or use the Item Storage on the spot.',
+         ('hb0002', (110, 150, 240, 276))),  # Transporter Functions (3): on a transporter
+        ('Choose Teleport there to travel|to any transporter you have found!',
+         'A save made away from a transporter|loads at the transporter of its area.',
+         ('hb0001', (111, 268, 266, 365))),  # Transporter Functions (2): the warp
+    ]),
+    ('Sprinting and Walking', [
+        ('Hold {R2} to sprint while exploring!',
+         'Hold {L2} to walk. In Settings, {L2} can|switch between walking and running instead.',
+         ('hb0290', (72, 97, 440, 384))),  # Controls -Movement-: the pad
+        ('Your fighter now turns and|moves more smoothly!',
+         'Smooth Turning and Snappy Moves can be|switched off in Settings.',
+         ('hb0330', (72, 97, 205, 210))),  # Interplanetary Travel: on the move
+    ]),
+    ('Map Upgrades', [
+        ('People with an orb above them|always show on your maps!',
+         'Blue orbs tell you something new;|orange orbs hold Factory blueprints.',
+         ('hb0560', (72, 165, 440, 290))),  # Those with Important Info
+        ('Chests you have not opened|show on your maps too!',
+         'In the parts you have explored,|before every save point is found.',
+         ('hb0170', (72, 97, 440, 272))),  # The Map Display
     ]),
 ]
 
@@ -143,7 +175,7 @@ ICON = 20
 def draw_icon(draw, x, y, token):
     """A button as the game's sheets draw one, its left edge at x, centred on y."""
     box = (x, y - ICON // 2, x + ICON, y + ICON // 2)
-    if token in ('X', 'O', 'UP'):
+    if token in ('X', 'O'):
         draw.ellipse(box, fill=(40, 40, 48, 255), outline=(200, 200, 210, 255), width=2)
         cx, cy, r = x + ICON / 2, y, ICON * 0.26
         if token == 'O':
@@ -151,14 +183,24 @@ def draw_icon(draw, x, y, token):
         elif token == 'X':
             draw.line((cx - r, cy - r, cx + r, cy + r), fill=(110, 160, 255, 255), width=2)
             draw.line((cx - r, cy + r, cx + r, cy - r), fill=(110, 160, 255, 255), width=2)
-        else:
-            draw.polygon([(cx, y - 6), (cx - 6, y + 4), (cx + 6, y + 4)], fill=(240, 240, 240, 255))
         return ICON
-    width = ICON + 10
+    if token == 'UP':
+        # The directional buttons, the up arm lit.
+        cx, arm, half = x + ICON / 2, ICON / 2, 3.5
+        grey, lit = (90, 90, 100, 255), (240, 240, 240, 255)
+        draw.rectangle((cx - half, y - arm, cx + half, y + arm), fill=grey, outline=(30, 30, 36, 255))
+        draw.rectangle((cx - arm, y - half, cx + arm, y + half), fill=grey, outline=(30, 30, 36, 255))
+        draw.rectangle((cx - half, y - arm, cx + half, y - half), fill=lit)
+        return ICON
+    width = button_width(token)
     draw.rounded_rectangle((x, y - ICON // 2, x + width, y + ICON // 2), radius=5, fill=(40, 40, 48, 255),
                            outline=(200, 200, 210, 255), width=2)
     draw.text((x + width / 2, y + 1), token, font=font(12), fill=(240, 240, 240, 255), anchor='mm')
     return width
+
+
+def button_width(token):
+    return ICON if token in ('X', 'O', 'UP') else max(ICON + 10, 8 + 7 * len(token))
 
 
 def pieces(line):
@@ -181,8 +223,7 @@ def outlined(draw, centre, text, size, fill, outline, line_gap=24):
     y = centre[1] - (len(lines) - 1) * line_gap / 2
     for line in lines:
         parts = pieces(line)
-        widths = [draw.textlength(v, font=face) if k == 'text' else (ICON if v in ('X', 'O', 'UP') else ICON + 10)
-                  for k, v in parts]
+        widths = [draw.textlength(v, font=face) if k == 'text' else button_width(v) for k, v in parts]
         x = centre[0] - sum(widths) / 2
         for (kind, value), w in zip(parts, widths):
             if kind == 'text':
@@ -193,12 +234,24 @@ def outlined(draw, centre, text, size, fill, outline, line_gap=24):
         y += line_gap
 
 
-def make(base, title, page, pages, caption, lines, mirror):
+SCENE = (72, 96, 440, 250)
+
+
+def sheet_picture(disc, name):
+    pack = disc.read('menu' + SEP + 'help_board' + SEP + 'en' + SEP + name + '_en.img')
+    return decode(im3_pictures(pack)[name.encode()])
+
+
+def make(base, title, page, pages, caption, lines, scene):
     img = base.copy()
-    if mirror:
-        # The scene alone, mirrored inside the frame.
-        scene = img.crop((72, 96, 440, 300))
-        img.paste(ImageOps.mirror(scene), (72, 96))
+    # The scene: the old one cleared to the panel's colour, the topic's picture fitted in.
+    panel = img.getpixel((74, 360))
+    ImageDraw.Draw(img).rectangle((68, 96, 444, 299), fill=panel)
+    x0, y0, x1, y1 = SCENE
+    crop = scene
+    scale = min((x1 - x0) / crop.width, (y1 - y0) / crop.height)
+    fitted = crop.resize((max(1, round(crop.width * scale)), max(1, round(crop.height * scale))), Image.LANCZOS)
+    img.alpha_composite(fitted, (x0 + (x1 - x0 - fitted.width) // 2, y0 + (y1 - y0 - fitted.height) // 2))
     # The title bar and its page count, then the lower panel, cleared.
     fill_rows(img, 72, 440, 64, 92, 71)
     fill_rows(img, 72, 440, 300, 376, 73)
@@ -206,7 +259,7 @@ def make(base, title, page, pages, caption, lines, mirror):
     heading = title + (' (%d)' % (page + 1) if pages > 1 else '')
     draw.text((80, 78), heading, font=font(17), fill=(240, 240, 240, 255), anchor='lm')
     draw.text((432, 78), '%02d/%02d' % (page + 1, pages), font=font(17), fill=(240, 240, 240, 255), anchor='rm')
-    # The gold oval, as the game's, over the old one.
+    # The gold oval, as the game's.
     draw.ellipse((76, 250, 436, 316), fill=(196, 146, 40, 255), outline=(120, 80, 20, 255), width=2)
     outlined(draw, (256, 283), caption, 16, (255, 255, 255, 255), (20, 20, 20, 255))
     outlined(draw, (256, 344), lines, 15, (130, 255, 150, 255), (10, 30, 20, 255))
@@ -224,9 +277,10 @@ def main():
     out_dir = folder / 'HELP'
     out_dir.mkdir(exist_ok=True)
     for k, (title, pages) in enumerate(SHEETS):
-        for n, (caption, lines, mirror) in enumerate(pages):
+        for n, (caption, lines, (source, box)) in enumerate(pages):
             tex = 'hb90%d%d' % (k, n)
-            page = encode(make(base, title, n, len(pages), caption, lines, mirror), tim)
+            scene = sheet_picture(disc, source).crop(box)
+            page = encode(make(base, title, n, len(pages), caption, lines, scene), tim)
             out = bytearray(pack)
             out[tim_at:tim_at + len(page)] = page
             # The IM3 entry's name: the texture the menu asks for.
