@@ -105,6 +105,7 @@ add_executable(roguegalaxy
     battle_feel.cpp
     combo_routes.cpp
     help_sheets.cpp
+    roaming.cpp
     libc_rand.cpp
     loading_screen.cpp
     map_chests.cpp

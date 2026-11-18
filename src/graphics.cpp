@@ -32,6 +32,7 @@
 #include "lock_on.h"
 #include "battle_feel.h"
 #include "combo_routes.h"
+#include "roaming.h"
 #include "button_art.h"
 #include "button_glyphs.h"
 #include "modern_controls.h"
@@ -448,6 +449,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::partytactics::setKeepDistance(on);
     else if (key == "full_action_gauge")
         rg::battlerates::setFullActionGauge(on);
+    else if (key == "roaming")
+        rg::roaming::setEnabled(on);
     else if (key == "more_combos")
         rg::comboroutes::setEnabled(on);
     else if (key == "lock_reticle")
@@ -871,6 +874,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
          "in battle.",
          false, 0, 1, 0, "", 1, true, false, "", {"Hold", "Toggle"}},
+        {"roaming", "Roaming encounters",
+         "No random battles: dark red presences drift through the areas where battles happen, and close in when "
+         "you come near. Touch one and its battle starts where you stand; keep away and it leaves you be. Off: "
+         "random battles, as in the game.",
+         false},
         {"more_combos", "More combos",
          "Extra routes through each fighter's own close-range attacks, whatever the weapon: mid-string, attack "
          "with the stick toward the target to dash in (the string then carries on from its middle), or away from "
