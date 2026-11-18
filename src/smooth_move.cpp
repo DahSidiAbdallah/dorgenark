@@ -124,6 +124,28 @@ void setDir(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_setDir(rdram, ctx, runtime);
 }
 
+// CharaPlayMotion (a0 the character, f12 the blend into the new motion): the
+// locomotion state (CharaActLoco, 0x21CC10 to 0x21E190) starts standing, walking and
+// running with a 0.5 blend (1.0 for some), a long cross-fade that makes starting,
+// stopping and changing pace feel floaty. With snappier movement on, those blends
+// are cut to 40%, exploring and in battle alike.
+constexpr uint32_t kPlayMotion = 0x00212590u;
+constexpr uint32_t kLocoFirst = 0x0021CC10u;
+constexpr uint32_t kLocoLast = 0x0021E190u;
+constexpr float kBlendShare = 0.4f;
+PS2Runtime::RecompiledFunction g_playMotion = nullptr;
+std::atomic<bool> g_snappy{true};
+
+void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    if (g_snappy.load(std::memory_order_relaxed) && ra >= kLocoFirst && ra < kLocoLast && ctx->f[12] > 0.0f)
+    {
+        ctx->f[12] *= kBlendShare;
+    }
+    g_playMotion(rdram, ctx, runtime);
+}
+
 // RG_MOVE_PROBE=1 (test only): a line a frame with the leader's stick, facing,
 // position, speed scale and motion.
 void probe(const uint8_t *rdram)
@@ -172,6 +194,7 @@ void install(PS2Runtime &runtime)
     if (!rg::timing::hookFunction(runtime, kSetStickDir, &setStick, g_setStick) ||
         !rg::timing::hookFunction(runtime, kActionMgrFindById, &findById, g_findById) ||
         !rg::timing::hookFunction(runtime, kSetDir, &setDir, g_setDir) ||
+        !rg::timing::hookFunction(runtime, kPlayMotion, &playMotion, g_playMotion) ||
         !rg::timing::hookFunction(runtime, kPlayerControlUpdate, &control, g_control))
     {
         std::fprintf(stderr, "[rg] smooth movement: hooks missing\n");
@@ -181,6 +204,11 @@ void install(PS2Runtime &runtime)
 uint32_t leader()
 {
     return g_leader;
+}
+
+void setSnappy(bool on)
+{
+    g_snappy.store(on, std::memory_order_relaxed);
 }
 
 void setSmoothTurning(bool on)

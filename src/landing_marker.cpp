@@ -296,7 +296,7 @@ void plainLandingText(uint8_t *rdram)
 constexpr const char *kFieldGuide[] = {"(X): Talk",   "(O): Jump", "(#): Shoot",  "[r2]: Sprint", "[l2]: Walk",
                                        "[rs]: Camera", "[r3]: Look", "[l3]: Switch", "[tri]: Map", "(A): Menu", "[sel]: Pause", "[r1]: Travel"};
 constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): Jump", "[r1]: Guard",
-                                        "[r2]: Sprint", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Next Target"};
+                                        "[r2]: Sprint, tap: Dodge", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Next Target"};
 constexpr int kGuideLine = 18;
 constexpr int kGuideShadow = 2;
 // From the right edge, at the top: the compass, the minimap and the party's bars are

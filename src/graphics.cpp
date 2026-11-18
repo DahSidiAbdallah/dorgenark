@@ -447,6 +447,14 @@ void applyGameOption(const std::string &key, bool on)
         rg::partytactics::setKeepDistance(on);
     else if (key == "full_action_gauge")
         rg::battlerates::setFullActionGauge(on);
+    else if (key == "closer_switch")
+        rg::lockon::setCloserSwitch(on);
+    else if (key == "snappy_moves")
+        rg::smoothmove::setSnappy(on);
+    else if (key == "dodge")
+        rg::battlefeel::setDodge(on);
+    else if (key == "hit_stop")
+        rg::battlefeel::setHitStop(on);
     else if (key == "rumble")
         rg::battlefeel::setRumble(on);
     else if (key == "sword_gun_chain")
@@ -858,6 +866,22 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
          "in battle.",
          false, 0, 1, 0, "", 1, true, false, "", {"Hold", "Toggle"}},
+        {"closer_switch", "Lock on to a nearer enemy",
+         "In battle, while locked on, the lock moves to another enemy that is clearly nearer (a good deal "
+         "closer, for a moment), never back and forth. Off: the lock stays until you change it.",
+         true},
+        {"snappy_moves", "Snappier movement",
+         "Starting, stopping and changing pace blend faster, exploring and in battle: less floaty. Off: the "
+         "game's own blends.",
+         true},
+        {"dodge", "Dodge",
+         "In battle, tapping the sprint button (R2) hops the leader away along the stick, or back with the "
+         "stick at rest. Holding it still sprints.",
+         true},
+        {"hit_stop", "Hit impact",
+         "A blow that lands freezes the fight for a split second, the leader's own hits and the hits taken: "
+         "attacks feel heavier.",
+         true},
         {"rumble", "Controller rumble",
          "The controller vibrates where the game shakes the PS2's pad (hits, blasts), if the game's own "
          "Vibration option is on.",

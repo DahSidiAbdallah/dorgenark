@@ -135,6 +135,10 @@ constexpr Description kDescriptions[] = {
     {"smooth_turning", "Turn smoothly instead of snapping round."},
     {"auto_relock", "After a kill, lock on to the next enemy."},
     {"rumble", "The controller vibrates with the game."},
+    {"closer_switch", "Locked on, a clearly nearer enemy takes over."},
+    {"snappy_moves", "Start, stop and turn pace faster."},
+    {"dodge", "Tap [r2] in battle to hop away."},
+    {"hit_stop", "Blows freeze the fight for a split second."},
     {"sword_gun_chain", "Shoot in the middle of a sword swing."},
     {"input_prompts", "Automatic follows what you used last."},
     {"mouse_control", "Camera, attacks, and menus by pointer."},
@@ -193,6 +197,12 @@ constexpr Row kControls[] = {
     {"rumble", "Rumble", Kind::Switch, ""},
     {"sword_gun_chain", "Sword into Gun", Kind::Switch, ""},
 };
+constexpr Row kBattleFeel[] = {
+    {"closer_switch", "Nearer Lock-On", Kind::Switch, ""},
+    {"dodge", "Dodge", Kind::Switch, ""},
+    {"hit_stop", "Hit Impact", Kind::Switch, ""},
+    {"snappy_moves", "Snappy Moves", Kind::Switch, ""},
+};
 constexpr Row kGameplay[] = {
     {"instant_text", "Instant Text", Kind::Switch, ""},
     {"skip_opening", "Skip the Opening", Kind::Switch, ""},
@@ -236,13 +246,14 @@ constexpr Page kPages[] = {
     {nullptr, kRows, "Game"},
     page(kDisplay, "Display"),
     page(kControls, "Controls"),
+    page(kBattleFeel, "Feel"),
     page(kGameplay, "Gameplay"),
     page(kExtrasBattle, "Extras 1"),
     page(kExtrasItems, "Extras 2"),
 };
 constexpr int kPageCount = static_cast<int>(std::size(kPages));
 // The last row's two buttons are the description's box and its text.
-static_assert(std::size(kDisplay) < kRows && std::size(kControls) < kRows && std::size(kGameplay) < kRows &&
+static_assert(std::size(kDisplay) < kRows && std::size(kControls) < kRows && std::size(kBattleFeel) < kRows && std::size(kGameplay) < kRows &&
                   std::size(kExtrasBattle) < kRows && std::size(kExtrasItems) < kRows,
               "a page shows kRows - 1 rows at most");
 
