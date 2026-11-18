@@ -528,7 +528,7 @@ uint64_t GsTextureCache::pcsx2TexelHash(const GsTextureKey &key) {
 }
 
 SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint32_t &scale, bool &nearest,
-                                                 std::string &error) {
+                                                 std::string &error, bool exactPalette) {
     if (!m_regionLookup)
         return nullptr;
     syncRegionGeneration();
@@ -547,11 +547,40 @@ SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint3
         // The palette as PCSX2 hashes it: its 16 or 256 entries as 32-bit words.
         buildPalette(key);
         entry.pcsx2Clut = XXH3_64bits(m_clutRgba.data(), m_clutRgba.size() * sizeof(uint32_t));
+        // RG_CLUT_PROBE=1 (test only): the palette's hash in other layouts, to find the
+        // one PCSX2 names its pictures by.
+        static const bool probe = std::getenv("RG_CLUT_PROBE") != nullptr;
+        static int probed = 0;
+        if (probe && probed < 400) {
+            ++probed;
+            const size_t n = m_clutRgba.size();
+            std::vector<uint32_t> stored(n), doubled(n);
+            std::vector<uint16_t> halves(n * 2u);
+            for (size_t i = 0; i < n; ++i) {
+                uint32_t raw = static_cast<uint32_t>(i);
+                if (n == 256u && (key.csm & 1u) == 0u) // CSM1: storage order swaps 8-15 and 16-23
+                    raw = (i & ~0x18u) | ((i & 0x08u) << 1u) | ((i & 0x10u) >> 1u);
+                stored[i] = m_clutRgba[raw];
+                const uint32_t a = std::min<uint32_t>(((m_clutRgba[i] >> 24u) & 0xffu) * 2u, 255u);
+                doubled[i] = (m_clutRgba[i] & 0x00ffffffu) | (a << 24u);
+                halves[i] = static_cast<uint16_t>(m_clutRgba[i] & 0xffffu);
+                halves[n + i] = static_cast<uint16_t>(m_clutRgba[i] >> 16u);
+            }
+            std::fprintf(stderr,
+                         "[clutprobe] tex %llx psm %x cpsm %x csm %u %ux%u | index %llx stored %llx doubled %llx "
+                         "halves %llx\n",
+                         static_cast<unsigned long long>(entry.pcsx2), key.psm & 0x3fu, key.cpsm & 0x3fu,
+                         key.csm & 1u, key.width, key.height,
+                         static_cast<unsigned long long>(entry.pcsx2Clut),
+                         static_cast<unsigned long long>(XXH3_64bits(stored.data(), n * 4u)),
+                         static_cast<unsigned long long>(XXH3_64bits(doubled.data(), n * 4u)),
+                         static_cast<unsigned long long>(XXH3_64bits(halves.data(), n * 4u)));
+        }
         entry.pcsx2ClutFor = entry.identity.clut;
         entry.pcsx2ClutValid = true;
     }
     uint64_t id = kHashSeed;
-    for (const uint64_t value : {entry.pcsx2, entry.pcsx2Clut, uint64_t(0x57484f4c45ull),
+    for (const uint64_t value : {entry.pcsx2, entry.pcsx2Clut, uint64_t(exactPalette ? 0x45584143ull : 0x57484f4c45ull),
                                  uint64_t(key.width) << 32u | key.height}) {
         id ^= value;
         id *= 1099511628211ull;
@@ -566,6 +595,7 @@ SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint3
         return nullptr;
     RegionRequest request;
     request.whole = true;
+    request.exactPalette = exactPalette;
     request.texels = entry.pcsx2;
     request.clut = entry.pcsx2Clut;
     request.width = key.width;

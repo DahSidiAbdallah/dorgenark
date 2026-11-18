@@ -181,7 +181,8 @@ public:
     // by the hash PCSX2 names it with (a pack made for PCSX2), drawn from at
     // `scale` times the texels. Null while the host is still reading it, or
     // when it has none (Rogue Galaxy: added).
-    SDL_GPUTexture *wholeReplacement(const GSDrawState &state, uint32_t &scale, bool &nearest, std::string &error);
+    SDL_GPUTexture *wholeReplacement(const GSDrawState &state, uint32_t &scale, bool &nearest, std::string &error,
+                                    bool exactPalette = false);
 
 private:
     struct Entry {

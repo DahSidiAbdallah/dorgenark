@@ -392,12 +392,12 @@ bool loadPack(const Source &source, const std::string &id, Pack &pack)
     return true;
 }
 
-void loadFolder(const std::filesystem::path &directory)
+void loadFolder(const std::filesystem::path &directory, const std::string &name = {})
 {
     Pack pack;
     Source source;
     source.directory = directory;
-    if (loadPack(source, directory.filename().string(), pack))
+    if (loadPack(source, name.empty() ? directory.filename().string() : name, pack))
     {
         g_packs.push_back(std::move(pack));
     }
@@ -466,6 +466,21 @@ void scan()
     }
     else
     {
+        // A PCSX2 pack where PCSX2 keeps it (Documents\PCSX2\textures\<serial>\
+        // replacements), the European release's and this one's: read first, so a
+        // copy in textures/packs is over it. Nothing to copy for a player who has one.
+        if (const char *home = std::getenv("USERPROFILE"); home && *home)
+        {
+            for (const char *serial : {"SCES-54552", "SCUS-97490"})
+            {
+                const std::filesystem::path pcsx2 =
+                    std::filesystem::path(home) / "Documents" / "PCSX2" / "textures" / serial / "replacements";
+                if (std::filesystem::is_directory(pcsx2, error))
+                {
+                    loadFolder(pcsx2, std::string("PCSX2 pack (") + serial + ")");
+                }
+            }
+        }
         if (std::filesystem::is_directory("textures/hd", error))
         {
             loadFolder("textures/hd");
@@ -541,6 +556,10 @@ const Entry *findEntry(const Merged &merged, const dq8::gfx::RegionRequest &requ
     if (const auto exact = merged.exact.find(key); exact != merged.exact.end())
     {
         return &exact->second;
+    }
+    if (request.exactPalette)
+    {
+        return nullptr;
     }
     const auto any = merged.wildcard.find(regionKey(request.texels, 0u, request.width, request.height));
     return any != merged.wildcard.end() ? &any->second : nullptr;

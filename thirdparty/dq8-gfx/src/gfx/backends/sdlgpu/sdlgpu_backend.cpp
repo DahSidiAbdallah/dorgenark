@@ -3114,13 +3114,22 @@ struct SdlGpuBackend::Impl {
                 // save's portraits, icons, the compass and the minimap) with
                 // sprites, and its art stays as the game draws it, or as a
                 // region pack redraws it (Rogue Galaxy: added).
-                if (texture && regionPack && !largerTexture && state.prim.tme &&
-                    state.prim.type != GS_PRIM_SPRITE) {
+                // DQ8_GFX_PACK_SPRITES=1 (test): sprites too, with their own palette's
+                // picture alone (a borrowed colour variant turned the location
+                // banner from navy to black).
+                static const bool packSprites = std::getenv("DQ8_GFX_PACK_SPRITES") != nullptr;
+                const bool sprite = state.prim.type == GS_PRIM_SPRITE;
+                if (texture && regionPack && !largerTexture && state.prim.tme && (packSprites || !sprite)) {
                     std::string wholeError;
                     if (SDL_GPUTexture *whole =
-                            textures->wholeReplacement(state, wholeScale, wholeNearest, wholeError)) {
+                            textures->wholeReplacement(state, wholeScale, wholeNearest, wholeError, sprite)) {
                         texture = whole;
                         ++stats.regionsReplaced;
+                        static int spritesLogged = 0;
+                        if (state.prim.type == GS_PRIM_SPRITE && spritesLogged < 60) {
+                            ++spritesLogged;
+                            std::fprintf(stderr, "[pack] sprite texture replaced (tbp %x)\n", state.context.tex0.tbp0);
+                        }
                     } else {
                         wholeScale = 0u;
                     }

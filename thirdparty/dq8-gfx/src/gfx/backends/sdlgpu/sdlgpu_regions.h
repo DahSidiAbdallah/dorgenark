@@ -47,6 +47,9 @@ struct RegionRequest {
     // hash of its palette as PCSX2 makes it, `width` and `height` are the
     // texture's size, and no pixels are given.
     bool whole = false;
+    // A whole texture's picture only for its own palette, never another's (Rogue
+    // Galaxy: added; for the 2D, whose colour variants must not be swapped).
+    bool exactPalette = false;
     // For a whole texture, the block formats the GPU samples itself
     // (kRegionBc1 and the others, or'd): the host may answer with its
     // picture's blocks as they are, which keeps them compressed on the GPU.
