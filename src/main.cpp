@@ -51,6 +51,7 @@
 #include "lock_on.h"
 #include "battle_feel.h"
 #include "combo_routes.h"
+#include "help_sheets.h"
 #include "button_glyphs.h"
 #include "camera_view.h"
 #include "dc_balance.h"
@@ -230,6 +231,7 @@ int run(int argc, char **argv)
     rg::lockon::install(runtime);
     rg::battlefeel::install(runtime);
     rg::comboroutes::install(runtime);
+    rg::helpsheets::install(runtime);
     rg::shopprices::install(runtime);
     rg::instanttext::install(runtime);
     rg::voicelanguage::install(runtime);
