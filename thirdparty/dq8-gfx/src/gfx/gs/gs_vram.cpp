@@ -845,6 +845,13 @@ void GsVram::appendBlocks(bool four, uint32_t base, uint32_t bw, uint32_t width,
         appendBlocksOf<FormatT8>(m_data, base, bw, width, height, out);
 }
 
+void GsVram::appendBlocksCT32(uint32_t base, uint32_t bw, uint32_t width, uint32_t height,
+                              std::vector<uint8_t> &out) const {
+    if (!attached())
+        return;
+    appendBlocksOf<FormatCT32>(m_data, base, bw, width, height, out);
+}
+
 void GsVram::writeRunT4(uint32_t base, uint32_t bw, uint32_t dsax, uint32_t rowEnd, uint32_t x, uint32_t y,
                         const uint8_t *src, uint32_t count) {
     if (!attached())

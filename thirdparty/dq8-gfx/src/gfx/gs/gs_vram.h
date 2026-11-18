@@ -150,6 +150,8 @@ public:
     // PSMT8 or PSMT4 texture of width x height texels as the GS blocks that hold it (256 bytes each, rows of
     // blocks in order), appended to out: the bytes PCSX2 hashes to name a replacement.
     void appendBlocks(bool four, uint32_t base, uint32_t bw, uint32_t width, uint32_t height, std::vector<uint8_t> &out) const;
+    // The 32-bit (and 24-bit) colour blocks a texture covers, as they sit (Rogue Galaxy: added).
+    void appendBlocksCT32(uint32_t base, uint32_t bw, uint32_t width, uint32_t height, std::vector<uint8_t> &out) const;
 
 private:
     uint8_t *m_data = nullptr;

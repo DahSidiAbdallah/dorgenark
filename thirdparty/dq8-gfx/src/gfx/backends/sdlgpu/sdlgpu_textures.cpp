@@ -399,6 +399,10 @@ SDL_GPUTexture *GsTextureCache::replacement(const GSDrawState &state, const GsRe
     const uint32_t factor = width / baseWidth;
     if (answer != kRegionReady || factor < 2u || factor > 8u || width != baseWidth * factor ||
         height != baseHeight * factor || m_regionPixels.size() != size_t(width) * height * 4u) {
+        // Kept bounded: a texture redrawn every frame (a scene capture) has a new
+        // fingerprint each time (Rogue Galaxy: added).
+        if (m_largerMissing.size() > 20000u)
+            m_largerMissing.clear();
         m_largerMissing.insert(id);
         return nullptr;
     }
@@ -485,6 +489,8 @@ bool GsTextureCache::pcsx2Hashable(const GsTextureKey &key) {
     case GS_PSM_T8H:
     case GS_PSM_T4HL:
     case GS_PSM_T4HH:
+    case GS_PSM_CT32: // and full colour: PCSX2 names those without a palette's hash
+    case GS_PSM_CT24:
         return (key.width & (key.width - 1u)) == 0u && (key.height & (key.height - 1u)) == 0u;
     default:
         return false;
@@ -496,6 +502,17 @@ uint64_t GsTextureCache::pcsx2TexelHash(const GsTextureKey &key) {
     const uint32_t width = key.width, height = key.height;
     const bool four = psm == GS_PSM_T4;
     m_wholeBlocks.clear();
+    if ((psm == GS_PSM_CT32 || psm == GS_PSM_CT24) && width >= 8u && height >= 8u) {
+        // Full colour, its blocks as they sit, as PCSX2 hashes them.
+        m_vram.appendBlocksCT32(key.tbp0, key.tbw, width, height, m_wholeBlocks);
+        return XXH3_64bits(m_wholeBlocks.data(), m_wholeBlocks.size());
+    }
+    if (psm == GS_PSM_CT32 || psm == GS_PSM_CT24) {
+        m_wholeBlocks.resize(size_t(width) * height * 4u);
+        for (uint32_t y = 0u; y < height; ++y)
+            m_vram.readRowCT32(key.tbp0, key.tbw, 0u, y, width, m_wholeBlocks.data() + size_t(y) * width * 4u);
+        return XXH3_64bits(m_wholeBlocks.data(), m_wholeBlocks.size());
+    }
     if ((psm == GS_PSM_T8 && width >= 16u && height >= 16u) || (four && width >= 32u && height >= 16u)) {
         // T8 and T4 fill every bit of their words: PCSX2 hashes the GS blocks
         // they cover as they sit in memory.
@@ -543,7 +560,10 @@ SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint3
         entry.pcsx2 = pcsx2TexelHash(key);
         entry.pcsx2For = entry.identity.texels;
     }
-    if (!entry.pcsx2ClutValid || entry.pcsx2ClutFor != entry.identity.clut) {
+    if (!gsIsIndexedPsm(key.psm)) {
+        entry.pcsx2Clut = 0u; // no palette: PCSX2's name has none
+        entry.pcsx2ClutValid = true;
+    } else if (!entry.pcsx2ClutValid || entry.pcsx2ClutFor != entry.identity.clut) {
         // The palette as PCSX2 hashes it: its 16 or 256 entries as 32-bit words.
         buildPalette(key);
         entry.pcsx2Clut = XXH3_64bits(m_clutRgba.data(), m_clutRgba.size() * sizeof(uint32_t));
@@ -596,6 +616,19 @@ SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint3
     RegionRequest request;
     request.whole = true;
     request.exactPalette = exactPalette;
+    if (std::getenv("DQ8_GFX_PACK_LOG") && !gsIsIndexedPsm(key.psm)) {
+        static int fullLogged = 0;
+        if (fullLogged++ < 80)
+            std::fprintf(stderr, "[packfull] %llx psm %x %ux%u\n", static_cast<unsigned long long>(entry.pcsx2),
+                         key.psm & 0x3fu, key.width, key.height);
+    }
+    static const bool logSprites = std::getenv("DQ8_GFX_PACK_LOG") != nullptr;
+    if (logSprites && exactPalette) {
+        static int logged = 0;
+        if (logged++ < 80)
+            std::fprintf(stderr, "[packname] %llx-%llx %ux%u psm %x\n", static_cast<unsigned long long>(entry.pcsx2),
+                         static_cast<unsigned long long>(entry.pcsx2Clut), key.width, key.height, key.psm & 0x3fu);
+    }
     request.texels = entry.pcsx2;
     request.clut = entry.pcsx2Clut;
     request.width = key.width;
@@ -623,6 +656,10 @@ SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint3
                                                         height % 4u)) ||
         factor < 2u || factor > 8u || width != key.width * factor || height != key.height * factor ||
         m_regionPixels.size() != SDL_CalculateGPUTextureFormatSize(format, width, height, 1u)) {
+        // Kept bounded: a texture redrawn every frame (a scene capture) has a new
+        // fingerprint each time (Rogue Galaxy: added).
+        if (m_largerMissing.size() > 20000u)
+            m_largerMissing.clear();
         m_largerMissing.insert(id);
         return nullptr;
     }

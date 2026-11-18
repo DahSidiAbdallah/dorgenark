@@ -171,10 +171,12 @@ bool parseWholeName(const std::string &name, uint64_t &key, uint64_t &anyKey)
     unsigned long long texels = 0u, clut = 0u;
     unsigned bits = 0u;
     char tail = 0;
-    // PCSX2 writes the hashes without leading zeros.
-    if (std::count(name.begin(), name.end(), '-') != 2 ||
-        name.find_first_not_of("0123456789abcdefABCDEF-") != std::string::npos ||
-        std::sscanf(name.c_str(), "%16llx-%16llx-%8x%c", &texels, &clut, &bits, &tail) != 3)
+    // PCSX2 writes the hashes without leading zeros; a full-colour texture's name
+    // has no palette part ("TEX0HASH-BITS").
+    const auto dashes = std::count(name.begin(), name.end(), '-');
+    if (name.find_first_not_of("0123456789abcdefABCDEF-") != std::string::npos ||
+        !((dashes == 2 && std::sscanf(name.c_str(), "%16llx-%16llx-%8x%c", &texels, &clut, &bits, &tail) == 3) ||
+          (dashes == 1 && std::sscanf(name.c_str(), "%16llx-%8x%c", &texels, &bits, &tail) == 2)))
     {
         return false;
     }

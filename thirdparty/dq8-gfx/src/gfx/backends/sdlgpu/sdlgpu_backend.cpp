@@ -637,6 +637,22 @@ bool spriteOneToOne(const GSPrimitiveBatch &batch) {
     return true;
 }
 
+// A sprite that stretches a few texels of its texture far across the screen (a
+// banner or a bar drawn from a strip of a frame's atlas): a larger picture of the
+// whole texture, smoothed, would bleed the strip's neighbours into it, so such a
+// sprite keeps the game's own texels (Rogue Galaxy: added).
+bool stretchedSprite(const GSPrimitiveBatch &batch) {
+    if (!batch.state.prim.fst || batch.vertexCount < 2u)
+        return false;
+    const auto &a = batch.vertices[0];
+    const auto &b = batch.vertices[1];
+    const double du = std::abs(double(b.u) - double(a.u)) / 16.0;
+    const double dv = std::abs(double(b.v) - double(a.v)) / 16.0;
+    const double dx = std::abs(double(b.x) - double(a.x));
+    const double dy = std::abs(double(b.y) - double(a.y));
+    return (du < 6.0 && dx > du * 2.0) || (dv < 6.0 && dy > dv * 2.0) || dx > du * 2.5 || dy > dv * 2.5;
+}
+
 bool sampledTexelRect(const GSPrimitiveBatch &batch, GsRegion &rect) {
     const auto &state = batch.state;
     const auto &context = state.context;
@@ -3114,19 +3130,23 @@ struct SdlGpuBackend::Impl {
                 // save's portraits, icons, the compass and the minimap) with
                 // sprites, and its art stays as the game draws it, or as a
                 // region pack redraws it (Rogue Galaxy: added).
-                // DQ8_GFX_PACK_SPRITES=1 (test): sprites too, with their own palette's
-                // picture alone (a borrowed colour variant turned the location
-                // banner from navy to black).
-                static const bool packSprites = std::getenv("DQ8_GFX_PACK_SPRITES") != nullptr;
+                // Sprites too (the 2D: menus, icons, portraits), with their own
+                // palette's picture alone and not when stretched (stretchedSprite);
+                // DQ8_GFX_PACK_SPRITES=0 keeps the 2D as the game draws it.
+                static const bool packSprites = [] {
+                    const char *value = std::getenv("DQ8_GFX_PACK_SPRITES");
+                    return !(value && *value == '0');
+                }();
                 const bool sprite = state.prim.type == GS_PRIM_SPRITE;
-                if (texture && regionPack && !largerTexture && state.prim.tme && (packSprites || !sprite)) {
+                if (texture && regionPack && !largerTexture && state.prim.tme &&
+                    (!sprite || (packSprites && !stretchedSprite(batch)))) {
                     std::string wholeError;
                     if (SDL_GPUTexture *whole =
                             textures->wholeReplacement(state, wholeScale, wholeNearest, wholeError, sprite)) {
                         texture = whole;
                         ++stats.regionsReplaced;
                         static int spritesLogged = 0;
-                        if (state.prim.type == GS_PRIM_SPRITE && spritesLogged < 60) {
+                        if (state.prim.type == GS_PRIM_SPRITE && spritesLogged < 60 && std::getenv("DQ8_GFX_PACK_LOG")) {
                             ++spritesLogged;
                             std::fprintf(stderr, "[pack] sprite texture replaced (tbp %x)\n", state.context.tex0.tbp0);
                         }
