@@ -133,6 +133,7 @@ constexpr Description kDescriptions[] = {
     {"free_camera", "Move the camera freely; the party waits."},
     {"walk_mode", "[l2] walks while held, or tap to toggle."},
     {"smooth_turning", "Turn smoothly instead of snapping round."},
+    {"auto_relock", "After a kill, lock on to the next enemy."},
     {"input_prompts", "Automatic follows what you used last."},
     {"mouse_control", "Camera, attacks, and menus by pointer."},
     {"mouse_speed", "How fast the mouse turns the camera."},
@@ -186,6 +187,7 @@ constexpr Row kControls[] = {
     {"camera_distance", "Camera Dist.", Kind::Number, "%"},
     {"walk_mode", "[l2] Walk", Kind::Number, "", kWalkNames},
     {"smooth_turning", "Smooth Turning", Kind::Switch, ""},
+    {"auto_relock", "Next Lock-On", Kind::Switch, ""},
 };
 constexpr Row kGameplay[] = {
     {"instant_text", "Instant Text", Kind::Switch, ""},

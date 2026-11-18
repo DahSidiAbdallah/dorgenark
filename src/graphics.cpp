@@ -29,6 +29,7 @@
 #include "keep_items.h"
 #include "field_pace.h"
 #include "smooth_move.h"
+#include "lock_on.h"
 #include "button_art.h"
 #include "button_glyphs.h"
 #include "modern_controls.h"
@@ -445,6 +446,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::partytactics::setKeepDistance(on);
     else if (key == "full_action_gauge")
         rg::battlerates::setFullActionGauge(on);
+    else if (key == "auto_relock")
+        rg::lockon::setAutoRelock(on);
     else if (key == "smooth_turning")
         rg::smoothmove::setSmoothTurning(on);
     else if (key == "always_drop")
@@ -850,6 +853,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
          "in battle.",
          false, 0, 1, 0, "", 1, true, false, "", {"Hold", "Toggle"}},
+        {"auto_relock", "Lock on to the next enemy",
+         "In battle, when the enemy you are locked on to falls, the lock moves to the next enemy by itself. "
+         "Off: the lock ends, as in the game.",
+         true},
         {"smooth_turning", "Smooth turning",
          "While exploring, the party's leader turns smoothly toward where you push instead of snapping round. "
          "Off: the game's own turning.",
