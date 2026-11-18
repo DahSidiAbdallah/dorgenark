@@ -50,6 +50,11 @@ constexpr uint32_t kRefSetAttach = 0x002E65F0u;
 constexpr uint32_t kRefResolve = 0x002E5ED0u;
 constexpr uint32_t kRefGetPos = 0x002E6A60u;
 constexpr uint32_t kKindChara = 0x82u;
+// The game's marker: a model TargetMngDraw1 places on the target (ModelSetPos,
+// 0x151110: a0 the model, a1 the position, called to return to 0x31F1DC). With the new
+// reticle it is placed far below, out of sight.
+constexpr uint32_t kModelSetPos = 0x00151110u;
+constexpr uint32_t kMarkerPlaceReturn = 0x0031F1DCu;
 
 using Clock = std::chrono::steady_clock;
 
@@ -66,6 +71,10 @@ PS2Runtime::RecompiledFunction g_step = nullptr;
 PS2Runtime::RecompiledFunction g_unitUpdate = nullptr;
 std::atomic<bool> g_enabled{true};
 std::atomic<bool> g_closer{true};
+std::atomic<bool> g_reticle{true};
+PS2Runtime::RecompiledFunction g_modelSetPos = nullptr;
+bool g_reticleKnown = false;
+float g_reticleAt[3] = {};
 Clock::time_point g_relockUntil{};
 int32_t g_lostId = -1;
 
@@ -200,6 +209,20 @@ bool lockOn(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int32_t id)
     return true;
 }
 
+void modelSetPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t vec = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+    if (getRegU32(ctx, 31) == kMarkerPlaceReturn && g_reticle.load(std::memory_order_relaxed) &&
+        lockedId(rdram) >= 0 && vec != 0u && vec + 8u <= PS2_RAM_SIZE)
+    {
+        float y = 0.0f;
+        std::memcpy(&y, rdram + vec + 4u, sizeof(y));
+        y -= 100000.0f;
+        std::memcpy(rdram + vec + 4u, &y, sizeof(y));
+    }
+    g_modelSetPos(rdram, ctx, runtime);
+}
+
 void clearOnLost(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
@@ -243,6 +266,14 @@ void step(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     static uint32_t frame = 0u;
     ++frame;
     const int32_t locked = lockedId(rdram);
+    g_reticleKnown = locked >= 0 && g_reticle.load(std::memory_order_relaxed) &&
+                     positionOf(rdram, ctx, runtime, locked, g_reticleAt);
+    static int32_t lastLogged = -1;
+    if (locked != lastLogged)
+    {
+        lastLogged = locked;
+        std::fprintf(stderr, "[lockon] locked %d, reticle %s\n", locked, g_reticleKnown ? "placed" : "none");
+    }
     if (locked >= 0 && g_lostId < 0)
     {
         // Checked every sixth step: a handful of game calls per enemy.
@@ -284,7 +315,8 @@ void install(PS2Runtime &runtime)
 {
     if (!rg::timing::hookFunction(runtime, kClearOnLost, &clearOnLost, g_clear) ||
         !rg::timing::hookFunction(runtime, kTargetMngStep, &step, g_step) ||
-        !rg::timing::hookFunction(runtime, kUnitBaseUpdate, &unitUpdate, g_unitUpdate))
+        !rg::timing::hookFunction(runtime, kUnitBaseUpdate, &unitUpdate, g_unitUpdate) ||
+        !rg::timing::hookFunction(runtime, kModelSetPos, &modelSetPos, g_modelSetPos))
     {
         std::fprintf(stderr, "[rg] lock-on: hooks missing\n");
     }
@@ -293,6 +325,24 @@ void install(PS2Runtime &runtime)
 void setAutoRelock(bool on)
 {
     g_enabled.store(on, std::memory_order_relaxed);
+}
+
+void setReticle(bool on)
+{
+    g_reticle.store(on, std::memory_order_relaxed);
+}
+
+bool reticleShown()
+{
+    return g_reticleKnown;
+}
+
+bool reticle(float position[3])
+{
+    if (!g_reticleKnown)
+        return false;
+    std::memcpy(position, g_reticleAt, sizeof(g_reticleAt));
+    return true;
 }
 
 void setCloserSwitch(bool on)

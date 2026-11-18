@@ -447,6 +447,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::partytactics::setKeepDistance(on);
     else if (key == "full_action_gauge")
         rg::battlerates::setFullActionGauge(on);
+    else if (key == "lock_reticle")
+        rg::lockon::setReticle(on);
     else if (key == "closer_switch")
         rg::lockon::setCloserSwitch(on);
     else if (key == "snappy_moves")
@@ -866,6 +868,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
          "in battle.",
          false, 0, 1, 0, "", 1, true, false, "", {"Hold", "Toggle"}},
+        {"lock_reticle", "New lock-on marker",
+         "In battle the locked enemy is marked by two red arrows pointing in at it, in place of the game's "
+         "spinning marker. Off: the game's marker.",
+         true},
         {"closer_switch", "Lock on to a nearer enemy",
          "In battle, while locked on, the lock moves to another enemy that is clearly nearer (a good deal "
          "closer, for a moment), never back and forth. Off: the lock stays until you change it.",

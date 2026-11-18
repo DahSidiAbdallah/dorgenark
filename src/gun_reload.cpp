@@ -184,12 +184,39 @@ void gunShoot(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     probeLine("gunShoot", rdram, g_probeChara, &before, ra);
 }
 
+// CharaTryStartAction (a0 the character, its input mask at +0x570): each distinct
+// mask and result logged once, with the spent flag of the gauge.
+PS2Runtime::RecompiledFunction g_tryStart = nullptr;
+void tryStart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t chara = getRegU32(ctx, 4);
+    uint64_t mask = 0u;
+    read(rdram, chara + 0x570u, mask);
+    g_tryStart(rdram, ctx, runtime);
+    const uint32_t result = getRegU32(ctx, 2);
+    static uint64_t seen[64] = {};
+    static int count = 0;
+    const uint64_t key = (mask << 1) ^ result;
+    for (int i = 0; i < count; ++i)
+        if (seen[i] == key)
+            return;
+    if (count < 64)
+    {
+        seen[count++] = key;
+        uint8_t spent = 0xFF;
+        read(rdram, g_probeChara + 0x1C8u, spent);
+        std::fprintf(stderr, "[gunprobe] tryStart chara %08X mask %016llX -> %u (spent %u)\n", chara,
+                     static_cast<unsigned long long>(mask), result, spent & 1u);
+    }
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
 {
     if (std::getenv("RG_GUN_PROBE"))
     {
+        rg::timing::hookFunction(runtime, 0x00216700u, &tryStart, g_tryStart);
         rg::timing::hookFunction(runtime, 0x0022B840u, &useAtg, g_useAtg);
         rg::timing::hookFunction(runtime, 0x00214010u, &useOnce, g_useOnce);
         rg::timing::hookFunction(runtime, 0x00228F80u, &gunShoot, g_gunShoot);

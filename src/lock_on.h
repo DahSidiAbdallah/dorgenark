@@ -11,4 +11,9 @@ void install(PS2Runtime &runtime);
 void setAutoRelock(bool on);
 // While locked, a clearly nearer enemy takes the lock (on by default).
 void setCloserSwitch(bool on);
+// The new reticle in place of the game's spinning lock-on marker (on by default).
+void setReticle(bool on);
+// Whether the reticle is drawn now, and where the locked enemy is (game thread).
+bool reticleShown();
+bool reticle(float position[3]);
 } // namespace rg::lockon

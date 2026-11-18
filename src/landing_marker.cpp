@@ -15,6 +15,7 @@
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 #include "square_minimap.h"
+#include "lock_on.h"
 #include "transporter_save.h"
 
 namespace rg::landingmarker
@@ -72,7 +73,7 @@ constexpr int kMaxMarkers = 16;
 constexpr uint32_t kMarkerBytes = 16u;
 // The button guide: two layers (its shadow, then it) of up to five lines.
 constexpr int kGuideLines = 10;
-constexpr int kMaxDraws = kMaxMarkers + 3 + 2 * kGuideLines;
+constexpr int kMaxDraws = kMaxMarkers + 5 + 2 * kGuideLines;
 constexpr uint32_t kTextBytes = 24u;
 
 PS2Runtime::RecompiledFunction g_setSpeedScale = nullptr;
@@ -195,6 +196,32 @@ void landingArrow(const uint8_t *rdram, const View &view)
     }
 }
 
+// The lock-on reticle: two arrows pointing in at the locked enemy, a warm red, in
+// place of the game's spinning marker (lock_on.cpp hides it).
+constexpr int kReticleGap = 34;
+void lockReticle(uint8_t *rdram, const View &view)
+{
+    float at[3] = {}, screenX = 0.0f, screenY = 0.0f;
+    if (!rg::lockon::reticle(at) || !project(view, at[0], at[1], at[2], screenX, screenY) ||
+        g_drawCount + 2 >= kMaxDraws)
+        return;
+    const char *const arrows[2] = {"[ar-r]", "[ar-l]"};
+    for (int side = 0; side < 2; ++side)
+    {
+        Draw &draw = g_draws[g_drawCount];
+        draw.x = static_cast<int>(screenX) - kHalfWidth + (side == 0 ? -kReticleGap : kReticleGap);
+        draw.y = static_cast<int>(screenY) - kHeight / 2;
+        draw.r = 0xFFu;
+        draw.g = 0x50u;
+        draw.b = 0x30u;
+        char text[kTextBytes] = {};
+        std::snprintf(text, sizeof(text), "%s", arrows[side]);
+        std::memcpy(rdram + ((g_texts + static_cast<uint32_t>(g_drawCount) * kTextBytes) & 0x1FFFFFFFu), text,
+                    sizeof(text));
+        ++g_drawCount;
+    }
+}
+
 void objectiveArrows(uint8_t *rdram, const View &view, int count)
 {
     float leaderX = 0.0f, leaderY = 0.0f, leaderZ = 0.0f;
@@ -296,7 +323,7 @@ void plainLandingText(uint8_t *rdram)
 constexpr const char *kFieldGuide[] = {"(X): Talk",   "(O): Jump", "(#): Shoot",  "[r2]: Sprint", "[l2]: Walk",
                                        "[rs]: Camera", "[r3]: Look", "[l3]: Switch", "[tri]: Map", "(A): Menu", "[sel]: Pause", "[r1]: Travel"};
 constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): Jump", "[r1]: Guard",
-                                        "[r2]: Sprint, tap: Dodge", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Next Target"};
+                                        "[r2]: Sprint/Dodge", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Next Target"};
 constexpr int kGuideLine = 18;
 constexpr int kGuideShadow = 2;
 // From the right edge, at the top: the compass, the minimap and the party's bars are
@@ -385,7 +412,7 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const bool wanted = g_texts != 0u && g_leader != 0u && read(rdram, kGameMode, mode) &&
                             (mode == kModeField || mode == kModeBattle) &&
                             (g_landing.load(std::memory_order_relaxed) || saving() ||
-                             g_guide.load(std::memory_order_relaxed) ||
+                             g_guide.load(std::memory_order_relaxed) || (mode == kModeBattle && rg::lockon::reticleShown()) ||
                              (mode == kModeField && g_objective.load(std::memory_order_relaxed)));
         if (!wanted || !readView(rdram, view))
         {
@@ -401,6 +428,10 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (g_drawCount > 0)
         {
             plainLandingText(rdram);
+        }
+        if (mode == kModeBattle)
+        {
+            lockReticle(rdram, view);
         }
         if (mode == kModeField && g_objective.load(std::memory_order_relaxed) &&
             read(rdram, kGameData + kGameDataState, state) && state != 0u)

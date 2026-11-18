@@ -136,6 +136,7 @@ constexpr Description kDescriptions[] = {
     {"auto_relock", "After a kill, lock on to the next enemy."},
     {"rumble", "The controller vibrates with the game."},
     {"closer_switch", "Locked on, a clearly nearer enemy takes over."},
+    {"lock_reticle", "Red arrows mark the enemy you lock on to."},
     {"snappy_moves", "Start, stop and turn pace faster."},
     {"dodge", "Tap [r2] in battle to hop away."},
     {"hit_stop", "Blows freeze the fight for a split second."},
@@ -199,6 +200,7 @@ constexpr Row kControls[] = {
 };
 constexpr Row kBattleFeel[] = {
     {"closer_switch", "Nearer Lock-On", Kind::Switch, ""},
+    {"lock_reticle", "Lock-On Marker", Kind::Switch, ""},
     {"dodge", "Dodge", Kind::Switch, ""},
     {"hit_stop", "Hit Impact", Kind::Switch, ""},
     {"snappy_moves", "Snappy Moves", Kind::Switch, ""},
