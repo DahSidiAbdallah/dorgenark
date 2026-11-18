@@ -882,8 +882,32 @@ def cmd_build(args: argparse.Namespace) -> int:
         run_step("configure build/game", [
             "cmake", "-S", str(ROOT), "-B", str(GAME_BUILD), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *COMPILERS])
     run_step("build the game", ["cmake", "--build", str(GAME_BUILD)])
+    make_help_sheets()
     print(f"built {GAME_BUILD / 'src' / 'roguegalaxy.exe'}; start it with \"Rogue Galaxy.exe\"")
     return 0
+
+
+def make_help_sheets() -> None:
+    """The port's pages for the game's Help menu, made from the player's own disc into
+    disc/HELP (tools/help_sheets/make_sheets.py) when they are missing or older than the
+    tool. Not fatal: without them the Help menu has the game's sheets alone."""
+    disc = ROOT / "disc"
+    tool = ROOT / "tools" / "help_sheets" / "make_sheets.py"
+    first = disc / "HELP" / "hb9000_en.img"
+    if not (disc / "DATA0_0.DAT").is_file():
+        return
+    if first.is_file() and first.stat().st_mtime >= tool.stat().st_mtime:
+        return
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        print("== the Help sheets need Pillow; installing it for this Python", flush=True)
+        if subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "pillow"]).returncode != 0:
+            print("   could not install Pillow: the port's Help sheets are left out")
+            return
+    print("== the port's Help sheets, from the disc", flush=True)
+    if subprocess.run([sys.executable, str(tool), str(disc)]).returncode != 0:
+        print("   the Help sheets could not be made: the Help menu keeps the game's sheets alone")
 
 
 def cmd_portable(args: argparse.Namespace) -> int:
