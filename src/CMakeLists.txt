@@ -231,16 +231,18 @@ if(MINGW)
     endforeach()
 endif()
 
-# The game's own window and file carry the launcher's icon: the icon alone as
-# a .res file (launcher/make_resources.py), found by window_icon.cpp as icon 1.
+# The game's own window and file carry the launcher's icon, found by window_icon.cpp
+# as icon 1, and a manifest that makes UTF-8 its code page (roguegalaxy.manifest says
+# why; from upstream f34d23e): a .res file that launcher/make_resources.py writes.
 if(WIN32)
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
         set(rg_game_resources "${CMAKE_CURRENT_BINARY_DIR}/game_resources.res")
         add_custom_command(OUTPUT "${rg_game_resources}"
             COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/launcher/make_resources.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/rogue-galaxy.ico" - "${rg_game_resources}"
-            DEPENDS launcher/make_resources.py launcher/rogue-galaxy.ico
+                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/rogue-galaxy.ico"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/roguegalaxy.manifest" "${rg_game_resources}"
+            DEPENDS launcher/make_resources.py launcher/rogue-galaxy.ico roguegalaxy.manifest
             VERBATIM)
         set_source_files_properties("${rg_game_resources}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
         target_sources(roguegalaxy PRIVATE "${rg_game_resources}")
