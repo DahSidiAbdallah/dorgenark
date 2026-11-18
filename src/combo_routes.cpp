@@ -26,7 +26,11 @@
 //   step-in strike: mid-string, attacking toward the target dashes in;
 // - the step-in strike's link to hit 1 is preceded by one to hit 3: after the dash the
 //   string carries on from its middle;
-// - the down attack's link to hit 1 is preceded by one to the step-in strike.
+// - the down attack's link to hit 1 is preceded by one to the step-in strike;
+// - a heavy finisher: the down attack copied as a new action, started by the attack
+//   with the stick away from the target (MOVE_CHR_B), linked before those step-in links;
+// - a launcher: the string's last hit allows a jump from 35% of its swing, into the
+//   jump attacks.
 // Simon (c003) has no sword string and is left as he is. Ability-sword sets map these
 // names through their own tables (ABLT_NAME), so they follow too.
 namespace rg::comboroutes
@@ -40,6 +44,8 @@ constexpr uint32_t kActCfgLoadText = 0x0023B1D0u;
 const std::string kAttack = "\x8D\x55\x8C\x82";
 const std::string kStep = "\x83\x58\x83\x65\x83\x62\x83\x76\x8D\x55\x8C\x82";
 const std::string kDown = "\x83\x5F\x83\x45\x83\x93\x8D\x55\x8C\x82";
+const std::string kHeavy = "\x8B\xAD\x8D\x55\x8C\x82"; // the heavy finisher
+const std::string kGeneric = "\x94\xC4\x97\x70\x8D\x55\x8C\x82"; // the string's shared motions
 
 PS2Runtime::RecompiledFunction g_load = nullptr;
 std::atomic<bool> g_enabled{true};
@@ -63,6 +69,24 @@ std::string lastQuoted(const std::string &line)
     return open == std::string::npos ? std::string{} : line.substr(open + 1, close - open - 1);
 }
 
+// The lines of the action block named `name` (ACT_DEFINE_START to ACT_DEFINE_END), "" if none.
+std::string actionBlock(const std::string &text, const std::string &name)
+{
+    for (size_t at = text.find("ACT_DEFINE_START"); at != std::string::npos;
+         at = text.find("ACT_DEFINE_START", at + 1))
+    {
+        const size_t lineEnd = text.find('\n', at);
+        if (quotedAfter(text.substr(at, lineEnd == std::string::npos ? std::string::npos : lineEnd - at), 0) != name)
+            continue;
+        const size_t blockEnd = text.find("ACT_DEFINE_END", at);
+        if (blockEnd == std::string::npos)
+            return {};
+        const size_t after = text.find('\n', blockEnd);
+        return text.substr(at, (after == std::string::npos ? text.size() : after + 1) - at);
+    }
+    return {};
+}
+
 std::string transform(const std::string &text, int &added)
 {
     std::set<std::string> actions;
@@ -74,10 +98,15 @@ std::string transform(const std::string &text, int &added)
     }
     const bool hasStep = actions.count(kStep) != 0u;
     const bool hasThird = actions.count(kAttack + "3") != 0u;
+    // The heavy finisher: a copy of the character's down attack under a name of its own,
+    // started by the attack with the stick away from the target.
+    const std::string downBlock = actionBlock(text, kDown);
+    const bool hasHeavy = !downBlock.empty() && actions.count(kHeavy) == 0u;
     std::string out;
-    out.reserve(text.size() + 4096u);
-    std::string act;
+    out.reserve(text.size() + 8192u);
+    std::string act, motion;
     added = 0;
+    int stringLinks = 0;
     size_t start = 0;
     while (start < text.size())
     {
@@ -91,28 +120,75 @@ std::string transform(const std::string &text, int &added)
             continue;
         if (const size_t at = line.find("ACT_DEFINE_START"); at != std::string::npos)
             act = quotedAfter(line, at);
+        if (const size_t at = line.find("MTN_DEFINE_START"); at != std::string::npos)
+            motion = quotedAfter(line, at);
+        const auto copyWith = [&](const std::string &from, const std::string &to) {
+            std::string copy = line;
+            const std::string quoted = "\"" + from + "\"";
+            copy.replace(copy.rfind(quoted), quoted.size(), "\"" + to + "\"");
+            out += copy;
+            ++added;
+        };
+        // The launcher: the string's last hit may jump from 35% of its swing.
+        if (line.find("TIME_PRMT") != std::string::npos && lastQuoted(line) == "MOVE|JUMP" &&
+            act.compare(0, kGeneric.size(), kGeneric) == 0 && motion.size() >= kAttack.size() + 1u &&
+            motion.compare(motion.size() - kAttack.size() - 1u, std::string::npos, kAttack + "5") == 0)
+        {
+            const size_t number = line.find("TIME_PRMT") + 9u;
+            const size_t comma = line.find(',', number);
+            if (comma != std::string::npos)
+            {
+                std::string copy = "\t\tTIME_PRMT\t0.350" + line.substr(comma);
+                const std::string quoted = "\"MOVE|JUMP\"";
+                copy.replace(copy.rfind(quoted), quoted.size(), "\"JUMP\"");
+                out += copy;
+                ++added;
+            }
+        }
         const size_t cnct = line.find("TIME_CNCT");
         const size_t comment = line.find("//");
         if (cnct != std::string::npos && (comment == std::string::npos || comment > cnct))
         {
             const std::string target = lastQuoted(line);
-            std::string next;
-            if (hasStep && (target == kAttack + "3" || target == kAttack + "4" || target == kAttack + "5"))
-                next = kStep;
-            else if (act == kStep && hasThird && target == kAttack + "1")
-                next = kAttack + "3";
-            else if (act == kDown && hasStep && target == kAttack + "1")
-                next = kStep;
-            if (!next.empty())
+            if (target == kAttack + "3" || target == kAttack + "4" || target == kAttack + "5")
             {
-                std::string copy = line;
-                const std::string quoted = "\"" + target + "\"";
-                copy.replace(copy.rfind(quoted), quoted.size(), "\"" + next + "\"");
-                out += copy;
-                ++added;
+                if (hasHeavy)
+                    copyWith(target, kHeavy);
+                if (hasStep)
+                    copyWith(target, kStep);
+                ++stringLinks;
             }
+            else if (act == kStep && hasThird && target == kAttack + "1")
+                copyWith(target, kAttack + "3");
+            else if (act == kDown && hasStep && target == kAttack + "1")
+                copyWith(target, kStep);
         }
         out += line;
+        // The heavy finisher's input, beside the step-in strike's.
+        if (hasHeavy && line.find("INFO_CMND") != std::string::npos && quotedAfter(line, 0) == kStep)
+        {
+            out += "\tINFO_CMND\t\"" + kHeavy + "\",\t\"ATTACK_1|LOCKON|MOVE_CHR_B\";\r\n";
+            ++added;
+        }
+    }
+    if (hasHeavy && stringLinks > 0)
+    {
+        std::string block;
+        size_t from = 0;
+        while (from < downBlock.size())
+        {
+            size_t to = downBlock.find('\n', from);
+            to = to == std::string::npos ? downBlock.size() : to + 1;
+            const std::string line = downBlock.substr(from, to - from);
+            from = to;
+            const size_t lead = line.find_first_not_of(" \t\r\n");
+            if (lead != std::string::npos && line.compare(lead, 2, "//") != 0)
+                block += line;
+        }
+        const std::string quoted = "\"" + kDown + "\"";
+        block.replace(block.find(quoted), quoted.size(), "\"" + kHeavy + "\"");
+        out += "\r\n" + block;
+        ++added;
     }
     return out;
 }

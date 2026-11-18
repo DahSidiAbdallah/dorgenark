@@ -872,9 +872,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "in battle.",
          false, 0, 1, 0, "", 1, true, false, "", {"Hold", "Toggle"}},
         {"more_combos", "More combos",
-         "Extra routes through each fighter's own attacks: mid-string, attacking with the stick toward your "
-         "target dashes in with the step-in strike, which then carries on from the middle of the string; a down "
-         "attack can dash straight back in. Takes effect from the next area loaded.",
+         "Extra routes through each fighter's own close-range attacks, whatever the weapon: mid-string, attack "
+         "with the stick toward the target to dash in (the string then carries on from its middle), or away from "
+         "it for a heavy finisher; jump right as the string's last hit lands to go straight into the air "
+         "attacks. Takes effect from the next area loaded.",
          true},
         {"lock_reticle", "New lock-on marker",
          "In battle the locked enemy is marked by two red arrows pointing in at it, in place of the game's "
