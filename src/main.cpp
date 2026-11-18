@@ -49,6 +49,7 @@
 #include "field_pace.h"
 #include "smooth_move.h"
 #include "lock_on.h"
+#include "battle_feel.h"
 #include "button_glyphs.h"
 #include "camera_view.h"
 #include "dc_balance.h"
@@ -226,6 +227,7 @@ int run(int argc, char **argv)
     rg::fieldpace::install(runtime);
     rg::smoothmove::install(runtime);
     rg::lockon::install(runtime);
+    rg::battlefeel::install(runtime);
     rg::shopprices::install(runtime);
     rg::instanttext::install(runtime);
     rg::voicelanguage::install(runtime);

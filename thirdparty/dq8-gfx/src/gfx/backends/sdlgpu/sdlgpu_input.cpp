@@ -1,3 +1,4 @@
+#include <atomic>
 #include "gfx/backends/sdlgpu/sdlgpu_input.h"
 
 #include <cmath>
@@ -494,7 +495,31 @@ PadSnapshot SdlPadInput::sample(const bool *keys) const {
     return {held, (uint32_t(rx) << 24u) | (uint32_t(ry) << 16u) | (uint32_t(lx) << 8u) | ly};
 }
 
+namespace {
+std::atomic<uint32_t> g_rumble{0u};
+} // namespace
+
+void setPadRumble(uint8_t small, uint8_t large) {
+    g_rumble.store((small ? 0x100u : 0u) | large, std::memory_order_relaxed);
+}
+
+// Sent again before it runs out while it lasts, and stopped when the game stops it.
+void SdlPadInput::applyRumble() {
+    const uint32_t rumble = g_rumble.load(std::memory_order_relaxed);
+    const uint64_t now = SDL_GetTicks();
+    if (rumble == m_rumbleShown && (rumble == 0u || now - m_rumbleAt < 150u))
+        return;
+    m_rumbleShown = rumble;
+    m_rumbleAt = now;
+    const Uint16 low = static_cast<Uint16>((rumble & 0xFFu) * 257u);
+    const Uint16 high = (rumble & 0x100u) ? 0xFFFFu : 0u;
+    for (auto &gamepad : m_gamepads)
+        if (gamepad.handle)
+            SDL_RumbleGamepad(gamepad.handle, low, high, rumble ? 250u : 0u);
+}
+
 void SdlPadInput::poll(const bool *keys, bool focused) {
+    applyRumble();
     if (!focused) {
         clearState();
         return;

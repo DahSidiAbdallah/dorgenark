@@ -102,6 +102,7 @@ add_executable(roguegalaxy
     field_pace.cpp
     smooth_move.cpp
     lock_on.cpp
+    battle_feel.cpp
     libc_rand.cpp
     loading_screen.cpp
     map_chests.cpp

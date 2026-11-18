@@ -134,6 +134,8 @@ constexpr Description kDescriptions[] = {
     {"walk_mode", "[l2] walks while held, or tap to toggle."},
     {"smooth_turning", "Turn smoothly instead of snapping round."},
     {"auto_relock", "After a kill, lock on to the next enemy."},
+    {"rumble", "The controller vibrates with the game."},
+    {"sword_gun_chain", "Shoot in the middle of a sword swing."},
     {"input_prompts", "Automatic follows what you used last."},
     {"mouse_control", "Camera, attacks, and menus by pointer."},
     {"mouse_speed", "How fast the mouse turns the camera."},
@@ -188,6 +190,8 @@ constexpr Row kControls[] = {
     {"walk_mode", "[l2] Walk", Kind::Number, "", kWalkNames},
     {"smooth_turning", "Smooth Turning", Kind::Switch, ""},
     {"auto_relock", "Next Lock-On", Kind::Switch, ""},
+    {"rumble", "Rumble", Kind::Switch, ""},
+    {"sword_gun_chain", "Sword into Gun", Kind::Switch, ""},
 };
 constexpr Row kGameplay[] = {
     {"instant_text", "Instant Text", Kind::Switch, ""},

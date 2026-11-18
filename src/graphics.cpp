@@ -30,6 +30,7 @@
 #include "field_pace.h"
 #include "smooth_move.h"
 #include "lock_on.h"
+#include "battle_feel.h"
 #include "button_art.h"
 #include "button_glyphs.h"
 #include "modern_controls.h"
@@ -446,6 +447,10 @@ void applyGameOption(const std::string &key, bool on)
         rg::partytactics::setKeepDistance(on);
     else if (key == "full_action_gauge")
         rg::battlerates::setFullActionGauge(on);
+    else if (key == "rumble")
+        rg::battlefeel::setRumble(on);
+    else if (key == "sword_gun_chain")
+        rg::battlefeel::setChaining(on);
     else if (key == "auto_relock")
         rg::lockon::setAutoRelock(on);
     else if (key == "smooth_turning")
@@ -853,6 +858,14 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "(Hold), or from one press of it to the next (Toggle). The keyboard's L2 is Left Shift. Nothing changes "
          "in battle.",
          false, 0, 1, 0, "", 1, true, false, "", {"Hold", "Toggle"}},
+        {"rumble", "Controller rumble",
+         "The controller vibrates where the game shakes the PS2's pad (hits, blasts), if the game's own "
+         "Vibration option is on.",
+         true},
+        {"sword_gun_chain", "Sword into gun",
+         "In battle the gun's button fires at once, even in the middle of a sword swing, so sword hits chain "
+         "straight into shots. Off: the swing finishes first, as in the game.",
+         true},
         {"auto_relock", "Lock on to the next enemy",
          "In battle, when the enemy you are locked on to falls, the lock moves to the next enemy by itself. "
          "Off: the lock ends, as in the game.",

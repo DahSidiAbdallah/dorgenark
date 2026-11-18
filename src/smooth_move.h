@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 class PS2Runtime;
 
 // Smoother movement for the party's leader while exploring: turning, starting and
@@ -10,4 +12,6 @@ namespace rg::smoothmove
 void install(PS2Runtime &runtime);
 // The leader turns smoothly toward the stick instead of snapping round (on by default).
 void setSmoothTurning(bool on);
+// The party's leader as PlayerControlUpdate last found it (exploring and in battle); 0 none.
+uint32_t leader();
 } // namespace rg::smoothmove

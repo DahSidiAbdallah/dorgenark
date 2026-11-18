@@ -178,6 +178,11 @@ void install(PS2Runtime &runtime)
     }
 }
 
+uint32_t leader()
+{
+    return g_leader;
+}
+
 void setSmoothTurning(bool on)
 {
     g_smoothTurn.store(on, std::memory_order_relaxed);

@@ -67,6 +67,10 @@ struct PadConfig {
     }
 };
 
+// The game's vibration (scePadSetActDirect): the small motor on or off and the large
+// one's strength, 0 to 255; any thread. The pad's poll passes it to the controllers.
+void setPadRumble(uint8_t small, uint8_t large);
+
 struct ControllerInfo {
     SDL_JoystickID id = 0;
     std::string name;
@@ -135,6 +139,9 @@ public:
     void suppressHeld();
 
 private:
+    void applyRumble();
+    uint32_t m_rumbleShown = 0u;
+    uint64_t m_rumbleAt = 0u;
     struct Gamepad {
         SDL_Gamepad *handle = nullptr;
         std::string guid;
