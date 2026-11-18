@@ -7,6 +7,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "ps2_host_present.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "runtime/gs/gs_backend.h"
@@ -54,7 +55,12 @@ public:
         // A frame the presenter has not taken yet is dropped for the newer one.
         m_pending = std::move(ticket);
         m_lastFlip = Clock::now();
+        m_hasPending.store(static_cast<bool>(m_pending), std::memory_order_release);
     }
+
+    // A flip waits for the presenter to take it. Every pass of the presenter
+    // asks, so without the lock.
+    bool hasPending() const { return m_hasPending.load(std::memory_order_acquire); }
 
     void Initialize(uint8_t *vram, uint32_t vramSize) override { m_inner->Initialize(vram, vramSize); }
     void Reset() override { m_inner->Reset(); }
@@ -125,10 +131,12 @@ public:
             {
                 GSPresentationTicket ticket = std::move(m_pending);
                 m_pending.reset();
+                m_hasPending.store(false, std::memory_order_release);
                 t_nothingToPresent = !ticket;
                 return ticket;
             }
             m_pending.reset();
+            m_hasPending.store(false, std::memory_order_release);
         }
         return m_inner->PreparePresentation(request);
     }
@@ -141,6 +149,7 @@ public:
         {
             std::lock_guard lock(m_mutex);
             m_pending.reset();
+            m_hasPending.store(false, std::memory_order_release);
         }
         m_inner->CancelPreparedPresentations();
     }
@@ -152,11 +161,33 @@ private:
     bool m_haveRequest = false;
     GSPresentationTicket m_pending;
     Clock::time_point m_lastFlip{};
+    std::atomic<bool> m_hasPending{false};
 };
 
 FlipPacedBackend *g_paced = nullptr;
 PS2Runtime::RecompiledFunction g_originalFlip = nullptr;
 std::atomic<uint64_t> g_flips{0u};
+PS2Runtime *g_runtime = nullptr;
+
+// From upstream (22b69b9): the game's flip returns at the same guest tick the
+// runtime's presenter loop looks at, so a flip landing a moment after that look
+// waited a whole tick: at 60 fps frames were shown 0 and 2 ticks apart in turn,
+// one replaced unseen (50-54 shown a second instead of 58-60). The presenter
+// calls this on every pass (patch 0033); between ticks it shows a flip that is
+// waiting through the GS's latch at once. RG_PRESENT_TICK=1 keeps the old rule.
+bool presentHook(void *, bool newTick)
+{
+    static const bool onlyAtTick = [] {
+        const char *value = std::getenv("RG_PRESENT_TICK");
+        return value && *value && *value != '0';
+    }();
+    if (onlyAtTick || newTick || !g_paced || !g_runtime || !g_paced->hasPending())
+    {
+        return false;
+    }
+    g_runtime->gs().latchHostPresentationFrame();
+    return true;
+}
 
 void afterFlip(uint8_t *, R5900Context *, PS2Runtime *, uint32_t)
 {
@@ -205,6 +236,8 @@ void installFlipHook(PS2Runtime &runtime)
     }
     if (g_paced)
     {
+        g_runtime = &runtime;
+        ps2SetHostPresentHook(&presentHook, nullptr);
         std::printf("[rg] presenting on the game's flips\n");
     }
 }
