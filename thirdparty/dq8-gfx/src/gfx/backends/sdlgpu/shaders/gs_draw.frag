@@ -465,7 +465,7 @@ bool mapIcon(vec4 c) {
     return c.r > 0.15 && c.a > 0.02 && !(c.r > 0.7 && c.g < 0.12 && c.b < 0.12);
 }
 
-// The map art's own red: the pure red squares it marks transporters with.
+// The map art's own red: the small squares it marks doors with.
 bool mapMarker(vec4 c) {
     return c.r > 0.7 && c.g < 0.12 && c.b < 0.12 && c.a > 0.02;
 }
@@ -599,6 +599,69 @@ void mapBadge(vec2 t, inout vec3 rgb, inout float a) {
     mapLayer(rgb, a, MAP_INK, 1.0 - smoothstep(stroke, stroke + pixel, ink));
 }
 
+// A box's signed distance: p from its centre, e its half size.
+float mapBox(vec2 p, vec2 e) {
+    const vec2 q = abs(p) - e;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+
+// Doors. The map art marks each with a small red square on the wall it opens in; drawn
+// instead as a door: a red bar across the opening, ink-edged, with end posts, lying
+// along that wall (whichever way the art's walls run on either side of the mark).
+void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
+    const vec2 base = floor(t) + 0.5;
+    // A door lies on a wall: its bar reaches about 4 texels along it from the mark. A
+    // few looks along the two axes find a mark that near; most pixels stop here.
+    vec2 hit = vec2(0.0);
+    bool near = red > 0.0;
+    for (int k = 0; k < 8 && !near; ++k) {
+        const float f = (k & 1) == 0 ? 2.0 : 4.0;
+        const vec2 dir = k < 2 ? vec2(1.0, 0.0) : k < 4 ? vec2(-1.0, 0.0) : k < 6 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+        if (mapMarker(sampleTextureAt(base + dir * f))) {
+            near = true;
+            hit = dir * f;
+        }
+    }
+    if (!near)
+        return;
+    // The mark's centre: its texels about the one found.
+    vec2 sum = vec2(0.0);
+    float count = 0.0;
+    for (int y = -3; y <= 3; ++y) {
+        for (int x = -3; x <= 3; ++x) {
+            const vec2 c = base + hit + vec2(float(x), float(y));
+            if (mapMarker(sampleTextureAt(c))) {
+                sum += c;
+                count += 1.0;
+            }
+        }
+    }
+    if (count < 0.5)
+        return;
+    const vec2 centre = sum / count;
+    // The wall: the art's bright wall lines go on from both sides of the door.
+    float level = 0.0, upright = 0.0;
+    for (int k = 2; k <= 6; ++k) {
+        const float f = float(k);
+        level += (mapInked(sampleTextureAt(centre + vec2(f, 0.0))) ? 1.0 : 0.0) +
+                 (mapInked(sampleTextureAt(centre - vec2(f, 0.0))) ? 1.0 : 0.0);
+        upright += (mapInked(sampleTextureAt(centre + vec2(0.0, f))) ? 1.0 : 0.0) +
+                   (mapInked(sampleTextureAt(centre - vec2(0.0, f))) ? 1.0 : 0.0);
+    }
+    const vec2 along = level >= upright ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    const vec2 d = t - centre;
+    const vec2 p = vec2(dot(d, along), dot(d, vec2(-along.y, along.x)));
+    const float pixel = max(length(vec2(dFdx(t.x), dFdy(t.x))), 1.0e-3);
+    const float halfLength = 3.4;
+    const float bar = mapBox(p, vec2(halfLength, 0.8));
+    const float posts = min(mapBox(p - vec2(halfLength, 0.0), vec2(0.55, 1.8)),
+                            mapBox(p + vec2(halfLength, 0.0), vec2(0.55, 1.8)));
+    const float shape = min(bar, posts);
+    mapLayer(rgb, a, MAP_INK, 1.0 - smoothstep(0.0, pixel, shape - 0.5));
+    mapLayer(rgb, a, vec3(0.80, 0.20, 0.12), 1.0 - smoothstep(0.0, pixel, bar + 0.05));
+    mapLayer(rgb, a, vec3(1.0, 0.55, 0.42), 0.5 * (1.0 - smoothstep(0.0, pixel, mapBox(p - vec2(0.0, -0.35), vec2(halfLength - 0.6, 0.18)))));
+}
+
 vec4 mapRelief(vec2 t, bool panel) {
     const float grain = mapGrain(t);
     // This floor's rooms through a 4x4 filter 4.5 texels across (their outline is
@@ -678,12 +741,9 @@ vec4 mapRelief(vec2 t, bool panel) {
     // the lone bright texels along a hole's edge.
     const float inner = smoothstep(0.47, 0.62, ink) * smoothstep(0.93, 0.99, room);
     mapLayer(rgb, a, MAP_INK, max(outline, inner));
-    // The transporter's red square as a rounded red marker, ink-edged.
-    if (red > 0.0) {
-        mapLayer(rgb, a, MAP_INK, smoothstep(0.10, 0.16, red));
-        mapLayer(rgb, a, vec3(0.86, 0.18, 0.12), smoothstep(0.20, 0.27, red));
-        mapLayer(rgb, a, vec3(1.0, 0.55, 0.45), smoothstep(0.45, 0.60, red) * 0.6);
-    }
+    // The art's red door marks, as doors (only about the walls, where doors are).
+    if (room > 0.02 || red > 0.0)
+        mapDoor(t, red, rgb, a);
     // An icon in the picture on top, as it was drawn.
     if (mapIcon(centre))
         mapLayer(rgb, a, centre.rgb, clamp(centre.a / MAP_OPAQUE, 0.0, 1.0));
