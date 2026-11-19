@@ -544,6 +544,9 @@ uint64_t GsTextureCache::pcsx2TexelHash(const GsTextureKey &key) {
     return XXH3_64bits(m_wholeBlocks.data(), m_wholeBlocks.size());
 }
 
+// The last whole picture looked up: the seam probe names it (Rogue Galaxy: added).
+uint64_t g_lastWholeTex = 0u, g_lastWholeClut = 0u;
+
 SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint32_t &scale, bool &nearest,
                                                  std::string &error, bool exactPalette) {
     if (!m_regionLookup)
@@ -605,6 +608,8 @@ SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint3
         id ^= value;
         id *= 1099511628211ull;
     }
+    g_lastWholeTex = entry.pcsx2;
+    g_lastWholeClut = exactPalette ? entry.pcsx2Clut : 0u;
     if (const auto larger = m_larger.find(id); larger != m_larger.end()) {
         larger->second.used = ++m_largerClock;
         scale = larger->second.scale;

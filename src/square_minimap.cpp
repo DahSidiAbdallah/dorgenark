@@ -79,6 +79,7 @@ constexpr uint32_t kCompositeLast = 0x003285ECu;
 constexpr uint32_t kView = 0x11Cu;
 constexpr uint32_t kGameMode = 0x004B51A0u;
 constexpr uint32_t kModeField = 6u;
+constexpr uint32_t kModeMenu = 17u;
 constexpr uint32_t kModeBattle = 7u;
 // The panel: Rogue Galaxy's menu navy, and its border.
 constexpr uint32_t kPanelR = 0x14u, kPanelG = 0x1Cu, kPanelB = 0x34u;
@@ -137,7 +138,11 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         view = rdram[minimap + kView];
     }
     std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
-    g_active = g_enabled.load(std::memory_order_relaxed) && view == 0u && mode == kModeField;
+    // The field's corner map, and the same map while the in-game menu (mode 17) opens
+    // and closes over it: left as the game draws it there, it flashed at its own
+    // place, centre right, as the menu closed.
+    g_active = g_enabled.load(std::memory_order_relaxed) && view == 0u &&
+               (mode == kModeField || mode == kModeMenu);
     // The people and orbs on every map but the battle's: the corner's, the whole map's
     // and the transporter's (its menu runs in another game mode).
     g_people = mode != kModeBattle;

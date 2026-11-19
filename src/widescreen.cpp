@@ -257,8 +257,11 @@ bool earlyScreen()
 
 bool frameWide()
 {
+    // The screens before the game stretched wide, as PCSX2's widescreen patch shows
+    // them, the title's moving background and the opening movie too (Dah, 2026-11-19).
+    const bool early = rg::loading::active() || std::strcmp(rg::overlay::residentName(), "title") == 0;
     return wide() || (g_enabled.load(std::memory_order_relaxed) && !g_menusStandard.load(std::memory_order_relaxed) &&
-                      earlyScreen() && g_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.01f);
+                      early && g_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.01f);
 }
 
 bool wide()

@@ -99,6 +99,9 @@ struct GsTextureCacheStats {
     }
 };
 
+// The last whole picture looked up (the DQ8_GFX_PACK_PROBE seam probe; Rogue Galaxy: added).
+extern uint64_t g_lastWholeTex, g_lastWholeClut;
+
 class GsTextureCache {
 public:
     GsTextureCache(SdlGpuDevice &device, GsVram &vram, GsTargetCache &targets);

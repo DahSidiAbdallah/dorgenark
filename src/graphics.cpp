@@ -77,6 +77,7 @@
 #include "runtime/ee_scheduler.h"
 #include "runtime/ps2_native_iop.h"
 #include "runtime/ps2_pad_host.h"
+#include "overlay/overlay_manager.h"
 #include "ui/ui_overlay.h"
 
 #include <cctype>
@@ -1195,7 +1196,19 @@ Setup::Setup(PS2Runtime &runtime)
         dq8::gfx::setPresentObserver(&debug::noteFrameTime);
         // Aspect ratio Auto follows the Widescreen option.
         sdl->setGameWidescreenQuery(
-            [] { return rg::widescreen::frameWide() ? 1 : rg::widescreen::menuStandardNow() ? 2 : 0; });
+            []
+            {
+                const int shape = rg::widescreen::frameWide() ? 1 : rg::widescreen::menuStandardNow() ? 2 : 0;
+                // RG_SHAPE_LOG=1: each change of the shown shape (1 wide, 2 menu 4:3, 0 4:3).
+                static const bool log = std::getenv("RG_SHAPE_LOG") != nullptr;
+                static int last = -1;
+                if (log && shape != last)
+                {
+                    std::fprintf(stderr, "[shape] %d (overlay %s)\n", shape, rg::overlay::residentName());
+                    last = shape;
+                }
+                return shape;
+            });
         sdl->setSqueeze2DQuery([] { return rg::widescreen::menuSqueeze(); });
         // Packs and Sharp letters share the backend's one slot for larger art.
         rg::letters::installRenderer(*sdl);

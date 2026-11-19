@@ -641,6 +641,31 @@ bool spriteOneToOne(const GSPrimitiveBatch &batch) {
 // banner or a bar drawn from a strip of a frame's atlas): a larger picture of the
 // whole texture, smoothed, would bleed the strip's neighbours into it, so such a
 // sprite keeps the game's own texels (Rogue Galaxy: added).
+
+// A pack's 2D pictures whose edges do not meet the next piece the game draws:
+// the in-game menu's tab caps (their right edge darkened in the pack's picture,
+// a thin dark line left of every label at 5x). Its sprites keep the game's own texels. DQ8_GFX_PACK_SKIP
+// adds texture hashes (hex, comma separated) (Rogue Galaxy: added).
+bool skippedPackPicture(uint64_t texels) {
+    static const std::vector<uint64_t> skipped = [] {
+        std::vector<uint64_t> list{0xd32ea5120d998554ull};
+        if (const char *value = std::getenv("DQ8_GFX_PACK_SKIP")) {
+            std::string text(value);
+            size_t at = 0u;
+            while (at < text.size()) {
+                const size_t comma = std::min(text.find(',', at), text.size());
+                if (comma > at)
+                    list.push_back(std::strtoull(text.substr(at, comma - at).c_str(), nullptr, 16));
+                at = comma + 1u;
+            }
+        }
+        if (std::getenv("DQ8_GFX_PACK_SKIP_NONE"))
+            list.clear();
+        return list;
+    }();
+    return std::find(skipped.begin(), skipped.end(), texels) != skipped.end();
+}
+
 bool stretchedSprite(const GSPrimitiveBatch &batch) {
     if (!batch.state.prim.fst || batch.vertexCount < 2u)
         return false;
@@ -3214,10 +3239,36 @@ struct SdlGpuBackend::Impl {
                 if (texture && regionPack && !largerTexture && state.prim.tme &&
                     (!sprite || (packSprites && !stretchedSprite(batch)))) {
                     std::string wholeError;
-                    if (SDL_GPUTexture *whole =
-                            textures->wholeReplacement(state, wholeScale, wholeNearest, wholeError, sprite)) {
+                    SDL_GPUTexture *whole =
+                        textures->wholeReplacement(state, wholeScale, wholeNearest, wholeError, sprite);
+                    if (whole && sprite && skippedPackPicture(g_lastWholeTex))
+                        whole = nullptr;
+                    if (whole) {
                         texture = whole;
                         ++stats.regionsReplaced;
+                        // DQ8_GFX_PACK_PROBE=x,y (frame pixels): names the pack pictures drawn there.
+                        static const char *probe = std::getenv("DQ8_GFX_PACK_PROBE");
+                        if (probe && state.prim.fst && batch.vertexCount >= 2u) {
+                            int px = 0, py = 0;
+                            std::sscanf(probe, "%d,%d", &px, &py);
+                            const auto &a = batch.vertices[0];
+                            const auto &b = batch.vertices[batch.vertexCount - 1u];
+                            double x0 = a.x, x1 = a.x, y0 = a.y, y1 = a.y;
+                            for (uint32_t i = 1u; i < batch.vertexCount; ++i) {
+                                x0 = std::min<double>(x0, batch.vertices[i].x);
+                                x1 = std::max<double>(x1, batch.vertices[i].x);
+                                y0 = std::min<double>(y0, batch.vertices[i].y);
+                                y1 = std::max<double>(y1, batch.vertices[i].y);
+                            }
+                            static int probed = 0;
+                            if ((px < 0 || (px >= x0 - 2 && px <= x1 + 2 && py >= y0 && py <= y1)) && probed++ < 20000)
+                                std::fprintf(stderr, "[probe] p%u n%u %016llx-%016llx xy %.2f..%.2f,%.2f..%.2f uv %.2f..%.2f,%.2f..%.2f tex %ux%u\n",
+                                             unsigned(state.prim.type), unsigned(batch.vertexCount),
+                                             static_cast<unsigned long long>(g_lastWholeTex),
+                                             static_cast<unsigned long long>(g_lastWholeClut), x0, x1, y0, y1,
+                                             a.u / 16.0, b.u / 16.0, a.v / 16.0, b.v / 16.0,
+                                             unsigned(state.textureWidth), unsigned(state.textureHeight));
+                        }
                         static int spritesLogged = 0;
                         if (state.prim.type == GS_PRIM_SPRITE && spritesLogged < 60 && std::getenv("DQ8_GFX_PACK_LOG")) {
                             ++spritesLogged;
