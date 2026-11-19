@@ -3361,6 +3361,22 @@ struct SdlGpuBackend::Impl {
                 }();
                 if (!state.prim.fst && (anisoMode == 1 || (anisoMode == 2 && (stats.presents & 1u) == 0u)))
                     control |= kFragFlagAniso;
+                // The map picture's draw to the screen, marked by the game side with a
+                // vertex colour of r == g == b + 1 (square_minimap.cpp): drawn in relief.
+                // DQ8_GFX_MAP_RELIEF=0 for the flat map.
+                static const bool mapRelief = [] {
+                    const char *value = std::getenv("DQ8_GFX_MAP_RELIEF");
+                    return !(value && *value == '0');
+                }();
+                if (mapRelief && state.prim.fst && batch.vertexCount >= 2u) {
+                    bool marked = true;
+                    for (uint32_t i = 0u; i < batch.vertexCount && marked; ++i) {
+                        const auto &v = batch.vertices[i];
+                        marked = v.r == v.g && v.r >= 0x20u && v.b + 1u == v.r;
+                    }
+                    if (marked)
+                        control |= kFragFlagMapRelief;
+                }
                 if (largerTexture)
                     textureScale = static_cast<float>(largerScale);
                 else if (wholeScale)

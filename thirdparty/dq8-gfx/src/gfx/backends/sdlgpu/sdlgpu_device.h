@@ -128,6 +128,10 @@ inline constexpr uint32_t kFragFlagRoundedAlpha = 1u << 9u;
 // Anisotropic filtering by hand on a filtered 3D texture (gs_draw.frag's sampleTexture;
 // Rogue Galaxy: added). DQ8_GFX_ANISO=0 for none.
 inline constexpr uint32_t kFragFlagAniso = 1u << 10u;
+// Rogue Galaxy's map picture drawn as raised rooms (gs_draw.frag's mapRelief): the
+// floor shown as a lit slab with a wall face and a shadow, other floors flat beneath.
+// Asked for by the draw itself (SdlGpuBackend::isMapReliefDraw; Rogue Galaxy: added).
+inline constexpr uint32_t kFragFlagMapRelief = 1u << 11u;
 inline constexpr uint32_t kFragTargetScaleShift = 24u;
 
 struct GsPipelineKey {

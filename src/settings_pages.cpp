@@ -128,6 +128,7 @@ constexpr Description kDescriptions[] = {
     {"distance_blur", "Blurs what is far away, as the game did."},
     {"calm_completed", "No random battles once all Transporters are found."},
     {"minimap_size", "The size of the map in the corner."},
+    {"map_relief", "Maps show this floor's rooms raised, in 3D."},
     {"compass_size", "The size of the compass."},
     {"camera_distance", "How far the camera sits behind you."},
     {"free_camera", "Move the camera freely; the party waits."},
@@ -187,6 +188,7 @@ constexpr Row kDisplay[] = {
     {"sides", "Borders", Kind::Number, "", kSidesNames},
     {"distance_blur", "Distance Blur", Kind::Switch, ""},
     {"minimap_size", "Minimap Size", Kind::Number, "%"},
+    {"map_relief", "3D Maps", Kind::Switch, ""},
     {"compass_size", "Compass Size", Kind::Number, "%"},
 };
 constexpr Row kControls[] = {

@@ -110,6 +110,8 @@ int32_t g_lentFlags = 0;
 uint8_t g_lentShown = 0;
 uint32_t g_dot[3] = {0x80u, 0x80u, 0x80u};
 std::atomic<bool> g_enabled{true};
+// The maps drawn in relief (raised rooms): setRelief.
+std::atomic<bool> g_relief{true};
 
 // The game thread's: the corner map is being drawn now, and the window's alpha.
 bool g_active = false;
@@ -386,6 +388,17 @@ void setRGBAQ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             ctx->r[8] = _mm_set_epi64x(0, solid);
         }
     }
+    // Every map's picture to the screen (the corner's, the full one's, the transporter's):
+    // blue one step below red and green, which the renderer reads as "draw this map in
+    // relief" (kFragFlagMapRelief). A step of 1/128 in blue is not seen.
+    if (g_relief.load(std::memory_order_relaxed) && inComposite(getRegU32(ctx, 31)))
+    {
+        const uint32_t r = getRegU32(ctx, 5) & 0xFFu, g = getRegU32(ctx, 6) & 0xFFu, b = getRegU32(ctx, 7) & 0xFFu;
+        if (r == g && g == b && r >= 0x21u)
+        {
+            ctx->r[7] = _mm_set_epi64x(0, r - 1u);
+        }
+    }
     g_setRGBAQ(rdram, ctx, runtime);
 }
 
@@ -654,6 +667,11 @@ int objectiveFloor(bool *known)
 void setReveal(bool on)
 {
     g_reveal.store(on, std::memory_order_relaxed);
+}
+
+void setRelief(bool on)
+{
+    g_relief.store(on, std::memory_order_relaxed);
 }
 
 void setEnabled(bool on)

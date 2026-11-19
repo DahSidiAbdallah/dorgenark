@@ -71,6 +71,7 @@ const uint FLAG_PAST_ONE = 1u << 8u;
 // The modulated alpha rounded as before, for comparisons (DQ8_GFX_ROUNDED_ALPHA).
 const uint FLAG_ROUNDED_ALPHA = 1u << 9u;
 const uint FLAG_ANISO = 1u << 10u;
+const uint FLAG_MAP_RELIEF = 1u << 11u;
 
 const uint WRAP_REPEAT = 0u;
 const uint WRAP_CLAMP = 1u;
@@ -444,9 +445,65 @@ vec4 sampleTexture() {
     return sum / float(taps);
 }
 
+// Rogue Galaxy's map picture in relief (Rogue Galaxy: added). The picture holds the
+// floor you are on as blue rooms with bright cyan walls, the other floors as dim teal
+// outlines, on the panel's navy. The rooms of this floor become a raised slab: their top
+// lit from the upper left, a wall face below each room's lower edge and a soft shadow
+// past it; the other floors stay flat and a little dimmer, as if lower down. Offsets are
+// in the picture's own texels.
+bool mapSolid(vec4 c) {
+    return c.b > 0.45 || c.g > 0.70;
+}
+
+bool mapGhost(vec4 c) {
+    return !mapSolid(c) && (c.g > 0.22 || c.b > 0.30);
+}
+
+vec4 mapRelief(vec2 t) {
+    const float WALL = 4.0;
+    const vec4 c = sampleTextureAt(t);
+    if (mapSolid(c)) {
+        // Nearness to the room's edge, 0 inside to 1 on a corner: a slight bevel.
+        float open = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            const float a = float(i) * 0.7853982;
+            open += mapSolid(sampleTextureAt(t + vec2(cos(a), sin(a)) * 2.5)) ? 0.0 : 0.125;
+        }
+        vec3 rgb = c.rgb * (1.06 - 0.16 * open);
+        if (!mapSolid(sampleTextureAt(t + vec2(-1.5, -1.5))))
+            rgb = mix(rgb, vec3(0.70, 1.0, 1.0), 0.30);
+        if (!mapSolid(sampleTextureAt(t + vec2(1.5, 1.5))))
+            rgb *= 0.80;
+        return vec4(rgb, c.a);
+    }
+    for (int k = 1; k <= int(WALL); ++k) {
+        const vec4 above = sampleTextureAt(t - vec2(0.0, float(k)));
+        if (mapSolid(above)) {
+            // The wall face: the deep blue of the rooms, darker toward its foot, and the
+            // room's bright edge carried down as its top line.
+            const float f = 1.0 - 0.13 * float(k - 1);
+            vec3 wall = vec3(0.02, 0.17, 0.46) * f;
+            if (k == 1 && above.g > 0.70)
+                wall = mix(wall, above.rgb, 0.35);
+            return vec4(wall, max(c.a, above.a));
+        }
+    }
+    // The slab's shadow, down and to the right, on whatever lies below.
+    float shade = 0.0;
+    if (mapSolid(sampleTextureAt(t + vec2(-2.0, -WALL - 2.0))))
+        shade += 0.5;
+    if (mapSolid(sampleTextureAt(t + vec2(-3.5, -WALL - 3.5))))
+        shade += 0.5;
+    vec3 rgb = mapGhost(c) ? c.rgb * 0.80 : c.rgb;
+    rgb *= 1.0 - 0.40 * shade;
+    return vec4(rgb, max(c.a, 0.22 * shade));
+}
+
 void main() {
     vec4 color = vColor;
-    if ((params.control.x & FLAG_TME) != 0u)
+    if ((params.control.x & FLAG_TME) != 0u && (params.control.x & FLAG_MAP_RELIEF) != 0u)
+        color = applyTextureFunction(mapRelief(pixelTexel()), vColor);
+    else if ((params.control.x & FLAG_TME) != 0u)
         color = applyTextureFunction(sampleTexture(), vColor);
 
     if (!alphaTestPasses(color.a))
