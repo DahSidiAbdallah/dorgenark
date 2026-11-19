@@ -462,7 +462,12 @@ const vec3 MAP_INK = vec3(0.33, 0.19, 0.08);
 // The map's own art is blue and cyan, without red; an icon drawn into the picture (a
 // chest, a person, the objective's star: the port's icons all keep some red) is not map.
 bool mapIcon(vec4 c) {
-    return c.r > 0.15 && c.a > 0.02;
+    return c.r > 0.15 && c.a > 0.02 && !(c.r > 0.7 && c.g < 0.12 && c.b < 0.12);
+}
+
+// The map art's own red: the pure red squares it marks transporters with.
+bool mapMarker(vec4 c) {
+    return c.r > 0.7 && c.g < 0.12 && c.b < 0.12 && c.a > 0.02;
 }
 
 bool mapSolid(vec4 c) {
@@ -507,23 +512,40 @@ vec4 mapRelief(vec2 t, bool panel) {
     // This floor's rooms through a 4x4 filter 4.5 texels across (their outline is
     // smoothed from it); the game's bright walls and the other floors' thin lines through
     // a narrow 3x3 tent.
-    float room = 0.0, ink = 0.0, other = 0.0;
+    // The texels' centres about the pixel, each weighed by a tent of its distance (2.5
+    // texels): the result moves smoothly as the pixel does, so the outline drawn at a
+    // level of it is an even line. (Sampled at fixed offsets, it jumped in steps along a
+    // straight wall and the line came out only at corners, as dots.)
+    float room = 0.0, red = 0.0, total = 0.0, ink = 0.0, other = 0.0;
     const vec4 centre = sampleTextureAt(t);
-    const float weights[4] = float[4](1.0, 3.0, 3.0, 1.0);
-    for (int y = 0; y < 4; ++y) {
-        for (int x = 0; x < 4; ++x) {
-            const vec2 d = (vec2(float(x), float(y)) - 1.5) * 1.5;
-            const vec4 r = sampleTextureAt(t + d);
+    const vec2 base = floor(t - 0.5) + 0.5;
+    for (int y = -1; y <= 2; ++y) {
+        for (int x = -1; x <= 2; ++x) {
+            const vec2 c = base + vec2(float(x), float(y));
+            // 1.3 texels: wide enough to round the art's steps and drown a lone texel
+            // speck, narrow enough that a one-texel gap (a wall the game marks with a
+            // break in the art) still cuts the room.
+            const vec2 k = max(vec2(0.0), 1.0 - abs(c - t) / 1.3);
+            const float w = k.x * k.y;
+            const vec4 r = sampleTextureAt(c);
+            total += w;
             // An icon counts as room: it lies on one, and no outline rings it.
-            room += (mapSolid(r) || mapIcon(r)) ? weights[x] * weights[y] / 64.0 : 0.0;
+            room += (mapSolid(r) || mapIcon(r) || mapMarker(r)) ? w : 0.0;
+            red += mapMarker(r) ? w : 0.0;
+            // The other floors bilinear (only the four texels about the pixel): their
+            // breaks, a texel wide, stay as the game draws them.
+            const vec2 kb = max(vec2(0.0), 1.0 - abs(c - t));
+            other += mapOther(r) ? kb.x * kb.y : 0.0;
         }
     }
+    room /= total;
+    red /= total;
+
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             const float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0) / 16.0;
             const vec4 c = sampleTextureAt(t + vec2(float(x), float(y)) * 1.1);
             ink += mapInked(c) ? w : 0.0;
-            other += mapOther(c) ? w : 0.0;
         }
     }
     const float aa = max(fwidth(room) * 0.75, 0.04);
@@ -536,10 +558,13 @@ vec4 mapRelief(vec2 t, bool panel) {
         a = 0.0;
 
     // The other floors' cream lines.
-    mapLayer(rgb, a, vec3(0.95, 0.89, 0.72) * grain, smoothstep(0.22, 0.42, other));
+    mapLayer(rgb, a, vec3(0.95, 0.89, 0.72) * grain, smoothstep(0.5 - aa, 0.5 + aa, other));
 
     // This floor's rooms: deeper orange in a band along the walls, lighter inside.
-    const float fill = smoothstep(0.5 - aa, 0.5 + aa, room);
+    // Cut at 0.42: a lone hole or speck in the art (a texel inside a room) never takes
+    // the filtered room below it, so it is not drawn as a little inked ring; a gap a
+    // texel wide across a room (a wall the game marks so) does, and stays open.
+    const float fill = smoothstep(0.42 - aa, 0.42 + aa, room);
     if (fill > 0.0) {
         float open = 0.0;
         for (int i = 0; i < 8; ++i) {
@@ -551,10 +576,22 @@ vec4 mapRelief(vec2 t, bool panel) {
     }
 
     // Ink: a line along the rooms' smoothed outline, and the game's walls inside them.
-    const float outline = 1.0 - smoothstep(0.14, 0.14 + aa, abs(room - 0.5));
-    // The game's walls well inside a room (its outline is the line above).
-    const float inner = smoothstep(0.35, 0.55, ink) * smoothstep(0.93, 0.99, room);
+    // A line of even width (half a texel) along the cut: the distance to it from the
+    // filtered room's slope, so it does not swell where the slope eases, at corners.
+    const float slope = max(length(vec2(dFdx(room), dFdy(room))), 1.0e-4);
+    const float texelPixels = 1.0 / max(length(dFdx(t)), 1.0e-4);
+    const float lineHalf = max(0.25 * texelPixels, 0.75);
+    const float outline = 1.0 - smoothstep(lineHalf - 0.75, lineHalf + 0.75, abs(room - 0.42) / slope);
+    // The game's walls well inside a room (its outline is the line above): lines, not
+    // the lone bright texels along a hole's edge.
+    const float inner = smoothstep(0.47, 0.62, ink) * smoothstep(0.93, 0.99, room);
     mapLayer(rgb, a, MAP_INK, max(outline, inner));
+    // The transporter's red square as a rounded red marker, ink-edged.
+    if (red > 0.0) {
+        mapLayer(rgb, a, MAP_INK, smoothstep(0.10, 0.16, red));
+        mapLayer(rgb, a, vec3(0.86, 0.18, 0.12), smoothstep(0.20, 0.27, red));
+        mapLayer(rgb, a, vec3(1.0, 0.55, 0.45), smoothstep(0.45, 0.60, red) * 0.6);
+    }
     // An icon in the picture on top, as it was drawn.
     if (mapIcon(centre))
         mapLayer(rgb, a, centre.rgb, clamp(centre.a / MAP_OPAQUE, 0.0, 1.0));

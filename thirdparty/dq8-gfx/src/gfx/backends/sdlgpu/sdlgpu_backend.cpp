@@ -3416,6 +3416,16 @@ struct SdlGpuBackend::Impl {
                     textureHeight = static_cast<float>(largerArea.height());
                     clampState = largerClamp(largerArea);
                 }
+                // A map drawn in relief reads the picture about each pixel: the strips it
+                // is drawn in (the transporter's map) must not clamp those reads to their
+                // own texels, or each strip's edge repeats as lines (Rogue Galaxy: added).
+                // Nor take the native-grid shift: it moves each read by the pixel's place in
+                // its GS pixel, and the reads about a pixel came out as copies a step apart.
+                if ((control & kFragFlagMapRelief) != 0u) {
+                    clampState.wrapU = kWrapClamp;
+                    clampState.wrapV = kWrapClamp;
+                    control &= ~(kFragFlagNativeGrid | (15u << kFragTargetScaleShift));
+                }
                 draw.texture = texture;
             } else {
                 // A texture that cannot be built leaves the primitive drawing
