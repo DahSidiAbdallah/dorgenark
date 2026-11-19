@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "dds.h"
+#include <optional>
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
 #include "mini_json.h"
 #include "zip_reader.h"
@@ -97,6 +98,12 @@ struct Pack
     std::unordered_map<uint64_t, Entry> wildcard; // by regionKey, clut 0
     std::unordered_set<uint64_t> ignore;          // regionKeys left as the game draws them
     std::unordered_set<uint64_t> ignoreWildcard;
+    // PCSX2 pictures by palette and size (regionKey with texels 0): the ones a
+    // texture whose own name is missing is compared with (lookByPalette).
+    std::unordered_map<uint64_t, std::vector<Entry>> byPalette;
+    // The same by format and size alone (shapeKey): a texture of the USA release
+    // whose palette the PAL pack's pictures were not made with.
+    std::unordered_map<uint64_t, std::vector<Entry>> byShape;
     size_t regions = 0u;
 };
 
@@ -106,6 +113,8 @@ struct Merged
 {
     std::unordered_map<uint64_t, Entry> exact, wildcard;
     std::unordered_set<uint64_t> ignored;
+    std::unordered_map<uint64_t, std::vector<Entry>> byPalette;
+    std::unordered_map<uint64_t, std::vector<Entry>> byShape;
 };
 
 struct Image
@@ -140,6 +149,24 @@ std::deque<Pending> g_queue;
 std::unordered_set<uint64_t> g_asked;
 std::unordered_map<uint64_t, Image> g_ready;
 
+// Finding a texture's picture by look (lookByPalette): the textures asked about,
+// and what was found for each (no entry: none).
+struct LookJob
+{
+    uint64_t key;
+    uint64_t generation;
+    std::vector<Entry> candidates;
+    std::vector<Entry> shaped; // the same format and size, any palette: tried next
+    std::vector<uint8_t> pixels; // the game's, RGBA, alpha as the GS's
+    uint32_t width, height;
+    uint32_t x0, y0, x1, y1; // the texels the asking draw showed
+};
+std::deque<LookJob> g_lookQueue;
+std::condition_variable g_lookWake;
+std::unordered_map<uint64_t, std::optional<Entry>> g_looked;
+std::unordered_set<uint64_t> g_looking;
+bool g_lookLog = false;
+
 // "TEXELS_CLUT_WxH", CLUT being 16 hex digits or "any"; no extension.
 bool parseRegionName(const std::string &name, uint64_t &key, bool &wildcard)
 {
@@ -166,7 +193,13 @@ bool parseRegionName(const std::string &name, uint64_t &key, bool &wildcard)
 // format in its low 6 bits, then log2 of the width and of the height in 4 bits
 // each), no extension. The picture of the palette's own hash wins; else any one
 // of the texels' (a wildcard).
-bool parseWholeName(const std::string &name, uint64_t &key, uint64_t &anyKey)
+uint64_t shapeKey(uint32_t psm, uint32_t width, uint32_t height)
+{
+    return regionKey(0x5348415045ull, psm & 0x3fu, width, height);
+}
+
+bool parseWholeName(const std::string &name, uint64_t &key, uint64_t &anyKey, uint64_t *paletteKey = nullptr,
+                    uint64_t *shape = nullptr)
 {
     unsigned long long texels = 0u, clut = 0u;
     unsigned bits = 0u;
@@ -183,6 +216,14 @@ bool parseWholeName(const std::string &name, uint64_t &key, uint64_t &anyKey)
     const uint32_t width = 1u << ((bits >> 6u) & 15u), height = 1u << ((bits >> 10u) & 15u);
     key = regionKey(texels, clut, width, height);
     anyKey = regionKey(texels, 0u, width, height);
+    if (paletteKey)
+    {
+        *paletteKey = clut ? regionKey(0u, clut, width, height) : 0u;
+    }
+    if (shape)
+    {
+        *shape = clut ? shapeKey(bits & 0x3fu, width, height) : 0u;
+    }
     return true;
 }
 
@@ -353,12 +394,17 @@ bool loadPack(const Source &source, const std::string &id, Pack &pack)
         {
             add(stem, file);
         }
-        else if (uint64_t anyKey = 0u; parseWholeName(stem, key, anyKey))
+        else if (uint64_t anyKey = 0u, paletteKey = 0u, shape = 0u; parseWholeName(stem, key, anyKey, &paletteKey, &shape))
         {
             // A PCSX2 pack keeps the console's alpha (0x80 opaque).
             Entry made = source.entry(file, true);
             made.nearest = nearest;
             pack.wildcard[anyKey] = made;
+            if (paletteKey)
+            {
+                pack.byPalette[paletteKey].push_back(made);
+                pack.byShape[shape].push_back(made);
+            }
             pack.exact[key] = std::move(made);
             ++pack.regions;
         }
@@ -531,6 +577,16 @@ void rebuild()
         {
             merged->wildcard[item.first] = item.second;
         }
+        for (const auto &item : pack.byPalette)
+        {
+            auto &list = merged->byPalette[item.first];
+            list.insert(list.end(), item.second.begin(), item.second.end());
+        }
+        for (const auto &item : pack.byShape)
+        {
+            auto &list = merged->byShape[item.first];
+            list.insert(list.end(), item.second.begin(), item.second.end());
+        }
         for (const uint64_t key : pack.ignore)
         {
             merged->exact.erase(key);
@@ -547,6 +603,9 @@ void rebuild()
     g_queue.clear();
     g_asked.clear();
     g_ready.clear();
+    g_lookQueue.clear();
+    g_looked.clear();
+    g_looking.clear();
 }
 
 const Entry *findEntry(const Merged &merged, const dq8::gfx::RegionRequest &request, uint64_t key)
@@ -685,6 +744,178 @@ void reader()
     }
 }
 
+// A PCSX2 pack names a texture by the hash of all of its TW x TH texels: past
+// the art, whatever else lay in that memory then. Rogue Galaxy's menu frames sit
+// in such textures, so the pack has several pictures of one (the same art, other
+// junk), and the junk here differs from all of them. Each picture of the same
+// palette and size is shrunk to the texture's size and compared with the game's
+// texels where the draw shows them; the closest, when near enough, is the one.
+// The texture's own pictures shrunk back are cached: a shape's list is compared
+// again for each texture of that shape.
+std::unordered_map<std::string, std::vector<uint8_t>> g_shrunk;
+
+const std::vector<uint8_t> *shrunk(const Entry &entry, uint32_t width, uint32_t height)
+{
+    const std::string id = entry.path + "@" + std::to_string(width) + "x" + std::to_string(height);
+    if (const auto found = g_shrunk.find(id); found != g_shrunk.end())
+    {
+        return found->second.empty() ? nullptr : &found->second;
+    }
+    // At most 192 MB kept; past that each is made again when asked.
+    static size_t kept = 0u;
+    static std::vector<uint8_t> scratch;
+    const size_t bytes = size_t(width) * height * 4u;
+    std::vector<uint8_t> &out = kept + bytes <= (192u << 20u) ? g_shrunk[id] : scratch;
+    if (&out != &scratch)
+    {
+        kept += bytes;
+    }
+    Image image;
+    if (!decodePicture(entry, image, 0) || image.width % width || image.height % height ||
+        image.width / width != image.height / height || image.width < width)
+    {
+        return nullptr;
+    }
+    const uint32_t f = image.width / width;
+    out.resize(size_t(width) * height * 4u);
+    for (uint32_t y = 0; y < height; ++y)
+    {
+        for (uint32_t x = 0; x < width; ++x)
+        {
+            uint32_t acc[4] = {0u, 0u, 0u, 0u};
+            for (uint32_t dy = 0; dy < f; ++dy)
+            {
+                const uint8_t *row = image.rgba.data() + (size_t(y * f + dy) * image.width + size_t(x) * f) * 4u;
+                for (uint32_t dx = 0; dx < f * 4u; ++dx)
+                {
+                    acc[dx & 3u] += row[dx];
+                }
+            }
+            for (int k = 0; k < 4; ++k)
+            {
+                out[(size_t(y) * width + x) * 4u + k] = static_cast<uint8_t>((acc[k] + f * f / 2u) / (f * f));
+            }
+        }
+    }
+    return &out;
+}
+
+struct LookResult
+{
+    double best = 1e9, bestOff = 1.0, second = 1e9;
+    size_t index = SIZE_MAX, compared = 0u;
+};
+
+LookResult compare(const LookJob &job, const std::vector<Entry> &list, size_t most)
+{
+    LookResult r;
+    for (size_t c = 0; c < list.size() && c < most; ++c)
+    {
+        const std::vector<uint8_t> *theirs = shrunk(list[c], job.width, job.height);
+        if (!theirs)
+        {
+            continue;
+        }
+        double sum = 0.0;
+        size_t count = 0u, off = 0u;
+        for (uint32_t y = job.y0; y < job.y1; ++y)
+        {
+            for (uint32_t x = job.x0; x < job.x1; ++x)
+            {
+                const size_t at = (size_t(y) * job.width + x) * 4u;
+                const uint8_t *ours = job.pixels.data() + at;
+                const uint8_t *their = theirs->data() + at;
+                double d = std::fabs(double(their[3]) - ours[3]) * 2.0;
+                if (std::max(their[3], ours[3]) > 8u)
+                {
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        d += std::fabs(double(their[k]) - ours[k]);
+                    }
+                }
+                sum += d;
+                off += d > 96.0 ? 1u : 0u;
+                ++count;
+            }
+        }
+        if (count == 0u)
+        {
+            continue;
+        }
+        ++r.compared;
+        const double score = sum / count;
+        if (score < r.best)
+        {
+            r.second = r.best;
+            r.best = score;
+            r.bestOff = double(off) / count;
+            r.index = c;
+        }
+        else
+        {
+            r.second = std::min(r.second, score);
+        }
+    }
+    return r;
+}
+
+// A PCSX2 pack names a texture by the hash of all of its TW x TH texels: past
+// the art, whatever else lay in that memory then. Rogue Galaxy's menu frames sit
+// in such textures, so the pack has several pictures of one (the same art, other
+// junk), and the junk here differs from all of them; and the pack was made from
+// the PAL release, some of whose palettes differ from the USA one's. Each picture
+// of the same palette and size, else of the same format and size, is shrunk to
+// the texture's size and compared with the game's texels where the draw shows
+// them; the closest, when near enough (and, among other palettes', clearly the
+// closest), is the one.
+void looker()
+{
+    for (;;)
+    {
+        LookJob job;
+        {
+            std::unique_lock<std::mutex> lock(g_mutex);
+            g_lookWake.wait(lock, [] { return !g_lookQueue.empty(); });
+            job = std::move(g_lookQueue.front());
+            g_lookQueue.pop_front();
+        }
+        const Entry *found = nullptr;
+        LookResult r = compare(job, job.candidates, 64u);
+        // Few texels far off: a picture of other art has many.
+        if (r.index != SIZE_MAX && r.best < 16.0 && r.bestOff < 0.02)
+        {
+            found = &job.candidates[r.index];
+        }
+        const char *stage = "palette";
+        // Only a short list: most USA textures of other palettes have no PAL
+        // counterpart, and a long list is a lot of reading for little.
+        if (!found && job.candidates.empty() && !job.shaped.empty() && job.shaped.size() <= 32u)
+        {
+            stage = "shape";
+            r = compare(job, job.shaped, 32u);
+            if (r.index != SIZE_MAX && r.best < 12.0 && r.bestOff < 0.01 && r.best < r.second * 0.7)
+            {
+                found = &job.shaped[r.index];
+            }
+        }
+        if (g_lookLog)
+        {
+            std::fprintf(stderr,
+                         "[pack] by look (%s): %016llx %ux%u shown %u,%u-%u,%u: %zu compared, best %.1f (far off "
+                         "%.3f, next %.1f)%s%s\n",
+                         stage, static_cast<unsigned long long>(job.key), job.width, job.height, job.x0, job.y0,
+                         job.x1, job.y1, r.compared, r.best, r.bestOff, r.second, found ? " -> " : " (none)",
+                         found ? found->path.c_str() : "");
+        }
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (job.generation == g_generation)
+        {
+            g_looked[job.key] = found ? std::optional<Entry>(*found) : std::nullopt;
+        }
+        g_looking.erase(job.key);
+    }
+}
+
 // Collecting: each new region is written once, on a thread of its own.
 std::string g_dumpDirectory;
 struct Dump
@@ -750,6 +981,41 @@ int lookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &he
         const uint64_t key = regionKey(request.texels, request.clut, request.width, request.height);
         std::lock_guard<std::mutex> lock(g_mutex);
         const Entry *found = findEntry(*g_merged, request, key);
+        if (!found && request.clut && request.pixels && !g_merged->ignored.count(key))
+        {
+            if (g_looking.count(key))
+            {
+                return dq8::gfx::kRegionPending;
+            }
+            if (const auto looked = g_looked.find(key); looked != g_looked.end())
+            {
+                found = looked->second ? &*looked->second : nullptr;
+            }
+            else if (const auto candidates = g_merged->byPalette.find(regionKey(0u, request.clut, request.width,
+                                                                               request.height)),
+                     shaped = g_merged->byShape.find(shapeKey(request.psm, request.width, request.height));
+                     (candidates != g_merged->byPalette.end() || shaped != g_merged->byShape.end()) &&
+                     request.shownX1 > request.shownX0 && request.shownY1 > request.shownY0 &&
+                     (request.shownX1 - request.shownX0) * (request.shownY1 - request.shownY0) >= 64u)
+            {
+                LookJob job{key,
+                            g_generation,
+                            candidates != g_merged->byPalette.end() ? candidates->second : std::vector<Entry>{},
+                            shaped != g_merged->byShape.end() ? shaped->second : std::vector<Entry>{},
+                            {},
+                            request.width,
+                            request.height,
+                            request.shownX0,
+                            request.shownY0,
+                            request.shownX1,
+                            request.shownY1};
+                request.pixels(job.pixels);
+                g_looking.insert(key);
+                g_lookQueue.push_back(std::move(job));
+                g_lookWake.notify_one();
+                return dq8::gfx::kRegionPending;
+            }
+        }
         if (!found)
         {
             return dq8::gfx::kRegionNone;
@@ -884,6 +1150,8 @@ void install(dq8::gfx::SdlGpuBackend &backend, dq8::gfx::RegionLookup next, dq8:
         }
     }
     std::thread(reader).detach();
+    g_lookLog = std::getenv("RG_PACK_LOOK_LOG") != nullptr;
+    std::thread(looker).detach();
     g_backend = &backend;
     backend.setRegionReplacements(
         [next = std::move(next)](const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,

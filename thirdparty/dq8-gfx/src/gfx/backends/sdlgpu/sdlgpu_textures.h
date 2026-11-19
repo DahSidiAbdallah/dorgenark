@@ -185,7 +185,7 @@ public:
     // `scale` times the texels. Null while the host is still reading it, or
     // when it has none (Rogue Galaxy: added).
     SDL_GPUTexture *wholeReplacement(const GSDrawState &state, uint32_t &scale, bool &nearest, std::string &error,
-                                    bool exactPalette = false);
+                                    bool exactPalette = false, const uint32_t *shown = nullptr);
 
 private:
     struct Entry {

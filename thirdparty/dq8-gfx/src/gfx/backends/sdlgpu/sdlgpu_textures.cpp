@@ -548,7 +548,7 @@ uint64_t GsTextureCache::pcsx2TexelHash(const GsTextureKey &key) {
 uint64_t g_lastWholeTex = 0u, g_lastWholeClut = 0u;
 
 SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint32_t &scale, bool &nearest,
-                                                 std::string &error, bool exactPalette) {
+                                                 std::string &error, bool exactPalette, const uint32_t *shown) {
     if (!m_regionLookup)
         return nullptr;
     syncRegionGeneration();
@@ -639,6 +639,47 @@ SDL_GPUTexture *GsTextureCache::wholeReplacement(const GSDrawState &state, uint3
     request.width = key.width;
     request.height = key.height;
     request.blockFormats = blockFormats();
+    request.psm = key.psm & 0x3fu;
+    if (gsIsIndexedPsm(key.psm)) {
+        if (shown) {
+            request.shownX0 = std::min(shown[0], key.width);
+            request.shownY0 = std::min(shown[1], key.height);
+            request.shownX1 = std::min(shown[2], key.width);
+            request.shownY1 = std::min(shown[3], key.height);
+        } else {
+            request.shownX1 = key.width;
+            request.shownY1 = key.height;
+        }
+        // Its pixels as the game shows them: each index through the palette.
+        request.pixels = [this, key](std::vector<uint8_t> &out) {
+            const uint32_t psm = key.psm & 0x3fu, width = key.width, height = key.height;
+            buildPalette(key);
+            std::vector<uint8_t> indices(size_t(width) * height);
+            std::vector<uint8_t> raw(size_t(width) * 4u);
+            const uint32_t shift = psm == GS_PSM_T4HH ? 28u : 24u;
+            const uint32_t mask = psm == GS_PSM_T8H ? 0xffu : 0x0fu;
+            for (uint32_t y = 0u; y < height; ++y) {
+                uint8_t *row = indices.data() + size_t(y) * width;
+                if (psm == GS_PSM_T8) {
+                    m_vram.readRowT8(key.tbp0, key.tbw, 0u, y, width, row);
+                } else if (psm == GS_PSM_T4) {
+                    m_vram.readRowT4(key.tbp0, key.tbw, 0u, y, width, row);
+                } else {
+                    m_vram.readRowCT32(key.tbp0, key.tbw, 0u, y, width, raw.data());
+                    for (uint32_t x = 0u; x < width; ++x) {
+                        uint32_t word;
+                        std::memcpy(&word, raw.data() + size_t(x) * 4u, sizeof(word));
+                        row[x] = static_cast<uint8_t>((word >> shift) & mask);
+                    }
+                }
+            }
+            out.resize(size_t(width) * height * 4u);
+            for (size_t i = 0; i < indices.size(); ++i) {
+                const uint32_t colour = indices[i] < m_clutRgba.size() ? m_clutRgba[indices[i]] : 0u;
+                std::memcpy(out.data() + i * 4u, &colour, 4u);
+            }
+        };
+    }
     uint32_t width = 0u, height = 0u;
     const int reply = m_regionLookup(request, width, height, m_regionPixels);
     const int answer = reply & ~(kRegionNearest | kRegionBlocks);

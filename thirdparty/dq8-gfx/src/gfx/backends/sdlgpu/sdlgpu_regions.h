@@ -54,6 +54,16 @@ struct RegionRequest {
     // (kRegionBc1 and the others, or'd): the host may answer with its
     // picture's blocks as they are, which keeps them compressed on the GPU.
     int blockFormats = 0;
+    // For a whole texture with a palette: its own pixels (RGBA, alpha as the
+    // GS's), filled on asking, and the texels this draw shows (x0, y0 to x1,
+    // y1, exclusive). A PCSX2 pack names a texture by all of TW x TH, junk past
+    // the art included, so a texture whose name the pack lacks may still have
+    // its picture there under another name, with the same palette: the host
+    // finds it by comparing the shown texels (Rogue Galaxy: added).
+    std::function<void(std::vector<uint8_t> &)> pixels;
+    uint32_t shownX0 = 0u, shownY0 = 0u, shownX1 = 0u, shownY1 = 0u;
+    // The texture's format (GS PSM), for the pictures of its shape.
+    uint32_t psm = 0u;
 };
 
 // The texels of margin a border or shadow version has past the region on

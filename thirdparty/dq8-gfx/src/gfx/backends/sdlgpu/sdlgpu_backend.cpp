@@ -3236,11 +3236,57 @@ struct SdlGpuBackend::Impl {
                     return !(value && *value == '0');
                 }();
                 const bool sprite = state.prim.type == GS_PRIM_SPRITE;
+                // DQ8_GFX_PACK_CENSUS=1: each 2D texture once, with what the pack did for
+                // it: R replaced, S stretched (not tried), K skipped, M no picture.
+                static const bool census = std::getenv("DQ8_GFX_PACK_CENSUS") != nullptr;
+                if (census && texture && regionPack && !largerTexture && state.prim.tme && state.prim.fst) {
+                    static std::unordered_set<uint64_t> seen;
+                    uint32_t s = 0u;
+                    bool n = false;
+                    std::string e;
+                    g_lastWholeTex = 0u;
+                    g_lastWholeClut = 0u;
+                    const bool got = textures->wholeReplacement(state, s, n, e, sprite) != nullptr;
+                    const char why = !got ? 'M'
+                                     : (sprite && stretchedSprite(batch)) ? 'S'
+                                     : (sprite && skippedPackPicture(g_lastWholeTex)) ? 'K'
+                                                                                       : 'R';
+                    const uint64_t key = (g_lastWholeTex ^ (g_lastWholeClut * 31u)) + uint64_t(why) +
+                                         (uint64_t(state.context.tex0.tbp0) << 40u);
+                    if (seen.insert(key).second && seen.size() < 4000u)
+                        std::fprintf(stderr, "[census] %c p%u tbp %x psm %x %ux%u %016llx-%016llx xy %.0f,%.0f uv %.0f..%.0f,%.0f..%.0f\n",
+                                     why, unsigned(state.prim.type), state.context.tex0.tbp0,
+                                     unsigned(state.context.tex0.psm), unsigned(state.textureWidth),
+                                     unsigned(state.textureHeight), static_cast<unsigned long long>(g_lastWholeTex),
+                                     static_cast<unsigned long long>(g_lastWholeClut), double(batch.vertices[0].x),
+                                     double(batch.vertices[0].y), batch.vertices[0].u / 16.0,
+                                     batch.vertices[batch.vertexCount - 1u].u / 16.0, batch.vertices[0].v / 16.0,
+                                     batch.vertices[batch.vertexCount - 1u].v / 16.0);
+                }
                 if (texture && regionPack && !largerTexture && state.prim.tme &&
                     (!sprite || (packSprites && !stretchedSprite(batch)))) {
                     std::string wholeError;
+                    // The texels this draw shows, for finding its picture by look.
+                    uint32_t shown[4] = {0u, 0u, 0u, 0u};
+                    const uint32_t *shownPtr = nullptr;
+                    if (state.prim.fst && batch.vertexCount >= 2u) {
+                        double u0 = 1e9, v0 = 1e9, u1 = -1e9, v1 = -1e9;
+                        for (uint32_t i = 0u; i < batch.vertexCount; ++i) {
+                            u0 = std::min(u0, batch.vertices[i].u / 16.0);
+                            u1 = std::max(u1, batch.vertices[i].u / 16.0);
+                            v0 = std::min(v0, batch.vertices[i].v / 16.0);
+                            v1 = std::max(v1, batch.vertices[i].v / 16.0);
+                        }
+                        if (u0 >= 0.0 && v0 >= 0.0 && u1 > u0 && v1 > v0) {
+                            shown[0] = static_cast<uint32_t>(std::floor(u0));
+                            shown[1] = static_cast<uint32_t>(std::floor(v0));
+                            shown[2] = static_cast<uint32_t>(std::ceil(u1));
+                            shown[3] = static_cast<uint32_t>(std::ceil(v1));
+                            shownPtr = shown;
+                        }
+                    }
                     SDL_GPUTexture *whole =
-                        textures->wholeReplacement(state, wholeScale, wholeNearest, wholeError, sprite);
+                        textures->wholeReplacement(state, wholeScale, wholeNearest, wholeError, sprite, shownPtr);
                     if (whole && sprite && skippedPackPicture(g_lastWholeTex))
                         whole = nullptr;
                     if (whole) {
