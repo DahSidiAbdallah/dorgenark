@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "dds.h"
+#include <array>
 #include <optional>
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
 #include "mini_json.h"
@@ -148,6 +149,22 @@ uint64_t g_generation = 0u;
 std::deque<Pending> g_queue;
 std::unordered_set<uint64_t> g_asked;
 std::unordered_map<uint64_t, Image> g_ready;
+
+// Sheets of the port's own art (textures/map-icons/sheets.json): a redrawn copy of a
+// whole sheet of the game's 2D, `scale` times its size, standing in for the pieces of
+// it that lie in `rects`. The sheet is known by its palette's hash and its size, a piece
+// by its place on it, so every piece is covered, drawn yet or not (Rogue Galaxy: added;
+// the map icons).
+struct Sheet
+{
+    uint64_t clut = 0u;
+    uint32_t width = 0u, height = 0u, scale = 1u;
+    std::vector<std::array<uint32_t, 4>> rects; // x, y, width, height
+    std::string path;
+    Image image;
+    bool tried = false;
+};
+std::vector<Sheet> g_sheets;
 
 // Finding a texture's picture by look (lookByPalette): the textures asked about,
 // and what was found for each (no entry: none).
@@ -489,6 +506,117 @@ void loadZip(const std::filesystem::path &file)
 // The packs, once: RG_TEXTURE_PACK=DIR (or a .zip) is that one pack; else
 // textures/hd (what make-pack.bat writes) first, then the folders and zips of
 // textures/packs by name, a later one over an earlier.
+bool decodePicture(const Entry &entry, Image &image, int blockFormats);
+
+void loadSheets(const std::filesystem::path &directory)
+{
+    std::ifstream file(directory / "sheets.json", std::ios::binary);
+    if (!file)
+    {
+        return;
+    }
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    rg::json::Value index;
+    if (!rg::json::Reader(text).parse(index) || index.type != rg::json::Value::Type::Object)
+    {
+        std::fprintf(stderr, "[rg] %s: sheets.json is not valid\n", directory.string().c_str());
+        return;
+    }
+    const auto *list = index.find("sheets");
+    if (!list || list->type != rg::json::Value::Type::Array)
+    {
+        return;
+    }
+    for (const auto &item : list->items)
+    {
+        const auto *clut = item.find("clut");
+        const auto *width = item.find("width");
+        const auto *height = item.find("height");
+        const auto *scale = item.find("scale");
+        const auto *name = item.find("file");
+        const auto *rects = item.find("rects");
+        if (!clut || clut->type != rg::json::Value::Type::String || !width || !height || !scale || !name ||
+            name->type != rg::json::Value::Type::String || !rects || rects->type != rg::json::Value::Type::Array)
+        {
+            continue;
+        }
+        Sheet sheet;
+        sheet.clut = std::strtoull(clut->string.c_str(), nullptr, 16);
+        sheet.width = static_cast<uint32_t>(width->number);
+        sheet.height = static_cast<uint32_t>(height->number);
+        sheet.scale = static_cast<uint32_t>(scale->number);
+        sheet.path = (directory / name->string).string();
+        for (const auto &rect : rects->items)
+        {
+            if (rect.type == rg::json::Value::Type::Array && rect.items.size() == 4u)
+            {
+                sheet.rects.push_back({static_cast<uint32_t>(rect.items[0].number),
+                                       static_cast<uint32_t>(rect.items[1].number),
+                                       static_cast<uint32_t>(rect.items[2].number),
+                                       static_cast<uint32_t>(rect.items[3].number)});
+            }
+        }
+        if (sheet.scale >= 2u && sheet.scale <= 8u)
+        {
+            g_sheets.push_back(std::move(sheet));
+        }
+    }
+    std::printf("[rg] map icons: %zu sheets\n", g_sheets.size());
+}
+
+// A piece of one of the port's sheets, `scale` times its size, or false.
+bool sheetPiece(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height, std::vector<uint8_t> &rgba)
+{
+    for (Sheet &sheet : g_sheets)
+    {
+        if (sheet.clut != request.clut || sheet.width != request.textureWidth ||
+            sheet.height != request.textureHeight)
+        {
+            continue;
+        }
+        bool inside = false;
+        for (const auto &r : sheet.rects)
+        {
+            inside = inside || (request.x >= r[0] && request.y >= r[1] && request.x + request.width <= r[0] + r[2] &&
+                                request.y + request.height <= r[1] + r[3]);
+        }
+        if (!inside)
+        {
+            return false;
+        }
+        if (!sheet.tried)
+        {
+            sheet.tried = true;
+            Entry entry;
+            entry.path = sheet.path;
+            if (!decodePicture(entry, sheet.image, 0) || sheet.image.width != sheet.width * sheet.scale ||
+                sheet.image.height != sheet.height * sheet.scale)
+            {
+                std::fprintf(stderr, "[rg] map icons: %s is not %ux%u\n", sheet.path.c_str(),
+                             sheet.width * sheet.scale, sheet.height * sheet.scale);
+                sheet.image = Image{};
+            }
+        }
+        if (sheet.image.rgba.empty())
+        {
+            return false;
+        }
+        const uint32_t f = sheet.scale;
+        width = request.width * f;
+        height = request.height * f;
+        rgba.resize(size_t(width) * height * 4u);
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            std::memcpy(rgba.data() + size_t(y) * width * 4u,
+                        sheet.image.rgba.data() +
+                            (size_t(request.y * f + y) * sheet.image.width + size_t(request.x) * f) * 4u,
+                        size_t(width) * 4u);
+        }
+        return true;
+    }
+    return false;
+}
+
 void scan()
 {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -529,6 +657,7 @@ void scan()
                 }
             }
         }
+        loadSheets("textures/map-icons");
         if (std::filesystem::is_directory("textures/hd", error))
         {
             loadFolder("textures/hd");
@@ -968,8 +1097,15 @@ void collect(const dq8::gfx::RegionRequest &request)
 }
 
 // Whether the backend should hash the regions drawn with a palette at all.
-bool wanted(uint64_t)
+bool wanted(uint64_t clut)
 {
+    for (const Sheet &sheet : g_sheets)
+    {
+        if (sheet.clut == clut)
+        {
+            return true;
+        }
+    }
     return !g_dumpDirectory.empty() || g_anyPicture.load(std::memory_order_relaxed);
 }
 
@@ -1048,6 +1184,10 @@ int lookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &he
     if (request.border || request.shadow)
     {
         return dq8::gfx::kRegionNone;
+    }
+    if (!g_sheets.empty() && sheetPiece(request, width, height, rgba))
+    {
+        return dq8::gfx::kRegionReady;
     }
     const uint64_t key = regionKey(request.texels, request.clut, request.width, request.height);
     std::lock_guard<std::mutex> lock(g_mutex);

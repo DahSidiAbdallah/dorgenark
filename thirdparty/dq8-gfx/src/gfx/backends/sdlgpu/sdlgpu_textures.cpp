@@ -383,6 +383,9 @@ SDL_GPUTexture *GsTextureCache::replacement(const GSDrawState &state, const GsRe
     request.height = region.height();
     request.x = region.x0;
     request.y = region.y0;
+    request.psm = key.psm & 0x3fu;
+    request.textureWidth = key.width;
+    request.textureHeight = key.height;
     request.rgba = m_staging.data();
     request.scale = wantedScale;
     request.border = border;

@@ -3369,13 +3369,14 @@ struct SdlGpuBackend::Impl {
                     return !(value && *value == '0');
                 }();
                 if (mapRelief && state.prim.fst && batch.vertexCount >= 2u) {
-                    bool marked = true;
+                    bool marked = true, panel = true;
                     for (uint32_t i = 0u; i < batch.vertexCount && marked; ++i) {
                         const auto &v = batch.vertices[i];
-                        marked = v.r == v.g && v.r >= 0x20u && v.b + 1u == v.r;
+                        marked = v.r == v.g && v.r >= 0x20u && (v.b + 1u == v.r || v.b + 2u == v.r);
+                        panel = panel && v.b + 2u == v.r;
                     }
                     if (marked)
-                        control |= kFragFlagMapRelief;
+                        control |= kFragFlagMapRelief | (panel ? kFragFlagMapPanel : 0u);
                 }
                 if (largerTexture)
                     textureScale = static_cast<float>(largerScale);

@@ -64,6 +64,9 @@ struct RegionRequest {
     uint32_t shownX0 = 0u, shownY0 = 0u, shownX1 = 0u, shownY1 = 0u;
     // The texture's format (GS PSM), for the pictures of its shape.
     uint32_t psm = 0u;
+    // A region's texture's size (TW x TH): a sheet of art is known by its palette and
+    // size, its pieces by their place on it (Rogue Galaxy: added).
+    uint32_t textureWidth = 0u, textureHeight = 0u;
 };
 
 // The texels of margin a border or shadow version has past the region on

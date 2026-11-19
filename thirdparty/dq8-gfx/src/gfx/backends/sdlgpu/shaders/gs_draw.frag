@@ -72,6 +72,7 @@ const uint FLAG_PAST_ONE = 1u << 8u;
 const uint FLAG_ROUNDED_ALPHA = 1u << 9u;
 const uint FLAG_ANISO = 1u << 10u;
 const uint FLAG_MAP_RELIEF = 1u << 11u;
+const uint FLAG_MAP_PANEL = 1u << 12u;
 
 const uint WRAP_REPEAT = 0u;
 const uint WRAP_CLAMP = 1u;
@@ -448,24 +449,32 @@ vec4 sampleTexture() {
 // Rogue Galaxy's map picture as a flat parchment map, after the Ocarina of Time 3D
 // dungeon maps (Rogue Galaxy: added). The picture holds the floor you are on as blue
 // rooms with bright cyan walls, the other floors as dim teal outlines, on a clear: the
-// corner map's is the panel's navy, the full map's and the transporter's see-through.
-// Drawn instead: the corner's panel as tan parchment; this floor's rooms warm orange,
-// deeper along their walls, the walls inked in brown; the other floors as cream
-// outlines. Flat: no relief. Offsets are in the picture's own texels; the alpha written
-// is the GS's (0x80 opaque).
+// corner map's is its panel (FLAG_MAP_PANEL), the full map's and the transporter's
+// see-through. Drawn instead: the corner's panel as solid tan parchment; this floor's
+// rooms warm orange, deeper along their walls, their outline and inner walls in brown
+// ink; the other floors as cream lines. Flat: no relief. The game's art is in blocky
+// steps; each kind is read through a small tent filter and cut at half, so the edges
+// follow the shape smoothly and are drawn anti-aliased. Offsets are in the picture's own
+// texels; the alpha written is the GS's (0x80 opaque).
 const float MAP_OPAQUE = 128.0 / 255.0;
 const vec3 MAP_INK = vec3(0.33, 0.19, 0.08);
 
+// The map's own art is blue and cyan, without red; an icon drawn into the picture (a
+// chest, a person, the objective's star: the port's icons all keep some red) is not map.
+bool mapIcon(vec4 c) {
+    return c.r > 0.15 && c.a > 0.02;
+}
+
 bool mapSolid(vec4 c) {
-    return c.b > 0.58 || c.g > 0.72;
+    return !mapIcon(c) && (c.b > 0.58 || c.g > 0.72);
 }
 
 bool mapInked(vec4 c) {
-    return c.g > 0.72;
+    return !mapIcon(c) && c.g > 0.72;
 }
 
 bool mapOther(vec4 c) {
-    return !mapSolid(c) && (c.b > 0.26 || c.g > 0.24);
+    return !mapIcon(c) && !mapSolid(c) && (c.b > 0.26 || c.g > 0.24);
 }
 
 float mapHash(vec2 p) {
@@ -486,36 +495,76 @@ float mapGrain(vec2 t) {
     return (0.92 + 0.10 * blotch) * (0.97 + 0.05 * fibre);
 }
 
-vec4 mapRelief(vec2 t) {
-    const vec4 c = sampleTextureAt(t);
+// Lays `over` on (rgb, a) with coverage k: on the see-through clear it is the colour
+// alone, at that coverage.
+void mapLayer(inout vec3 rgb, inout float a, vec3 over, float k) {
+    rgb = a > 0.0 ? mix(rgb, over, k) : over;
+    a += (MAP_OPAQUE - a) * k;
+}
+
+vec4 mapRelief(vec2 t, bool panel) {
     const float grain = mapGrain(t);
-    if (mapSolid(c)) {
-        if (mapInked(c))
-            return vec4(MAP_INK, MAP_OPAQUE);
-        // How near a wall: deeper orange in a band along the walls, lighter inside.
+    // This floor's rooms through a 4x4 filter 4.5 texels across (their outline is
+    // smoothed from it); the game's bright walls and the other floors' thin lines through
+    // a narrow 3x3 tent.
+    float room = 0.0, ink = 0.0, other = 0.0;
+    const vec4 centre = sampleTextureAt(t);
+    const float weights[4] = float[4](1.0, 3.0, 3.0, 1.0);
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            const vec2 d = (vec2(float(x), float(y)) - 1.5) * 1.5;
+            const vec4 r = sampleTextureAt(t + d);
+            // An icon counts as room: it lies on one, and no outline rings it.
+            room += (mapSolid(r) || mapIcon(r)) ? weights[x] * weights[y] / 64.0 : 0.0;
+        }
+    }
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0) / 16.0;
+            const vec4 c = sampleTextureAt(t + vec2(float(x), float(y)) * 1.1);
+            ink += mapInked(c) ? w : 0.0;
+            other += mapOther(c) ? w : 0.0;
+        }
+    }
+    const float aa = max(fwidth(room) * 0.75, 0.04);
+
+    vec3 rgb = vec3(0.66, 0.53, 0.34) * grain;
+    float a = MAP_OPAQUE;
+    if (!panel && centre.a <= 0.1 && room <= 0.0 && other <= 0.0)
+        return vec4(0.0);
+    if (!panel && centre.a <= 0.1)
+        a = 0.0;
+
+    // The other floors' cream lines.
+    mapLayer(rgb, a, vec3(0.95, 0.89, 0.72) * grain, smoothstep(0.22, 0.42, other));
+
+    // This floor's rooms: deeper orange in a band along the walls, lighter inside.
+    const float fill = smoothstep(0.5 - aa, 0.5 + aa, room);
+    if (fill > 0.0) {
         float open = 0.0;
         for (int i = 0; i < 8; ++i) {
-            const float a = float(i) * 0.7853982;
-            open += mapSolid(sampleTextureAt(t + vec2(cos(a), sin(a)) * 3.0)) ? 0.0 : 0.125;
+            const float ang = float(i) * 0.7853982;
+            open += mapSolid(sampleTextureAt(t + vec2(cos(ang), sin(ang)) * 3.0)) ? 0.0 : 0.125;
         }
         const vec3 inside = vec3(0.98, 0.70, 0.36), band = vec3(0.90, 0.48, 0.16);
-        return vec4(mix(inside, band, smoothstep(0.0, 0.4, open)) * grain, MAP_OPAQUE);
+        mapLayer(rgb, a, mix(inside, band, smoothstep(0.0, 0.4, open)) * grain, fill);
     }
-    if (mapOther(c)) {
-        // The other floors: cream lines.
-        return vec4(vec3(0.95, 0.89, 0.72) * grain, MAP_OPAQUE);
-    }
-    // The rest of a shown panel (the corner's, shaded darker toward its foot) is
-    // parchment; a see-through clear (the full map's, the transporter's) stays so.
-    if (c.a > 0.1)
-        return vec4(vec3(0.66, 0.53, 0.34) * grain, MAP_OPAQUE);
-    return c;
+
+    // Ink: a line along the rooms' smoothed outline, and the game's walls inside them.
+    const float outline = 1.0 - smoothstep(0.14, 0.14 + aa, abs(room - 0.5));
+    // The game's walls well inside a room (its outline is the line above).
+    const float inner = smoothstep(0.35, 0.55, ink) * smoothstep(0.93, 0.99, room);
+    mapLayer(rgb, a, MAP_INK, max(outline, inner));
+    // An icon in the picture on top, as it was drawn.
+    if (mapIcon(centre))
+        mapLayer(rgb, a, centre.rgb, clamp(centre.a / MAP_OPAQUE, 0.0, 1.0));
+    return vec4(rgb, a);
 }
 
 void main() {
     vec4 color = vColor;
     if ((params.control.x & FLAG_TME) != 0u && (params.control.x & FLAG_MAP_RELIEF) != 0u)
-        color = applyTextureFunction(mapRelief(pixelTexel()), vColor);
+        color = applyTextureFunction(mapRelief(pixelTexel(), (params.control.x & FLAG_MAP_PANEL) != 0u), vColor);
     else if ((params.control.x & FLAG_TME) != 0u)
         color = applyTextureFunction(sampleTexture(), vColor);
 

@@ -883,8 +883,29 @@ def cmd_build(args: argparse.Namespace) -> int:
             "cmake", "-S", str(ROOT), "-B", str(GAME_BUILD), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *COMPILERS])
     run_step("build the game", ["cmake", "--build", str(GAME_BUILD)])
     make_help_sheets()
+    make_map_icons()
     print(f"built {GAME_BUILD / 'src' / 'roguegalaxy.exe'}; start it with \"Rogue Galaxy.exe\"")
     return 0
+
+
+def make_map_icons() -> None:
+    """The port's map icons (tools/map_icons/make_icons.py) into textures/map-icons, when
+    missing or older than the tool: drawn by the tool, from no game file. Not fatal:
+    without them the maps keep the game's icons."""
+    tool = ROOT / "tools" / "map_icons" / "make_icons.py"
+    out = ROOT / "textures" / "map-icons"
+    first = out / "sheets.json"
+    if first.is_file() and first.stat().st_mtime >= tool.stat().st_mtime:
+        return
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        if subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "pillow"]).returncode != 0:
+            print("   could not install Pillow: the maps keep the game's icons")
+            return
+    print("== the port's map icons", flush=True)
+    if subprocess.run([sys.executable, str(tool), str(out)]).returncode != 0:
+        print("   the map icons could not be made: the maps keep the game's icons")
 
 
 def make_help_sheets() -> None:

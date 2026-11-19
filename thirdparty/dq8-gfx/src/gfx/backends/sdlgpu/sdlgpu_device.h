@@ -132,6 +132,8 @@ inline constexpr uint32_t kFragFlagAniso = 1u << 10u;
 // floor shown as a lit slab with a wall face and a shadow, other floors flat beneath.
 // Asked for by the draw itself (SdlGpuBackend::isMapReliefDraw; Rogue Galaxy: added).
 inline constexpr uint32_t kFragFlagMapRelief = 1u << 11u;
+// With it: the map is the corner's, on a panel of its own drawn solid (blue two below).
+inline constexpr uint32_t kFragFlagMapPanel = 1u << 12u;
 inline constexpr uint32_t kFragTargetScaleShift = 24u;
 
 struct GsPipelineKey {
