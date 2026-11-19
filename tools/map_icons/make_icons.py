@@ -109,9 +109,8 @@ def soft(width, height, colour, alpha_at):
 
 def icon_sheet():
     image, draw = canvas(64, 64)
-    # Rings (0,0) and (18,0), 18x18: the light-blue and the red.
-    ring(draw, 9, 9, 7.2, 2.4, (90, 200, 255, 255), (200, 240, 255, 255))
-    ring(draw, 27, 9, 7.2, 2.4, (225, 70, 55, 255), (255, 160, 140, 255))
+    # Rings (0,0) and (18,0), 18x18, the light-blue and the red: glowing, added after
+    # the brush work (glow_ring) with no dark edge, as the game pulses them.
     # The diamond (36,0), 16x16: an orange gem.
     shaded_polygon(draw, [(44, 1.5), (50.5, 8), (44, 14.5), (37.5, 8)], *ORANGE)
     # The chest (52,0), 8x8: a little treasure chest.
@@ -141,7 +140,25 @@ def icon_sheet():
     w = round(px(1.25))
     draw.arc([px(cx - 2.6), px(cy - 4.4), px(cx + 2.6), px(cy + 0.2)], 80, 360, fill=WHITE, width=w)
     draw.arc([px(cx - 2.6), px(cy - 0.4), px(cx + 2.6), px(cy + 4.4)], 260, 540, fill=WHITE, width=w)
-    return finish(image)
+    image = finish(image)
+    image.alpha_composite(glow_ring(18, 18, 9.0, 9.0, 6.4, (120, 215, 255)), (0, 0))
+    image.alpha_composite(glow_ring(18, 18, 9.0, 9.0, 6.4, (255, 95, 75)), (18 * SCALE, 0))
+    return image
+
+
+def glow_ring(width, height, cx, cy, radius, colour, core=0.9, glow=2.2):
+    """A ring of light: a bright core fading softly both ways, no hard or dark edge. The
+    game grows, squashes and fades these as they pulse; soft, they stay whole."""
+    white = tuple(min(255, c + 110) for c in colour)
+
+    def alpha(x, y):
+        d = abs(math.hypot(x - cx, y - cy) - radius)
+        return math.exp(-(d / glow) ** 2) * 0.55 + (1.0 if d < core else max(0.0, 1.0 - (d - core) / 0.6)) * 0.45
+
+    image = soft(width, height, colour, alpha)
+    core_image = soft(width, height, white, lambda x, y: max(0.0, 1.0 - abs(math.hypot(x - cx, y - cy) - radius) / core) * 0.8)
+    image.alpha_composite(core_image)
+    return image
 
 
 def arrow(draw, cx, top, bottom, half, notch):
@@ -225,15 +242,20 @@ def transporter_sheet():
 
 
 def ring_sheet():
-    """The transporter map's dashed ring about the pin (its own 32x32 texture)."""
-    image, draw = canvas(32, 32)
+    """The transporter map's dashed ring about the pin (its own 32x32 texture): soft
+    glowing dashes, no dark edge, as the game spins, squashes and fades it."""
     cx = cy = 16.0
-    for radius, colour, width, pad in ((14.2, OUTLINE, 3.6, 0.0), (13.6, (120, 215, 255, 255), 2.4, 1.0)):
-        box = [px(cx - radius), px(cy - radius), px(cx + radius), px(cy + radius)]
-        for i in range(12):
-            a0 = i * 30.0 + 4.0 + pad
-            draw.arc(box, a0, a0 + 20.0 - 2.0 * pad, fill=colour, width=round(px(width)))
-    return finish(image)
+
+    def dashes(x, y):
+        angle = math.degrees(math.atan2(y - cy, x - cx)) % 30.0
+        along = max(0.0, 1.0 - max(0.0, abs(angle - 15.0) - 6.0) / 2.5)
+        d = abs(math.hypot(x - cx, y - cy) - 13.2)
+        return along * math.exp(-(d / 1.5) ** 2)
+
+    image = soft(32, 32, (130, 220, 255), dashes)
+    core = soft(32, 32, (235, 250, 255), lambda x, y: dashes(x, y) ** 3 * 0.9)
+    image.alpha_composite(core)
+    return image
 
 
 def main():

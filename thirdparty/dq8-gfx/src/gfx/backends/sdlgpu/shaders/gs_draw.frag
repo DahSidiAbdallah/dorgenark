@@ -461,8 +461,14 @@ const vec3 MAP_INK = vec3(0.33, 0.19, 0.08);
 
 // The map's own art is blue and cyan, without red; an icon drawn into the picture (a
 // chest, a person, the objective's star: the port's icons all keep some red) is not map.
+// The art's lavender floors (a disc at a junction, strips across a hall): not this
+// floor's blue, not an icon, drawn as their own (mapLavender).
+bool mapLavender(vec4 c) {
+    return c.r > 0.30 && c.r < 0.62 && c.g > 0.25 && c.g < 0.55 && c.b > 0.55 && c.a > 0.02;
+}
+
 bool mapIcon(vec4 c) {
-    return c.r > 0.15 && c.a > 0.02 && !(c.r > 0.7 && c.g < 0.12 && c.b < 0.12);
+    return c.r > 0.15 && c.a > 0.02 && !(c.r > 0.7 && c.g < 0.12 && c.b < 0.12) && !mapLavender(c);
 }
 
 // The map art's own red: the small squares it marks doors with.
@@ -471,7 +477,7 @@ bool mapMarker(vec4 c) {
 }
 
 bool mapSolid(vec4 c) {
-    return !mapIcon(c) && (c.b > 0.58 || c.g > 0.72);
+    return !mapIcon(c) && !mapLavender(c) && (c.b > 0.58 || c.g > 0.72);
 }
 
 bool mapInked(vec4 c) {
@@ -638,6 +644,17 @@ void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
     }
     if (count < 0.5)
         return;
+    // A long mark is already a line across the opening (Gladius Towers): drawn along
+    // itself, from its own coverage, as a red bar edged in ink.
+    if (count > 5.0) {
+        if (red > 0.0) {
+            mapLayer(rgb, a, MAP_INK, smoothstep(0.07, 0.13, red));
+            mapLayer(rgb, a, vec3(0.80, 0.20, 0.12), smoothstep(0.20, 0.28, red));
+            mapLayer(rgb, a, vec3(1.0, 0.55, 0.42), 0.5 * smoothstep(0.55, 0.75, red));
+        }
+        return;
+    }
+    // A small square on a wall (the Starship Factory): a bar along that wall.
     const vec2 centre = sum / count;
     // The wall: the art's bright wall lines go on from both sides of the door.
     float level = 0.0, upright = 0.0;
@@ -671,7 +688,7 @@ vec4 mapRelief(vec2 t, bool panel) {
     // texels): the result moves smoothly as the pixel does, so the outline drawn at a
     // level of it is an even line. (Sampled at fixed offsets, it jumped in steps along a
     // straight wall and the line came out only at corners, as dots.)
-    float room = 0.0, red = 0.0, total = 0.0, ink = 0.0, other = 0.0;
+    float room = 0.0, red = 0.0, total = 0.0, ink = 0.0, other = 0.0, lavender = 0.0;
     const vec4 centre = sampleTextureAt(t);
     const vec2 base = floor(t - 0.5) + 0.5;
     for (int y = -1; y <= 2; ++y) {
@@ -685,7 +702,8 @@ vec4 mapRelief(vec2 t, bool panel) {
             const vec4 r = sampleTextureAt(c);
             total += w;
             // An icon counts as room: it lies on one, and no outline rings it.
-            room += (mapSolid(r) || mapIcon(r) || mapMarker(r)) ? w : 0.0;
+            room += (mapSolid(r) || mapIcon(r) || mapMarker(r) || mapLavender(r)) ? w : 0.0;
+            lavender += mapLavender(r) ? w : 0.0;
             red += mapMarker(r) ? w : 0.0;
             // The other floors bilinear (only the four texels about the pixel): their
             // breaks, a texel wide, stay as the game draws them.
@@ -695,6 +713,7 @@ vec4 mapRelief(vec2 t, bool panel) {
     }
     room /= total;
     red /= total;
+    lavender /= total;
 
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
@@ -741,6 +760,13 @@ vec4 mapRelief(vec2 t, bool panel) {
     // the lone bright texels along a hole's edge.
     const float inner = smoothstep(0.47, 0.62, ink) * smoothstep(0.93, 0.99, room);
     mapLayer(rgb, a, MAP_INK, max(outline, inner));
+    // Lavender floors: a violet wash with fine diagonal hatching, so they read as
+    // something other than floor.
+    if (lavender > 0.0) {
+        const float hatch = step(0.62, fract((t.x + t.y) * 0.35));
+        mapLayer(rgb, a, mix(vec3(0.66, 0.55, 0.86), vec3(0.50, 0.38, 0.74), hatch) * grain,
+                 smoothstep(0.35, 0.5, lavender));
+    }
     // The art's red door marks, as doors (only about the walls, where doors are).
     if (room > 0.02 || red > 0.0)
         mapDoor(t, red, rgb, a);
