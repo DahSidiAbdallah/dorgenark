@@ -80,6 +80,8 @@ constexpr uint32_t kView = 0x11Cu;
 constexpr uint32_t kGameMode = 0x004B51A0u;
 constexpr uint32_t kModeField = 6u;
 constexpr uint32_t kModeMenu = 17u;
+// The leader's arrow's colour, set from here in MinimapDrawEntry.
+constexpr uint32_t kArrowColourReturn = 0x00328B88u;
 constexpr uint32_t kModeBattle = 7u;
 // The panel: Rogue Galaxy's menu navy, and its border.
 constexpr uint32_t kPanelR = 0x14u, kPanelG = 0x1Cu, kPanelB = 0x34u;
@@ -387,6 +389,14 @@ void setRGBAQ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             ctx->r[7] = _mm_set_epi64x(0, shade);
             ctx->r[8] = _mm_set_epi64x(0, solid);
         }
+    }
+    // The leader's arrow (its colour set from 0x328B88): on the parchment of the 3D maps
+    // the game's cream arrow is lost, so it is drawn red.
+    if (g_active && g_relief.load(std::memory_order_relaxed) && getRegU32(ctx, 31) == kArrowColourReturn)
+    {
+        ctx->r[5] = _mm_set_epi64x(0, 0x98);
+        ctx->r[6] = _mm_set_epi64x(0, 0x1C);
+        ctx->r[7] = _mm_set_epi64x(0, 0x14);
     }
     // Every map's picture to the screen (the corner's, the full one's, the transporter's):
     // blue one step below red and green, which the renderer reads as "draw this map in
