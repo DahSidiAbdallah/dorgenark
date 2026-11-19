@@ -272,6 +272,10 @@ bool earlyScreen();
 
 float menuSqueeze()
 {
+    // Off: see graphics.cpp (the narrowing damaged the 2D). RG_MENU_SQUEEZE=1 for work on it.
+    static const bool squeeze = std::getenv("RG_MENU_SQUEEZE") != nullptr;
+    if (!squeeze)
+        return 0.0f;
     static const bool log = std::getenv("DQ8_GFX_SQUEEZE_LOG") != nullptr;
     if (log)
     {
