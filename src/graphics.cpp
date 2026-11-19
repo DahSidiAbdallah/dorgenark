@@ -1064,9 +1064,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     // And Display > Borders: Black, Blurred, Image.
     rg::settingspages::setRange("sides", 0, 2, 1, 0);
     // Part of the game now, no longer options (the settings cleanup, 2026-11-06).
-    // Full-screen menus wide, their 2D keeping its shape (Dah, 2026-11-18: truly
-    // widescreen, not stretched nor at 4:3).
-    rg::widescreen::setMenusStandard(false);
+    // Full-screen menus at 4:3, as the game draws them. The narrowed wide menus
+    // (menuSqueeze) are off: narrowing the game's pixel-exact 2D while drawing it and
+    // widening it again on screen dropped columns of the letters and icons (Dah,
+    // 2026-11-19). A wide menu needs its 2D drawn on a wider target instead.
+    rg::widescreen::setMenusStandard(true);
     rg::quickscenes::setFastTransporter(true);
     rg::inventory::setFullBagToStorage(true);
     rg::gunreload::setEnabled(true);
