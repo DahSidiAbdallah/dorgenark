@@ -240,6 +240,10 @@ public:
     // drawing thread.
     using Squeeze2DQuery = float (*)();
     void setSqueeze2DQuery(Squeeze2DQuery query);
+    // The corner map's floor badge (Rogue Galaxy: added): the floor (n, -n below ground,
+    // 0 none) and the badge's centre and radius in the map picture's texels.
+    using MapBadgeQuery = bool (*)(float &floor, float &x, float &y, float &radius);
+    void setMapBadgeQuery(MapBadgeQuery query);
     // The image SdlGpuSides::Image shows; before the window presents (Rogue
     // Galaxy: added).
     void setSideImageLoader(SdlGpuSideImageLoader loader);

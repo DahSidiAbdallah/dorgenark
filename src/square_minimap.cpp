@@ -6,6 +6,10 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include <unordered_map>
+#include <mutex>
+#include <filesystem>
+#include <string>
 #include <cstdlib>
 #include <cstring>
 
@@ -604,8 +608,177 @@ void setTexFilter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 } // namespace
 
+
+
+// The floor badge: the floor you are on, read from the end of the map block's place name
+// ("Zerard: Gladius Towers: 1st Tower: 5F"; "B2F" below ground). MapUpdatePlayerLocation
+// asks MapBlockGetPlaceNameMsgId for the place each frame (from 0x1FF824). The names are
+// a message table the transporter menu loads (normal_TransMenuResPoll stores it at
+// gp - 0x9FC), not there while exploring: whenever it is, all of its names are read (its
+// entries a list from +0x40: id, text, next, as MsgTableLookup walks it) and each place's
+// floor kept, in memory and in cache/place-floors.txt, so every floor is known from then
+// on, in later runs too.
+constexpr uint32_t kPlaceNameId = 0x001E0060u;
+constexpr uint32_t kPlaceNameFromLocation = 0x001FF824u;
+constexpr int32_t kMsgTableFromGp = -0x9FC;
+constexpr const char *kFloorCache = "cache/place-floors.txt";
+PS2Runtime::RecompiledFunction g_placeNameId = nullptr;
+std::mutex g_floorsMutex;
+std::unordered_map<int32_t, int> g_floors;
+uint32_t g_scannedTable = 0u;
+// 0 none, n the nth floor, -n the nth below ground.
+std::atomic<int> g_floor{0};
+
+int floorFromName(const uint8_t *rdram, uint32_t address)
+{
+    address &= 0x1FFFFFFFu;
+    if (address == 0u || address + 160u >= PS2_RAM_SIZE)
+    {
+        return 0;
+    }
+    std::string text;
+    for (uint32_t i = 0; i < 160u && rdram[address + i] != 0u; ++i)
+    {
+        text += static_cast<char>(rdram[address + i]);
+    }
+    // The last word: [B]digits F.
+    size_t end = text.size();
+    while (end > 0u && (text[end - 1u] == ' ' || static_cast<uint8_t>(text[end - 1u]) < 0x20u))
+    {
+        --end;
+    }
+    size_t start = end;
+    while (start > 0u && text[start - 1u] != ' ' && text[start - 1u] != ':')
+    {
+        --start;
+    }
+    std::string word = text.substr(start, end - start);
+    if (word.size() < 2u || (word.back() != 'F' && word.back() != 'f'))
+    {
+        return 0;
+    }
+    word.pop_back();
+    const bool below = !word.empty() && (word[0] == 'B' || word[0] == 'b');
+    if (below)
+    {
+        word.erase(0, 1);
+    }
+    if (word.empty() || word.size() > 2u ||
+        !std::all_of(word.begin(), word.end(), [](char c) { return c >= '0' && c <= '9'; }))
+    {
+        return 0;
+    }
+    const int number = std::atoi(word.c_str());
+    return below ? -number : number;
+}
+
+void loadFloorCache()
+{
+    std::FILE *file = std::fopen(kFloorCache, "r");
+    if (!file)
+    {
+        return;
+    }
+    int id = 0, floor = 0;
+    std::lock_guard<std::mutex> lock(g_floorsMutex);
+    while (std::fscanf(file, "%d %d", &id, &floor) == 2)
+    {
+        g_floors[id] = floor;
+    }
+    std::fclose(file);
+}
+
+void scanPlaceNames(const uint8_t *rdram, uint32_t table)
+{
+    std::unordered_map<int32_t, int> found;
+    uint32_t node = (table + 0x40u) & 0x1FFFFFFFu;
+    for (int i = 0; i < 8192 && node != 0u && node + 12u < PS2_RAM_SIZE; ++i)
+    {
+        int32_t id = 0;
+        uint32_t text = 0u, next = 0u;
+        std::memcpy(&id, rdram + node, 4u);
+        std::memcpy(&text, rdram + node + 4u, 4u);
+        std::memcpy(&next, rdram + node + 8u, 4u);
+        if (const int floor = floorFromName(rdram, text); floor != 0)
+        {
+            found[id] = floor;
+        }
+        node = next & 0x1FFFFFFFu;
+    }
+    if (found.empty())
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_floorsMutex);
+    bool changed = false;
+    for (const auto &item : found)
+    {
+        auto &kept = g_floors[item.first];
+        changed = changed || kept != item.second;
+        kept = item.second;
+    }
+    if (changed)
+    {
+        std::error_code error;
+        std::filesystem::create_directories("cache", error);
+        if (std::FILE *file = std::fopen(kFloorCache, "w"))
+        {
+            for (const auto &item : g_floors)
+            {
+                std::fprintf(file, "%d %d\n", item.first, item.second);
+            }
+            std::fclose(file);
+        }
+    }
+    if (std::getenv("RG_MAP_FLOOR_LOG"))
+    {
+        std::fprintf(stderr, "[minimap] place names read: %zu floors\n", found.size());
+    }
+}
+
+void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    g_placeNameId(rdram, ctx, runtime);
+    if (ra != kPlaceNameFromLocation)
+    {
+        return;
+    }
+    const uint32_t tableAt = (getRegU32(ctx, 28) + static_cast<uint32_t>(kMsgTableFromGp)) & 0x1FFFFFFFu;
+    uint32_t table = 0u;
+    if (tableAt + 4u < PS2_RAM_SIZE)
+    {
+        std::memcpy(&table, rdram + tableAt, sizeof(table));
+    }
+    if (table != 0u && table != g_scannedTable)
+    {
+        g_scannedTable = table;
+        scanPlaceNames(rdram, table);
+    }
+    else if (table == 0u)
+    {
+        g_scannedTable = 0u;
+    }
+    const int32_t id = static_cast<int32_t>(getRegU32(ctx, 2));
+    int floor = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_floorsMutex);
+        if (const auto found = g_floors.find(id); found != g_floors.end())
+        {
+            floor = found->second;
+        }
+    }
+    if (floor != g_floor.load(std::memory_order_relaxed) && std::getenv("RG_MAP_FLOOR_LOG"))
+    {
+        std::fprintf(stderr, "[minimap] place %d: floor %d\n", id, floor);
+    }
+    g_floor.store(floor, std::memory_order_relaxed);
+}
+
+
 void install(PS2Runtime &runtime)
 {
+    loadFloorCache();
     if (const char *value = std::getenv("RG_REVEAL_MAPS"))
     {
         g_reveal.store(*value != '0', std::memory_order_relaxed);
@@ -625,7 +798,8 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kEmitQuadTris, &emitQuadTris, g_emitQuadTris) &&
                           rg::timing::hookFunction(runtime, kEmitSprite, &emitSprite, g_emitSprite) &&
                           rg::timing::hookFunction(runtime, kIsCellExplored, &isCellExplored, g_isCellExplored) &&
-                          rg::timing::hookFunction(runtime, kBlockCheck, &blockCheck, g_blockCheck);
+                          rg::timing::hookFunction(runtime, kBlockCheck, &blockCheck, g_blockCheck) &&
+                          rg::timing::hookFunction(runtime, kPlaceNameId, &placeNameId, g_placeNameId);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
@@ -668,6 +842,20 @@ int objectiveFloor(bool *known)
 void setReveal(bool on)
 {
     g_reveal.store(on, std::memory_order_relaxed);
+}
+
+int currentFloor()
+{
+    return g_floor.load(std::memory_order_relaxed);
+}
+
+void badgeSpot(float &x, float &y, float &radius)
+{
+    // The corner map's window in the picture (kSourceX, kSourceY, kWindow): the badge at
+    // its lower right, inside its edge.
+    radius = 21.0f;
+    x = float(kSourceX + kWindow) - radius - 7.0f;
+    y = float(kSourceY + kWindow) - radius - 7.0f;
 }
 
 void setRelief(bool on)

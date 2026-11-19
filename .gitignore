@@ -41,3 +41,4 @@ Thumbs.db
 # The player's own images for the window's sides; only the note is kept.
 /borders/*
 !/borders/README.txt
+/cache/

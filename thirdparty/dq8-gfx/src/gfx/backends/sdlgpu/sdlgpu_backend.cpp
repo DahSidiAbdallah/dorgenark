@@ -1388,6 +1388,11 @@ struct SdlGpuBackend::Impl {
     // 2D drawn on the shown buffers (0 none), and those buffers, the last two shown
     // (the one on screen and the one being drawn).
     SdlGpuBackend::Squeeze2DQuery squeeze2DQuery = nullptr;
+    SdlGpuBackend::MapBadgeQuery mapBadgeQuery = nullptr;
+    // The corner map's lower right corner on the frame: this frame's so far, and last's.
+    uint64_t mapPanelFrame = 0u;
+    float mapPanelNow[2] = {-1e9f, -1e9f};
+    float mapPanelLast[2] = {-1e9f, -1e9f};
     std::atomic<uint32_t> shownFbpA{0xffffffffu}, shownFbpB{0xffffffffu};
     size_t lastDisplayedSlot = SIZE_MAX;
     std::chrono::steady_clock::time_point refreshHeldSince{};
@@ -3377,6 +3382,18 @@ struct SdlGpuBackend::Impl {
                     }
                     if (marked)
                         control |= kFragFlagMapRelief | (panel ? kFragFlagMapPanel : 0u);
+                    static int uvLogged = 0;
+                    if (marked && panel && uvLogged < 24 && std::getenv("DQ8_GFX_MAP_UV_LOG")) {
+                        ++uvLogged;
+                        double u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+                        for (uint32_t i = 0u; i < batch.vertexCount; ++i) {
+                            u0 = std::min(u0, batch.vertices[i].u / 16.0); u1 = std::max(u1, batch.vertices[i].u / 16.0);
+                            v0 = std::min(v0, batch.vertices[i].v / 16.0); v1 = std::max(v1, batch.vertices[i].v / 16.0);
+                        }
+                        std::fprintf(stderr, "[mapuv] prim %u n %u fst %u uv %.1f..%.1f, %.1f..%.1f tex %ux%u\n",
+                                     unsigned(state.prim.type), unsigned(batch.vertexCount), unsigned(state.prim.fst),
+                                     u0, u1, v0, v1, unsigned(state.textureWidth), unsigned(state.textureHeight));
+                    }
                 }
                 if (largerTexture)
                     textureScale = static_cast<float>(largerScale);
@@ -3455,6 +3472,52 @@ struct SdlGpuBackend::Impl {
         draw.fragmentUniforms.region[1] = static_cast<float>(clampState.maxU);
         draw.fragmentUniforms.region[2] = static_cast<float>(clampState.minV);
         draw.fragmentUniforms.region[3] = static_cast<float>(clampState.maxV);
+        // The corner map's floor badge rides in the region bounds, which a map draw
+        // (plain clamp) does not use: x the floor, y and z its centre in the picture's
+        // texels, w its radius. The window scrolls over the picture as the leader walks,
+        // so the centre is found from the draw: the window's lower right corner on the
+        // frame (the furthest of its pieces' corners, last frame's) taken into the picture
+        // through this piece's own mapping of frame to texels.
+        if ((control & kFragFlagMapPanel) != 0u) {
+            float floor = 0.0f, x = 0.0f, y = 0.0f, radius = 0.0f;
+            if (!mapBadgeQuery || !mapBadgeQuery(floor, x, y, radius))
+                floor = 0.0f;
+            if (stats.presents != mapPanelFrame) {
+                mapPanelFrame = stats.presents;
+                if (mapPanelNow[0] > -1e8f) {
+                    mapPanelLast[0] = mapPanelNow[0];
+                    mapPanelLast[1] = mapPanelNow[1];
+                }
+                mapPanelNow[0] = mapPanelNow[1] = -1e9f;
+            }
+            for (uint32_t i = 0u; i < batch.vertexCount; ++i) {
+                mapPanelNow[0] = std::max(mapPanelNow[0], batch.vertices[i].x);
+                mapPanelNow[1] = std::max(mapPanelNow[1], batch.vertices[i].y);
+            }
+            const float cornerX = mapPanelLast[0] > -1e8f ? mapPanelLast[0] : mapPanelNow[0];
+            const float cornerY = mapPanelLast[1] > -1e8f ? mapPanelLast[1] : mapPanelNow[1];
+            bool placed = false;
+            if (batch.vertexCount >= 3u && state.prim.fst) {
+                // u = a x + b y + c (and v alike) through the triangle's three corners.
+                const auto &p0 = batch.vertices[0], &p1 = batch.vertices[1], &p2 = batch.vertices[2];
+                const double x1 = p1.x - p0.x, y1 = p1.y - p0.y, x2 = p2.x - p0.x, y2 = p2.y - p0.y;
+                const double det = x1 * y2 - x2 * y1;
+                if (std::fabs(det) > 1e-6) {
+                    const auto solve = [&](double f0, double f1, double f2) {
+                        const double d1 = f1 - f0, d2 = f2 - f0;
+                        const double a = (d1 * y2 - d2 * y1) / det, b = (x1 * d2 - x2 * d1) / det;
+                        return f0 + a * (cornerX - p0.x) + b * (cornerY - p0.y);
+                    };
+                    x = static_cast<float>(solve(p0.u / 16.0, p1.u / 16.0, p2.u / 16.0)) - radius - 7.0f;
+                    y = static_cast<float>(solve(p0.v / 16.0, p1.v / 16.0, p2.v / 16.0)) - radius - 7.0f;
+                    placed = true;
+                }
+            }
+            draw.fragmentUniforms.region[0] = placed ? floor : 0.0f;
+            draw.fragmentUniforms.region[1] = x;
+            draw.fragmentUniforms.region[2] = y;
+            draw.fragmentUniforms.region[3] = radius;
+        }
         draw.fragmentUniforms.misc[0] = scaleAlpha ? (255.0f / 128.0f) : 1.0f;
         draw.fragmentUniforms.misc[1] = textureScale;
         if (destinationRead) {
@@ -6150,6 +6213,10 @@ void SdlGpuBackend::setGameWidescreenQuery(GameWidescreenQuery query) {
 
 void SdlGpuBackend::setSqueeze2DQuery(Squeeze2DQuery query) {
     m_impl->squeeze2DQuery = query;
+}
+
+void SdlGpuBackend::setMapBadgeQuery(MapBadgeQuery query) {
+    m_impl->mapBadgeQuery = query;
 }
 
 void SdlGpuBackend::setRegionReplacements(RegionLookup lookup, RegionPalettes palettes) {

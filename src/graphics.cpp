@@ -1217,6 +1217,12 @@ Setup::Setup(PS2Runtime &runtime)
                 return shape;
             });
         sdl->setSqueeze2DQuery([] { return rg::widescreen::menuSqueeze(); });
+        // The corner map's floor badge (square_minimap's floor, from the place name).
+        sdl->setMapBadgeQuery([](float &floor, float &x, float &y, float &radius) {
+            floor = static_cast<float>(rg::squareminimap::currentFloor());
+            rg::squareminimap::badgeSpot(x, y, radius);
+            return floor != 0.0f;
+        });
         // Packs and Sharp letters share the backend's one slot for larger art.
         rg::letters::installRenderer(*sdl);
         rg::texturePack::install(

@@ -507,6 +507,98 @@ void mapLayer(inout vec3 rgb, inout float a, vec3 over, float k) {
     a += (MAP_OPAQUE - a) * k;
 }
 
+// The corner map's floor badge, after Ocarina of Time 3D's (Rogue Galaxy: added): a
+// parchment disc with an ink ring and a diamond in it, the floor written on it ("5F",
+// "B2F") in rounded strokes. params.region: x the floor (n, -n below ground), yz the
+// centre and w the radius, in the picture's texels.
+// The distance to an upright or level stroke from a to b, squared off at its ends: the
+// strokes meet in square corners, so a 5 reads as a 5 and not an S.
+float mapSegment(vec2 p, vec2 a, vec2 b) {
+    const vec2 centre = (a + b) * 0.5, extent = abs(b - a) * 0.5;
+    const vec2 q = abs(p - centre) - extent;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+
+// A glyph's strokes (seven segments, bit 0 the top, then clockwise, bit 6 the middle):
+// the distance from p (in the glyph's box, 0.55 wide and 1 high) to the nearest.
+// A slanted stroke, round-ended.
+float mapLine(vec2 p, vec2 a, vec2 b) {
+    const vec2 pa = p - a, ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+float mapGlyph(vec2 p, int mask) {
+    // A 5 of its own: in seven segments it is an S.
+    if (mask == 0x6D) {
+        float d = mapSegment(p, vec2(0.0, 0.0), vec2(0.55, 0.0));
+        d = min(d, mapSegment(p, vec2(0.0, 0.0), vec2(0.0, 0.46)));
+        d = min(d, mapSegment(p, vec2(0.0, 0.46), vec2(0.36, 0.46)));
+        d = min(d, mapLine(p, vec2(0.36, 0.46), vec2(0.55, 0.62)));
+        d = min(d, mapSegment(p, vec2(0.55, 0.62), vec2(0.55, 0.84)));
+        d = min(d, mapLine(p, vec2(0.55, 0.84), vec2(0.38, 1.0)));
+        d = min(d, mapSegment(p, vec2(0.0, 1.0), vec2(0.38, 1.0)));
+        return d;
+    }
+    const vec2 A = vec2(0.0, 0.0), B = vec2(0.55, 0.0), C = vec2(0.0, 0.5);
+    const vec2 D = vec2(0.55, 0.5), E = vec2(0.0, 1.0), F = vec2(0.55, 1.0);
+    float d = 1e9;
+    if ((mask & 1) != 0) d = min(d, mapSegment(p, A, B));
+    if ((mask & 2) != 0) d = min(d, mapSegment(p, B, D));
+    if ((mask & 4) != 0) d = min(d, mapSegment(p, D, F));
+    if ((mask & 8) != 0) d = min(d, mapSegment(p, E, F));
+    if ((mask & 16) != 0) d = min(d, mapSegment(p, C, E));
+    if ((mask & 32) != 0) d = min(d, mapSegment(p, A, C));
+    if ((mask & 64) != 0) d = min(d, mapSegment(p, C, (mask == 0x71) ? vec2(0.42, 0.5) : D));
+    return d;
+}
+
+int mapDigitMask(int digit) {
+    const int masks[10] = int[10](0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F);
+    return masks[clamp(digit, 0, 9)];
+}
+
+void mapBadge(vec2 t, inout vec3 rgb, inout float a) {
+    const int floorNumber = int(round(params.region.x));
+    const float radius = params.region.w;
+    if (floorNumber == 0 || radius <= 0.0)
+        return;
+    const vec2 q = t - params.region.yz;
+    const float d = length(q);
+    if (d > radius + 3.0)
+        return;
+    const float pixel = max(length(vec2(dFdx(t.x), dFdy(t.x))), 1.0e-3);
+    // A soft shadow, the disc, its ring and the diamond.
+    mapLayer(rgb, a, vec3(0.0), 0.25 * (1.0 - smoothstep(radius, radius + 2.5, d)));
+    mapLayer(rgb, a, vec3(0.97, 0.91, 0.75), 1.0 - smoothstep(radius - pixel, radius, d));
+    mapLayer(rgb, a, MAP_INK, 1.0 - smoothstep(0.55, 0.55 + pixel, abs(d - (radius - 1.2))));
+    const float diamond = abs(abs(q.x) + abs(q.y) - (radius - 2.6));
+    mapLayer(rgb, a, MAP_INK * 1.6, 0.55 * (1.0 - smoothstep(0.35, 0.35 + pixel, diamond)) *
+                                         (1.0 - smoothstep(radius - 2.6, radius - 1.6, d)));
+    // The floor: [B] digits F, centred.
+    int glyphs[4] = int[4](0, 0, 0, 0);
+    int count = 0;
+    const int number = abs(floorNumber);
+    if (floorNumber < 0)
+        glyphs[count++] = 0x7F; // B
+    if (number >= 10)
+        glyphs[count++] = mapDigitMask(number / 10);
+    glyphs[count++] = mapDigitMask(number % 10);
+    glyphs[count++] = 0x71; // F
+    const float height = radius * (count > 2 ? 0.62 : 0.78);
+    const float advance = height * 0.82;
+    const float width = advance * float(count) - height * 0.27;
+    const vec2 origin = vec2(-width * 0.5, -height * 0.5);
+    float ink = 1e9;
+    for (int i = 0; i < 4; ++i) {
+        if (i >= count)
+            break;
+        const vec2 p = (q - origin - vec2(advance * float(i), 0.0)) / height;
+        ink = min(ink, mapGlyph(p, glyphs[i]) * height);
+    }
+    const float stroke = height * 0.085;
+    mapLayer(rgb, a, MAP_INK, 1.0 - smoothstep(stroke, stroke + pixel, ink));
+}
+
 vec4 mapRelief(vec2 t, bool panel) {
     const float grain = mapGrain(t);
     // This floor's rooms through a 4x4 filter 4.5 texels across (their outline is
@@ -595,6 +687,8 @@ vec4 mapRelief(vec2 t, bool panel) {
     // An icon in the picture on top, as it was drawn.
     if (mapIcon(centre))
         mapLayer(rgb, a, centre.rgb, clamp(centre.a / MAP_OPAQUE, 0.0, 1.0));
+    if (panel)
+        mapBadge(t, rgb, a);
     return vec4(rgb, a);
 }
 
