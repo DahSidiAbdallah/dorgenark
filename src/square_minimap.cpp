@@ -815,6 +815,12 @@ std::vector<Stair> findStairs(const std::vector<CollTri> &tris)
         float n[3], d, area, x0, x1, z0, z1, y0, y1;
     };
     std::vector<Group> groups;
+    // Flat ground (centre, reach and height), for the floor at a stair's two ends.
+    struct Flat
+    {
+        float x, z, r, y;
+    };
+    std::vector<Flat> flats;
     std::unordered_set<std::string> seen;
     for (const CollTri &t : tris)
     {
@@ -831,6 +837,16 @@ std::vector<Stair> findStairs(const std::vector<CollTri> &tris)
             continue;
         for (float &c : n)
             c /= l;
+        if (n[1] > 0.96f)
+        {
+            const float cx = (t.p[0][0] + t.p[1][0] + t.p[2][0]) / 3.0f;
+            const float cz = (t.p[0][2] + t.p[1][2] + t.p[2][2]) / 3.0f;
+            float r = 0.0f;
+            for (int k = 0; k < 3; ++k)
+                r = std::max(r, std::hypot(t.p[k][0] - cx, t.p[k][2] - cz));
+            flats.push_back({cx, cz, r, t.p[0][1]});
+            continue;
+        }
         // Sloped and walkable: not floor, not wall.
         if (n[1] <= 0.45f || n[1] >= 0.96f)
             continue;
@@ -856,6 +872,15 @@ std::vector<Stair> findStairs(const std::vector<CollTri> &tris)
         if (!placed)
             groups.push_back({{n[0], n[1], n[2]}, d, 0.5f * l, x0, x1, z0, z1, y0, y1});
     }
+    // Floor at height y within `reach` of (x, z).
+    const auto floorNear = [&flats](float x, float z, float y) {
+        for (const Flat &f : flats)
+        {
+            if (std::fabs(f.y - y) <= 6.0f && std::hypot(f.x - x, f.z - z) <= f.r + 24.0f)
+                return true;
+        }
+        return false;
+    };
     std::vector<Stair> found;
     for (const Group &g : groups)
     {
@@ -863,6 +888,15 @@ std::vector<Stair> findStairs(const std::vector<CollTri> &tris)
         const float ux = -g.n[0], uz = -g.n[2], h = std::sqrt(ux * ux + uz * uz);
         if (g.area < 4000.0f || g.y1 - g.y0 < 30.0f || h <= 0.0f || std::max(std::fabs(ux), std::fabs(uz)) / h < 0.9f)
             continue;
+        // Walkable floor at both ends, at their heights: a slope leading to nothing (a
+        // ramp's underside, a stair into another block) is not drawn (Dah, 2026-11-20).
+        {
+            const float cx = 0.5f * (g.x0 + g.x1), cz = 0.5f * (g.z0 + g.z1);
+            const float dx = ux / h, dz = uz / h;
+            const float half = std::fabs(dx) * (g.x1 - g.x0) * 0.5f + std::fabs(dz) * (g.z1 - g.z0) * 0.5f + 10.0f;
+            if (!floorNear(cx + dx * half, cz + dz * half, g.y1) || !floorNear(cx - dx * half, cz - dz * half, g.y0))
+                continue;
+        }
         Stair stair;
         stair.x = 0.5f * (g.x0 + g.x1);
         stair.z = 0.5f * (g.z0 + g.z1);
@@ -890,7 +924,6 @@ void loadStairs(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t
         return;
     g_stairsBlock = block;
     g_stairs = findStairs(tris);
-    if (std::getenv("RG_MAP_STAIRS_LOG"))
     {
         std::fprintf(stderr, "[minimap] block %08x: %zu collision triangles, %zu stairs\n", block, tris.size(),
                      g_stairs.size());
@@ -952,6 +985,48 @@ void stairsInPass(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     *ctx = saved;
     std::memcpy(rdram + cornerA, a, sizeof(a));
     std::memcpy(rdram + cornerB, b, sizeof(b));
+}
+
+
+// Escalators and other moving stairs are map events, not the block's own ground: the game
+// collects their collision near a character with MapEvCollectCollTrisNear (0x1FF130: a0
+// the records out, 0x60 bytes each, the count back). Watched as it is, without changing
+// it: each new sloped triangle it hands back is logged once, so a play through an area
+// with escalators (Daytron) shows what they are (research, 2026-11-20).
+constexpr uint32_t kEventCollTris = 0x001FF130u;
+PS2Runtime::RecompiledFunction g_eventCollTris = nullptr;
+
+void eventCollTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t out = getRegU32(ctx, 4) & 0x1FFFFFFFu;
+    g_eventCollTris(rdram, ctx, runtime);
+    static std::unordered_set<uint64_t> logged;
+    static uint32_t loggedBlock = 0u;
+    if (loggedBlock != g_stairsBlock)
+    {
+        loggedBlock = g_stairsBlock;
+        logged.clear();
+    }
+    const uint32_t count = getRegU32(ctx, 2);
+    if (out == 0u || count == 0u || count > 2048u || logged.size() > 400u || out + count * kTriBytes > PS2_RAM_SIZE)
+        return;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        float f[12];
+        std::memcpy(f, rdram + out + i * kTriBytes, sizeof(f));
+        const float u[3] = {f[4] - f[0], f[5] - f[1], f[6] - f[2]}, v[3] = {f[8] - f[0], f[9] - f[1], f[10] - f[2]};
+        const float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (l <= 0.0f || n[1] / l <= 0.45f || n[1] / l >= 0.96f)
+            continue;
+        const uint64_t key = (uint64_t(int64_t(std::lround(f[0] / 4.0f)) & 0xFFFFF) << 40) ^
+                             (uint64_t(int64_t(std::lround(f[2] / 4.0f)) & 0xFFFFF) << 20) ^
+                             uint64_t(int64_t(std::lround(f[1] / 4.0f)) & 0xFFFFF);
+        if (!logged.insert(key).second)
+            continue;
+        std::fprintf(stderr, "[minimap] slope seen: %.0f %.0f %.0f / %.0f %.0f %.0f / %.0f %.0f %.0f (block stairs %zu)\n", f[0],
+                     f[1], f[2], f[4], f[5], f[6], f[8], f[9], f[10], g_stairs.size());
+    }
 }
 
 void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1025,7 +1100,8 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kEmitSprite, &emitSprite, g_emitSprite) &&
                           rg::timing::hookFunction(runtime, kIsCellExplored, &isCellExplored, g_isCellExplored) &&
                           rg::timing::hookFunction(runtime, kBlockCheck, &blockCheck, g_blockCheck) &&
-                          rg::timing::hookFunction(runtime, kPlaceNameId, &placeNameId, g_placeNameId);
+                          rg::timing::hookFunction(runtime, kPlaceNameId, &placeNameId, g_placeNameId) &&
+                          rg::timing::hookFunction(runtime, kEventCollTris, &eventCollTris, g_eventCollTris);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
