@@ -458,6 +458,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::lockon::setReticle(on);
     else if (key == "map_relief")
         rg::squareminimap::setRelief(on);
+    else if (key == "map_stairs")
+        rg::squareminimap::setStairs(on);
     else if (key == "closer_switch")
         rg::lockon::setCloserSwitch(on);
     else if (key == "snappy_moves")
@@ -857,6 +859,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "The maps (the corner's, the full map and the transporter's) show the floor you are on as raised "
          "rooms: lit tops, wall faces and shadows, with the other floors flat and dimmer below. Off: the "
          "game's flat map.",
+         true},
+        {"map_stairs", "Stairs on maps",
+         "The maps show stairs as little flights of steps, narrowing the way they climb: found in the "
+         "area's own ground, where it rises in one slope.",
          true},
         {"compass_size", "Compass size",
          "The compass in the field's corner, against the game's size (1.0x), smaller toward its corner.", false, 50,

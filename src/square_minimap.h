@@ -34,6 +34,9 @@ void setRelief(bool on);
 // The floor you are on, from the place name's end: n for nF, -n for BnF, 0 not known.
 int currentFloor();
 
+// Stairs, found in the map block's collision, drawn on the maps.
+void setStairs(bool on);
+
 // Where the corner map's floor badge sits in the map's picture (its texels), and its size.
 void badgeSpot(float &x, float &y, float &radius);
 

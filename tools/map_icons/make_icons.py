@@ -7,7 +7,8 @@
 Sheets, known by the hash of their palette (as the port's texture cache makes it) and
 their size, with the places of the markers on them:
   - the map's icon sheet, 64x64: rings, the diamond, the chest, the objective's stars
-    (yellow on this floor, blue on another), the red arrowhead, the insect cage, the S;
+    (yellow on this floor, blue on another), the red arrowhead, the insect cage, the S,
+    and in its empty cells the port's stairs (16..52, 36, one per way up);
   - the HUD sheet, 128x64: the leader's arrow, the view cone, the orange pointer, the
     glow and the four cream triangles (its battle lock-on arrows are left as they are);
   - the transporter map's sheet, 128x64: its red triangles and round grate (not its pin,
@@ -141,9 +142,32 @@ def icon_sheet():
     draw.arc([px(cx - 2.6), px(cy - 4.4), px(cx + 2.6), px(cy + 0.2)], 80, 360, fill=WHITE, width=w)
     draw.arc([px(cx - 2.6), px(cy - 0.4), px(cx + 2.6), px(cy + 4.4)], 260, 540, fill=WHITE, width=w)
     image = finish(image)
+    # Stairs (16..52, 36), 12x12 each, climbing up, right, down, left on the map: drawn by
+    # the port where the map block's collision has a stair (square_minimap.cpp).
+    stair = stairs_icon()
+    for i, angle in enumerate((0, -90, 180, 90)):
+        image.alpha_composite(stair.rotate(angle, resample=Image.BICUBIC), ((16 + 12 * i) * SCALE, 36 * SCALE))
     image.alpha_composite(glow_ring(18, 18, 9.0, 9.0, 6.4, (120, 215, 255)), (0, 0))
     image.alpha_composite(glow_ring(18, 18, 9.0, 9.0, 6.4, (255, 95, 75)), (18 * SCALE, 0))
     return image
+
+
+def stairs_icon():
+    """A flight of steps climbing toward the top: treads narrowing as they rise, cream
+    with ink edges, the top one lightest."""
+    image = Image.new("RGBA", (12 * SCALE * SS, 12 * SCALE * SS), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    steps = 4
+    for k in range(steps):
+        # k = 0 the bottom tread.
+        half = 5.2 - 0.85 * k
+        top = 10.8 - (k + 1) * 2.35
+        bottom = top + 2.35
+        draw.rectangle([px(6 - half), px(top), px(6 + half), px(bottom)], fill=OUTLINE)
+        shade = 205 + 14 * k
+        draw.rectangle([px(6 - half + 0.6), px(top + 0.6), px(6 + half - 0.6), px(bottom - 0.35)],
+                       fill=(255, shade, int(shade * 0.72), 255))
+    return image.resize((12 * SCALE, 12 * SCALE), Image.LANCZOS)
 
 
 def glow_ring(width, height, cx, cy, radius, colour, core=0.9, glow=2.2):

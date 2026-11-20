@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include <unordered_set>
 #include <unordered_map>
 #include <mutex>
 #include <filesystem>
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "game_call.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
@@ -20,6 +22,9 @@
 
 namespace rg::squareminimap
 {
+// The stairs found in the collision, drawn in the chest pass (defined below).
+void stairsInPass(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
 namespace
 {
 
@@ -116,6 +121,11 @@ uint32_t g_dot[3] = {0x80u, 0x80u, 0x80u};
 std::atomic<bool> g_enabled{true};
 // The maps drawn in relief (raised rooms): setRelief.
 std::atomic<bool> g_relief{true};
+// Stairs found in the collision drawn on the maps (setStairs).
+std::atomic<bool> g_stairsShown{true};
+// Armed by each MinimapDrawEntry, drawn at its chest pass's first IterNext (stairsInPass).
+bool g_stairsPending = false;
+constexpr uint32_t kChestIterReturn = 0x00326B88u;
 
 // The game thread's: the corner map is being drawn now, and the window's alpha.
 bool g_active = false;
@@ -160,6 +170,7 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         // margin from the frame's edge as wide on screen as at 4:3.
         g_widen = std::clamp(rg::widescreen::shownAspect() / (4.0f / 3.0f), 1.0f, 2.67f);
     }
+    g_stairsPending = true;
     // Left set: the drawing can pause and resume past this call, and the packet hooks
     // act only on this function's own calls.
     g_drawEntry(rdram, ctx, runtime);
@@ -512,6 +523,12 @@ uint32_t nextOrbPerson(const uint8_t *rdram)
 void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
+    if (ra == kChestIterReturn && g_stairsPending)
+    {
+        g_stairsPending = false;
+        if (g_stairsShown.load(std::memory_order_relaxed))
+            stairsInPass(rdram, ctx, runtime);
+    }
     g_iterNext(rdram, ctx, runtime);
     if (!g_people || ra != kPeopleNextReturn)
     {
@@ -736,13 +753,221 @@ void scanPlaceNames(const uint8_t *rdram, uint32_t table)
     }
 }
 
+
+// Stairs. The map art does not mark them (only a little hook in its lines, too like other
+// shapes to tell apart), so they are found in the map block's collision: a stair's ramp is
+// one sloped plane, big and rising at least 1.5 m, running along a wall's direction; the
+// rough ground's slopes are many small ones at all angles. Found once per block
+// (MapBlockCollectAllCollTris(block, out, max, box {max corner, min corner}); records 0x60
+// bytes, the corners at +0, +0x10, +0x20), drawn in the chest pass (see stairsInPass).
+constexpr uint32_t kCollectAllTris = 0x001DF9A0u;
+constexpr uint32_t kTriBytes = 0x60u;
+constexpr uint32_t kTrisPerCall = 160u;
+
+struct Stair
+{
+    float x = 0.0f, z = 0.0f; // the ramp's middle
+    float low = 0.0f, high = 0.0f;
+    int up = 0; // the way it climbs on the map: 0 up, 1 right, 2 down, 3 left
+};
+
+struct CollTri
+{
+    float p[3][3];
+};
+
+uint32_t g_collBuffer = 0u;
+uint32_t g_stairsBlock = 0u;
+std::vector<Stair> g_stairs;
+
+void collectBox(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t block, float x0, float z0, float x1,
+                float z1, std::vector<CollTri> &out, int depth)
+{
+    const uint32_t box = g_collBuffer + kTrisPerCall * kTriBytes;
+    const float corners[8] = {x1, 1.0e6f, z1, 1.0f, x0, -1.0e6f, z0, 1.0f};
+    std::memcpy(rdram + (box & 0x1FFFFFFFu), corners, sizeof(corners));
+    const uint32_t count = callGame(rdram, ctx, runtime, kCollectAllTris, {block, g_collBuffer, kTrisPerCall, box});
+    if (count >= kTrisPerCall && depth < 12)
+    {
+        const float mx = (x0 + x1) * 0.5f, mz = (z0 + z1) * 0.5f;
+        collectBox(rdram, ctx, runtime, block, x0, z0, mx, mz, out, depth + 1);
+        collectBox(rdram, ctx, runtime, block, mx, z0, x1, mz, out, depth + 1);
+        collectBox(rdram, ctx, runtime, block, x0, mz, mx, z1, out, depth + 1);
+        collectBox(rdram, ctx, runtime, block, mx, mz, x1, z1, out, depth + 1);
+        return;
+    }
+    for (uint32_t i = 0; i < count && i < kTrisPerCall; ++i)
+    {
+        float f[12];
+        std::memcpy(f, rdram + ((g_collBuffer + i * kTriBytes) & 0x1FFFFFFFu), sizeof(f));
+        CollTri t;
+        for (int k = 0; k < 3; ++k)
+            for (int c = 0; c < 3; ++c)
+                t.p[k][c] = f[k * 4 + c];
+        out.push_back(t);
+    }
+}
+
+std::vector<Stair> findStairs(const std::vector<CollTri> &tris)
+{
+    struct Group
+    {
+        float n[3], d, area, x0, x1, z0, z1, y0, y1;
+    };
+    std::vector<Group> groups;
+    std::unordered_set<std::string> seen;
+    for (const CollTri &t : tris)
+    {
+        char key[160];
+        std::snprintf(key, sizeof(key), "%.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f", t.p[0][0], t.p[0][1], t.p[0][2],
+                      t.p[1][0], t.p[1][1], t.p[1][2], t.p[2][0], t.p[2][1], t.p[2][2]);
+        if (!seen.insert(key).second)
+            continue;
+        const float u[3] = {t.p[1][0] - t.p[0][0], t.p[1][1] - t.p[0][1], t.p[1][2] - t.p[0][2]};
+        const float v[3] = {t.p[2][0] - t.p[0][0], t.p[2][1] - t.p[0][1], t.p[2][2] - t.p[0][2]};
+        float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (l <= 0.0f)
+            continue;
+        for (float &c : n)
+            c /= l;
+        // Sloped and walkable: not floor, not wall.
+        if (n[1] <= 0.45f || n[1] >= 0.96f)
+            continue;
+        const float d = n[0] * t.p[0][0] + n[1] * t.p[0][1] + n[2] * t.p[0][2];
+        const float x0 = std::min({t.p[0][0], t.p[1][0], t.p[2][0]}), x1 = std::max({t.p[0][0], t.p[1][0], t.p[2][0]});
+        const float z0 = std::min({t.p[0][2], t.p[1][2], t.p[2][2]}), z1 = std::max({t.p[0][2], t.p[1][2], t.p[2][2]});
+        const float y0 = std::min({t.p[0][1], t.p[1][1], t.p[2][1]}), y1 = std::max({t.p[0][1], t.p[1][1], t.p[2][1]});
+        bool placed = false;
+        for (Group &g : groups)
+        {
+            // The same plane (within about 3 degrees and 4 units), touching.
+            if (g.n[0] * n[0] + g.n[1] * n[1] + g.n[2] * n[2] > 0.9986f && std::fabs(g.d - d) < 4.0f &&
+                x0 <= g.x1 + 2.0f && x1 >= g.x0 - 2.0f && z0 <= g.z1 + 2.0f && z1 >= g.z0 - 2.0f)
+            {
+                g.area += 0.5f * l;
+                g.x0 = std::min(g.x0, x0), g.x1 = std::max(g.x1, x1);
+                g.z0 = std::min(g.z0, z0), g.z1 = std::max(g.z1, z1);
+                g.y0 = std::min(g.y0, y0), g.y1 = std::max(g.y1, y1);
+                placed = true;
+                break;
+            }
+        }
+        if (!placed)
+            groups.push_back({{n[0], n[1], n[2]}, d, 0.5f * l, x0, x1, z0, z1, y0, y1});
+    }
+    std::vector<Stair> found;
+    for (const Group &g : groups)
+    {
+        // Big (about 3 m square or more), rising 1.5 m or more, climbing along x or z.
+        const float ux = -g.n[0], uz = -g.n[2], h = std::sqrt(ux * ux + uz * uz);
+        if (g.area < 4000.0f || g.y1 - g.y0 < 30.0f || h <= 0.0f || std::max(std::fabs(ux), std::fabs(uz)) / h < 0.9f)
+            continue;
+        Stair stair;
+        stair.x = 0.5f * (g.x0 + g.x1);
+        stair.z = 0.5f * (g.z0 + g.z1);
+        stair.low = g.y0;
+        stair.high = g.y1;
+        stair.up = std::fabs(ux) > std::fabs(uz) ? (ux > 0.0f ? 1 : 3) : (uz > 0.0f ? 2 : 0);
+        found.push_back(stair);
+    }
+    return found;
+}
+
+void loadStairs(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t block)
+{
+    static int wait = 0;
+    if (block == 0u || block == g_stairsBlock || ++wait % 30 != 0)
+        return;
+    if (g_collBuffer == 0u)
+        g_collBuffer = runtime->guestMalloc(kTrisPerCall * kTriBytes + 64u, 16u);
+    if (g_collBuffer == 0u)
+        return;
+    std::vector<CollTri> tris;
+    collectBox(rdram, ctx, runtime, block, -60000.0f, -60000.0f, 60000.0f, 60000.0f, tris, 0);
+    // Not loaded yet: asked again a little later.
+    if (tris.empty())
+        return;
+    g_stairsBlock = block;
+    g_stairs = findStairs(tris);
+    if (std::getenv("RG_MAP_STAIRS_LOG"))
+    {
+        std::fprintf(stderr, "[minimap] block %08x: %zu collision triangles, %zu stairs\n", block, tris.size(),
+                     g_stairs.size());
+        for (const Stair &st : g_stairs)
+            std::fprintf(stderr, "[minimap]   stair at %.0f, %.0f, %.0f to %.0f, climbing %d\n", st.x, st.z, st.low, st.high, st.up);
+    }
+}
+
+// The chest pass's first look for a chest (IterNext from 0x326B88, each pass, chests or
+// none): its frame holds the minimap (s4), the packet (s1) with the icon sheet bound, the
+// floor's height range (sp + 0x7C0 below, + 0x7BC above), the world origin (sp + 0x670)
+// and the scale (f29) and offsets (f26, f27, f30, f31) it places a chest by:
+// x = f27 + (wx - origin.x) / f29 + f31, y = f26 + (wz - origin.z) / f29 + f30. A stair on
+// this floor is drawn there as the sheet's stairs cell for its way up (12x12 at u 16, 28,
+// 40 or 52, v 36: the port's own art), its corners (sp + 0x720, + 0x6F0, set for an 8x8
+// icon) grown to 12.
+
+void stairsInPass(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t sp = getRegU32(ctx, 29) & 0x1FFFFFFFu;
+    if (g_stairs.empty() || sp + 0x7D0u > PS2_RAM_SIZE)
+        return;
+    float origin[3], low = 0.0f, high = 0.0f;
+    std::memcpy(origin, rdram + sp + 0x670u, sizeof(origin));
+    std::memcpy(&high, rdram + sp + 0x7BCu, sizeof(high));
+    std::memcpy(&low, rdram + sp + 0x7C0u, sizeof(low));
+    const float scale = ctx->f[29];
+    if (!(scale > 0.0f) || !std::isfinite(scale))
+        return;
+    const uint32_t minimap = getRegU32(ctx, 20), packet = getRegU32(ctx, 17);
+    const uint32_t cornerA = sp + 0x720u, cornerB = sp + 0x6F0u;
+    float a[2], b[2], grownA[2], grownB[2];
+    std::memcpy(a, rdram + cornerA, sizeof(a));
+    std::memcpy(b, rdram + cornerB, sizeof(b));
+    for (int i = 0; i < 2; ++i)
+    {
+        const float middle = 0.5f * (a[i] + b[i]);
+        grownA[i] = middle + (a[i] - middle) * 1.5f;
+        grownB[i] = middle + (b[i] - middle) * 1.5f;
+    }
+    std::memcpy(rdram + cornerA, grownA, sizeof(grownA));
+    std::memcpy(rdram + cornerB, grownB, sizeof(grownB));
+    const R5900Context saved = *ctx;
+    callGame(rdram, ctx, runtime, kSetRGBAQ, {packet, 0x80u, 0x80u, 0x80u, 0x80u});
+    for (const Stair &st : g_stairs)
+    {
+        if (!(st.high > low && st.low <= high))
+            continue;
+        const float x = ctx->f[27] + (st.x - origin[0]) / scale + ctx->f[31];
+        const float y = ctx->f[26] + (st.z - origin[2]) / scale + ctx->f[30];
+        if (!std::isfinite(x) || !std::isfinite(y))
+            continue;
+        const uint32_t u = 16u + 12u * static_cast<uint32_t>(st.up);
+        callGame(rdram, ctx, runtime, kEmitSprite,
+                 {minimap, packet, cornerA, cornerB, static_cast<uint32_t>(static_cast<int32_t>(std::lround(x))),
+                  static_cast<uint32_t>(static_cast<int32_t>(std::lround(y))), u, 36u},
+                 {12u, 12u});
+    }
+    *ctx = saved;
+    std::memcpy(rdram + cornerA, a, sizeof(a));
+    std::memcpy(rdram + cornerB, b, sizeof(b));
+}
+
 void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    const uint32_t block = getRegU32(ctx, 4);
     const uint32_t ra = getRegU32(ctx, 31);
     g_placeNameId(rdram, ctx, runtime);
     if (ra != kPlaceNameFromLocation)
     {
         return;
+    }
+    {
+        // The call's result (v0) is the place's id: kept across the research dump.
+        const __m128i v0 = ctx->r[2];
+        loadStairs(rdram, ctx, runtime, block);
+        ctx->r[2] = v0;
     }
     const uint32_t tableAt = (getRegU32(ctx, 28) + static_cast<uint32_t>(kMsgTableFromGp)) & 0x1FFFFFFFu;
     uint32_t table = 0u;
@@ -774,6 +999,7 @@ void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     g_floor.store(floor, std::memory_order_relaxed);
 }
+
 
 
 void install(PS2Runtime &runtime)
@@ -856,6 +1082,11 @@ void badgeSpot(float &x, float &y, float &radius)
     radius = 21.0f;
     x = float(kSourceX + kWindow) - radius - 7.0f;
     y = float(kSourceY + kWindow) - radius - 7.0f;
+}
+
+void setStairs(bool on)
+{
+    g_stairsShown.store(on, std::memory_order_relaxed);
 }
 
 void setRelief(bool on)
