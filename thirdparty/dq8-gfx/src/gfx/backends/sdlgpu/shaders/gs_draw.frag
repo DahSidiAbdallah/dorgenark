@@ -617,13 +617,14 @@ float mapBox(vec2 p, vec2 e) {
 // along that wall (whichever way the art's walls run on either side of the mark).
 void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
     const vec2 base = floor(t) + 0.5;
-    // A door lies on a wall: its bar reaches about 4 texels along it from the mark. A
+    // A door lies on a wall: it reaches about 6 texels along it from the mark. A
     // few looks along the two axes find a mark that near; most pixels stop here.
     vec2 hit = vec2(0.0);
     bool near = red > 0.0;
-    for (int k = 0; k < 8 && !near; ++k) {
-        const float f = (k & 1) == 0 ? 2.0 : 4.0;
-        const vec2 dir = k < 2 ? vec2(1.0, 0.0) : k < 4 ? vec2(-1.0, 0.0) : k < 6 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+    for (int k = 0; k < 12 && !near; ++k) {
+        const float f = 2.0 * float(k % 3 + 1);
+        const int w = k / 3;
+        const vec2 dir = w == 0 ? vec2(1.0, 0.0) : w == 1 ? vec2(-1.0, 0.0) : w == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
         if (mapMarker(sampleTextureAt(base + dir * f))) {
             near = true;
             hit = dir * f;
@@ -651,37 +652,54 @@ void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
     // along itself, from its own coverage, as a red bar edged in ink. Told by its shape:
     // the Starship Factory's squares (3 by 3 with a dark edge) have as many texels.
     const vec2 extent = hi - lo + 1.0;
-    if (max(extent.x, extent.y) >= 5.0 && min(extent.x, extent.y) <= 2.0) {
-        if (red > 0.0) {
-            mapLayer(rgb, a, MAP_INK, smoothstep(0.07, 0.13, red));
-            mapLayer(rgb, a, vec3(0.80, 0.20, 0.12), smoothstep(0.20, 0.28, red));
-            mapLayer(rgb, a, vec3(1.0, 0.55, 0.42), 0.5 * smoothstep(0.55, 0.75, red));
-        }
-        return;
-    }
-    // A small square on a wall (the Starship Factory): a bar along that wall.
     const vec2 centre = sum / count;
-    // The wall: the art's bright wall lines go on from both sides of the door.
-    float level = 0.0, upright = 0.0;
-    for (int k = 2; k <= 6; ++k) {
-        const float f = float(k);
-        level += (mapInked(sampleTextureAt(centre + vec2(f, 0.0))) ? 1.0 : 0.0) +
-                 (mapInked(sampleTextureAt(centre - vec2(f, 0.0))) ? 1.0 : 0.0);
-        upright += (mapInked(sampleTextureAt(centre + vec2(0.0, f))) ? 1.0 : 0.0) +
-                   (mapInked(sampleTextureAt(centre - vec2(0.0, f))) ? 1.0 : 0.0);
+    // Which way the wall runs. A long thin mark (Gladius Towers: a red line across the
+    // opening) lies along it already; a small square (the Starship Factory, Daytron) sits
+    // on it, and the art's wall lines go on from both its sides.
+    vec2 along;
+    float halfLength;
+    if (max(extent.x, extent.y) >= 5.0 && min(extent.x, extent.y) <= 2.0) {
+        along = extent.x >= extent.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+        halfLength = max(3.2, 0.5 * max(extent.x, extent.y) + 0.2);
+    } else {
+        float level = 0.0, upright = 0.0;
+        for (int k = 2; k <= 6; ++k) {
+            const float f = float(k);
+            level += (mapInked(sampleTextureAt(centre + vec2(f, 0.0))) ? 1.0 : 0.0) +
+                     (mapInked(sampleTextureAt(centre - vec2(f, 0.0))) ? 1.0 : 0.0);
+            upright += (mapInked(sampleTextureAt(centre + vec2(0.0, f))) ? 1.0 : 0.0) +
+                       (mapInked(sampleTextureAt(centre - vec2(0.0, f))) ? 1.0 : 0.0);
+        }
+        along = level >= upright ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+        halfLength = 3.4;
     }
-    const vec2 along = level >= upright ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    // A double door set in the wall (Dah's pick, 2026-11-20): frame posts at its ends, an
+    // ink-edged wooden slab, two lighter leaves, the split between them, two gold handles
+    // and a soft shadow. In the door's own frame: x along the wall, y across it.
     const vec2 d = t - centre;
-    const vec2 p = vec2(dot(d, along), dot(d, vec2(-along.y, along.x)));
+    const vec2 q = vec2(dot(d, along), dot(d, vec2(-along.y, along.x)));
     const float pixel = max(length(vec2(dFdx(t.x), dFdy(t.x))), 1.0e-3);
-    const float halfLength = 3.4;
-    const float bar = mapBox(p, vec2(halfLength, 0.8));
-    const float posts = min(mapBox(p - vec2(halfLength, 0.0), vec2(0.55, 1.8)),
-                            mapBox(p + vec2(halfLength, 0.0), vec2(0.55, 1.8)));
-    const float shape = min(bar, posts);
-    mapLayer(rgb, a, MAP_INK, 1.0 - smoothstep(0.0, pixel, shape - 0.5));
-    mapLayer(rgb, a, vec3(0.80, 0.20, 0.12), 1.0 - smoothstep(0.0, pixel, bar + 0.05));
-    mapLayer(rgb, a, vec3(1.0, 0.55, 0.42), 0.5 * (1.0 - smoothstep(0.0, pixel, mapBox(p - vec2(0.0, -0.35), vec2(halfLength - 0.6, 0.18)))));
+    const float L = halfLength, T = 1.4;
+    const vec2 slabE = vec2(L, T);
+    const float slab = mapBox(q, slabE - 0.4) - 0.4;
+    const float edge = mapBox(q, slabE + 0.6 - 0.7) - 0.7;
+    const float posts = min(mapBox(q - vec2(L + 0.8, 0.0), vec2(0.45, 1.7)) - 0.25,
+                            mapBox(q + vec2(L + 0.8, 0.0), vec2(0.45, 1.7)) - 0.25);
+    const float shadow = mapBox(q - vec2(0.2, 0.4), slabE) - 0.5;
+    const vec2 leafE = vec2(L * 0.36, T * 0.55);
+    const float leaves = min(mapBox(q - vec2(L * 0.5, 0.0), leafE - 0.25) - 0.25,
+                             mapBox(q + vec2(L * 0.5, 0.0), leafE - 0.25) - 0.25);
+    const float split = mapBox(q, vec2(0.18, T));
+    const float handles = min(length(q - vec2(0.6, 0.0)), length(q + vec2(0.6, 0.0))) - 0.28;
+    const float cover = 1.0 - smoothstep(-pixel, pixel, min(edge, posts));
+    if (cover <= 0.0 && shadow > 1.0)
+        return;
+    mapLayer(rgb, a, vec3(0.16, 0.09, 0.03), 0.45 * (1.0 - smoothstep(-0.6, 0.6, shadow)));
+    mapLayer(rgb, a, MAP_INK, cover);
+    mapLayer(rgb, a, vec3(0.40, 0.17, 0.07), 1.0 - smoothstep(-pixel, pixel, slab));
+    mapLayer(rgb, a, vec3(0.96, 0.80, 0.52), 1.0 - smoothstep(-pixel, pixel, leaves));
+    mapLayer(rgb, a, MAP_INK, (1.0 - smoothstep(-pixel, pixel, split)) * (1.0 - smoothstep(-pixel, pixel, slab)));
+    mapLayer(rgb, a, vec3(0.85, 0.55, 0.10), 1.0 - smoothstep(-pixel, pixel, handles));
 }
 
 vec4 mapRelief(vec2 t, bool panel) {
