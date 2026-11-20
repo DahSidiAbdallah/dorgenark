@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "field_pace.h"
 #include "game_call.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
@@ -988,45 +989,54 @@ void stairsInPass(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 }
 
 
-// Escalators and other moving stairs are map events, not the block's own ground: the game
-// collects their collision near a character with MapEvCollectCollTrisNear (0x1FF130: a0
-// the records out, 0x60 bytes each, the count back). Watched as it is, without changing
-// it: each new sloped triangle it hands back is logged once, so a play through an area
-// with escalators (Daytron) shows what they are (research, 2026-11-20).
-constexpr uint32_t kEventCollTris = 0x001FF130u;
-PS2Runtime::RecompiledFunction g_eventCollTris = nullptr;
-
-void eventCollTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+// Escalators and lifts carry the leader: no sloped ground (the collision near them has
+// none), so they are learnt from the leader's own travel. While standing (on the ground,
+// not jumping) the leader rises or sinks smoothly by more than 1.5 m: a ride, logged with
+// where it began and ended (research, 2026-11-20; drawn once confirmed).
+constexpr uint32_t kCharaX = 0x70u, kCharaY = 0x74u, kCharaZ = 0x78u, kCharaFlags = 0x3D8u;
+struct Ride
 {
-    const uint32_t out = getRegU32(ctx, 4) & 0x1FFFFFFFu;
-    g_eventCollTris(rdram, ctx, runtime);
-    static std::unordered_set<uint64_t> logged;
-    static uint32_t loggedBlock = 0u;
-    if (loggedBlock != g_stairsBlock)
-    {
-        loggedBlock = g_stairsBlock;
-        logged.clear();
-    }
-    const uint32_t count = getRegU32(ctx, 2);
-    if (out == 0u || count == 0u || count > 2048u || logged.size() > 400u || out + count * kTriBytes > PS2_RAM_SIZE)
+    bool on = false;
+    float start[3] = {}, last[3] = {};
+    int still = 0;
+};
+Ride g_ride;
+
+void watchRide(const uint8_t *rdram)
+{
+    const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
+    if (leader == 0u || leader + 0x400u > PS2_RAM_SIZE)
         return;
-    for (uint32_t i = 0; i < count; ++i)
+    float p[3];
+    uint32_t flags = 0u;
+    std::memcpy(&p[0], rdram + leader + kCharaX, 4);
+    std::memcpy(&p[1], rdram + leader + kCharaY, 4);
+    std::memcpy(&p[2], rdram + leader + kCharaZ, 4);
+    std::memcpy(&flags, rdram + leader + kCharaFlags, 4);
+    const bool grounded = (flags & 1u) != 0u;
+    const float dy = p[1] - g_ride.last[1];
+    const float step = std::hypot(p[0] - g_ride.last[0], p[2] - g_ride.last[2]);
+    const bool moving = grounded && std::fabs(dy) > 0.05f && std::fabs(dy) < 6.0f && step < 20.0f;
+    if (moving && !g_ride.on)
     {
-        float f[12];
-        std::memcpy(f, rdram + out + i * kTriBytes, sizeof(f));
-        const float u[3] = {f[4] - f[0], f[5] - f[1], f[6] - f[2]}, v[3] = {f[8] - f[0], f[9] - f[1], f[10] - f[2]};
-        const float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
-        const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-        if (l <= 0.0f || n[1] / l <= 0.45f || n[1] / l >= 0.96f)
-            continue;
-        const uint64_t key = (uint64_t(int64_t(std::lround(f[0] / 4.0f)) & 0xFFFFF) << 40) ^
-                             (uint64_t(int64_t(std::lround(f[2] / 4.0f)) & 0xFFFFF) << 20) ^
-                             uint64_t(int64_t(std::lround(f[1] / 4.0f)) & 0xFFFFF);
-        if (!logged.insert(key).second)
-            continue;
-        std::fprintf(stderr, "[minimap] slope seen: %.0f %.0f %.0f / %.0f %.0f %.0f / %.0f %.0f %.0f (block stairs %zu)\n", f[0],
-                     f[1], f[2], f[4], f[5], f[6], f[8], f[9], f[10], g_stairs.size());
+        g_ride.on = true;
+        std::memcpy(g_ride.start, g_ride.last, sizeof(g_ride.start));
+        g_ride.still = 0;
     }
+    else if (g_ride.on && !moving && ++g_ride.still > 20)
+    {
+        g_ride.on = false;
+        const float rise = g_ride.last[1] - g_ride.start[1];
+        if (std::fabs(rise) > 30.0f)
+        {
+            std::fprintf(stderr, "[minimap] ride (block %08x): from %.0f %.0f %.0f to %.0f %.0f %.0f, %s %.1f m\n",
+                         g_stairsBlock, g_ride.start[0], g_ride.start[1], g_ride.start[2], g_ride.last[0],
+                         g_ride.last[1], g_ride.last[2], rise > 0.0f ? "up" : "down", std::fabs(rise) / 20.0f);
+        }
+    }
+    if (moving)
+        g_ride.still = 0;
+    std::memcpy(g_ride.last, p, sizeof(p));
 }
 
 void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1038,6 +1048,7 @@ void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         return;
     }
+    watchRide(rdram);
     {
         // The call's result (v0) is the place's id: kept across the research dump.
         const __m128i v0 = ctx->r[2];
@@ -1100,8 +1111,7 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kEmitSprite, &emitSprite, g_emitSprite) &&
                           rg::timing::hookFunction(runtime, kIsCellExplored, &isCellExplored, g_isCellExplored) &&
                           rg::timing::hookFunction(runtime, kBlockCheck, &blockCheck, g_blockCheck) &&
-                          rg::timing::hookFunction(runtime, kPlaceNameId, &placeNameId, g_placeNameId) &&
-                          rg::timing::hookFunction(runtime, kEventCollTris, &eventCollTris, g_eventCollTris);
+                          rg::timing::hookFunction(runtime, kPlaceNameId, &placeNameId, g_placeNameId);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");

@@ -494,6 +494,7 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_followLeaderStep(rdram, ctx, runtime);
         return;
     }
+    followDistance(rdram, mode);
     // The view offsets of the step before come off first, then its ease: the true places.
     if (g_offsetCamera == camera)
     {
@@ -631,6 +632,14 @@ void afterOrbitControl(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t bl
 // tilt (two floats), which it adds as they are.
 void cameraOrbitControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    // The distance setting, taken up as soon as it moves: ViewSetProjection (its only
+    // caller before) runs only when the view changes (sprinting, a new area), so a change
+    // made in the menu waited for one of those and looked random.
+    {
+        uint32_t mode = 0u;
+        std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
+        followDistance(rdram, mode);
+    }
     const float factor = turnFactor(rdram, ctx);
     const uint32_t input = getRegU32(ctx, 5) & 0x1FFFFFFFu;
     const uint32_t camera = getRegU32(ctx, 4) & 0x1FFFFFFFu;
