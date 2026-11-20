@@ -362,6 +362,13 @@ float g_settleFrom = -1.0f;
 // placement is kept as a share of the orbit's farthest, and the field step eases the
 // eye toward it (walls and the floor still bring it in; they apply after).
 float g_restShare = -1.0f;
+// Not the game's placement after all: it follows the tilt (1.9 to 9.4 m at 155% in Dah's
+// play, 2026-11-20). The distance is the one the game places a level camera at (84% of
+// the orbit's farthest, measured: 5.0 m at 100%), so the Camera Distance setting alone
+// decides it; the ground pull-in (g_pull) still brings it nearer.
+constexpr float kRestShare = 0.84f;
+float g_pull = 0.0f;
+int g_loggedPercent = -1;
 bool g_turnGiven = false;
 constexpr float kRestEase = 0.35f;
 
@@ -550,7 +557,7 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         eye[2] += dz;
         std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
     }
-    if (mode == kModeField && g_restShare > 0.0f && camera + kDistanceBlock + 8u <= PS2_RAM_SIZE)
+    if (mode == kModeField && camera + kDistanceBlock + 8u <= PS2_RAM_SIZE)
     {
         static auto restClock = std::chrono::steady_clock::now();
         const auto now = std::chrono::steady_clock::now();
@@ -564,7 +571,16 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const float current = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         if (std::isfinite(farthest) && farthest > 1.0f && current > 1.0f && std::isfinite(current))
         {
-            const float target = g_restShare * farthest;
+            float nearest = 0.0f;
+            std::memcpy(&nearest, rdram + camera + kDistanceBlock + kOrbitNear, sizeof(nearest));
+            const float target = std::max(kRestShare * farthest * (1.0f - (1.0f - kNearestShare) * g_pull / kMostPull),
+                                          std::isfinite(nearest) ? nearest : 0.0f);
+            if (const int percent = g_distance.load(std::memory_order_relaxed); percent != g_loggedPercent)
+            {
+                std::fprintf(stderr, "[camera] steady distance %.1f m, setting %d%%\n",
+                             kRestShare * farthest / 20.0f, percent);
+                g_loggedPercent = percent;
+            }
             const float next = current + (target - current) * (1.0f - std::exp(-seconds / kRestEase));
             for (int i = 0; i < 3; ++i)
                 eye[i] = at[i] + d[i] * (next / current);
@@ -614,7 +630,6 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     std::memcpy(rdram + camera + kCameraFlags, &flags, sizeof(flags));
     rg::hooks::callThen(g_followLeaderStep, rdram, ctx, runtime, &afterFollowStep, (camera & 0x1FFFFFFCu) | had);
 }
-float g_pull = 0.0f;
 constexpr float kTurnEase = 0.05f;
 float eyeDistance(const uint8_t *rdram, uint32_t camera)
 {
@@ -661,14 +676,6 @@ void afterOrbitControl(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t bl
         if (std::isfinite(farthest) && farthest > 1.0f && std::isfinite(placed) && placed > 1.0f)
         {
             const float share = std::clamp(placed / farthest, 0.2f, 1.0f);
-            // A line when it settles somewhere new (20 units a metre).
-            static float logged = -1.0f;
-            if (std::fabs(share - logged) > 0.08f)
-            {
-                std::fprintf(stderr, "[camera] resting distance %.1f m (%.0f%% of the farthest), setting %d%%\n",
-                             placed / 20.0f, share * 100.0f, g_distance.load(std::memory_order_relaxed));
-                logged = share;
-            }
             g_restShare = share;
         }
     }
