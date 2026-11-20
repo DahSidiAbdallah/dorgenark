@@ -468,12 +468,13 @@ bool mapLavender(vec4 c) {
 }
 
 bool mapIcon(vec4 c) {
-    return c.r > 0.15 && c.a > 0.02 && !(c.r > 0.7 && c.g < 0.12 && c.b < 0.12) && !mapLavender(c);
+    return c.r > 0.15 && c.a > 0.02 && !(c.r > 0.4 && c.g < 0.12 && c.b < 0.12) && !mapLavender(c);
 }
 
 // The map art's own red: the small squares it marks doors with.
+// Pure red, and the dark red the Starship Factory's squares are edged with.
 bool mapMarker(vec4 c) {
-    return c.r > 0.7 && c.g < 0.12 && c.b < 0.12 && c.a > 0.02;
+    return c.r > 0.4 && c.g < 0.12 && c.b < 0.12 && c.a > 0.02;
 }
 
 bool mapSolid(vec4 c) {
@@ -631,7 +632,7 @@ void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
     if (!near)
         return;
     // The mark's centre: its texels about the one found.
-    vec2 sum = vec2(0.0);
+    vec2 sum = vec2(0.0), lo = vec2(1e9), hi = vec2(-1e9);
     float count = 0.0;
     for (int y = -3; y <= 3; ++y) {
         for (int x = -3; x <= 3; ++x) {
@@ -639,14 +640,18 @@ void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
             if (mapMarker(sampleTextureAt(c))) {
                 sum += c;
                 count += 1.0;
+                lo = min(lo, c);
+                hi = max(hi, c);
             }
         }
     }
     if (count < 0.5)
         return;
-    // A long mark is already a line across the opening (Gladius Towers): drawn along
-    // itself, from its own coverage, as a red bar edged in ink.
-    if (count > 5.0) {
+    // A long thin mark is already a line across the opening (Gladius Towers): drawn
+    // along itself, from its own coverage, as a red bar edged in ink. Told by its shape:
+    // the Starship Factory's squares (3 by 3 with a dark edge) have as many texels.
+    const vec2 extent = hi - lo + 1.0;
+    if (max(extent.x, extent.y) >= 5.0 && min(extent.x, extent.y) <= 2.0) {
         if (red > 0.0) {
             mapLayer(rgb, a, MAP_INK, smoothstep(0.07, 0.13, red));
             mapLayer(rgb, a, vec3(0.80, 0.20, 0.12), smoothstep(0.20, 0.28, red));
