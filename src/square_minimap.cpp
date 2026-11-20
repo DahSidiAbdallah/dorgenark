@@ -405,15 +405,18 @@ void setRGBAQ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         }
     }
     // Every map's picture to the screen (the corner's, the full one's, the transporter's):
-    // blue one step below red and green, which the renderer reads as "draw this map in
-    // relief" (kFragFlagMapRelief). A step of 1/128 in blue is not seen.
+    // green one step below red and blue three (four for the corner map, on its own solid
+    // panel), which the renderer reads as "draw this map in relief" (kFragFlagMapRelief).
+    // Steps of a few 128ths are not seen. Blue alone one below was the game's own grey
+    // (128, 128, 127) in a full-screen overlay too, drawn as a map at 30 times a pixel's
+    // cost, 6 ms of every frame at 5x (RenderDoc, 2026-11-20).
     if (g_relief.load(std::memory_order_relaxed) && inComposite(getRegU32(ctx, 31)))
     {
         const uint32_t r = getRegU32(ctx, 5) & 0xFFu, g = getRegU32(ctx, 6) & 0xFFu, b = getRegU32(ctx, 7) & 0xFFu;
         if (r == g && g == b && r >= 0x21u)
         {
-            // Two below for the corner map: drawn on its own solid panel.
-            ctx->r[7] = _mm_set_epi64x(0, r - (g_active ? 2u : 1u));
+            ctx->r[6] = _mm_set_epi64x(0, r - 1u);
+            ctx->r[7] = _mm_set_epi64x(0, r - (g_active ? 4u : 3u));
         }
     }
     g_setRGBAQ(rdram, ctx, runtime);

@@ -11,6 +11,7 @@
 
 #include "debug/gs_census.h"
 #include "debug/gs_timing.h"
+#include "debug/renderdoc_trigger.h"
 #include "debug/sampler.h"
 #include "debug/stall_watch.h"
 #include "depth_reads.h"
@@ -575,6 +576,7 @@ bool pump(void *userData)
 {
     auto *backend = static_cast<dq8::gfx::SdlGpuBackend *>(userData);
     debug::notePresenterLoop();
+    debug::renderdocTick();
     static const bool watching = SDL_AddEventWatch(&countMarkKeys, nullptr);
     (void)watching;
     {

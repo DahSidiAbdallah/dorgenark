@@ -3367,7 +3367,8 @@ struct SdlGpuBackend::Impl {
                 if (!state.prim.fst && (anisoMode == 1 || (anisoMode == 2 && (stats.presents & 1u) == 0u)))
                     control |= kFragFlagAniso;
                 // The map picture's draw to the screen, marked by the game side with a
-                // vertex colour of r == g == b + 1 (square_minimap.cpp): drawn in relief.
+                // vertex colour of g == r - 1, b == r - 3 or r - 4 (square_minimap.cpp):
+                // drawn in relief.
                 // DQ8_GFX_MAP_RELIEF=0 for the flat map.
                 static const bool mapRelief = [] {
                     const char *value = std::getenv("DQ8_GFX_MAP_RELIEF");
@@ -3377,8 +3378,8 @@ struct SdlGpuBackend::Impl {
                     bool marked = true, panel = true;
                     for (uint32_t i = 0u; i < batch.vertexCount && marked; ++i) {
                         const auto &v = batch.vertices[i];
-                        marked = v.r == v.g && v.r >= 0x20u && (v.b + 1u == v.r || v.b + 2u == v.r);
-                        panel = panel && v.b + 2u == v.r;
+                        marked = v.g + 1u == v.r && v.r >= 0x20u && (v.b + 3u == v.r || v.b + 4u == v.r);
+                        panel = panel && v.b + 4u == v.r;
                     }
                     if (marked)
                         control |= kFragFlagMapRelief | (panel ? kFragFlagMapPanel : 0u);

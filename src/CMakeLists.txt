@@ -146,6 +146,7 @@ add_executable(roguegalaxy
     debug/pos_trace.cpp
     debug/encounter.cpp
     debug/jump_trace.cpp
+    debug/renderdoc_trigger.cpp
     debug/sampler.cpp
     debug/stall_watch.cpp
     debug/selftest.cpp
