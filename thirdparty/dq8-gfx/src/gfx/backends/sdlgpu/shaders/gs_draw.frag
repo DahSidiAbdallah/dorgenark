@@ -477,6 +477,15 @@ bool mapMarker(vec4 c) {
     return c.r > 0.4 && c.g < 0.12 && c.b < 0.12 && c.a > 0.02;
 }
 
+// This floor's walkable ground (the art's blue) and its walls (cyan, with their soft edge).
+bool mapFloor(vec4 c) {
+    return !mapIcon(c) && !mapLavender(c) && !mapMarker(c) && c.b > 0.5 && c.g < 0.30;
+}
+
+bool mapWall(vec4 c) {
+    return !mapIcon(c) && !mapLavender(c) && !mapMarker(c) && c.b > 0.5 && c.g >= 0.30;
+}
+
 bool mapSolid(vec4 c) {
     return !mapIcon(c) && !mapLavender(c) && (c.b > 0.58 || c.g > 0.72);
 }
@@ -617,8 +626,7 @@ float mapBox(vec2 p, vec2 e) {
 // along that wall (whichever way the art's walls run on either side of the mark).
 void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
     const vec2 base = floor(t) + 0.5;
-    // A door lies on a wall: it reaches about 6 texels along it from the mark. A
-    // few looks along the two axes find a mark that near; most pixels stop here.
+    // A door reaches about 4 texels from its mark: looks along the axes find one that near.
     vec2 hit = vec2(0.0);
     bool near = red > 0.0;
     for (int k = 0; k < 12 && !near; ++k) {
@@ -632,7 +640,7 @@ void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
     }
     if (!near)
         return;
-    // The mark's centre: its texels about the one found.
+    // The mark: its texels about the one found, their centre and extent.
     vec2 sum = vec2(0.0), lo = vec2(1e9), hi = vec2(-1e9);
     float count = 0.0;
     for (int y = -3; y <= 3; ++y) {
@@ -648,154 +656,118 @@ void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
     }
     if (count < 0.5)
         return;
-    // A long thin mark is already a line across the opening (Gladius Towers): drawn
-    // along itself, from its own coverage, as a red bar edged in ink. Told by its shape:
-    // the Starship Factory's squares (3 by 3 with a dark edge) have as many texels.
     const vec2 extent = hi - lo + 1.0;
-    const vec2 centre = sum / count;
-    // Which way the wall runs. A long thin mark (Gladius Towers: a red line across the
-    // opening) lies along it already; a small square (the Starship Factory, Daytron) sits
-    // on it, and the art's wall lines go on from both its sides.
+    const vec2 centre = 0.5 * (lo + hi);
+    // Which way the wall runs: a long thin mark (Gladius Towers' red line across the
+    // opening) lies along it; a small square (the Starship Factory, Daytron) sits on it,
+    // the wall going on from its sides.
     vec2 along;
-    float halfLength;
+    float L;
     if (max(extent.x, extent.y) >= 5.0 && min(extent.x, extent.y) <= 2.0) {
         along = extent.x >= extent.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-        halfLength = max(3.2, 0.5 * max(extent.x, extent.y) + 0.2);
+        L = 0.5 * max(extent.x, extent.y);
     } else {
         float level = 0.0, upright = 0.0;
         for (int k = 2; k <= 6; ++k) {
             const float f = float(k);
-            level += (mapInked(sampleTextureAt(centre + vec2(f, 0.0))) ? 1.0 : 0.0) +
-                     (mapInked(sampleTextureAt(centre - vec2(f, 0.0))) ? 1.0 : 0.0);
-            upright += (mapInked(sampleTextureAt(centre + vec2(0.0, f))) ? 1.0 : 0.0) +
-                       (mapInked(sampleTextureAt(centre - vec2(0.0, f))) ? 1.0 : 0.0);
+            level += (mapWall(sampleTextureAt(centre + vec2(f, 0.0))) ? 1.0 : 0.0) +
+                     (mapWall(sampleTextureAt(centre - vec2(f, 0.0))) ? 1.0 : 0.0);
+            upright += (mapWall(sampleTextureAt(centre + vec2(0.0, f))) ? 1.0 : 0.0) +
+                       (mapWall(sampleTextureAt(centre - vec2(0.0, f))) ? 1.0 : 0.0);
         }
         along = level >= upright ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-        halfLength = 3.4;
+        L = 3.2;
     }
-    // A double door set in the wall (Dah's pick, 2026-11-20): frame posts at its ends, an
-    // ink-edged wooden slab, two lighter leaves, the split between them, two gold handles
-    // and a soft shadow. In the door's own frame: x along the wall, y across it.
+    // A double door across the wall's gap (Dah, 2026-11-20; tuned on the art offline,
+    // tools: scratchpad maprender2.py): an ink frame, a blue slab whose light top edge
+    // catches the eye on the orange rooms, the split between its leaves, a soft shadow.
     const vec2 d = t - centre;
     const vec2 q = vec2(dot(d, along), dot(d, vec2(-along.y, along.x)));
     const float pixel = max(length(vec2(dFdx(t.x), dFdy(t.x))), 1.0e-3);
-    const float L = halfLength, T = 1.4;
-    const vec2 slabE = vec2(L, T);
-    const float slab = mapBox(q, slabE - 0.4) - 0.4;
-    const float edge = mapBox(q, slabE + 0.6 - 0.7) - 0.7;
-    const float posts = min(mapBox(q - vec2(L + 0.8, 0.0), vec2(0.45, 1.7)) - 0.25,
-                            mapBox(q + vec2(L + 0.8, 0.0), vec2(0.45, 1.7)) - 0.25);
-    const float shadow = mapBox(q - vec2(0.2, 0.4), slabE) - 0.5;
-    const vec2 leafE = vec2(L * 0.36, T * 0.55);
-    const float leaves = min(mapBox(q - vec2(L * 0.5, 0.0), leafE - 0.25) - 0.25,
-                             mapBox(q + vec2(L * 0.5, 0.0), leafE - 0.25) - 0.25);
-    const float split = mapBox(q, vec2(0.18, T));
-    const float handles = min(length(q - vec2(0.6, 0.0)), length(q + vec2(0.6, 0.0))) - 0.28;
-    const float cover = 1.0 - smoothstep(-pixel, pixel, min(edge, posts));
-    if (cover <= 0.0 && shadow > 1.0)
+    const float T = 1.0;
+    const float slab = mapBox(q, vec2(L - 0.3, T - 0.3)) - 0.3;
+    const float frame = mapBox(q, vec2(L - 0.05, T - 0.05)) - 0.5;
+    const float split = mapBox(q, vec2(0.16, T));
+    const float shadow = mapBox(q - vec2(0.25, 0.35), vec2(L, T)) - 0.5;
+    const float shine = mapBox(q + vec2(0.0, T * 0.35), vec2(L - 0.6, 0.18));
+    if (frame > pixel && shadow > 0.6)
         return;
-    mapLayer(rgb, a, vec3(0.16, 0.09, 0.03), 0.45 * (1.0 - smoothstep(-0.6, 0.6, shadow)));
-    mapLayer(rgb, a, MAP_INK, cover);
-    mapLayer(rgb, a, vec3(0.40, 0.17, 0.07), 1.0 - smoothstep(-pixel, pixel, slab));
-    mapLayer(rgb, a, vec3(0.96, 0.80, 0.52), 1.0 - smoothstep(-pixel, pixel, leaves));
-    mapLayer(rgb, a, MAP_INK, (1.0 - smoothstep(-pixel, pixel, split)) * (1.0 - smoothstep(-pixel, pixel, slab)));
-    mapLayer(rgb, a, vec3(0.85, 0.55, 0.10), 1.0 - smoothstep(-pixel, pixel, handles));
+    mapLayer(rgb, a, vec3(0.12, 0.07, 0.03), 0.4 * (1.0 - smoothstep(-0.6, 0.6, shadow)));
+    mapLayer(rgb, a, MAP_INK * 0.8, 1.0 - smoothstep(-pixel, pixel, frame));
+    mapLayer(rgb, a, vec3(0.30, 0.62, 0.88), 1.0 - smoothstep(-pixel, pixel, slab));
+    mapLayer(rgb, a, vec3(0.70, 0.88, 1.0), 0.8 * (1.0 - smoothstep(-pixel, pixel, shine)));
+    mapLayer(rgb, a, MAP_INK * 0.8, (1.0 - smoothstep(-pixel, pixel, split)) * (1.0 - smoothstep(-pixel, pixel, slab)));
 }
 
 vec4 mapRelief(vec2 t, bool panel) {
+    // Rooms the way modern dungeon maps draw them (tuned offline on the game's own map
+    // art against the original, scratchpad maprender2.py): this floor's ground only, its
+    // walls gaps of parchment between rooms, one even ink outline each, a thin deeper rim
+    // inside, a flat fill. Each texel is told by its exact colour (blends of two made the
+    // fringes and specks); the tent over them (1.3 texels) rounds the art's steps.
     const float grain = mapGrain(t);
-    // This floor's rooms through a 4x4 filter 4.5 texels across (their outline is
-    // smoothed from it); the game's bright walls and the other floors' thin lines through
-    // a narrow 3x3 tent.
-    // The texels' centres about the pixel, each weighed by a tent of its distance (2.5
-    // texels): the result moves smoothly as the pixel does, so the outline drawn at a
-    // level of it is an even line. (Sampled at fixed offsets, it jumped in steps along a
-    // straight wall and the line came out only at corners, as dots.)
-    float room = 0.0, red = 0.0, total = 0.0, ink = 0.0, other = 0.0, lavender = 0.0;
-    const vec4 centre = sampleTextureAt(t);
+    const vec4 exact = sampleTextureAt(floor(t) + 0.5);
+    float room = 0.0, red = 0.0, total = 0.0, other = 0.0, lavender = 0.0, wallNear = 0.0;
     const vec2 base = floor(t - 0.5) + 0.5;
     for (int y = -1; y <= 2; ++y) {
         for (int x = -1; x <= 2; ++x) {
             const vec2 c = base + vec2(float(x), float(y));
-            // 1.3 texels: wide enough to round the art's steps and drown a lone texel
-            // speck, narrow enough that a one-texel gap (a wall the game marks with a
-            // break in the art) still cuts the room.
             const vec2 k = max(vec2(0.0), 1.0 - abs(c - t) / 1.3);
             const float w = k.x * k.y;
             const vec4 r = sampleTextureAt(c);
             total += w;
-            // An icon counts as room: it lies on one, and no outline rings it.
-            room += (mapSolid(r) || mapIcon(r) || mapMarker(r) || mapLavender(r)) ? w : 0.0;
+            room += (mapFloor(r) || mapIcon(r)) ? w : 0.0;
             lavender += mapLavender(r) ? w : 0.0;
             red += mapMarker(r) ? w : 0.0;
-            // The other floors bilinear (only the four texels about the pixel): their
-            // breaks, a texel wide, stay as the game draws them.
-            const vec2 kb = max(vec2(0.0), 1.0 - abs(c - t));
-            other += mapOther(r) ? kb.x * kb.y : 0.0;
+            other += mapOther(r) ? w : 0.0;
+            const vec2 k2 = max(vec2(0.0), 1.0 - abs(c - t) / 2.0);
+            wallNear += mapWall(r) ? k2.x * k2.y : 0.0;
         }
     }
     room /= total;
     red /= total;
     lavender /= total;
-
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            const float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0) / 16.0;
-            const vec4 c = sampleTextureAt(t + vec2(float(x), float(y)) * 1.1);
-            ink += mapInked(c) ? w : 0.0;
-        }
-    }
-    const float aa = max(fwidth(room) * 0.75, 0.04);
+    other /= total;
+    // The other floors' faint lines, not this floor's walls' soft edge beside a wall.
+    if (wallNear > 0.0)
+        other = 0.0;
 
     vec3 rgb = vec3(0.66, 0.53, 0.34) * grain;
     float a = MAP_OPAQUE;
-    if (!panel && centre.a <= 0.1 && room <= 0.0 && other <= 0.0)
+    if (!panel && exact.a <= 0.1 && room <= 0.0 && other <= 0.0 && lavender <= 0.0 && red <= 0.0)
         return vec4(0.0);
-    if (!panel && centre.a <= 0.1)
+    if (!panel && exact.a <= 0.1)
         a = 0.0;
 
-    // The other floors' cream lines.
-    mapLayer(rgb, a, vec3(0.95, 0.89, 0.72) * grain, smoothstep(0.5 - aa, 0.5 + aa, other));
-
-    // This floor's rooms: deeper orange in a band along the walls, lighter inside.
-    // Cut at 0.42: a lone hole or speck in the art (a texel inside a room) never takes
-    // the filtered room below it, so it is not drawn as a little inked ring; a gap a
-    // texel wide across a room (a wall the game marks so) does, and stays open.
-    const float fill = smoothstep(0.42 - aa, 0.42 + aa, room);
-    if (fill > 0.0) {
-        float open = 0.0;
-        for (int i = 0; i < 8; ++i) {
-            const float ang = float(i) * 0.7853982;
-            open += mapSolid(sampleTextureAt(t + vec2(cos(ang), sin(ang)) * 3.0)) ? 0.0 : 0.125;
-        }
-        const vec3 inside = vec3(0.98, 0.70, 0.36), band = vec3(0.90, 0.48, 0.16);
-        mapLayer(rgb, a, mix(inside, band, smoothstep(0.0, 0.4, open)) * grain, fill);
-    }
-
-    // Ink: a line along the rooms' smoothed outline, and the game's walls inside them.
-    // A line of even width (half a texel) along the cut: the distance to it from the
-    // filtered room's slope, so it does not swell where the slope eases, at corners.
     const float slope = max(length(vec2(dFdx(room), dFdy(room))), 1.0e-4);
+    const float aa = max(slope * 0.75, 0.04);
     const float texelPixels = 1.0 / max(length(dFdx(t)), 1.0e-4);
-    const float lineHalf = max(0.25 * texelPixels, 0.75);
-    const float outline = 1.0 - smoothstep(lineHalf - 0.75, lineHalf + 0.75, abs(room - 0.42) / slope);
-    // The game's walls well inside a room (its outline is the line above): lines, not
-    // the lone bright texels along a hole's edge.
-    const float inner = smoothstep(0.47, 0.62, ink) * smoothstep(0.93, 0.99, room);
-    mapLayer(rgb, a, MAP_INK, max(outline, inner));
-    // Lavender floors: a violet wash with fine diagonal hatching, so they read as
-    // something other than floor.
+    const float oslope = max(length(vec2(dFdx(other), dFdy(other))), 1.0e-4);
+    mapLayer(rgb, a, vec3(0.95, 0.89, 0.72) * grain, smoothstep(0.5 - max(oslope * 0.75, 0.04), 0.5 + max(oslope * 0.75, 0.04), other));
+
+    const float cut = 0.5;
+    const float fill = smoothstep(cut - aa, cut + aa, room);
+    // The rim: within about a texel of the outline, inward, a deeper orange.
+    const float inward = (room - cut) / slope;
+    const float rim = 1.0 - smoothstep(0.35 * texelPixels, 1.1 * texelPixels, inward);
+    mapLayer(rgb, a, mix(vec3(0.98, 0.72, 0.38), vec3(0.86, 0.47, 0.17), 0.45 * rim) * grain, fill);
+    // At least a pixel each side: on the small corner map a thinner line faded out.
+    const float lineHalf = max(0.22 * texelPixels, 1.0);
+    mapLayer(rgb, a, MAP_INK, 1.0 - smoothstep(lineHalf - 0.75, lineHalf + 0.75, abs(room - cut) / slope));
+    // Lavender floors: a violet hatch, edged.
     if (lavender > 0.0) {
         const float hatch = step(0.62, fract((t.x + t.y) * 0.35));
         mapLayer(rgb, a, mix(vec3(0.66, 0.55, 0.86), vec3(0.50, 0.38, 0.74), hatch) * grain,
-                 smoothstep(0.35, 0.5, lavender));
+                 smoothstep(0.4, 0.55, lavender));
+        const float lslope = max(length(vec2(dFdx(lavender), dFdy(lavender))), 1.0e-4);
+        mapLayer(rgb, a, vec3(0.36, 0.25, 0.55),
+                 1.0 - smoothstep(lineHalf - 0.75, lineHalf + 0.75, abs(lavender - 0.5) / lslope));
     }
-    // The art's red door marks, as doors (only about the walls, where doors are).
-    if (room > 0.02 || red > 0.0)
+    if (room > 0.02 || red > 0.0 || wallNear > 0.0)
         mapDoor(t, red, rgb, a);
-    // An icon in the picture on top, as it was drawn.
-    if (mapIcon(centre))
-        mapLayer(rgb, a, centre.rgb, clamp(centre.a / MAP_OPAQUE, 0.0, 1.0));
+    // An icon drawn into the picture on top, as it was drawn (its exact texel).
+    if (mapIcon(exact))
+        mapLayer(rgb, a, exact.rgb, 1.0);
     if (panel)
         mapBadge(t, rgb, a);
     return vec4(rgb, a);
