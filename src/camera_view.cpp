@@ -356,6 +356,14 @@ int g_settleTurns = 0;
 constexpr int kSettleTurns = 3;
 constexpr float kSettleTurn = 1.0e-4f;
 float g_settleFrom = -1.0f;
+// The steady distance: the game lets the eye sit anywhere between the orbit's nearest
+// and farthest and places it only when the camera turns, so it wandered (at 150% between
+// about 5 and 9 m) and looked pulled out at random (Dah 2026-11-20). Each turn's
+// placement is kept as a share of the orbit's farthest, and the field step eases the
+// eye toward it (walls and the floor still bring it in; they apply after).
+float g_restShare = -1.0f;
+bool g_turnGiven = false;
+constexpr float kRestEase = 0.35f;
 
 void shiftCamera(uint8_t *rdram, uint32_t camera, float x, float z)
 {
@@ -505,7 +513,7 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_followLeaderStep(rdram, ctx, runtime);
         return;
     }
-    if (g_lastStepMode == kModeBattle && mode == kModeField)
+    if (mode == kModeField && (g_lastStepMode != kModeField || g_restShare < 0.0f) && g_settleTurns == 0)
     {
         g_settleTurns = kSettleTurns;
     }
@@ -541,6 +549,27 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         eye[0] += dx;
         eye[2] += dz;
         std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
+    }
+    if (mode == kModeField && g_restShare > 0.0f && camera + kDistanceBlock + 8u <= PS2_RAM_SIZE)
+    {
+        static auto restClock = std::chrono::steady_clock::now();
+        const auto now = std::chrono::steady_clock::now();
+        const float seconds = std::clamp(std::chrono::duration<float>(now - restClock).count(), 0.0f, 0.1f);
+        restClock = now;
+        float farthest = 0.0f;
+        std::memcpy(&farthest, rdram + camera + kDistanceBlock + kOrbitFar, sizeof(farthest));
+        std::memcpy(at, rdram + camera + kCameraLookAt, sizeof(at));
+        std::memcpy(eye, rdram + camera + kCameraEye, sizeof(eye));
+        const float d[3] = {eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]};
+        const float current = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (std::isfinite(farthest) && farthest > 1.0f && current > 1.0f && std::isfinite(current))
+        {
+            const float target = g_restShare * farthest;
+            const float next = current + (target - current) * (1.0f - std::exp(-seconds / kRestEase));
+            for (int i = 0; i < 3; ++i)
+                eye[i] = at[i] + d[i] * (next / current);
+            std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
+        }
     }
     // Lock-on: the camera comes round behind the leader, the locked enemy ahead, and stays
     // there (kLockTurn a second), so the enemy is never out of view and forward is toward it.
@@ -624,12 +653,24 @@ void writeFloat(uint8_t *rdram, uint32_t address, float value)
 // data the camera's block.
 void afterOrbitControl(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t block)
 {
-    if (g_settleFrom >= 0.0f && g_settleTurns == 0 && block >= kDistanceBlock)
+    if (g_turnGiven && block >= kDistanceBlock && block + 8u <= PS2_RAM_SIZE)
     {
-        std::fprintf(stderr, "[camera] after a battle: eye %.0f from the aim, %.0f once placed (setting %d%%)\n",
-                     g_settleFrom, eyeDistance(rdram, block - kDistanceBlock),
-                     g_distance.load(std::memory_order_relaxed));
-        g_settleFrom = -1.0f;
+        g_turnGiven = false;
+        const float farthest = readFloat(rdram, block + kOrbitFar);
+        const float placed = eyeDistance(rdram, block - kDistanceBlock);
+        if (std::isfinite(farthest) && farthest > 1.0f && std::isfinite(placed) && placed > 1.0f)
+        {
+            const float share = std::clamp(placed / farthest, 0.2f, 1.0f);
+            // A line when it settles somewhere new (20 units a metre).
+            static float logged = -1.0f;
+            if (std::fabs(share - logged) > 0.08f)
+            {
+                std::fprintf(stderr, "[camera] resting distance %.1f m (%.0f%% of the farthest), setting %d%%\n",
+                             placed / 20.0f, share * 100.0f, g_distance.load(std::memory_order_relaxed));
+                logged = share;
+            }
+            g_restShare = share;
+        }
     }
     if (!g_orbit.active)
     {
@@ -757,6 +798,7 @@ void cameraOrbitControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             turn[0] = kSettleTurn;
         }
     }
+    g_turnGiven = haveInput && (turn[0] != 0.0f || turn[1] != 0.0f);
     if (haveInput)
     {
         std::memcpy(rdram + input, turn, sizeof(turn));
