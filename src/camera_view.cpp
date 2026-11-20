@@ -80,9 +80,33 @@ struct Distances
     uint32_t block = 0u;
     float base[2] = {};
     int applied = 100;
+    uint64_t used = 0u;
 };
-std::array<Distances, 4> g_cameras{};
-size_t g_nextCamera = 0u;
+// Enough for every camera block the game writes over a session (it copies cameras into
+// passing ones too); the one used longest ago makes room. With 4, taken in turn, the
+// field camera was pushed out by the copies: the setting no longer reached it, and a copy
+// from it was taken for the game's own distances and scaled a second time.
+std::array<Distances, 32> g_cameras{};
+uint64_t g_cameraClock = 0u;
+
+Distances &cameraFor(uint32_t block)
+{
+    Distances *oldest = &g_cameras[0];
+    for (Distances &known : g_cameras)
+    {
+        if (known.block == block)
+        {
+            known.used = ++g_cameraClock;
+            return known;
+        }
+        if (known.used < oldest->used)
+            oldest = &known;
+    }
+    *oldest = Distances{};
+    oldest->block = block;
+    oldest->used = ++g_cameraClock;
+    return *oldest;
+}
 
 void writeDistances(uint8_t *rdram, Distances &camera, int percent)
 {
@@ -104,20 +128,7 @@ void distancesWritten(uint8_t *rdram, uint32_t block)
     {
         return;
     }
-    Distances *camera = nullptr;
-    for (Distances &known : g_cameras)
-    {
-        if (known.block == block)
-        {
-            camera = &known;
-        }
-    }
-    if (!camera)
-    {
-        camera = &g_cameras[g_nextCamera];
-        g_nextCamera = (g_nextCamera + 1u) % g_cameras.size();
-        camera->block = block;
-    }
+    Distances *camera = &cameraFor(block);
     std::memcpy(camera->base, rdram + block, sizeof(camera->base));
     writeDistances(rdram, *camera, g_distance.load(std::memory_order_relaxed));
 }
@@ -146,14 +157,14 @@ void followDistance(uint8_t *rdram, uint32_t mode)
             const float expected = camera.base[index] * static_cast<float>(camera.applied) / 100.0f;
             same = same && std::fabs(distances[index] - expected) <= 0.01f;
         }
-        if (same)
+        // Changed by the game where no hook sees it: what it holds now is the game's, the
+        // base the setting applies to. (Only when the setting moves: each frame, a game
+        // easing toward its distance would compound.)
+        if (!same)
         {
-            writeDistances(rdram, camera, percent);
+            std::memcpy(camera.base, distances, sizeof(camera.base));
         }
-        else
-        {
-            camera.block = 0u;
-        }
+        writeDistances(rdram, camera, percent);
     }
 }
 
@@ -234,23 +245,10 @@ void cameraObjAssign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         distancesWritten(rdram, to);
         return;
     }
-    Distances *target = nullptr;
-    for (Distances &known : g_cameras)
-    {
-        if (known.block == to)
-        {
-            target = &known;
-        }
-    }
-    if (!target)
-    {
-        target = &g_cameras[g_nextCamera];
-        g_nextCamera = (g_nextCamera + 1u) % g_cameras.size();
-    }
     const Distances copy = *source;
-    *target = copy;
-    target->block = to;
-    writeDistances(rdram, *target, g_distance.load(std::memory_order_relaxed));
+    Distances &into = cameraFor(to);
+    std::memcpy(into.base, copy.base, sizeof(into.base));
+    writeDistances(rdram, into, g_distance.load(std::memory_order_relaxed));
 }
 
 // What a frame's turn by the stick is multiplied by: the frame's share of a
@@ -318,6 +316,20 @@ constexpr uint32_t kCharaX = 0x70u, kCharaY = 0x74u, kCharaZ = 0x78u;
 constexpr float kEyeAboveFeet = 10.0f;
 // And no nearer than this to what it looks at (a metre and a half).
 constexpr float kNearestEye = 30.0f;
+// Walls: the game brings the eye in at once where a wall comes between it and the leader,
+// and lets it out again at once. In is kept (it would see through the wall otherwise);
+// back out is eased over kWallEase seconds.
+constexpr float kWallEase = 0.3f;
+// Over the shoulder: in the field the view is moved this far to the right (0.35 m), eye
+// and aim together, so the leader stands a little left of the middle and more of what is
+// ahead shows. RG_CAMERA_SHOULDER sets another distance (units of 5 cm), 0 none.
+float g_shoulder = 7.0f;
+float g_shownShoulder = 0.0f;
+float g_wallDistance = -1.0f;
+// The view offsets put on after the game's step, taken off again before the next.
+float g_eyeOffset[3] = {0.0f, 0.0f, 0.0f};
+float g_atOffset[3] = {0.0f, 0.0f, 0.0f};
+uint32_t g_offsetCamera = 0u;
 // A move past this in one frame is a warp, not a step.
 constexpr float kMostStep = 120.0f;
 PS2Runtime::RecompiledFunction g_followLeaderStep = nullptr;
@@ -404,6 +416,62 @@ void afterFollowStep(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t data
             std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
         }
     }
+    // Walls eased out, and the shoulder.
+    if (camera != 0u && camera + 0x300u <= PS2_RAM_SIZE && g_modernCamera.load(std::memory_order_relaxed))
+    {
+        float at[3], eye[3];
+        std::memcpy(at, rdram + camera + kCameraLookAt, sizeof(at));
+        std::memcpy(eye, rdram + camera + kCameraEye, sizeof(eye));
+        const float d[3] = {eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]};
+        const float distance = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        static auto clock = std::chrono::steady_clock::now();
+        const auto now = std::chrono::steady_clock::now();
+        const float seconds = std::clamp(std::chrono::duration<float>(now - clock).count(), 0.0f, 0.1f);
+        clock = now;
+        float offsetEye[3] = {0.0f, 0.0f, 0.0f}, offsetAt[3] = {0.0f, 0.0f, 0.0f};
+        if (distance > 1.0f && std::isfinite(distance))
+        {
+            if (g_wallDistance < 0.0f || g_offsetCamera != camera || distance < g_wallDistance)
+            {
+                g_wallDistance = distance;
+            }
+            else
+            {
+                g_wallDistance += (distance - g_wallDistance) * (1.0f - std::exp(-seconds / kWallEase));
+            }
+            const float k = g_wallDistance / distance - 1.0f;
+            for (int i = 0; i < 3; ++i)
+            {
+                offsetEye[i] = d[i] * k;
+            }
+            // The shoulder, in the field only (in battle the lock-on keeps the target ahead),
+            // eased in and out.
+            uint32_t mode = 0u;
+            std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
+            const float want = mode == kModeField ? g_shoulder : 0.0f;
+            g_shownShoulder += (want - g_shownShoulder) * (1.0f - std::exp(-seconds / 0.4f));
+            const float flat = std::hypot(d[0], d[2]);
+            if (flat > 1.0f)
+            {
+                // Right of the view: forward (at - eye) turned a quarter.
+                const float rx = d[2] / flat, rz = -d[0] / flat;
+                offsetEye[0] += rx * g_shownShoulder;
+                offsetEye[2] += rz * g_shownShoulder;
+                offsetAt[0] = rx * g_shownShoulder;
+                offsetAt[2] = rz * g_shownShoulder;
+            }
+        }
+        for (int i = 0; i < 3; ++i)
+        {
+            eye[i] += offsetEye[i];
+            at[i] += offsetAt[i];
+            g_eyeOffset[i] = offsetEye[i];
+            g_atOffset[i] = offsetAt[i];
+        }
+        g_offsetCamera = camera;
+        std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
+        std::memcpy(rdram + camera + kCameraLookAt, at, sizeof(at));
+    }
     if (camera != 0u && camera + kCameraFlags + 4u <= PS2_RAM_SIZE && had == 0u)
     {
         uint32_t flags = 0u;
@@ -426,7 +494,21 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_followLeaderStep(rdram, ctx, runtime);
         return;
     }
-    // The ease of the step before comes off first: the true places.
+    // The view offsets of the step before come off first, then its ease: the true places.
+    if (g_offsetCamera == camera)
+    {
+        float v[3];
+        std::memcpy(v, rdram + camera + kCameraEye, sizeof(v));
+        for (int i = 0; i < 3; ++i)
+            v[i] -= g_eyeOffset[i];
+        std::memcpy(rdram + camera + kCameraEye, v, sizeof(v));
+        std::memcpy(v, rdram + camera + kCameraLookAt, sizeof(v));
+        for (int i = 0; i < 3; ++i)
+            v[i] -= g_atOffset[i];
+        std::memcpy(rdram + camera + kCameraLookAt, v, sizeof(v));
+    }
+    g_eyeOffset[0] = g_eyeOffset[1] = g_eyeOffset[2] = 0.0f;
+    g_atOffset[0] = g_atOffset[1] = g_atOffset[2] = 0.0f;
     if (g_lagCamera == camera && (g_lag[0] != 0.0f || g_lag[1] != 0.0f))
     {
         shiftCamera(rdram, camera, -g_lag[0], -g_lag[1]);
@@ -659,6 +741,10 @@ bool installPadReads(PS2Runtime &runtime, std::index_sequence<Index...>)
 
 void install(PS2Runtime &runtime)
 {
+    if (const char *value = std::getenv("RG_CAMERA_SHOULDER"))
+    {
+        g_shoulder = static_cast<float>(std::atof(value));
+    }
     if (const char *value = std::getenv("RG_FIELD_OF_VIEW"))
     {
         setFieldOfView(std::atoi(value));
