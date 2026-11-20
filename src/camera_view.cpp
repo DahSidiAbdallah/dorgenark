@@ -346,6 +346,17 @@ uint32_t g_lagCamera = 0u;
 bool g_lagOn = true;
 std::chrono::steady_clock::time_point g_lagClock;
 
+// Back from a battle the eye stays where the battle camera left it (farther and
+// higher): the game places it from the field orbit again only when the camera turns,
+// and the modern camera keeps it where it is otherwise. So the first few field turns
+// after a battle get a turn too small to see (1e-4 rad), and the camera takes its
+// field place at once (Dah 2026-11-20: "pulled away ... returned to normal when I moved it").
+uint32_t g_lastStepMode = 0u;
+int g_settleTurns = 0;
+constexpr int kSettleTurns = 3;
+constexpr float kSettleTurn = 1.0e-4f;
+float g_settleFrom = -1.0f;
+
 void shiftCamera(uint8_t *rdram, uint32_t camera, float x, float z)
 {
     for (const uint32_t field : {kCameraLookAt, kCameraEye})
@@ -494,6 +505,11 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_followLeaderStep(rdram, ctx, runtime);
         return;
     }
+    if (g_lastStepMode == kModeBattle && mode == kModeField)
+    {
+        g_settleTurns = kSettleTurns;
+    }
+    g_lastStepMode = mode;
     followDistance(rdram, mode);
     // The view offsets of the step before come off first, then its ease: the true places.
     if (g_offsetCamera == camera)
@@ -571,6 +587,14 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 }
 float g_pull = 0.0f;
 constexpr float kTurnEase = 0.05f;
+float eyeDistance(const uint8_t *rdram, uint32_t camera)
+{
+    float at[3], eye[3];
+    std::memcpy(at, rdram + camera + kCameraLookAt, sizeof(at));
+    std::memcpy(eye, rdram + camera + kCameraEye, sizeof(eye));
+    return std::sqrt((eye[0] - at[0]) * (eye[0] - at[0]) + (eye[1] - at[1]) * (eye[1] - at[1]) +
+                     (eye[2] - at[2]) * (eye[2] - at[2]));
+}
 
 struct OrbitCall
 {
@@ -600,6 +624,13 @@ void writeFloat(uint8_t *rdram, uint32_t address, float value)
 // data the camera's block.
 void afterOrbitControl(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t block)
 {
+    if (g_settleFrom >= 0.0f && g_settleTurns == 0 && block >= kDistanceBlock)
+    {
+        std::fprintf(stderr, "[camera] after a battle: eye %.0f from the aim, %.0f once placed (setting %d%%)\n",
+                     g_settleFrom, eyeDistance(rdram, block - kDistanceBlock),
+                     g_distance.load(std::memory_order_relaxed));
+        g_settleFrom = -1.0f;
+    }
     if (!g_orbit.active)
     {
         return;
@@ -712,6 +743,18 @@ void cameraOrbitControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             // Where it was left, it stays.
             writeFloat(rdram, block + kOrbitDriftHigh, highest);
             writeFloat(rdram, block + kOrbitDriftLow, std::min(lowest, kOrbitLowered));
+        }
+    }
+    if (haveInput && g_settleTurns > 0 && camera != 0u && camera + 0x300u <= PS2_RAM_SIZE)
+    {
+        if (g_settleTurns == kSettleTurns)
+        {
+            g_settleFrom = eyeDistance(rdram, camera);
+        }
+        --g_settleTurns;
+        if (turn[0] == 0.0f && turn[1] == 0.0f)
+        {
+            turn[0] = kSettleTurn;
         }
     }
     if (haveInput)
