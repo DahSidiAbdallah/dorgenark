@@ -697,7 +697,16 @@ public:
                 {
                     m_nativeGeneration = memory.getVU1CodeGeneration();
                     m_nativePC = startPC;
-                    m_nativeProgram = rg::vu1native::identify(memory.getVU1Code(), startPC);
+                    // identify() hashes several KB of code; the game's programs
+                    // take turns at a few entry points, so the answer for each
+                    // entry is kept while the code stays the same.
+                    IdentifiedProgram &known = m_identified[(startPC >> 3) % m_identified.size()];
+                    if (known.generation != m_nativeGeneration || known.pc != startPC)
+                    {
+                        known = {m_nativeGeneration, startPC,
+                                 rg::vu1native::identify(memory.getVU1Code(), startPC)};
+                    }
+                    m_nativeProgram = known.program;
                 }
             }
             else if (memory.getVU1CodeGeneration() != m_nativeGeneration)
@@ -1021,6 +1030,13 @@ private:
     const rg::vu1native::Program *m_nativeProgram = nullptr;
     uint64_t m_nativeGeneration = ~0ull;
     uint32_t m_nativePC = 0u;
+    struct IdentifiedProgram
+    {
+        uint64_t generation = ~0ull;
+        uint32_t pc = 0u;
+        const rg::vu1native::Program *program = nullptr;
+    };
+    std::array<IdentifiedProgram, 8> m_identified{};
     uint32_t m_checkCount = 0u;
     uint32_t m_verifyCount = 0u;
     rg::vu1native::Monitor m_nativeMonitor{g_nativeMode};

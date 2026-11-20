@@ -55,6 +55,8 @@ namespace
 constexpr uint32_t kEntry = 0x320u;
 constexpr uint32_t kOverlayEntry = 0x960u;
 constexpr uint32_t kBaseEntry = 0x000u;
+// A's I with clipping (LOI 0.999): quad 105.xy, the guard band's xy scale.
+constexpr float kClipBand = 0.999f;
 
 // Round toward zero while it lives, as VU1Interpreter::run sets it for the
 // VU1: the products, sums and the divide then come out as the VU1's, bit for
@@ -341,10 +343,43 @@ void skin(const VuData &vu, uint32_t weights, uint32_t bones, float position[3])
     std::memcpy(position, acc, sizeof(acc));
 }
 
+// A grow and a copy, not a range insert: this runs for every quad of every
+// chunk, and the insert's general path was 6% of the VIF1 thread.
 void putQuad(std::vector<uint8_t> &packet, const void *bytes)
 {
-    const auto *b = static_cast<const uint8_t *>(bytes);
-    packet.insert(packet.end(), b, b + 16);
+    const size_t at = packet.size();
+    packet.resize(at + 16u);
+    std::memcpy(packet.data() + at, bytes, 16u);
+}
+
+// Chunks come a hundred thousand a second: the storage of their packets is
+// kept and handed out again rather than freed and allocated each time (with
+// the per-chunk vectors below, malloc and free were most of the C runtime's
+// 5% of the VIF1 thread).
+thread_local std::vector<std::vector<uint8_t>> t_sparePackets;
+
+void resetPackets(std::vector<std::vector<uint8_t>> &packets)
+{
+    for (std::vector<uint8_t> &packet : packets)
+    {
+        if (t_sparePackets.size() < 64u && packet.capacity() <= 256u * 1024u)
+        {
+            packet.clear();
+            t_sparePackets.push_back(std::move(packet));
+        }
+    }
+    packets.clear();
+}
+
+std::vector<uint8_t> &addPacket(std::vector<std::vector<uint8_t>> &packets)
+{
+    if (t_sparePackets.empty())
+    {
+        return packets.emplace_back();
+    }
+    packets.push_back(std::move(t_sparePackets.back()));
+    t_sparePackets.pop_back();
+    return packets.back();
 }
 
 void putWords(std::vector<uint8_t> &packet, uint32_t x, uint32_t y, uint32_t z, uint32_t w)
@@ -494,6 +529,16 @@ struct Chunk
     std::vector<uint8_t> fog;
     uint8_t header[4][16] = {};
     GSNativeMesh mesh;
+
+    // Back to a new chunk's state, keeping the vectors' storage.
+    Chunk &reset()
+    {
+        fog.clear();
+        std::memset(header, 0, sizeof(header));
+        mesh.header = {};
+        mesh.vertices.clear();
+        return *this;
+    }
 };
 
 void readChunk(const Program &program, const VuData &vu, uint32_t top, Chunk &chunk)
@@ -537,8 +582,11 @@ void readChunk(const Program &program, const VuData &vu, uint32_t top, Chunk &ch
     const Vec4 viewport = vu.quad(16), band = vu.quad(17), bandOffset = vu.quad(18);
     std::memcpy(h.fog, &fog, sizeof(h.fog));
     std::memcpy(h.colorMax, &colorMax, sizeof(h.colorMax));
-    h.bandScale[0] = band.x * viewport.x;
-    h.bandScale[1] = band.y * viewport.y;
+    // A's guard band for D (quad 109): 17.xy times 16.xy, or times 0.999
+    // when E clips (quad 81.x & 2), so that what E clipped D leaves out.
+    const bool clipping = (vu.half(81, 0) & 2u) != 0u;
+    h.bandScale[0] = band.x * (clipping ? kClipBand : viewport.x);
+    h.bandScale[1] = band.y * (clipping ? kClipBand : viewport.y);
     h.bandScale[2] = band.z;
     h.bandScale[3] = band.w;
     std::memcpy(h.bandOffset, &bandOffset, sizeof(h.bandOffset));
@@ -762,6 +810,64 @@ Vec4 transform(const Vec4 rows[4], const Vec4 &v)
         out[i] = r0[i] * v.x + r1[i] * v.y + r2[i] * v.z + r3[i] * v.w;
     }
     return {out[0], out[1], out[2], out[3]};
+}
+
+// Slot E (quad 81.x & 2), triangle by triangle before D: the three positions
+// as B left them, to clip space through quads 72-75 with the rows' x and y
+// lanes times 0.999 (A's quad 105), then CLIPw.xyz. A triangle wholly inside
+// is left to D; one wholly outside the same plane is dropped; E clips any
+// other itself and kicks the pieces. Whether the chunk has none of those:
+// E then kicks nothing, and the chunk draws as D alone draws it, with the
+// guard band A sets for clipping. A margin of 1e-4 of w around the planes
+// keeps a vertex the VU1 might judge the other way out of both easy kinds,
+// so the chunk goes to the VU1 then.
+bool clipsNothing(const Program &program, const VuData &vu, uint32_t top)
+{
+    const uint32_t count = vu.half(top, 1);
+    const bool list = (vu.half(top, 0) & 7u) == 3u;
+    if (count < 3u || (list && count % 3u != 0u))
+    {
+        return false;
+    }
+    Vec4 rows[4];
+    for (uint32_t i = 0; i < 4u; ++i)
+    {
+        rows[i] = vu.quad(72u + i);
+        rows[i].x *= kClipBand;
+        rows[i].y *= kClipBand;
+    }
+    const uint32_t bones = program.decode == Decode::Skinned ? bonesOf(program, vu, top) : 0u;
+    // Per vertex: the planes it is surely outside (CLIP's six bits), and
+    // whether it is surely inside all six.
+    thread_local std::vector<uint8_t> outsideOf, inside;
+    outsideOf.resize(count);
+    inside.resize(count);
+    for (uint32_t k = 0; k < count; ++k)
+    {
+        float p[3];
+        decodePosition(vu, top, k, bones, p);
+        const Vec4 c = transform(rows, Vec4{p[0], p[1], p[2], 1.0f});
+        const float w = std::fabs(c.w);
+        const float far = w * 1.0001f, near = w * 0.9999f;
+        outsideOf[k] = static_cast<uint8_t>((c.x > far ? 1u : 0u) | (c.x < -far ? 2u : 0u) | (c.y > far ? 4u : 0u) |
+                                            (c.y < -far ? 8u : 0u) | (c.z > far ? 16u : 0u) |
+                                            (c.z < -far ? 32u : 0u));
+        inside[k] = std::fabs(c.x) < near && std::fabs(c.y) < near && std::fabs(c.z) < near ? 1u : 0u;
+    }
+    const uint32_t step = list ? 3u : 1u, last = list ? count : count - 2u;
+    for (uint32_t t = 0; t < last; t += step)
+    {
+        if (inside[t] && inside[t + 1u] && inside[t + 2u])
+        {
+            continue;
+        }
+        if ((outsideOf[t] & outsideOf[t + 1u] & outsideOf[t + 2u]) != 0u)
+        {
+            continue;
+        }
+        return false;
+    }
+    return true;
 }
 
 bool clipsOwnW(const Vec4 &v)
@@ -1433,7 +1539,8 @@ const char *declineChunk(const Program &program, const uint8_t *data, uint32_t t
             return "triangle list (C's own path)";
         return vu.half(top, 1) == 0u ? "no vertices" : nullptr;
     }
-    if ((vu.half(81, 0) & 2u) && !clips)
+    // A chunk E would clip nothing in is D's alone (clipsNothing).
+    if ((vu.half(81, 0) & 2u) && !clips && !clipsNothing(program, vu, top))
         return "clipping (slot E)";
     // PRIM from the chunk header. Only the backface piece reads it, with a
     // path of its own for triangle lists; the others run lists through
@@ -1462,7 +1569,8 @@ void boundsAfter(const Program &program, const uint8_t *data, uint32_t top, Vec4
     const VuData vu(data);
     least = vu.quad(98);
     most = vu.quad(99);
-    Chunk chunk;
+    thread_local Chunk reused;
+    Chunk &chunk = reused.reset();
     readChunk(program, vu, top, chunk);
     for (const GSNativeMesh::Vertex &v : chunk.mesh.vertices)
     {
@@ -1594,31 +1702,34 @@ void buildChunk(const Program &program, const uint8_t *data, uint32_t top,
         buildProjector(program, VuData(data), top, packets);
         return;
     }
-    Chunk chunk;
+    thread_local Chunk reused;
+    Chunk &chunk = reused.reset();
     readChunk(program, VuData(data), top, chunk);
-    packets.clear();
-    packets.push_back(std::move(chunk.fog));
+    resetPackets(packets);
+    addPacket(packets).assign(chunk.fog.begin(), chunk.fog.end());
 
     // The output as D writes it: the header, then ST, RGBAQ and XYZF2 per
     // vertex, ADC as the program's culling says (ISW keeps only the low half
-    // of the word it sets).
+    // of the word it sets). Sized once and written in place.
     const GSNativeMesh &mesh = chunk.mesh;
     const uint32_t count = static_cast<uint32_t>(mesh.vertices.size());
-    std::vector<uint8_t> &packet = packets.emplace_back();
-    packet.reserve(64u + count * 48u);
-    for (const auto &quad : chunk.header)
-    {
-        putQuad(packet, quad);
-    }
-    std::vector<GSNativeMeshPoint> points(count);
-    for (uint32_t k = 0; k < count; ++k)
+    std::vector<uint8_t> &packet = addPacket(packets);
+    packet.resize(64u + static_cast<size_t>(count) * 48u);
+    std::memcpy(packet.data(), chunk.header, 64u);
+    thread_local std::vector<GSNativeMeshPoint> reusedPoints;
+    std::vector<GSNativeMeshPoint> &points = reusedPoints;
+    points.resize(count);
+    uint8_t *out = packet.data() + 64u;
+    for (uint32_t k = 0; k < count; ++k, out += 48u)
     {
         const GSNativeMeshPoint &p = points[k] = gsNativeMeshPoint(mesh.header, mesh.vertices[k]);
-        putFloats(packet, p.s, p.t, p.q, 0.0f);
-        putWords(packet, static_cast<uint32_t>(p.rgba[0]), static_cast<uint32_t>(p.rgba[1]),
-                 static_cast<uint32_t>(p.rgba[2]), static_cast<uint32_t>(p.rgba[3]));
-        putWords(packet, static_cast<uint32_t>(p.x16), static_cast<uint32_t>(p.y16), static_cast<uint32_t>(p.z16),
-                 static_cast<uint32_t>(p.f16));
+        const float stq[4] = {p.s, p.t, p.q, 0.0f};
+        const uint32_t words[8] = {static_cast<uint32_t>(p.rgba[0]), static_cast<uint32_t>(p.rgba[1]),
+                                   static_cast<uint32_t>(p.rgba[2]), static_cast<uint32_t>(p.rgba[3]),
+                                   static_cast<uint32_t>(p.x16),     static_cast<uint32_t>(p.y16),
+                                   static_cast<uint32_t>(p.z16),     static_cast<uint32_t>(p.f16)};
+        std::memcpy(out, stq, 16u);
+        std::memcpy(out + 16u, words, 32u);
     }
     if (program.cull != Cull::None)
     {
