@@ -942,9 +942,19 @@ void showDescription(uint8_t *rdram, const Screen &screen, int row)
     {
         return;
     }
+    // Each description in a string of its own: the game keeps a string's laid-out letters
+    // by its address, so one shared string kept the tail of a longer one shown before
+    // (Camera Dist.'s "...behind you" with "...toggle" over it).
+    size_t which = 0u;
+    for (size_t i = 0; i < std::size(kDescriptions); ++i)
+    {
+        if (kDescriptions[i].text == line)
+            which = i;
+    }
+    const uint32_t string = g_describeString + static_cast<uint32_t>(which) * kDescribeBytes;
     char text[kDescribeBytes] = {};
     std::snprintf(text, sizeof(text), "%s", line);
-    std::memcpy(rdram + (g_describeString & 0x1FFFFFFFu), text, sizeof(text));
+    std::memcpy(rdram + (string & 0x1FFFFFFFu), text, sizeof(text));
     clearWord(rdram, screen, kBoxChoice);
     clearWord(rdram, screen, kBoxTextChoice);
     const int16_t *first = g_saved.buttons[kBoxChoice];
@@ -986,7 +996,7 @@ void showDescription(uint8_t *rdram, const Screen &screen, int row)
     const int16_t y = static_cast<int16_t>(nameY + static_cast<int>(labelsAt[1] - buttonAt[1]));
     std::memcpy(item + 0, &x, 2);
     std::memcpy(item + 2, &y, 2);
-    std::memcpy(item + 4, &g_describeString, 4);
+    std::memcpy(item + 4, &string, 4);
     std::memcpy(item + 8, &nameFlags, 2);
     std::memcpy(item + 0xC, &colour, 4);
     std::memcpy(rdram + (entry & 0x1FFFFFFFu), item, sizeof(item));
@@ -1291,7 +1301,7 @@ void titleClose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void install(PS2Runtime &runtime)
 {
     g_hintList = runtime.guestCalloc(kRows + 3, kTextStride);
-    g_describeString = runtime.guestCalloc(1, kDescribeBytes);
+    g_describeString = runtime.guestCalloc(std::size(kDescriptions), kDescribeBytes);
     g_hintString = runtime.guestCalloc(1, kPagesHintBytes);
     g_text = runtime.guestCalloc(kRows + 1, kTextBytes);
     g_choiceText = runtime.guestCalloc(kChoices * 2, kTextStride);

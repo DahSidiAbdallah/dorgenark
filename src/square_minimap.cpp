@@ -781,6 +781,27 @@ uint32_t g_collBuffer = 0u;
 uint32_t g_stairsBlock = 0u;
 std::vector<Stair> g_stairs;
 
+// Rides (escalators, lifts and stairs the leader has gone up or down, see watchRide): by
+// place, its two ends, kept in cache/rides.txt so each is known in later runs. A ride
+// is drawn along the way it went, and a stair found in the ground at the same spot is
+// left to it (Daytron's two escalators side by side were found as one spot).
+struct RideMark
+{
+    int32_t place = -1;
+    float a[3] = {}, b[3] = {};
+};
+std::vector<RideMark> g_rides;
+int32_t g_place = -1;
+constexpr const char *kRideCache = "cache/rides.txt";
+
+float distanceToRide(const RideMark &r, float x, float z)
+{
+    const float dx = r.b[0] - r.a[0], dz = r.b[2] - r.a[2];
+    const float l2 = dx * dx + dz * dz;
+    const float t = l2 > 0.0f ? std::clamp(((x - r.a[0]) * dx + (z - r.a[2]) * dz) / l2, 0.0f, 1.0f) : 0.0f;
+    return std::hypot(x - (r.a[0] + dx * t), z - (r.a[2] + dz * t));
+}
+
 void collectBox(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t block, float x0, float z0, float x1,
                 float z1, std::vector<CollTri> &out, int depth)
 {
@@ -969,7 +990,33 @@ void stairsInPass(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     std::memcpy(rdram + cornerB, grownB, sizeof(grownB));
     const R5900Context saved = *ctx;
     callGame(rdram, ctx, runtime, kSetRGBAQ, {packet, 0x80u, 0x80u, 0x80u, 0x80u});
+    std::vector<Stair> shown;
+    for (const RideMark &r : g_rides)
+    {
+        if (r.place != g_place)
+            continue;
+        const float dx = r.b[0] - r.a[0], dz = r.b[2] - r.a[2];
+        if (std::hypot(dx, dz) < 40.0f)
+            continue; // a lift: straight up, no way across to draw
+        Stair st;
+        st.x = 0.5f * (r.a[0] + r.b[0]);
+        st.z = 0.5f * (r.a[2] + r.b[2]);
+        st.low = std::min(r.a[1], r.b[1]);
+        st.high = std::max(r.a[1], r.b[1]);
+        // The way up: from the low end to the high end.
+        const float ux = r.a[1] > r.b[1] ? -dx : dx, uz = r.a[1] > r.b[1] ? -dz : dz;
+        st.up = std::fabs(ux) > std::fabs(uz) ? (ux > 0.0f ? 1 : 3) : (uz > 0.0f ? 2 : 0);
+        shown.push_back(st);
+    }
     for (const Stair &st : g_stairs)
+    {
+        bool covered = false;
+        for (const RideMark &r : g_rides)
+            covered = covered || (r.place == g_place && distanceToRide(r, st.x, st.z) < 70.0f);
+        if (!covered)
+            shown.push_back(st);
+    }
+    for (const Stair &st : shown)
     {
         if (!(st.high > low && st.low <= high))
             continue;
@@ -1029,8 +1076,33 @@ void watchRide(const uint8_t *rdram)
         const float rise = g_ride.last[1] - g_ride.start[1];
         if (std::fabs(rise) > 30.0f)
         {
-            std::fprintf(stderr, "[minimap] ride (block %08x): from %.0f %.0f %.0f to %.0f %.0f %.0f, %s %.1f m\n",
-                         g_stairsBlock, g_ride.start[0], g_ride.start[1], g_ride.start[2], g_ride.last[0],
+            RideMark mark;
+            mark.place = g_place;
+            std::memcpy(mark.a, g_ride.start, sizeof(mark.a));
+            std::memcpy(mark.b, g_ride.last, sizeof(mark.b));
+            bool known = false;
+            for (const RideMark &r : g_rides)
+            {
+                const bool same = std::hypot(r.a[0] - mark.a[0], r.a[2] - mark.a[2]) < 80.0f &&
+                                  std::hypot(r.b[0] - mark.b[0], r.b[2] - mark.b[2]) < 80.0f;
+                const bool reverse = std::hypot(r.a[0] - mark.b[0], r.a[2] - mark.b[2]) < 80.0f &&
+                                     std::hypot(r.b[0] - mark.a[0], r.b[2] - mark.a[2]) < 80.0f;
+                known = known || (r.place == mark.place && (same || reverse));
+            }
+            if (!known && mark.place >= 0)
+            {
+                g_rides.push_back(mark);
+                std::error_code error;
+                std::filesystem::create_directories("cache", error);
+                if (std::FILE *file = std::fopen(kRideCache, "a"))
+                {
+                    std::fprintf(file, "%d %.0f %.0f %.0f %.0f %.0f %.0f\n", mark.place, mark.a[0], mark.a[1], mark.a[2],
+                                 mark.b[0], mark.b[1], mark.b[2]);
+                    std::fclose(file);
+                }
+            }
+            std::fprintf(stderr, "[minimap] ride (place %d, block %08x): from %.0f %.0f %.0f to %.0f %.0f %.0f, %s %.1f m\n",
+                         g_place, g_stairsBlock, g_ride.start[0], g_ride.start[1], g_ride.start[2], g_ride.last[0],
                          g_ride.last[1], g_ride.last[2], rise > 0.0f ? "up" : "down", std::fabs(rise) / 20.0f);
         }
     }
@@ -1071,6 +1143,7 @@ void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_scannedTable = 0u;
     }
     const int32_t id = static_cast<int32_t>(getRegU32(ctx, 2));
+    g_place = id;
     int floor = 0;
     {
         std::lock_guard<std::mutex> lock(g_floorsMutex);
@@ -1091,6 +1164,13 @@ void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void install(PS2Runtime &runtime)
 {
     loadFloorCache();
+    if (std::FILE *file = std::fopen(kRideCache, "r"))
+    {
+        RideMark r;
+        while (std::fscanf(file, "%d %f %f %f %f %f %f", &r.place, &r.a[0], &r.a[1], &r.a[2], &r.b[0], &r.b[1], &r.b[2]) == 7)
+            g_rides.push_back(r);
+        std::fclose(file);
+    }
     if (const char *value = std::getenv("RG_REVEAL_MAPS"))
     {
         g_reveal.store(*value != '0', std::memory_order_relaxed);
