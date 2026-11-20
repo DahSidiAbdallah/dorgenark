@@ -190,7 +190,6 @@ constexpr Row kDisplay[] = {
     {"distance_blur", "Distance Blur", Kind::Switch, ""},
     {"minimap_size", "Minimap Size", Kind::Number, "%"},
     {"map_relief", "3D Maps", Kind::Switch, ""},
-    {"map_stairs", "Map Stairs", Kind::Switch, ""},
     {"compass_size", "Compass Size", Kind::Number, "%"},
 };
 constexpr Row kControls[] = {
@@ -214,6 +213,7 @@ constexpr Row kBattleFeel[] = {
     {"snappy_moves", "Snappy Moves", Kind::Switch, ""},
 };
 constexpr Row kGameplay[] = {
+    {"map_stairs", "Map Stairs", Kind::Switch, ""},
     {"instant_text", "Instant Text", Kind::Switch, ""},
     {"skip_opening", "Skip the Opening", Kind::Switch, ""},
     {"instant_loading_recap", "Quick Loading Recap", Kind::Switch, ""},
