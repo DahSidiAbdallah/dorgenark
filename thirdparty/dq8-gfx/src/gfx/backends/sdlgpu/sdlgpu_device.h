@@ -157,6 +157,8 @@ struct GsPipelineKey {
     // A source-alpha blend whose factor comes from the shader's second
     // output, the alpha written exact in the same pass (Rogue Galaxy: added).
     uint8_t dualSource = 0u;
+    // The map's draw shader (gs_draw.frag with DQ8_MAP_RELIEF; Rogue Galaxy: added).
+    uint8_t mapRelief = 0u;
 
     bool operator==(const GsPipelineKey &other) const = default;
 };
@@ -291,6 +293,9 @@ private:
     SDL_GPUShader *m_fragmentShader = nullptr;
     SDL_GPUShader *m_destinationShader = nullptr;
     SDL_GPUShader *m_dualSourceShader = nullptr;
+    // The map's draw shaders, plain and dual-source (Rogue Galaxy: added).
+    SDL_GPUShader *m_mapShader = nullptr;
+    SDL_GPUShader *m_mapDualShader = nullptr;
     bool m_dualSourceBlend = false;
     const bool m_gpuTimes = [] {
         const char *value = std::getenv("DQ8_GFX_GPU_TIMES");

@@ -3,6 +3,8 @@
 #include "gs_draw.frag.spv.h"
 #include "gs_draw.frag.dstcopy.spv.h"
 #include "gs_draw.frag.dual.spv.h"
+#include "gs_draw.frag.map.spv.h"
+#include "gs_draw.frag.dual.map.spv.h"
 #include "gs_draw.vert.spv.h"
 #include "gs_native.vert.spv.h"
 #include "gs_index8.frag.spv.h"
@@ -170,7 +172,8 @@ size_t GsPipelineKeyHash::operator()(const GsPipelineKey &key) const {
         (static_cast<uint64_t>(key.destinationFactor) << 48u) |
         (static_cast<uint64_t>(key.blendOperation) << 56u));
     mix(key.destinationCopy | (static_cast<uint64_t>(key.nativeMesh) << 8u) |
-        (static_cast<uint64_t>(key.cullMode) << 16u) | (static_cast<uint64_t>(key.dualSource) << 24u));
+        (static_cast<uint64_t>(key.cullMode) << 16u) | (static_cast<uint64_t>(key.dualSource) << 24u) |
+        (static_cast<uint64_t>(key.mapRelief) << 32u));
     return static_cast<size_t>(hash);
 }
 
@@ -288,6 +291,16 @@ bool SdlGpuDevice::create(std::string &error) {
     // where a pipeline using it can be made (the device's dualSrcBlend); the
     // draws fall back to an alpha replay otherwise, or with
     // DQ8_GFX_NO_DUAL_SOURCE=1.
+    // The map's shaders: without them the map draws with the plain shader, unstyled.
+    if (fragmentInfo.format == SDL_GPU_SHADERFORMAT_SPIRV) {
+        SDL_GPUShaderCreateInfo mapInfo = fragmentInfo;
+        mapInfo.code = reinterpret_cast<const uint8_t *>(kGsDrawMapFragSpirv);
+        mapInfo.code_size = sizeof(kGsDrawMapFragSpirv);
+        m_mapShader = SDL_CreateGPUShader(m_device, &mapInfo);
+        mapInfo.code = reinterpret_cast<const uint8_t *>(kGsDrawMapDualFragSpirv);
+        mapInfo.code_size = sizeof(kGsDrawMapDualFragSpirv);
+        m_mapDualShader = SDL_CreateGPUShader(m_device, &mapInfo);
+    }
     const char *noDualSource = std::getenv("DQ8_GFX_NO_DUAL_SOURCE");
     if (!m_framebufferFetch && fragmentInfo.format == SDL_GPU_SHADERFORMAT_SPIRV &&
         !(noDualSource && *noDualSource && *noDualSource != '0')) {
@@ -371,6 +384,12 @@ void SdlGpuDevice::destroy() {
     if (m_dualSourceShader)
         SDL_ReleaseGPUShader(m_device, m_dualSourceShader);
     m_dualSourceShader = nullptr;
+    if (m_mapShader)
+        SDL_ReleaseGPUShader(m_device, m_mapShader);
+    m_mapShader = nullptr;
+    if (m_mapDualShader)
+        SDL_ReleaseGPUShader(m_device, m_mapDualShader);
+    m_mapDualShader = nullptr;
     m_dualSourceBlend = false;
     if (m_vertexShader)
         SDL_ReleaseGPUShader(m_device, m_vertexShader);
@@ -948,9 +967,11 @@ SDL_GPUGraphicsPipeline *SdlGpuDevice::pipeline(const GsPipelineKey &key, std::s
 
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = key.nativeMesh ? m_nativeVertexShader : m_vertexShader;
-    info.fragment_shader = key.destinationCopy ? m_destinationShader
-                           : key.dualSource            ? m_dualSourceShader
-                                                       : m_fragmentShader;
+    info.fragment_shader = key.destinationCopy                      ? m_destinationShader
+                           : key.mapRelief && key.dualSource && m_mapDualShader ? m_mapDualShader
+                           : key.mapRelief && !key.dualSource && m_mapShader   ? m_mapShader
+                           : key.dualSource                             ? m_dualSourceShader
+                                                                        : m_fragmentShader;
     info.vertex_input_state.vertex_buffer_descriptions = &bufferDescription;
     info.vertex_input_state.num_vertex_buffers = 1u;
     info.vertex_input_state.vertex_attributes = kAttributes.data();

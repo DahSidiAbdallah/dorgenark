@@ -446,6 +446,7 @@ vec4 sampleTexture() {
     return sum / float(taps);
 }
 
+#ifdef DQ8_MAP_RELIEF
 // Rogue Galaxy's map picture as a flat parchment map, after the Ocarina of Time 3D
 // dungeon maps (Rogue Galaxy: added). The picture holds the floor you are on as blue
 // rooms with bright cyan walls, the other floors as dim teal outlines, on a clear: the
@@ -773,11 +774,16 @@ vec4 mapRelief(vec2 t, bool panel) {
     return vec4(rgb, a);
 }
 
+#endif
+
 void main() {
     vec4 color = vColor;
+#ifdef DQ8_MAP_RELIEF
     if ((params.control.x & FLAG_TME) != 0u && (params.control.x & FLAG_MAP_RELIEF) != 0u)
         color = applyTextureFunction(mapRelief(pixelTexel(), (params.control.x & FLAG_MAP_PANEL) != 0u), vColor);
-    else if ((params.control.x & FLAG_TME) != 0u)
+    else
+#endif
+    if ((params.control.x & FLAG_TME) != 0u)
         color = applyTextureFunction(sampleTexture(), vColor);
 
     if (!alphaTestPasses(color.a))

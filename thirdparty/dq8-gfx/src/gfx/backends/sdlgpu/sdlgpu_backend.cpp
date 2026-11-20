@@ -3382,6 +3382,7 @@ struct SdlGpuBackend::Impl {
                     }
                     if (marked)
                         control |= kFragFlagMapRelief | (panel ? kFragFlagMapPanel : 0u);
+                    draw.pipeline.mapRelief = marked ? 1u : 0u;
                     static int uvLogged = 0;
                     if (marked && panel && uvLogged < 24 && std::getenv("DQ8_GFX_MAP_UV_LOG")) {
                         ++uvLogged;

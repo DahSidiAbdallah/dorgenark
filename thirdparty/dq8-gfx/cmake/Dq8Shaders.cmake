@@ -72,7 +72,7 @@ endfunction()
 # generated header, which <target> can then #include. Embedding rather than
 # loading at runtime keeps a backend a single self-contained object.
 function(dq8_add_shader TARGET)
-    cmake_parse_arguments(ARG "FRAMEBUFFER_FETCH;DESTINATION_COPY;DUAL_SOURCE;MSL_DECORATION_BINDING" "SOURCE;STAGE;SYMBOL" ""
+    cmake_parse_arguments(ARG "FRAMEBUFFER_FETCH;DESTINATION_COPY;DUAL_SOURCE;MAP_RELIEF;MSL_DECORATION_BINDING" "SOURCE;STAGE;SYMBOL" ""
                           ${ARGN})
     if(NOT ARG_SOURCE OR NOT ARG_STAGE OR NOT ARG_SYMBOL)
         message(FATAL_ERROR "dq8_add_shader: SOURCE, STAGE and SYMBOL are required")
@@ -108,6 +108,12 @@ function(dq8_add_shader TARGET)
     if(ARG_DUAL_SOURCE)
         string(APPEND STEM ".dual")
         list(APPEND SHADER_DEFINES -DDQ8_DUAL_SOURCE=1)
+    endif()
+    # Rogue Galaxy's map picture drawn as a parchment map (Rogue Galaxy: added): its code
+    # only in this variant, so the shader every other draw compiles stays small.
+    if(ARG_MAP_RELIEF)
+        string(APPEND STEM ".map")
+        list(APPEND SHADER_DEFINES -DDQ8_MAP_RELIEF=1)
     endif()
     set(GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
     set(SPIRV "${GENERATED_DIR}/${STEM}.spv")

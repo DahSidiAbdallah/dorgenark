@@ -83,6 +83,15 @@ dq8_add_shader(dq8_gfx_sdlgpu
 dq8_add_shader(dq8_gfx_sdlgpu
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backends/sdlgpu/shaders/gs_draw.frag"
     STAGE frag SYMBOL kGsDrawDualFragSpirv DUAL_SOURCE)
+# The map's draw shaders (gs_draw.frag with its map code, DQ8_MAP_RELIEF): every
+# pipeline compiles its shader whole, and the map code made each of the game's
+# pipelines take over a second to build, freezing loads (Rogue Galaxy: added).
+dq8_add_shader(dq8_gfx_sdlgpu
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backends/sdlgpu/shaders/gs_draw.frag"
+    STAGE frag SYMBOL kGsDrawMapFragSpirv MAP_RELIEF)
+dq8_add_shader(dq8_gfx_sdlgpu
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backends/sdlgpu/shaders/gs_draw.frag"
+    STAGE frag SYMBOL kGsDrawMapDualFragSpirv DUAL_SOURCE MAP_RELIEF)
 
 # The in-game menu (src/ui), drawn with Dear ImGui over the backend's window.
 # Dear ImGui is the submodule at thirdparty/imgui, the commit DQ8 pins.
