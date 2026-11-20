@@ -8,7 +8,8 @@ Sheets, known by the hash of their palette (as the port's texture cache makes it
 their size, with the places of the markers on them:
   - the map's icon sheet, 64x64: rings, the diamond, the chest, the objective's stars
     (yellow on this floor, blue on another), the red arrowhead, the insect cage, the S,
-    and in its empty cells the port's stairs (16..52, 36, one per way up);
+    and in its empty cells the port's stairs (16..52, 36, one per way up); the person
+    cell (16, 50) is left out, prompt_regions.cpp draws the orb people there;
   - the HUD sheet, 128x64: the leader's arrow, the view cone, the orange pointer, the
     glow and the four cream triangles (its battle lock-on arrows are left as they are);
   - the transporter map's sheet, 128x64: its red triangles and round grate (not its pin,
@@ -295,7 +296,7 @@ def main():
     sheets = {
         "sheets": [
             {"clut": "272F0D1D2FD79C88", "width": 64, "height": 64, "scale": SCALE, "file": "icons.png",
-             "rects": [[0, 0, 64, 64]]},
+             "rects": [[0, 0, 64, 50], [0, 50, 16, 14], [30, 50, 34, 14]]},
             {"clut": "E5DC9C02A8899AC7", "width": 128, "height": 64, "scale": SCALE, "file": "hud.png",
              "rects": [[0, 0, 46, 54], [92, 0, 21, 24], [113, 0, 15, 19], [92, 26, 16, 16],
                        [48, 44, 18, 18], [66, 44, 18, 18], [84, 44, 18, 18], [102, 44, 18, 18]]},

@@ -310,7 +310,14 @@ std::atomic<bool> g_lookUpEnabled{true};
 constexpr uint32_t kFollowLeaderStep = 0x003081E0u;
 constexpr uint32_t kCameraLookAt = 0xE0u;
 constexpr uint32_t kCameraEye = 0xF0u;
-constexpr uint32_t kCharaX = 0x70u, kCharaZ = 0x78u;
+constexpr uint32_t kCharaX = 0x70u, kCharaY = 0x74u, kCharaZ = 0x78u;
+// The eye is kept this far above the leader's feet (half a metre): where it would go
+// lower (tilted down onto a floor the game's ground test misses, as in the Daytron
+// hall) it slides in along its line to what it looks at instead, so pushing down
+// brings it nearer, as a modern camera does, rather than through the floor.
+constexpr float kEyeAboveFeet = 10.0f;
+// And no nearer than this to what it looks at (a metre and a half).
+constexpr float kNearestEye = 30.0f;
 // A move past this in one frame is a warp, not a step.
 constexpr float kMostStep = 120.0f;
 PS2Runtime::RecompiledFunction g_followLeaderStep = nullptr;
@@ -368,6 +375,34 @@ void afterFollowStep(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t data
         g_trueAt[1] = at[2];
         g_lagCamera = camera;
         shiftCamera(rdram, camera, g_lag[0], g_lag[1]);
+    }
+    // The ground limit.
+    if (const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
+        camera != 0u && camera + 0x300u <= PS2_RAM_SIZE && leader != 0u && leader + 0x80u <= PS2_RAM_SIZE)
+    {
+        float at[3], eye[3], feet = 0.0f;
+        std::memcpy(at, rdram + camera + kCameraLookAt, sizeof(at));
+        std::memcpy(eye, rdram + camera + kCameraEye, sizeof(eye));
+        std::memcpy(&feet, rdram + leader + kCharaY, sizeof(feet));
+        const float floor = feet + kEyeAboveFeet;
+        if (std::isfinite(feet) && std::isfinite(eye[1]) && eye[1] < floor && at[1] > floor)
+        {
+            // Along the line from what it looks at to the eye, to where it is at floor height.
+            const float t = (at[1] - floor) / (at[1] - eye[1]);
+            const float d[3] = {eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]};
+            const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            float keep = std::clamp(t, 0.0f, 1.0f);
+            if (length > 0.0f && keep * length < kNearestEye)
+            {
+                keep = std::min(1.0f, kNearestEye / length);
+            }
+            for (int i = 0; i < 3; ++i)
+            {
+                eye[i] = at[i] + d[i] * keep;
+            }
+            eye[1] = std::max(eye[1], floor);
+            std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
+        }
     }
     if (camera != 0u && camera + kCameraFlags + 4u <= PS2_RAM_SIZE && had == 0u)
     {
@@ -452,6 +487,7 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     rg::hooks::callThen(g_followLeaderStep, rdram, ctx, runtime, &afterFollowStep, (camera & 0x1FFFFFFCu) | had);
 }
 float g_pull = 0.0f;
+constexpr float kTurnEase = 0.05f;
 
 struct OrbitCall
 {
@@ -525,6 +561,26 @@ void cameraOrbitControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         for (float &value : turn)
         {
             value *= factor;
+        }
+        // Eased: a turn starts and stops over about a twentieth of a second, so keys
+        // (all or nothing) turn the camera with some weight instead of snapping.
+        static float eased[2] = {0.0f, 0.0f};
+        static auto clock = std::chrono::steady_clock::now();
+        const auto now = std::chrono::steady_clock::now();
+        const float seconds = std::clamp(std::chrono::duration<float>(now - clock).count(), 0.0f, 0.1f);
+        clock = now;
+        if (g_modernCamera.load(std::memory_order_relaxed))
+        {
+            const float follow = 1.0f - std::exp(-seconds / kTurnEase);
+            for (int i = 0; i < 2; ++i)
+            {
+                eased[i] += (turn[i] - eased[i]) * follow;
+                if (turn[i] == 0.0f && std::fabs(eased[i]) < 1.0e-3f)
+                {
+                    eased[i] = 0.0f;
+                }
+                turn[i] = eased[i];
+            }
         }
     }
     g_orbit.active = false;
