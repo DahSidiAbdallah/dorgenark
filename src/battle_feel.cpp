@@ -79,7 +79,9 @@ PS2Runtime::RecompiledFunction g_padRead = nullptr;
 PS2Runtime::RecompiledFunction g_addActMove = nullptr;
 PS2Runtime::RecompiledFunction g_onHit = nullptr;
 PS2Runtime::RecompiledFunction g_timeStep = nullptr;
-std::atomic<bool> g_dodge{true};
+// Off and out of the menus (Dah 2026-11-21: clunky, doesn't work; remove unless done
+// properly, with a real animation). The code stays for that.
+std::atomic<bool> g_dodge{false};
 std::atomic<bool> g_hitStop{true};
 Clock::time_point g_r2Down{};
 bool g_r2Held = false;

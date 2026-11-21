@@ -466,7 +466,7 @@ void applyGameOption(const std::string &key, bool on)
     else if (key == "snappy_moves")
         rg::smoothmove::setSnappy(on);
     else if (key == "dodge")
-        rg::battlefeel::setDodge(on);
+        rg::battlefeel::setDodge(false); // removed 2026-11-21 (Dah): an old setting stays off
     else if (key == "hit_stop")
         rg::battlefeel::setHitStop(on);
     else if (key == "rumble")
@@ -916,7 +916,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"dodge", "Dodge",
          "In battle, tapping the sprint button (R2) hops the leader away along the stick, or back with the "
          "stick at rest. Holding it still sprints.",
-         true},
+         false},
         {"hit_stop", "Hit impact",
          "A blow that lands freezes the fight for a split second, the leader's own hits and the hits taken: "
          "attacks feel heavier.",

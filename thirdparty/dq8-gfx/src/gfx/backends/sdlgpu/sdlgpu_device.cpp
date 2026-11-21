@@ -1,5 +1,8 @@
 #include "gfx/backends/sdlgpu/sdlgpu_device.h"
 
+#include <cstdio>
+#include <fstream>
+
 #include "gs_draw.frag.spv.h"
 #include "gs_draw.frag.dstcopy.spv.h"
 #include "gs_draw.frag.dual.spv.h"
@@ -338,11 +341,93 @@ bool SdlGpuDevice::create(std::string &error) {
         destroy();
         return false;
     }
+    startWarmUp();
     return true;
+}
+
+namespace {
+constexpr uint32_t kPipelineListMagic = 0x4C505147u; // "GQPL"
+const char *pipelineListPath() {
+    const char *value = std::getenv("DQ8_GFX_PIPELINE_LIST");
+    return value && *value ? value : "cache/pipelines.bin";
+}
+} // namespace
+
+void SdlGpuDevice::startWarmUp() {
+    if (std::getenv("DQ8_GFX_NO_WARM_UP"))
+        return;
+    std::vector<GsPipelineKey> keys;
+    {
+        std::ifstream in(pipelineListPath(), std::ios::binary);
+        uint32_t header[2] = {};
+        if (in.read(reinterpret_cast<char *>(header), sizeof(header)) && header[0] == kPipelineListMagic &&
+            header[1] == sizeof(GsPipelineKey)) {
+            GsPipelineKey key;
+            while (in.read(reinterpret_cast<char *>(&key), sizeof(key)))
+                keys.push_back(key);
+        }
+    }
+    if (keys.empty())
+        return;
+    m_warmStop.store(false);
+    m_warmThread = std::thread([this, keys = std::move(keys)] {
+        const auto started = std::chrono::steady_clock::now();
+        size_t built = 0u, slow = 0u;
+        for (const GsPipelineKey &key : keys) {
+            if (m_warmStop.load(std::memory_order_relaxed))
+                break;
+            {
+                std::lock_guard lock(m_pipelineMutex);
+                if (m_pipelines.count(key))
+                    continue;
+            }
+            std::string error;
+            const auto one = std::chrono::steady_clock::now();
+            SDL_GPUGraphicsPipeline *made = createPipeline(key, error);
+            if (!made)
+                continue;
+            if (std::chrono::steady_clock::now() - one > std::chrono::milliseconds(50))
+                ++slow;
+            std::lock_guard lock(m_pipelineMutex);
+            if (!m_pipelines.emplace(key, made).second)
+                SDL_ReleaseGPUGraphicsPipeline(m_device, made);
+            else
+                ++built;
+        }
+        std::fprintf(stderr, "[gfx] pipelines warmed up: %zu of %zu listed in %.0f ms (%zu compiled cold)\n",
+                     built, keys.size(),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(), slow);
+    });
+}
+
+void SdlGpuDevice::notePipeline(const GsPipelineKey &key) {
+    std::lock_guard lock(m_listMutex);
+    const char *path = pipelineListPath();
+    bool fresh = false;
+    {
+        std::ifstream in(path, std::ios::binary);
+        uint32_t header[2] = {};
+        fresh = !in.read(reinterpret_cast<char *>(header), sizeof(header)) || header[0] != kPipelineListMagic ||
+                header[1] != sizeof(GsPipelineKey);
+    }
+    std::ofstream out(path, std::ios::binary | (fresh ? std::ios::trunc : std::ios::app));
+    if (!out)
+        return;
+    if (fresh) {
+        const uint32_t header[2] = {kPipelineListMagic, static_cast<uint32_t>(sizeof(GsPipelineKey))};
+        out.write(reinterpret_cast<const char *>(header), sizeof(header));
+    }
+    GsPipelineKey clean;
+    std::memset(static_cast<void *>(&clean), 0, sizeof(clean));
+    clean = key;
+    out.write(reinterpret_cast<const char *>(&clean), sizeof(clean));
 }
 
 void SdlGpuDevice::destroy() {
     m_framebufferFetch = false;
+    m_warmStop.store(true);
+    if (m_warmThread.joinable())
+        m_warmThread.join();
     if (!m_device)
         return;
     cancelPending();
@@ -926,8 +1011,30 @@ bool SdlGpuDevice::expandIndexed8(SDL_GPUTexture *target, const uint32_t *palett
 SDL_GPUGraphicsPipeline *SdlGpuDevice::pipeline(const GsPipelineKey &key, std::string &error) {
     if (!m_device)
         return nullptr;
-    if (auto found = m_pipelines.find(key); found != m_pipelines.end())
-        return found->second;
+    {
+        std::lock_guard lock(m_pipelineMutex);
+        if (auto found = m_pipelines.find(key); found != m_pipelines.end())
+            return found->second;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    SDL_GPUGraphicsPipeline *made = createPipeline(key, error);
+    m_pipelineCreateNanos += static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
+    if (!made)
+        return nullptr;
+    {
+        std::lock_guard lock(m_pipelineMutex);
+        const auto [at, inserted] = m_pipelines.emplace(key, made);
+        if (!inserted) {
+            SDL_ReleaseGPUGraphicsPipeline(m_device, made);
+            return at->second;
+        }
+    }
+    notePipeline(key);
+    return made;
+}
+
+SDL_GPUGraphicsPipeline *SdlGpuDevice::createPipeline(const GsPipelineKey &key, std::string &error) {
 
     static constexpr std::array<SDL_GPUVertexAttribute, 5> kAttributes{{
         {0u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(GsGpuVertex, x)},
@@ -993,15 +1100,11 @@ SDL_GPUGraphicsPipeline *SdlGpuDevice::pipeline(const GsPipelineKey &key, std::s
     info.target_info.has_depth_stencil_target = key.hasDepth != 0u;
     info.target_info.depth_stencil_format = static_cast<SDL_GPUTextureFormat>(key.depthFormat);
 
-    const auto started = std::chrono::steady_clock::now();
     SDL_GPUGraphicsPipeline *pipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
-    m_pipelineCreateNanos += static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
     if (!pipeline) {
         error = std::string("SDL_CreateGPUGraphicsPipeline: ") + SDL_GetError();
         return nullptr;
     }
-    m_pipelines.emplace(key, pipeline);
     return pipeline;
 }
 

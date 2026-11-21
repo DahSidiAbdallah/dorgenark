@@ -10,7 +10,10 @@
 
 #include <array>
 #include <cstdint>
+#include <atomic>
 #include <deque>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -271,7 +274,10 @@ public:
     // parameters never vary.
     SDL_GPUSampler *sampler() const { return m_sampler; }
 
-    size_t pipelineCount() const { return m_pipelines.size() + (m_reinterpretPipeline ? 1u : 0u) + (m_displayPipeline ? 1u : 0u); }
+    size_t pipelineCount() const {
+        std::lock_guard lock(m_pipelineMutex);
+        return m_pipelines.size() + (m_reinterpretPipeline ? 1u : 0u) + (m_displayPipeline ? 1u : 0u);
+    }
     // Nanoseconds spent in SDL_CreateGPUGraphicsPipeline for draw pipelines:
     // each new state combination compiles one, a hitch the first time it is
     // drawn (Rogue Galaxy: added, for the stats line).
@@ -342,6 +348,18 @@ private:
     std::deque<Submission> m_inFlight;
     std::unordered_map<GsPipelineKey, SDL_GPUGraphicsPipeline *, GsPipelineKeyHash> m_pipelines;
     uint64_t m_pipelineCreateNanos = 0u;
+    // Warm-up (Rogue Galaxy: added): every pipeline made is listed in a file
+    // (DQ8_GFX_PIPELINE_LIST, default cache/pipelines.bin), and at the next
+    // start a thread builds the listed ones, so a pipeline the driver has
+    // to compile cold (300-400 ms each when its cache lost them) does it
+    // then, not in the middle of a fight. m_pipelineMutex guards m_pipelines.
+    SDL_GPUGraphicsPipeline *createPipeline(const GsPipelineKey &key, std::string &error);
+    void startWarmUp();
+    void notePipeline(const GsPipelineKey &key);
+    mutable std::mutex m_pipelineMutex;
+    std::mutex m_listMutex;
+    std::thread m_warmThread;
+    std::atomic<bool> m_warmStop{false};
 };
 
 // Upload transfer buffers for the pending command buffer (Rogue Galaxy:

@@ -142,7 +142,6 @@ constexpr Description kDescriptions[] = {
     {"more_combos", "Mid-combo: toward to dash in, away to finish."},
     {"roaming", "See battles coming: no random encounters."},
     {"snappy_moves", "Start, stop and turn pace faster."},
-    {"dodge", "Tap [r2] in battle to hop away."},
     {"hit_stop", "Blows freeze the fight for a split second."},
     {"sword_gun_chain", "Shoot in the middle of a sword swing."},
     {"input_prompts", "Automatic follows what you used last."},
@@ -208,7 +207,6 @@ constexpr Row kBattleFeel[] = {
     {"lock_reticle", "Lock-On Marker", Kind::Switch, ""},
     {"more_combos", "More Combos", Kind::Switch, ""},
     {"roaming", "Roaming Battles", Kind::Switch, ""},
-    {"dodge", "Dodge", Kind::Switch, ""},
     {"hit_stop", "Hit Impact", Kind::Switch, ""},
     {"snappy_moves", "Snappy Moves", Kind::Switch, ""},
 };

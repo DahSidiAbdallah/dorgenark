@@ -126,6 +126,36 @@ uint32_t g_galaxyScene = 0u;
 std::atomic<bool> g_galaxyHere{false};
 // The story's own flight is pending: the button is there, and says so.
 bool g_galaxyBlocked = false;
+// Travel from a transporter must not skip the story (Dah 2026-11-21: with the three Key
+// Pieces he flew straight to Rosa and the bridge scene where Zegram takes them never
+// played). The story moves through the progress setters (ProgressSetByCode, ProgressValueSet,
+// ProgressSlotSet, ProgressSetChapter); after any of them, or after loading a save, Travel
+// waits for a visit to the ship's helm (its own space menu, request 0x13 not from us), so
+// whatever the bridge has to show plays first.
+constexpr uint32_t kProgressSetters[] = {0x003CCF10u, 0x003CD020u, 0x003CD130u, 0x003CD480u};
+PS2Runtime::RecompiledFunction g_progressSetters[std::size(kProgressSetters)] = {};
+PS2Runtime::RecompiledFunction g_pushBackHook = nullptr;
+std::atomic<bool> g_storyMoved{true};
+bool g_ourGalaxy = false;
+template <size_t Index>
+void progressSet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (!g_storyMoved.exchange(true, std::memory_order_relaxed))
+    {
+        std::fprintf(stderr, "[story] progress set (%zu: %d, %d): Travel waits for the helm\n", Index,
+                     static_cast<int32_t>(getRegU32(ctx, 4)), static_cast<int32_t>(getRegU32(ctx, 5)));
+    }
+    g_progressSetters[Index](rdram, ctx, runtime);
+}
+void pushBack(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (getRegU32(ctx, 4) == 0x13u && !g_ourGalaxy && g_storyMoved.exchange(false, std::memory_order_relaxed))
+    {
+        std::fprintf(stderr, "[story] the helm's space menu: Travel allowed again\n");
+    }
+    g_ourGalaxy = false;
+    g_pushBackHook(rdram, ctx, runtime);
+}
 uint32_t g_lastPad = 0u;
 
 uint32_t readU32(const uint8_t *rdram, uint32_t address);
@@ -292,6 +322,10 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             if (here && pressed && g_galaxyBlocked)
             {
                 rg::landingmarker::showNote("Can't leave right now", 3.0f);
+            }
+            else if (here && pressed && g_storyMoved.load(std::memory_order_relaxed))
+            {
+                rg::landingmarker::showNote("Visit the Dorgenark's helm first", 3.0f);
             }
             else if (here && pressed && now - g_fieldSince > kFieldSettle)
             {
@@ -464,6 +498,7 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             setReg(ctx, 4, kRequestSpaceMenu);
             setReg(ctx, 5, 0xFFFFFFFFu);
             setReg(ctx, 31, g_returnTo);
+            g_ourGalaxy = true;
             ctx->pc = kPushBack;
             return;
         }
@@ -483,7 +518,9 @@ void pushWarp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     static const bool log = std::getenv("RG_WARP_LOG") != nullptr;
     if (log)
     {
-        std::fprintf(stderr, "[rg] warp request from %08X\n", ra);
+        std::fprintf(stderr, "[rg] warp request from %08X: a0 %d a1 %X a2 %d a3 %d\n", ra,
+                     static_cast<int32_t>(getRegU32(ctx, 4)), getRegU32(ctx, 5),
+                     static_cast<int32_t>(getRegU32(ctx, 6)), static_cast<int32_t>(getRegU32(ctx, 7)));
     }
     for (const uint32_t teleport : kTeleportReturns)
     {
@@ -549,6 +586,17 @@ void install(PS2Runtime &runtime)
     if (const char *value = std::getenv("RG_AUTOSAVE_NOW"))
     {
         g_testNow = *value != '0';
+    }
+    {
+        const auto hookSetters = [&]<size_t... I>(std::index_sequence<I...>) {
+            return (rg::timing::hookFunction(runtime, kProgressSetters[I], &progressSet<I>, g_progressSetters[I]) && ...);
+        };
+        if (!hookSetters(std::make_index_sequence<std::size(kProgressSetters)>{}) ||
+            !rg::timing::hookFunction(runtime, kPushBack, &pushBack, g_pushBackHook))
+        {
+            std::fprintf(stderr, "[rg] Travel can't follow the story: it stays as it was\n");
+            g_storyMoved.store(false);
+        }
     }
     if (!rg::timing::hookFunction(runtime, kPushWarp, &pushWarp, g_pushWarp))
     {
