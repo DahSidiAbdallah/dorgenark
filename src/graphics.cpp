@@ -527,6 +527,7 @@ void applyGameNumber(const std::string &key, int value)
 std::atomic<unsigned> g_f9Presses{0u};
 std::atomic<unsigned> g_f10Presses{0u};
 std::atomic<unsigned> g_f7Presses{0u};
+std::atomic<unsigned> g_f8Presses{0u};
 // F6 turns the free camera on or off.
 std::atomic<unsigned> g_f6Presses{0u};
 // The longest gap between two pump() calls since the stats line last printed
@@ -558,6 +559,10 @@ bool SDLCALL countMarkKeys(void *, SDL_Event *event)
         else if (event->key.scancode == SDL_SCANCODE_F7)
         {
             g_f7Presses.fetch_add(1u, std::memory_order_relaxed);
+        }
+        else if (event->key.scancode == SDL_SCANCODE_F8)
+        {
+            g_f8Presses.fetch_add(1u, std::memory_order_relaxed);
         }
         else if (event->key.scancode == SDL_SCANCODE_F6 && !(g_menu && g_menu->capturingBinding()))
         {
@@ -633,6 +638,12 @@ bool pump(void *userData)
         rg::landingmarker::showNote("Frame saved (F7)", 2.0f);
         debug::requestFrameCapture();
         rg::timing::requestStateReport();
+    }
+    // F8 under RenderDoc (Capture-Run.bat): the next frame is captured, every
+    // GPU step of it, for timing offline. Without RenderDoc, nothing.
+    if (g_f8Presses.exchange(0u, std::memory_order_relaxed) != 0u && debug::renderdocCaptureNow())
+    {
+        rg::landingmarker::showNote("Frame captured (F8)", 2.0f);
     }
     // F10 writes the stall watchdog's report now (the guest threads, their
     // waits, the host stacks), for a freeze that keeps flipping.

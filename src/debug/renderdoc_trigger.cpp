@@ -18,6 +18,39 @@
 namespace rg::debug
 {
 
+namespace
+{
+#if defined(_WIN32)
+// RENDERDOC_GetAPI(eRENDERDOC_API_Version_1_0_0 = 10000): the API is a table of
+// function pointers; TriggerCapture is its sixteenth (renderdoc_app.h).
+void **renderdocApi()
+{
+    HMODULE module = GetModuleHandleA("renderdoc.dll");
+    if (!module)
+        return nullptr;
+    using GetApi = int (*)(int, void **);
+    const auto getApi = reinterpret_cast<GetApi>(GetProcAddress(module, "RENDERDOC_GetAPI"));
+    void **api = nullptr;
+    if (!getApi || getApi(10000, reinterpret_cast<void **>(&api)) != 1)
+        return nullptr;
+    return api;
+}
+#endif
+} // namespace
+
+bool renderdocCaptureNow()
+{
+#if defined(_WIN32)
+    if (void **api = renderdocApi())
+    {
+        reinterpret_cast<void (*)()>(api[15])();
+        std::fprintf(stderr, "[renderdoc] F8: capture of the next frame\n");
+        return true;
+    }
+#endif
+    return false;
+}
+
 void renderdocTick()
 {
 #if defined(_WIN32)
