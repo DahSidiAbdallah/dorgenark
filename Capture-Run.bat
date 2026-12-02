@@ -14,4 +14,4 @@ if not exist %RD% (
   pause
   exit /b 1
 )
-%RD% capture -d "%~dp0" -c "%~dp0build\captures\rd" "%~dp0build\game\src\roguegalaxy.exe" "disc\SCUS_974.90" 2> "%~dp0build\last-run.log"
+%RD% capture -d "%~dp0." -c "%~dp0build\captures\rd" "%~dp0build\game\src\roguegalaxy.exe" "disc\SCUS_974.90" 2> "%~dp0build\last-run.log"
