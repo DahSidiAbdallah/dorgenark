@@ -1373,6 +1373,10 @@ bool GsTargetCache::refreshRegion(GsSurface &surface, const GsRegion &region, st
     }
     if (!owned && !surface.needsUpload.empty() && surface.needsUpload.intersects(region))
         return refresh(surface, error);
+    return applyCpuPatchesIn(surface, region, error);
+}
+
+bool GsTargetCache::applyCpuPatchesIn(GsSurface &surface, const GsRegion &region, std::string &error) {
     if (surface.cpuPatches.empty())
         return true;
     std::vector<GsRegion> keep, apply;
@@ -1455,7 +1459,14 @@ bool GsTargetCache::importColorPages(GsSurface &surface,
     if (!applyCpuPatches(surface, error)) return false;
     GsPageSet gpuPages = surface.ownedPages;
     for (auto *source : sources) {
-        if (!applyCpuPatches(*source, error)) return false;
+        // Only the source's patches over the pages copied from it (Rogue
+        // Galaxy: changed, 2026-12-02): an effect buffer inside a larger
+        // target's area applied all of that target's pending patches before
+        // each strip of a blur, 13 copies at 5x for every strip, every frame.
+        // The patches lie in pages the source owns; those not copied stay
+        // pending until something reads them.
+        const GsPageSet taken = source->ownedPages & surface.pages;
+        if (taken.any() && !applyCpuPatchesIn(*source, regionForPages(*source, taken), error)) return false;
         gpuPages |= source->ownedPages;
     }
     // Import CPU pages around the GPU-owned pages, then fill those holes with
@@ -1760,6 +1771,28 @@ bool GsTargetCache::patchNative(GsSurface &surface, const GsRegion &region, std:
 
 bool GsTargetCache::applyCpuPatches(GsSurface &surface, std::string &error) {
     if (surface.cpuPatches.empty()) return true;
+    // Patches that tile a rectangle go as one (Rogue Galaxy: added, 2026-12-02):
+    // addCpuPatch joins a rectangle only to the last ones it meets, so a page
+    // import's rows of pages stayed separate rows, and each became its own
+    // upload and blit at the target's scale (13 in a row for one import).
+    // Two join when they share a whole edge, which is exactly their union.
+    for (bool joined = surface.cpuPatches.size() <= 64u; joined && surface.cpuPatches.size() > 1u;) {
+        joined = false;
+        auto &patches = surface.cpuPatches;
+        for (size_t i = 0u; i < patches.size() && !joined; ++i) {
+            for (size_t j = i + 1u; j < patches.size(); ++j) {
+                const GsRegion &a = patches[i], &b = patches[j];
+                const bool column = a.x0 == b.x0 && a.x1 == b.x1 && (a.y1 == b.y0 || b.y1 == a.y0);
+                const bool row = a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0);
+                if (column || row) {
+                    patches[i].merge(b);
+                    patches.erase(patches.begin() + static_cast<std::ptrdiff_t>(j));
+                    joined = true;
+                    break;
+                }
+            }
+        }
+    }
     // Patches are in GS pixels; an upscaled surface takes each as a
     // scale x scale block, like an upload of the whole surface would.
     const uint32_t scale = std::max(surface.scale, 1u);

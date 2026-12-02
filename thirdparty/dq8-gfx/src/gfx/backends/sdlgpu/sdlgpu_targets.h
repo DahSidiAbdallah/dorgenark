@@ -325,6 +325,8 @@ private:
     std::function<void(GsSurface &)> m_depthLossHook;
     bool resolveSurfaces(const std::vector<GsSurface *> &surfaces, std::string &error);
     bool applyCpuPatches(GsSurface &surface, std::string &error);
+    // Only the patches that meet `region`; the rest stay pending (Rogue Galaxy: added).
+    bool applyCpuPatchesIn(GsSurface &surface, const GsRegion &region, std::string &error);
     bool importColorPages(GsSurface &surface, const std::vector<GsSurface *> &sources,
                            std::string &error);
     bool resolveSurface(GsSurface &surface, std::string &error);
