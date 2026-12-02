@@ -5823,13 +5823,18 @@ void SdlGpuBackend::Initialize(uint8_t *vram, uint32_t vramSize) {
     // buffers, 192x192 at 0x2C40 (a zoom streak, twenty passes of it added
     // to itself a frame) and 0x3800 (a glow, six), at scale N, 2 unless set;
     // 0 keeps them at the scene's; and the bloom buffer at 0x2A00 (see
-    // GsTargetCache). DQ8_GFX_EFFECT_BASES=hex,hex names others.
+    // GsTargetCache). DQ8_GFX_EFFECT_BASES=hex,hex names others. Since
+    // 2026-12-02 also 0x2D60 (the buffer the full-screen overlay composites
+    // from) and 0x2A40 (a blur view inside the scene's area): 953 -> 889 ms of
+    // GPU a second at 5x in a field scene, pictures alike. The scene itself
+    // (0x2A00) stays at full scale: at 2x Jaster's sword was drawn misplaced.
+    // DQ8_GFX_EFFECT_BASES=2c40,3800 for the old set.
     {
         const char *scaleValue = std::getenv("DQ8_GFX_EFFECT_SCALE");
         const uint32_t effectScale = scaleValue ? static_cast<uint32_t>(std::strtoul(scaleValue, nullptr, 10)) : 2u;
         std::vector<uint32_t> bases;
         const char *baseValue = std::getenv("DQ8_GFX_EFFECT_BASES");
-        for (const char *cursor = baseValue ? baseValue : "2c40,3800"; *cursor;) {
+        for (const char *cursor = baseValue ? baseValue : "2c40,3800,2d60,2a40"; *cursor;) {
             char *end = nullptr;
             const unsigned long base = std::strtoul(cursor, &end, 16);
             if (end == cursor)

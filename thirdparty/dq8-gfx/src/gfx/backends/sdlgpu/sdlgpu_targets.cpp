@@ -465,7 +465,7 @@ GsSurface *GsTargetCache::acquire(uint32_t base,
     // passes a frame with the GPU at 99%; at 2x 6x went from 56 fps to 61, the
     // picture alike. DQ8_GFX_EFFECT_WIDE=1 lets any named buffer be wide.
     static const bool anyWidth = std::getenv("DQ8_GFX_EFFECT_WIDE") != nullptr;
-    if (m_effectScale != 0u && !depth && (wantWidth <= 256u || anyWidth || base == 0x2a00u) &&
+    if (m_effectScale != 0u && !depth && (wantWidth <= 256u || anyWidth || base == 0x2a00u || base == 0x2d60u || base == 0x2a40u) &&
         std::find(m_effectBases.begin(), m_effectBases.end(), base) != m_effectBases.end())
         created->scale = std::min(m_scale, m_effectScale);
     // Native scaling, as PCSX2's for Rogue Galaxy: the small buffers its effects paint
