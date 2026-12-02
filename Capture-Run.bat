@@ -8,6 +8,8 @@ rem saves; the log goes to build\last-run.log as always. (RenderDoc can't
 rem follow "Rogue Galaxy.exe" into the game, so this starts the game itself.)
 cd /d "%~dp0"
 set DQ8_GFX_GPU_TIMES=1
+rem The once-a-second stats lines the launcher turns on.
+set DQ8_GFX_STATS_EVERY=60
 set RD="C:\Program Files\RenderDoc\renderdoccmd.exe"
 if not exist %RD% (
   echo RenderDoc is not installed: winget install BaldurKarlsson.RenderDoc

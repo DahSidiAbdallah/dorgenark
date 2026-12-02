@@ -3369,7 +3369,14 @@ struct SdlGpuBackend::Impl {
                     const char *value = std::getenv("DQ8_GFX_ANISO");
                     return !value ? 1 : (*value == '0' ? 0 : (std::strcmp(value, "ab") == 0 ? 2 : 1));
                 }();
-                if (!state.prim.fst && (anisoMode == 1 || (anisoMode == 2 && (stats.presents & 1u) == 0u)))
+                // Not for blended draws (Rogue Galaxy: changed, 2026-12-02): the effects'
+                // see-through pieces (Lilika's Warrior Cry: rings flat on the ground,
+                // many layers over the screen) took half the GPU's time at 5x with up to
+                // six bilinear taps a pixel, for no visible gain on soft effect art.
+                // Floors and walls, drawn opaque, keep it. DQ8_GFX_ANISO_BLENDED=1 for all.
+                static const bool anisoBlended = std::getenv("DQ8_GFX_ANISO_BLENDED") != nullptr;
+                if (!state.prim.fst && (anisoBlended || !draw.pipeline.blendEnabled) &&
+                    (anisoMode == 1 || (anisoMode == 2 && (stats.presents & 1u) == 0u)))
                     control |= kFragFlagAniso;
                 // The map picture's draw to the screen, marked by the game side with a
                 // vertex colour of g == r - 1, b == r - 3 or r - 4 (square_minimap.cpp):
@@ -3717,13 +3724,14 @@ struct SdlGpuBackend::Impl {
         const bool textured = (batch.fragmentUniforms.control[0] & kFragFlagTme) != 0u;
         const bool big = uint64_t(batch.written.width()) * batch.written.height() * 2u >=
                          uint64_t(batch.color->width) * batch.color->height;
-        char label[48];
+        char label[64];
         const uint32_t c0 = batch.fragmentUniforms.control[0], c3 = batch.fragmentUniforms.control[3];
         if (textured) {
-            std::snprintf(label, sizeof(label), "%05x %s%s%s%s s%.0f w%u%u f%.0f %s%s%s t%u", batch.color->base, batch.depth ? "3D" : "2D",
+            std::snprintf(label, sizeof(label), "%05x %s%s%s%s s%.0f w%u%u f%.0f %s%s%s%s t%u", batch.color->base, batch.depth ? "3D" : "2D",
                           batch.native ? " mesh" : "", batch.feedback ? " fb" : "", batch.pipeline.blendEnabled ? " bl" : "",
                           batch.fragmentUniforms.misc[1], c3 & 3u, (c3 >> 2u) & 3u, batch.fragmentUniforms.misc[2],
                           (c0 & kFragFlagLinear) ? "L" : "P", (c0 & kFragFlagFst) ? " uv" : " stq", (c0 & kFragFlagNativeGrid) ? " g" : "",
+                          (c0 & kFragFlagAniso) ? " an" : "",
                           batch.fragmentUniforms.control[2]);
             return label;
         }
