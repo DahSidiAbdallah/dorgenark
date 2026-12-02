@@ -1164,8 +1164,29 @@ bool GsTextureCache::resolveSource(const GsTextureKey &key, const GsRegion &regi
     GsPageSet pages = staleTexelPages(key, region);
     if (exclude)
         pages &= ~*exclude;
+    const GsPageSet texelOnly = pages;
     markClutReads(key, pages);
-    return m_targets.resolve(pages, error);
+    const uint64_t before = m_targets.stats().colorResolves;
+    const bool ok = m_targets.resolve(pages, error);
+    // Which textures make the GPU's work come back to the CPU (Rogue Galaxy:
+    // added, 2026-12-02: abilities slowed to 50 fps waiting about 7 ms a frame
+    // on these): a line for each new texture and palette that did, whether
+    // its texels or only its palette were the target's. DQ8_GFX_NO_READBACK_LOG=1
+    // for none.
+    if (m_targets.stats().colorResolves != before) {
+        static const bool quiet = std::getenv("DQ8_GFX_NO_READBACK_LOG") != nullptr;
+        static std::unordered_set<uint64_t> seen;
+        const uint64_t id = (uint64_t(key.tbp0) << 40) ^ (uint64_t(key.psm) << 32) ^ (uint64_t(key.cbp) << 12) ^
+                            (uint64_t(key.width) << 4) ^ key.height;
+        if (!quiet && seen.size() < 64u && seen.insert(id).second) {
+            std::fprintf(stderr,
+                         "[readback] texture tbp=%05x tbw=%u psm=%02x %ux%u region %ux%u, palette cbp=%05x cpsm=%02x: "
+                         "%s from a target\n",
+                         key.tbp0, key.tbw, key.psm, key.width, key.height, region.width(), region.height(), key.cbp,
+                         key.cpsm, m_targets.ownsAny(texelOnly) ? "texels" : "palette only");
+        }
+    }
+    return ok;
 }
 
 void GsTextureCache::markClutReads(const GsTextureKey &key, GsPageSet &pages) const {
