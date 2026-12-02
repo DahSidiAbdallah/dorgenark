@@ -5,7 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <mutex>
+#include <optional>
 
 #include "ps2_host_present.h"
 #include "ps2_runtime.h"
@@ -52,10 +54,15 @@ public:
         // Queued behind the flip's copy: it shows exactly that frame.
         GSPresentationTicket ticket = m_inner->PreparePresentation(request);
         std::lock_guard lock(m_mutex);
-        // A frame the presenter has not taken yet is dropped for the newer one.
-        m_pending = std::move(ticket);
+        // From upstream (9c2a44f, b477676, 6e44109): up to two flips are held and
+        // the presenter takes the newest one already done, else the oldest.
+        // Taking only the newest locked the display to half rate once the GS
+        // worker ran a frame behind (the presenter waited two frames for a flip
+        // just queued, and the one between was replaced unseen).
+        m_flips.push_back(std::move(ticket));
+        prune();
         m_lastFlip = Clock::now();
-        m_hasPending.store(static_cast<bool>(m_pending), std::memory_order_release);
+        m_hasPending.store(!m_flips.empty(), std::memory_order_release);
     }
 
     // A flip waits for the presenter to take it. Every pass of the presenter
@@ -63,7 +70,19 @@ public:
     bool hasPending() const { return m_hasPending.load(std::memory_order_acquire); }
 
     void Initialize(uint8_t *vram, uint32_t vramSize) override { m_inner->Initialize(vram, vramSize); }
-    void Reset() override { m_inner->Reset(); }
+    void Reset() override
+    {
+        {
+            std::lock_guard lock(m_mutex);
+            m_flips.clear();
+            m_hasPending.store(false, std::memory_order_release);
+        }
+        m_inner->Reset();
+    }
+    bool IsPresentationReady(const GSPresentationTicket &ticket) const override
+    {
+        return m_inner->IsPresentationReady(ticket);
+    }
     void SubmitNativeMesh(const GSNativeMesh &mesh, const GSDrawState &state) override
     {
         m_inner->SubmitNativeMesh(mesh, state);
@@ -129,13 +148,18 @@ public:
             m_haveRequest = true;
             if (Clock::now() - m_lastFlip < kFlipTimeout)
             {
-                GSPresentationTicket ticket = std::move(m_pending);
-                m_pending.reset();
-                m_hasPending.store(false, std::memory_order_release);
+                GSPresentationTicket ticket;
+                if (!m_flips.empty())
+                {
+                    const size_t take = newestReady().value_or(0u);
+                    ticket = std::move(m_flips[take]);
+                    m_flips.erase(m_flips.begin(), m_flips.begin() + static_cast<std::ptrdiff_t>(take) + 1);
+                }
+                m_hasPending.store(!m_flips.empty(), std::memory_order_release);
                 t_nothingToPresent = !ticket;
                 return ticket;
             }
-            m_pending.reset();
+            m_flips.clear();
             m_hasPending.store(false, std::memory_order_release);
         }
         return m_inner->PreparePresentation(request);
@@ -148,7 +172,7 @@ public:
     {
         {
             std::lock_guard lock(m_mutex);
-            m_pending.reset();
+            m_flips.clear();
             m_hasPending.store(false, std::memory_order_release);
         }
         m_inner->CancelPreparedPresentations();
@@ -159,9 +183,47 @@ private:
     std::mutex m_mutex;
     GSPresentationRequest m_lastRequest{};
     bool m_haveRequest = false;
-    GSPresentationTicket m_pending;
+    // The flips not presented yet, oldest first, at most kHeldFlips: each holds
+    // one of the backend's three presentation slots once prepared, and the
+    // presenter holds a third.
+    std::deque<GSPresentationTicket> m_flips;
     Clock::time_point m_lastFlip{};
     std::atomic<bool> m_hasPending{false};
+
+    static constexpr size_t kHeldFlips = 2u;
+
+    // Under m_mutex.
+    std::optional<size_t> newestReady() const
+    {
+        for (size_t i = m_flips.size(); i-- > 0u;)
+        {
+            if (m_inner->IsPresentationReady(m_flips[i]))
+            {
+                return i;
+            }
+        }
+        return std::nullopt;
+    }
+
+    // Under m_mutex: a flip older than one already done is never taken, and past
+    // kHeldFlips the oldest (which the presenter would wait on) and the newest stay.
+    void prune()
+    {
+        if (const std::optional<size_t> ready = newestReady(); ready && *ready > 0u)
+        {
+            m_flips.erase(m_flips.begin(), m_flips.begin() + static_cast<std::ptrdiff_t>(*ready));
+        }
+        // RG_PRESENT_LATEST=1: only the newest flip is held, as before.
+        static const bool latestOnly = [] {
+            const char *value = std::getenv("RG_PRESENT_LATEST");
+            return value && *value && std::strcmp(value, "0") != 0;
+        }();
+        const size_t held = latestOnly ? 1u : kHeldFlips;
+        while (m_flips.size() > held)
+        {
+            m_flips.erase(m_flips.begin() + static_cast<std::ptrdiff_t>(held - 1u));
+        }
+    }
 };
 
 FlipPacedBackend *g_paced = nullptr;
