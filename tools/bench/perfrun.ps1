@@ -21,6 +21,8 @@ $env:RG_INPUT_CLOCK = "pad"
 # Continue, the card, the Autosave row (the cursor starts on it), Yes, the recap.
 $env:RG_INPUT = "300:CROSS:8,500:CROSS:8,700:CROSS:8,820:CROSS:8,1300:CROSS:8"
 $env:DQ8_GFX_STATS_EVERY = "60"
+# Never on screen unless -Visible: the window is created hidden (Dah 2026-12-05).
+if (-not $Visible) { $env:DQ8_GFX_HIDDEN_WINDOW = "1" }
 foreach ($k in $Env.Keys) { Set-Item "Env:$k" $Env[$k] }
 $style = if ($Visible) { "Normal" } else { "Minimized" }
 $p = Start-Process -FilePath $Exe -ArgumentList "disc\SCUS_974.90" -WorkingDirectory $root -PassThru -WindowStyle $style -RedirectStandardError "$out\err.log"

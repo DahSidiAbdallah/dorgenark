@@ -46,6 +46,11 @@ PS2Runtime::RecompiledFunction g_setDir = nullptr;
 std::atomic<bool> g_smoothTurn{true};
 uint32_t g_leader = 0u;
 bool g_probe = false;
+// The stick's way in the world, as PlayerControlUpdate last turned it by the camera,
+// and the control run it was seen in.
+float g_stickWorld[2] = {0.0f, 0.0f};
+uint32_t g_stickFrame = 0u;
+uint32_t g_controlRuns = 0u;
 
 template <typename T>
 bool read(const uint8_t *rdram, uint32_t address, T &out)
@@ -94,6 +99,12 @@ void setDir(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t chara = getRegU32(ctx, 4);
     const uint32_t wanted = getRegU32(ctx, 5) & 0x1FFFFFFFu;
     float target[3] = {}, facing[3] = {};
+    if (getRegU32(ctx, 31) == kStickDirReturn && read(rdram, wanted, target))
+    {
+        g_stickWorld[0] = target[0];
+        g_stickWorld[1] = target[2];
+        g_stickFrame = g_controlRuns;
+    }
     if (g_smoothTurn.load(std::memory_order_relaxed) && getRegU32(ctx, 31) == kStickDirReturn &&
         read(rdram, wanted, target) && read(rdram, chara + kDir, facing))
     {
@@ -181,6 +192,7 @@ void probe(const uint8_t *rdram)
 
 void control(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    ++g_controlRuns;
     g_control(rdram, ctx, runtime);
     if (g_probe)
     {
@@ -201,6 +213,13 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] smooth movement: hooks missing\n");
     }
+}
+
+bool stickWorld(float out[2])
+{
+    out[0] = g_stickWorld[0];
+    out[1] = g_stickWorld[1];
+    return g_stickFrame == g_controlRuns && g_controlRuns != 0u;
 }
 
 uint32_t leader()

@@ -16,4 +16,7 @@ void setSmoothTurning(bool on);
 void setSnappy(bool on);
 // The party's leader as PlayerControlUpdate last found it (exploring and in battle); 0 none.
 uint32_t leader();
+// The stick's way in the world (x, z), turned by the camera, during this frame's
+// player control (false when the stick gave none this frame).
+bool stickWorld(float out[2]);
 } // namespace rg::smoothmove
