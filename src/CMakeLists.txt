@@ -110,6 +110,7 @@ add_executable(roguegalaxy
     battle_hints.cpp
     gun_reload.cpp
     landing_marker.cpp
+    travel_window.cpp
     revelation_storage.cpp
     alchemax_preview.cpp
     alchemax_almanac.cpp

@@ -1,4 +1,5 @@
-﻿#include "square_minimap.h"
+﻿#include "travel_window.h"
+#include "square_minimap.h"
 
 #include <algorithm>
 #include <atomic>
@@ -50,6 +51,7 @@ constexpr uint32_t kPersonShown = 0x56u;
 // The corner map's window, 160 by 144 (MinimapSetNormalView): square here.
 constexpr uint32_t kSetWinSize = 0x00324C50u;
 constexpr int32_t kNormalWidth = 0xA0, kNormalHeight = 0x90, kSquare = 0x90;
+constexpr int32_t kFullWidth = 0x1E0, kFullHeight = 0x180;
 // Zoomed out: the game is given a window larger than the square, which it fills and clips
 // its icons to (a zoom of the picture alone showed past the window, where nothing is filled
 // and the icons are cut), and the composite is brought down to the square on the frame.
@@ -596,6 +598,11 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // a1 and a2 the window's size.
 void setWinSize(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    // The full map's (MinimapSetFullView), shortened for the fast travel's window.
+    if (int32_t(getRegU32(ctx, 5)) == kFullWidth && int32_t(getRegU32(ctx, 6)) == kFullHeight)
+    {
+        ctx->r[6] = _mm_set_epi64x(0, rg::travelwindow::fullMapHeight(kFullHeight));
+    }
     if (g_enabled.load(std::memory_order_relaxed) && int32_t(getRegU32(ctx, 5)) == kNormalWidth &&
         int32_t(getRegU32(ctx, 6)) == kNormalHeight)
     {

@@ -36,6 +36,7 @@
 #include "battle_hints.h"
 #include "gun_reload.h"
 #include "landing_marker.h"
+#include "travel_window.h"
 #include "revelation_storage.h"
 #include "alchemax_preview.h"
 #include "alchemax_almanac.h"
@@ -244,6 +245,7 @@ int run(int argc, char **argv)
     rg::battlehints::install(runtime);
     rg::gunreload::install(runtime);
     rg::landingmarker::install(runtime);
+    rg::travelwindow::install(runtime);
     rg::revelationstorage::install(runtime);
     rg::alchemaxpreview::install(runtime);
     rg::alchemaxalmanac::install(runtime);
