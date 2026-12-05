@@ -100,7 +100,7 @@ constexpr float kFlipAirSeconds = 0.5f;
 float g_flipRise = 0.0f;
 constexpr uint64_t kAskForward = (0x00800000ull << 32) | kLockOn | 0x200ull;  // ATTACK_1, MOVE_CHR_F
 constexpr uint64_t kMoveBits = 0x3ull | 0x4ull | 0x780ull;                     // speeds, stop, the four ways
-constexpr float kStickOut = 0.6f, kStickIn = 0.35f;
+constexpr float kStickOut = 0.5f, kStickIn = 0.3f; // a lighter push counts (Dah: "had to consciously push")
 
 // Hit-stop: when the leader's hit deals damage, or the leader takes some
 // (BattleUnitOnHit, 0x3B2210: a0 the one hit, a1 the hit, its dealer at +0 with +4
@@ -240,8 +240,10 @@ void startDodge(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, ui
         (playingAt & 0x1FFFFFFFu) + sizeof(playingNow) < PS2_RAM_SIZE)
         std::memcpy(playingNow, rdram + (playingAt & 0x1FFFFFFFu), sizeof(playingNow) - 1);
     // Battle motions carry the weapon set first ('1' or '2'); field ones ("立ち") do not, and
-    // have no steps: the battle is over.
+    // have no steps: the battle is over. Not in the battle's opening either ("1戦入"): a
+    // dodge there left the leader without the game's motions for the whole battle.
     if (std::string_view(playingNow).find("\x8F\x9F\x97\x98") != std::string_view::npos ||
+        std::string_view(playingNow).find("\x90\xED\x93\xFC") != std::string_view::npos ||
         (playingNow[0] != '1' && playingNow[0] != '2'))
         return;
     const float length = std::hypot(stick[0], stick[1]);
@@ -347,13 +349,13 @@ void setFlags(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             g_ask = 0u;
         }
         // Asked for: held until the leader may move (the last frame's allowed word,
-        // +0x570, has the stick's movement in it), at most 0.4 s, so a dodge pressed
+        // +0x570, has the stick's movement in it), at most 0.6 s, so a dodge pressed
         // during a swing comes out as the swing lets go.
         if (g_dodgeAsked)
         {
             uint64_t allowed = 0u;
             read(rdram, chara + 0x570u, allowed);
-            if (dodging(now) || now - g_dodgeAskedAt > std::chrono::milliseconds(400))
+            if (dodging(now) || now - g_dodgeAskedAt > std::chrono::milliseconds(600))
                 g_dodgeAsked = false;
             else if ((allowed & kMoving) != 0u)
             {
@@ -432,8 +434,12 @@ void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const std::string_view text(name);
         if (text.find("\x83\x5F\x83\x81") != std::string_view::npos ||  // damage
             text.find("\x90\x81\x94\xF2") != std::string_view::npos ||  // blown away
-            text.find("\x8E\x80") != std::string_view::npos)              // death
+            text.find("\x8E\x80") != std::string_view::npos ||            // death
+            text.find("\x8F\x9F\x97\x98") != std::string_view::npos ||    // victory
+            (name[0] != '1' && name[0] != '2'))                           // a field motion: the battle is over
         {
+            // Dah 2026-12-05: a backflip as the battle ended dropped the victory and field
+            // motions, and the leader stayed in the battle stance in the field.
             g_dodgeUntil = {};
             g_haveRestore = false;
         }

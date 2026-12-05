@@ -321,7 +321,7 @@ void plainLandingText(uint8_t *rdram)
 // The button guide: what the buttons do here, in the corner, as the game writes its
 // buttons in text ((X) Cross, (O) Circle, (#) Square, (A) Triangle, [r1] R1), so they
 // show what the player's keyboard or controller calls them (button_glyphs.h).
-constexpr const char *kFieldGuide[] = {"(X): Talk",   "(O): Jump", "(#): Shoot",  "[r2]: Sprint", "[l2]: Walk",
+constexpr const char *kFieldGuide[] = {"(X): Talk",   "(O): Jump", "[r2]: Sprint", "[l2]: Walk",
                                        "[rs]: Camera", "[r3]: Look", "[l3]: Switch", "[tri]: Map", "(A): Menu", "[sel]: Pause", "[r1]: Travel"};
 constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): Jump", "[r1]: Guard/Dodge",
                                         "[r2]: Sprint", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Target"};
