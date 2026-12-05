@@ -897,10 +897,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "rooms: lit tops, wall faces and shadows, with the other floors flat and dimmer below. Off: the "
          "game's flat map.",
          true},
-        {"map_stairs", "Stairs on maps",
-         "The maps show stairs as little flights of steps, narrowing the way they climb: found in the "
-         "area's own ground, where it rises in one slope.",
-         true},
         {"compass_size", "Compass size",
          "The compass in the field's corner, against the game's size (1.0x), smaller toward its corner.", false, 50,
          100, 100, kTimes, 5},

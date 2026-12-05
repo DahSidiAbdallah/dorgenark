@@ -708,7 +708,7 @@ vec4 mapRelief(vec2 t, bool panel) {
     // fringes and specks); the tent over them (1.3 texels) rounds the art's steps.
     const float grain = mapGrain(t);
     const vec4 exact = sampleTextureAt(floor(t) + 0.5);
-    float room = 0.0, red = 0.0, total = 0.0, other = 0.0, lavender = 0.0, wallNear = 0.0;
+    float room = 0.0, red = 0.0, total = 0.0, other = 0.0, lavender = 0.0, wallNear = 0.0, wall = 0.0;
     const vec2 base = floor(t - 0.5) + 0.5;
     for (int y = -1; y <= 2; ++y) {
         for (int x = -1; x <= 2; ++x) {
@@ -721,6 +721,7 @@ vec4 mapRelief(vec2 t, bool panel) {
             lavender += mapLavender(r) ? w : 0.0;
             red += mapMarker(r) ? w : 0.0;
             other += mapOther(r) ? w : 0.0;
+            wall += mapWall(r) ? w : 0.0;
             const vec2 k2 = max(vec2(0.0), 1.0 - abs(c - t) / 2.0);
             wallNear += mapWall(r) ? k2.x * k2.y : 0.0;
         }
@@ -755,6 +756,9 @@ vec4 mapRelief(vec2 t, bool panel) {
     // At least a pixel each side: on the small corner map a thinner line faded out.
     const float lineHalf = max(0.22 * texelPixels, 1.0);
     mapLayer(rgb, a, MAP_INK, 1.0 - smoothstep(lineHalf - 0.75, lineHalf + 0.75, abs(room - cut) / slope));
+    // The art's thin walls inside a room (the curves that mark stairs, short inner
+    // walls): too thin to cut the fill, drawn over it in the same ink.
+    mapLayer(rgb, a, MAP_INK, fill * smoothstep(0.22, 0.38, wall / total));
     // Lavender floors: a violet hatch, edged.
     if (lavender > 0.0) {
         const float hatch = step(0.62, fract((t.x + t.y) * 0.35));

@@ -75,9 +75,9 @@ constexpr uint32_t kEmitSprite = 0x00324D30u;
 constexpr float kChestGrow = 2.2f, kPersonGrow = 1.5f;
 constexpr uint32_t kOrbPersonU = 0x10u;
 // The insect cages (0x20, 0x12) a little larger too, and the objective's star larger still,
-// its size breathing by kStarPulse over kStarPeriod seconds. The star is drawn from 0x32799C
+// its size steady. The star is drawn from 0x32799C
 // (returning to kStarReturn), at v 0x12 on the objective's floor (yellow), 0x22 off it (blue).
-constexpr float kStarGrow = 1.4f, kCageGrow = 1.25f, kStarPulse = 0.12f, kStarPeriod = 1.6f;
+constexpr float kStarGrow = 1.4f, kCageGrow = 1.25f;
 constexpr uint32_t kStarReturn = 0x003279A4u;
 constexpr uint32_t kStarHereV = 0x12u, kStarElsewhereV = 0x22u;
 // MinimapIsCellExplored(map, cell, who, quadrant): whether a cell of the map has been walked.
@@ -125,7 +125,7 @@ std::atomic<bool> g_enabled{true};
 // The maps drawn in relief (raised rooms): setRelief.
 std::atomic<bool> g_relief{true};
 // Stairs found in the collision drawn on the maps (setStairs).
-std::atomic<bool> g_stairsShown{true};
+std::atomic<bool> g_stairsShown{false};
 // Armed by each MinimapDrawEntry, drawn at its chest pass's first IterNext (stairsInPass).
 bool g_stairsPending = false;
 constexpr uint32_t kChestIterReturn = 0x00326B88u;
@@ -320,11 +320,10 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         noteObjective(rdram, ctx, v);
     }
-    // The objective's star: larger, and breathing gently so the eye finds it.
-    const float pulse = 1.0f + kStarPulse * float(std::sin(secondsNow() * 2.0 * 3.14159265 / kStarPeriod));
+    // The objective's star: larger, and steady (Dah: no pulsing icons).
     const float grow = (u == 0x34u && v == 0u)                              ? kChestGrow
                        : (v == 0x32u && (u == 0u || u == kOrbPersonU)) ? kPersonGrow
-                       : star                                            ? kStarGrow * pulse
+                       : star                                            ? kStarGrow
                        : (u == 0x20u && v == 0x12u)                      ? kCageGrow
                                                                          : 1.0f;
     const uint32_t p = getRegU32(ctx, 6) & 0x1FFFFFFFu, q = getRegU32(ctx, 7) & 0x1FFFFFFFu;
@@ -1260,9 +1259,11 @@ void badgeSpot(float &x, float &y, float &radius)
     y = float(kSourceY + kWindow) - radius - 7.0f;
 }
 
-void setStairs(bool on)
+void setStairs(bool)
 {
-    g_stairsShown.store(on, std::memory_order_relaxed);
+    // Dropped (Dah, 2026-12-05): found in the ground they were not reliable and seemed
+    // to move; the map's own curves mark the stairs (drawn in the relief's ink).
+    g_stairsShown.store(false, std::memory_order_relaxed);
 }
 
 void setRelief(bool on)

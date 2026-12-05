@@ -129,7 +129,6 @@ constexpr Description kDescriptions[] = {
     {"calm_completed", "No random battles once all Transporters are found."},
     {"minimap_size", "The size of the map in the corner."},
     {"map_relief", "Maps show this floor's rooms raised, in 3D."},
-    {"map_stairs", "Stairs on the maps, narrowing as they climb."},
     {"compass_size", "The size of the compass."},
     {"camera_distance", "How far the camera sits behind you."},
     {"free_camera", "Move the camera freely; the party waits."},
@@ -216,7 +215,6 @@ constexpr Row kBattleFeel[] = {
     {"snappy_moves", "Snappy Moves", Kind::Switch, ""},
 };
 constexpr Row kGameplay[] = {
-    {"map_stairs", "Map Stairs", Kind::Switch, ""},
     {"instant_text", "Instant Text", Kind::Switch, ""},
     {"skip_ability_scene", "Skip Spell Scenes", Kind::Switch, ""},
     {"skip_opening", "Skip the Opening", Kind::Switch, ""},

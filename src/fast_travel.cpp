@@ -34,6 +34,11 @@ constexpr uint32_t kFieldSelectReturn = 0x0028377Cu;  // the jal at 0x283774: Se
 // game's own code does at these points).
 constexpr uint32_t kGetGameData = 0x001FEDE0u;
 constexpr uint32_t kGetMapMgr = 0x00201A90u;
+// The minimap manager's three slots (MinimapMgrSetWinSize), each one's crossfade step.
+constexpr uint32_t kGetMinimapMgr = 0x00201A70u;
+constexpr uint32_t kMinimapSlots = 3u;
+constexpr uint32_t kMinimapSlotSize = 0x1B0u;
+constexpr uint32_t kCrossfadeStep = 0xE8u;
 constexpr uint32_t kGetCurrentScene = 0x001F5BE0u;
 constexpr uint32_t kFuncPointGetPos = 0x0025AE60u;
 constexpr uint32_t kFuncPointGetActiveId = 0x00201A00u;
@@ -444,6 +449,23 @@ void minimapUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(g_viewBlock));
     }
     g_minimapUpdate(rdram, ctx, runtime);
+    if (g_open && g_viewActive)
+    {
+        // A new floor's page at once: the game crossfades the pages (each slot's step at
+        // +0xE8, MinimapCrossfadeUpdate), and every icon faded out and back with them.
+        if (const uint32_t mgr = callGuest(rdram, ctx, kGetMinimapMgr))
+        {
+            for (uint32_t slot = 0; slot < kMinimapSlots; ++slot)
+            {
+                const uint32_t step = mgr + slot * kMinimapSlotSize + kCrossfadeStep;
+                const float f = readFloat(rdram, step);
+                if (f != 0.0f && std::fabs(f) < 1.0f)
+                {
+                    writeFloat(rdram, step, f > 0.0f ? 1.0f : -1.0f);
+                }
+            }
+        }
+    }
 }
 
 void charaGetPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
