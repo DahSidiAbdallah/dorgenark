@@ -9,9 +9,9 @@ class PS2Runtime;
 //
 // With the full map open (FieldExploreModeUpdate's phase 0x190, which asks
 // PadIsTriggered(Select) every frame at 0x283DDC to close it), the d-pad
-// moves a selection over the transporters the player has already activated,
-// the same list the transporter menu's Teleport page shows, and Cross
-// travels to the one selected. The map is then closed the game's own way
+// moves a selection over the transporters the player has already activated
+// in the area the party is in (every floor of it), and the map glides to the
+// one chosen; Cross travels there. The map is then closed the game's own way
 // (the Select answer is turned into a yes) and the warp is queued with the
 // requests the transporter menu's Teleport pushes (mode 5 between the two
 // warp fades, 0x320 and 0x321) after filling the same warp record at
@@ -28,23 +28,14 @@ void install(PS2Runtime &runtime);
 void setEnabled(bool on);
 bool enabled();
 
-// What the player is told, once: the selection (`index` of `count`, from 1),
-// or `count` 0 when no transporter is activated on the planet. The menu
-// words it (and translates it). Called from the frame thread; false when
-// none.
-struct Toast
-{
-    int index = 0;
-    int count = 0;
-};
-bool takeToast(Toast &toast);
-
-// The list the menu draws over the map while it is open: the activated
-// transporters' names, in order, and the one chosen. Any thread.
+// What the menu draws over the map while it is open: the area's name, its
+// activated transporters' names, in order, and the one chosen (-1 none yet;
+// no names: none found in this area). Any thread.
 struct List
 {
     bool open = false;
     int selected = 0;
+    std::string area;
     std::vector<std::string> names;
 };
 List list();

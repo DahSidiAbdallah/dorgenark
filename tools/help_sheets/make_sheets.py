@@ -29,7 +29,7 @@ TEMPLATE = 'hb0080'
 # Each sheet: its title and pages; each page its caption in the oval, the green lines
 # and its scene: a part of one of the game's own sheets that shows the topic, cropped
 # clear of that sheet's words. Lines are parted by |. Buttons are written {X} (Cross),
-# {O} (Circle), {UP} and by name ({R2}, {START}), drawn as the game's sheets draw them.
+# {O} (Circle), {UP}, {LR} (the d-pad's left and right) and by name ({R2}, {START}), drawn as the game's sheets draw them.
 # Page n of sheet k is the picture hb90kn. Keep in step with src/help_sheets.cpp.
 SHEETS = [
     ('More Combos', [
@@ -43,10 +43,7 @@ SHEETS = [
          'You launch straight up into your|jumping slashes.',
          ('hb0050', (290, 225, 440, 340))),  # Jumping Slashes: a hit from the air
     ]),
-    ('Dodging and Hit Impact', [
-        ('Hold {R1} and push the stick|to dodge!',
-         'Sideways: a side step. Back: a backflip.|Forward: a leaping attack.',
-         ('hb0010', (287, 292, 438, 374))),  # Basic Battle Controls (1): a leap
+    ('Hit Impact', [
         ('Blows now land with weight!',
          'Each hit freezes the fight for a split|second, and the controller rumbles.',
          ('hb0080', (72, 96, 440, 250))),  # The Lock-On Function (1): the blow's flash
@@ -66,6 +63,9 @@ SHEETS = [
         ('Choose Teleport there to travel|to any transporter you have found!',
          'A save made away from a transporter|loads at the transporter of its area.',
          ('hb0001', (111, 268, 266, 365))),  # Transporter Functions (2): the warp
+        ('Open the map and press {LR}|to pick a transporter in this area!',
+         'The map glides to it, on any floor;|press {X} to travel there.',
+         ('hb0170', (72, 97, 440, 272))),  # The Map Display
     ]),
     ('Sprinting and Walking', [
         ('Hold {R2} to sprint while exploring!',
@@ -184,6 +184,15 @@ def draw_icon(draw, x, y, token):
             draw.line((cx - r, cy - r, cx + r, cy + r), fill=(110, 160, 255, 255), width=2)
             draw.line((cx - r, cy + r, cx + r, cy - r), fill=(110, 160, 255, 255), width=2)
         return ICON
+    if token == 'LR':
+        # The directional buttons, the left and right arms lit.
+        cx, arm, half = x + ICON / 2, ICON / 2, 3.5
+        grey, lit = (90, 90, 100, 255), (240, 240, 240, 255)
+        draw.rectangle((cx - half, y - arm, cx + half, y + arm), fill=grey, outline=(30, 30, 36, 255))
+        draw.rectangle((cx - arm, y - half, cx + arm, y + half), fill=grey, outline=(30, 30, 36, 255))
+        draw.rectangle((cx - arm, y - half, cx - half, y + half), fill=lit)
+        draw.rectangle((cx + half, y - half, cx + arm, y + half), fill=lit)
+        return ICON
     if token == 'UP':
         # The directional buttons, the up arm lit.
         cx, arm, half = x + ICON / 2, ICON / 2, 3.5
@@ -200,7 +209,7 @@ def draw_icon(draw, x, y, token):
 
 
 def button_width(token):
-    return ICON if token in ('X', 'O', 'UP') else max(ICON + 10, 8 + 7 * len(token))
+    return ICON if token in ('X', 'O', 'UP', 'LR') else max(ICON + 10, 8 + 7 * len(token))
 
 
 def pieces(line):

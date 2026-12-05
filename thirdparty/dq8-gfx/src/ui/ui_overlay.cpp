@@ -807,90 +807,133 @@ void Overlay::drawScreenBurst() {
     list->AddRectFilledMultiColor(ImVec2(origin.x, corner.y - bandY), corner, none, none, edge, edge);
 }
 
-// The fast travel's choices, in the corner over the game's map: the
-// transporters activated on the planet, the one chosen in gold on a soft
-// plate, a few rows around it when there are many.
+// The fast travel over the game's map, drawn like the game's own windows (the
+// silver-edged navy plate of its menus and Help sheets) at the bottom middle: the
+// area's name in gold, the chosen transporter between two arrows, a pip for each
+// of the area's transporters, and the buttons. The chosen one is at the map's
+// middle, ringed in gold.
 void Overlay::drawTravelList() {
     if (!m_host.travelList || m_menuOpen)
         return;
     const TravelList list = m_host.travelList();
-    if (!list.open || list.names.empty())
+    if (!list.open)
         return;
     const ImGuiViewport *viewport = ImGui::GetMainViewport();
     const ImVec2 min = viewport->WorkPos;
     const ImVec2 max(viewport->WorkPos.x + viewport->WorkSize.x, viewport->WorkPos.y + viewport->WorkSize.y);
-    if (list.selected >= 0) {
-        // The chosen transporter is at the middle of the map: a gold ring
-        // there, flattened like the circles the map draws on the ground, and
-        // a second that swells and fades, so it stands out from the other
-        // icons.
+    ImDrawList *draw = ImGui::GetForegroundDrawList();
+    const int count = static_cast<int>(list.names.size());
+    const int selected = std::min(list.selected, count - 1); // -1: none chosen yet
+    const float t = static_cast<float>(now());
+    if (selected >= 0) {
+        // A gold ring at the map's middle, flattened like the circles the map
+        // draws on the ground, and a second that swells and fades.
         const ImVec2 centre((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
-        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(now()) * 4.5f);
+        const float pulse = 0.5f + 0.5f * std::sin(t * 4.5f);
         constexpr float kFlatten = 0.55f;
-        ImDrawList *front = ImGui::GetForegroundDrawList();
         const float radius = em(1.5f);
-        front->AddEllipse(centre, ImVec2(radius, radius * kFlatten), withAlpha(palette::kGold, 0.95f), 0, 0,
-                          em(0.18f));
+        draw->AddEllipse(centre, ImVec2(radius, radius * kFlatten), withAlpha(palette::kGold, 0.95f), 0, 0,
+                         em(0.18f));
         const float swell = radius + em(1.2f) * pulse;
-        front->AddEllipse(centre, ImVec2(swell, swell * kFlatten), withAlpha(palette::kGold, 0.75f * (1.0f - pulse)),
-                          0, 0, em(0.14f));
+        draw->AddEllipse(centre, ImVec2(swell, swell * kFlatten), withAlpha(palette::kGold, 0.75f * (1.0f - pulse)),
+                         0, 0, em(0.14f));
     }
-    const float margin = em(0.8f);
-    ImGui::SetNextWindowPos(ImVec2(min.x + margin, min.y + margin + (m_fastForward ? em(2.6f) : 0.0f)),
-                            ImGuiCond_Always);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(em(15.0f), 0.0f), ImVec2(FLT_MAX, FLT_MAX));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(0.9f), em(0.7f)));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
-    if (beginWindow("##travel", nullptr, flags)) {
-        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-        const int count = static_cast<int>(list.names.size());
-        const int selected = std::min(list.selected, count - 1); // -1: none chosen
-        constexpr int kVisible = 8;
-        const int first = std::clamp(std::max(selected, 0) - kVisible / 2, 0, std::max(0, count - kVisible));
-        const int last = std::min(count, first + kVisible);
-        ImGui::PushStyleColor(ImGuiCol_Text, palette::kGold);
-        ImGui::TextUnformatted("Fast travel");
-        ImGui::PopStyleColor();
-        ImGui::Dummy(ImVec2(0.0f, em(0.2f)));
-        ImDrawList *draw = ImGui::GetWindowDrawList();
-        for (int index = first; index < last; ++index) {
-            const bool chosen = index == selected;
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            const float width = ImGui::GetContentRegionAvail().x;
-            const float height = ImGui::GetTextLineHeight() + em(0.3f);
-            if (chosen)
-                draw->AddRectFilled(ImVec2(at.x - em(0.3f), at.y - em(0.1f)),
-                                    ImVec2(at.x + width + em(0.3f), at.y - em(0.1f) + height), palette::kGoldSoft,
-                                    em(0.3f));
-            ImGui::PushStyleColor(ImGuiCol_Text, chosen ? palette::kGold : palette::kText);
-            ImGui::Text("%s%s", chosen ? "> " : "  ", list.names[static_cast<size_t>(index)].c_str());
-            ImGui::PopStyleColor();
-            ImGui::Dummy(ImVec2(0.0f, em(0.1f)));
+
+    ImFont *font = ImGui::GetFont();
+    const float base = ImGui::GetFontSize();
+    const float small = base * 0.9f, large = base * 1.35f;
+    const std::string area = list.area.empty() ? std::string("Fast Travel") : list.area;
+    const char *middle = count == 0      ? "No transporter found in this area yet"
+                         : selected < 0  ? "Choose a transporter"
+                                         : list.names[static_cast<size_t>(selected)].c_str();
+    const float middleSize = selected >= 0 ? large : base;
+    const ImVec2 areaText = font->CalcTextSizeA(small, FLT_MAX, 0.0f, area.c_str());
+    const ImVec2 middleText = font->CalcTextSizeA(middleSize, FLT_MAX, 0.0f, middle);
+    const float glyph = std::floor(base * 1.05f);
+
+    const float width = std::max({em(24.0f), middleText.x + em(6.0f), areaText.x + em(8.0f)});
+    const float height = count == 0 ? em(4.2f) : em(6.6f);
+    const ImVec2 corner((min.x + max.x - width) * 0.5f, max.y - height - em(2.4f));
+    const ImVec2 end(corner.x + width, corner.y + height);
+    const float round = em(0.7f);
+    // The plate: shadow, navy, a lighter top, the silver edge and a faint inner line.
+    draw->AddRectFilled(ImVec2(corner.x + em(0.2f), corner.y + em(0.25f)), ImVec2(end.x + em(0.2f), end.y + em(0.25f)),
+                        IM_COL32(0, 0, 8, 110), round);
+    draw->AddRectFilled(corner, end, IM_COL32(10, 16, 44, 236), round);
+    draw->AddRectFilled(ImVec2(corner.x + em(0.15f), corner.y + em(0.15f)),
+                        ImVec2(end.x - em(0.15f), corner.y + height * 0.42f), IM_COL32(60, 90, 170, 46), round * 0.8f,
+                        ImDrawFlags_RoundCornersTop);
+    draw->AddRect(corner, end, palette::kBorder, round, em(0.14f));
+    draw->AddRect(ImVec2(corner.x + em(0.3f), corner.y + em(0.3f)), ImVec2(end.x - em(0.3f), end.y - em(0.3f)),
+                  palette::kBorderInner, round * 0.6f, em(0.06f));
+
+    // The area's name, between two gold rules.
+    const float cx = (corner.x + end.x) * 0.5f;
+    float y = corner.y + em(0.55f);
+    draw->AddText(font, small, ImVec2(cx - areaText.x * 0.5f, y), palette::kGold, area.c_str());
+    const float ruleY = y + areaText.y * 0.5f;
+    const float ruleGap = areaText.x * 0.5f + em(0.6f), ruleLength = em(3.0f);
+    draw->AddLine(ImVec2(cx - ruleGap - ruleLength, ruleY), ImVec2(cx - ruleGap, ruleY), withAlpha(palette::kGold, 0.6f),
+                  em(0.06f));
+    draw->AddLine(ImVec2(cx + ruleGap, ruleY), ImVec2(cx + ruleGap + ruleLength, ruleY), withAlpha(palette::kGold, 0.6f),
+                  em(0.06f));
+
+    // The transporter, with arrows either side that nudge outward.
+    y += areaText.y + em(0.45f);
+    const float rowMid = y + std::max(middleText.y, large) * 0.5f;
+    draw->AddText(font, middleSize, ImVec2(cx - middleText.x * 0.5f + 1.0f, rowMid - middleText.y * 0.5f + 2.0f),
+                  IM_COL32(0, 0, 0, 170), middle);
+    draw->AddText(font, middleSize, ImVec2(cx - middleText.x * 0.5f, rowMid - middleText.y * 0.5f),
+                  selected >= 0 ? palette::kText : palette::kTextMuted, middle);
+    if (count > 0) {
+        const float nudge = em(0.15f) * (0.5f + 0.5f * std::sin(t * 5.0f));
+        const float arrow = em(0.45f);
+        const float left = corner.x + em(1.3f) - nudge, right = end.x - em(1.3f) + nudge;
+        draw->AddTriangleFilled(ImVec2(left, rowMid), ImVec2(left + arrow, rowMid - arrow),
+                                ImVec2(left + arrow, rowMid + arrow), palette::kGold);
+        draw->AddTriangleFilled(ImVec2(right, rowMid), ImVec2(right - arrow, rowMid + arrow),
+                                ImVec2(right - arrow, rowMid - arrow), palette::kGold);
+
+        // A pip for each transporter (a count when there are many).
+        y = rowMid + std::max(middleText.y, large) * 0.5f + em(0.4f);
+        constexpr int kMaxPips = 14;
+        if (count <= kMaxPips) {
+            const float step = em(0.75f), dot = em(0.17f);
+            float x = cx - step * static_cast<float>(count - 1) * 0.5f;
+            for (int i = 0; i < count; ++i, x += step) {
+                if (i == selected)
+                    draw->AddCircleFilled(ImVec2(x, y + dot), dot * 1.35f, palette::kGold);
+                else
+                    draw->AddCircle(ImVec2(x, y + dot), dot, palette::kTextMuted, 0, em(0.06f));
+            }
+        } else {
+            char counter[32];
+            std::snprintf(counter, sizeof(counter), "%d / %d", std::max(selected, 0) + 1, count);
+            const ImVec2 size = font->CalcTextSizeA(small, FLT_MAX, 0.0f, counter);
+            draw->AddText(font, small, ImVec2(cx - size.x * 0.5f, y - em(0.1f)), palette::kTextMuted, counter);
         }
-        // The buttons, as the pad marks them: Up and Down choose, Cross
-        // travels (Rogue Galaxy: every shortcut shows its buttons).
-        ImGui::Dummy(ImVec2(0.0f, em(0.25f)));
-        const float glyph = std::floor(ImGui::GetTextLineHeight() * 1.05f);
-        const ImVec2 row = ImGui::GetCursorScreenPos();
-        float x = row.x;
-        const float mid = row.y + glyph * 0.5f;
-        const auto hint = [&](std::initializer_list<gfx::PadInput> inputs, const char *what) {
+
+        // The buttons, as the pad marks them (every shortcut shows its buttons).
+        const float hintsY = end.y - em(0.55f) - glyph * 0.5f;
+        const char *choose = "Choose", *go = "Travel";
+        const float chooseWidth = font->CalcTextSizeA(small, FLT_MAX, 0.0f, choose).x;
+        const float goWidth = font->CalcTextSizeA(small, FLT_MAX, 0.0f, go).x;
+        const float total = 2.0f * glyph + em(0.15f) + em(0.3f) + chooseWidth + em(1.2f) +
+                            (selected >= 0 ? glyph + em(0.3f) + goWidth : 0.0f);
+        float x = cx - total * 0.5f;
+        const auto hint = [&](std::initializer_list<gfx::PadInput> inputs, const char *what, float textWidth) {
             for (const gfx::PadInput input : inputs) {
-                drawPadGlyph(draw, input, ImVec2(x + glyph * 0.5f, mid), glyph);
+                drawPadGlyph(draw, input, ImVec2(x + glyph * 0.5f, hintsY), glyph);
                 x += glyph + em(0.15f);
             }
-            const ImVec2 size = ImGui::CalcTextSize(what);
-            draw->AddText(ImVec2(x + em(0.1f), mid - size.y * 0.5f), palette::kTextMuted, what);
-            x += em(0.1f) + size.x + em(0.9f);
+            x += em(0.15f);
+            draw->AddText(font, small, ImVec2(x, hintsY - small * 0.5f), palette::kText, what);
+            x += textWidth + em(1.2f);
         };
-        hint({gfx::PadInput::Up, gfx::PadInput::Down}, "Choose");
-        hint({gfx::PadInput::Cross}, "Travel");
-        ImGui::Dummy(ImVec2(x - row.x, glyph));
+        hint({gfx::PadInput::Left, gfx::PadInput::Right}, choose, chooseWidth);
+        if (selected >= 0)
+            hint({gfx::PadInput::Cross}, go, goWidth);
     }
-    ImGui::End();
-    ImGui::PopStyleVar();
 }
 
 void Overlay::drawFrame() {

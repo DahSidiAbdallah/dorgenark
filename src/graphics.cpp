@@ -479,8 +479,6 @@ void applyGameOption(const std::string &key, bool on)
         rg::lockon::setCloserSwitch(on);
     else if (key == "snappy_moves")
         rg::smoothmove::setSnappy(on);
-    else if (key == "dodge_step")
-        rg::battlefeel::setDodge(on);
     else if (key == "hit_stop")
         rg::battlefeel::setHitStop(on);
     else if (key == "rumble")
@@ -703,15 +701,6 @@ bool pump(void *userData)
         if (const size_t at = text.find("%s"); at != std::string::npos)
             text.replace(at, 2, toast.arg);
         g_menu->notify(text, toast.earned ? dq8::ui::Icon::Check : dq8::ui::Icon::Info, toast.earned ? 6.0 : 4.0);
-    }
-    // Fast travel from the full map: when no transporter is activated, a notice
-    // (the choices are the menu's own list, travelList).
-    for (rg::fasttravel::Toast toast; rg::fasttravel::takeToast(toast);)
-    {
-        if (g_menu && toast.count == 0)
-        {
-            g_menu->notify("Fast travel: no transporter activated here", dq8::ui::Icon::Info, 2.0);
-        }
     }
     // The free camera turned on or off, by F6, either menu or Start: a toast.
     static bool freeCameraWas = false;
@@ -959,11 +948,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "Starting, stopping and changing pace blend faster, exploring and in battle: less floaty. Off: the "
          "game's own blends.",
          true},
-        {"dodge_step", "Dodge",
-         "In battle, hold R1 (guard) and push the stick, or press R1 with the stick pushed: the leader "
-         "dodges that way: sideways a natural side step (still facing the same way, or the locked enemy), "
-         "back a backflip, forward a leaping attack with the fighter's own weapon. Off: R1 only guards.",
-         true},
         {"hit_stop", "Hit impact",
          "A blow that lands freezes the fight for a split second, the leader's own hits and the hits taken: "
          "attacks feel heavier.",
@@ -993,9 +977,9 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "then sign in; nothing is sent but your unlocks.",
          rg::achievements::signedIn(), 0, 0, 0, "", 1, true, false, "achievements"},
         {"fast_travel", "Fast travel from the map",
-         "With the full map open (Select), Up and Down choose among the transporters you have activated on the "
-         "planet and Cross travels to the one chosen, as the transporter's Teleport does. Nothing goes into your "
-         "save.",
+         "With the map open, the d-pad goes between the transporters you have found in the area you are in, "
+         "on any floor, and the map glides to each; A (Cross) travels there, as the transporter's Teleport does. "
+         "Nothing goes into your save.",
          true},
         {"skip_ability_scene", "Skip spell animations",
          "The scene of a spell or a special move is skipped as soon as the game lets it be skipped, as if you "
@@ -1159,6 +1143,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         dq8::ui::TravelList out;
         out.open = list.open;
         out.selected = list.selected;
+        out.area = list.area;
         out.names = list.names;
         return out;
     };

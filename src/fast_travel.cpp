@@ -2,6 +2,7 @@
 
 #include <smmintrin.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "ps2_runtime.h"
@@ -77,6 +79,17 @@ constexpr uint32_t kRecBlock = 0x18;
 constexpr uint32_t kRecPos = 0x20;
 constexpr uint32_t kRecAngle = 0x2C;
 constexpr uint32_t kRecState = 0x40;
+// The record's transporter group (TranspRowGetGroupIdMaybe, 0x426560), its name at +4.
+constexpr uint32_t kRecGroup = 0x10;
+constexpr uint32_t kGroupName = 0x4;
+// The party's location row (PartyGetLocationGroupIdMaybe reads it): its area id at +0.
+constexpr uint32_t kPartyLocation = 0x24;
+// The map manager's four loaded map areas (MapSlotsFindBlockById) and a block's area.
+constexpr uint32_t kMapAreaFindBlockById = 0x001DC760u;
+constexpr uint32_t kMapSlotsAt = 0x1928u;
+constexpr uint32_t kMapSlotSize = 0x1CCu;
+constexpr uint32_t kMapSlots = 4u;
+constexpr uint32_t kBlockLocationId = 0x6Cu;
 
 constexpr uint32_t kScratchSize = 0x100u;
 constexpr uint32_t kIterOffset = 0x80u;
@@ -98,6 +111,13 @@ struct Point
 std::vector<Point> g_points;
 bool g_open = false;
 int g_selected = -1; // -1: none chosen
+// The area's name (its transporter group's), shown over the choices.
+std::string g_area;
+// The map's view glides to the chosen transporter: where it is going, from the
+// leader, and the last frame's time.
+bool g_gliding = false;
+float g_glideTo[2] = {0.0f, 0.0f};
+std::chrono::steady_clock::time_point g_glideFrame;
 uint32_t g_scratch = 0;
 // A warp has been queued: the field's first frame after the warp ends (the
 // field's Select test is not asked while the warp's modes run) gets the
@@ -111,15 +131,6 @@ std::chrono::steady_clock::time_point g_lastFieldFrame;
 
 std::mutex g_listMutex;
 List g_list;
-
-std::mutex g_toastMutex;
-std::vector<Toast> g_toasts;
-
-void toast(int index, int count)
-{
-    std::lock_guard<std::mutex> lock(g_toastMutex);
-    g_toasts.push_back(Toast{index, count});
-}
 
 uint32_t read32(const uint8_t *rdram, uint32_t address)
 {
@@ -231,12 +242,11 @@ const char *accented(char mark, char letter)
     return nullptr;
 }
 
-// The name a transporter's record points at (+8): ASCII with the accent tags
-// of the European text, as UTF-8; "Transporter N" when it reads as nothing.
-std::string recordName(const uint8_t *rdram, uint32_t record, int32_t id)
+// A name in the game's data: ASCII with the accent tags of the European text,
+// as UTF-8; empty when it reads as nothing.
+std::string readName(const uint8_t *rdram, uint32_t pointer)
 {
     std::string raw;
-    const uint32_t pointer = read32(rdram, record + 8u);
     if (pointer >= 0x00100000u && pointer < 0x02000000u)
     {
         for (uint32_t i = 0; i < 48; ++i)
@@ -268,7 +278,14 @@ std::string recordName(const uint8_t *rdram, uint32_t record, int32_t id)
         }
         out.push_back(raw[i]);
     }
-    return out.empty() ? "Transporter " + std::to_string(id) : out;
+    return out;
+}
+
+// The name a transporter's record points at (+8); "Transporter N" when it reads as nothing.
+std::string recordName(const uint8_t *rdram, uint32_t record, int32_t id)
+{
+    const std::string name = readName(rdram, read32(rdram, record + 8u));
+    return name.empty() ? "Transporter " + std::to_string(id) : name;
 }
 
 // What the menu draws: copied under the lock whenever the choice changes.
@@ -277,6 +294,7 @@ void publish(bool open)
     std::lock_guard<std::mutex> lock(g_listMutex);
     g_list.open = open;
     g_list.selected = g_selected;
+    g_list.area = open ? g_area : std::string();
     g_list.names.clear();
     if (open)
     {
@@ -287,11 +305,32 @@ void publish(bool open)
     }
 }
 
-// The transporters the Teleport page lists: its own view over the group of
-// records (TransWarpListBuild, 0x51B120), the ones activated.
+// The area a map block belongs to: the block found among the map's loaded areas
+// (MapSlotsFindBlockById's four slots, MapAreaFindBlockById), its location id at
+// +0x6C (MapBlockGetLocationId). These are the game's coarse areas, the ones
+// PartySetLocationMaybe gives the party (Zerard: 410 Central Plaza, 430 Galaxy
+// Corporation, 440 the Prison and its west side, 450 the Factory, 460 and 470 the
+// Gladius Towers, every floor of a tower in one). -1 when not loaded.
+int32_t blockArea(uint8_t *rdram, const R5900Context *caller, uint32_t mapMgr, int32_t block)
+{
+    for (uint32_t slot = 0; slot < kMapSlots && mapMgr; ++slot)
+    {
+        if (const uint32_t found = callGuest(rdram, caller, kMapAreaFindBlockById,
+                                             static_cast<int32_t>(mapMgr + kMapSlotsAt + kMapSlotSize * slot), block))
+        {
+            return read16s(rdram, found + kBlockLocationId);
+        }
+    }
+    return -1;
+}
+
+// The transporters the Teleport page lists (its own view over the group of
+// records, TransWarpListBuild, 0x51B120), activated, and in the area the party
+// is in: the party's location row (party +0x24) has the area's id at +0.
 void buildPoints(uint8_t *rdram, const R5900Context *caller)
 {
     g_points.clear();
+    g_area.clear();
     g_selected = -1; // none: the map stays on the leader until the d-pad chooses
     if (!g_scratch)
     {
@@ -304,17 +343,22 @@ void buildPoints(uint8_t *rdram, const R5900Context *caller)
     }
     std::memset(getMemPtr(rdram, g_scratch), 0, kScratchSize);
     const uint32_t gameData = callGuest(rdram, caller, kGetGameData);
-    if (!gameData)
+    const uint32_t mapMgr = callGuest(rdram, caller, kGetMapMgr);
+    if (!gameData || !mapMgr)
     {
         return;
     }
     const uint32_t here = read32(rdram, gameData + 0x18u);
-    const int32_t area = read16s(rdram, here + 4u);
+    const int32_t planet = read16s(rdram, here + 4u);
+    const uint32_t location = read32(rdram, here + kPartyLocation);
+    const int32_t partyArea = location ? read16s(rdram, location) : -1;
     const uint32_t group = read32(rdram, read32(rdram, gameData + 8u) + 0x74u);
     const uint32_t view = g_scratch;
     const uint32_t iter = g_scratch + kIterOffset;
-    callGuest(rdram, caller, kGroupViewCtor, static_cast<int32_t>(view), static_cast<int32_t>(gameData), area, 1);
+    callGuest(rdram, caller, kGroupViewCtor, static_cast<int32_t>(view), static_cast<int32_t>(gameData), planet, 1);
     callGuest(rdram, caller, kViewIterBegin, static_cast<int32_t>(iter), static_cast<int32_t>(view));
+    // The area's name: the transporter group most of the listed ones are in.
+    std::vector<std::pair<uint32_t, int>> groups;
     for (int guard = 0; guard < 4096; ++guard)
     {
         uint32_t record = callGuest(rdram, caller, kViewIterNext, static_cast<int32_t>(iter));
@@ -322,24 +366,17 @@ void buildPoints(uint8_t *rdram, const R5900Context *caller)
         {
             break;
         }
-        // The first run listed 1 to 9, not addresses: the iterator gives the
-        // record's key, the record is the group's entry for it.
+        // The iterator may give the record's key: the record is the group's entry for it.
         if (record < 0x00100000u)
         {
-            const uint32_t key = record;
-            record = callGuest(rdram, caller, kGroupGetRecordById, static_cast<int32_t>(group), static_cast<int32_t>(key));
-            std::fprintf(stderr, "[fast-travel] key %u -> record %08x\n", key, record);
+            record = callGuest(rdram, caller, kGroupGetRecordById, static_cast<int32_t>(group),
+                               static_cast<int32_t>(record));
             if (!record)
             {
                 continue;
             }
         }
-        const uint32_t state = read32(rdram, record + kRecState);
-        std::fprintf(stderr, "[fast-travel] record %08x id %d block %d state %08x pos %.1f %.1f %.1f\n", record,
-                     read16s(rdram, record + kRecId), read16s(rdram, record + kRecBlock), state,
-                     readFloat(rdram, record + kRecPos), readFloat(rdram, record + kRecPos + 4u),
-                     readFloat(rdram, record + kRecPos + 8u));
-        if ((state & 1u) == 0u || g_points.size() >= kMaxPoints)
+        if ((read32(rdram, record + kRecState) & 1u) == 0u || g_points.size() >= kMaxPoints)
         {
             continue;
         }
@@ -347,11 +384,30 @@ void buildPoints(uint8_t *rdram, const R5900Context *caller)
         p.record = record;
         p.id = read16s(rdram, record + kRecId);
         p.block = read16s(rdram, record + kRecBlock);
+        if (partyArea < 0 || blockArea(rdram, caller, mapMgr, p.block) != partyArea)
+        {
+            continue;
+        }
         p.name = recordName(rdram, record, p.id);
-        std::fprintf(stderr, "[fast-travel] name \"%s\" (pointer %08x)\n", p.name.c_str(), read32(rdram, record + 8u));
         g_points.push_back(p);
+        const uint32_t row = read32(rdram, record + kRecGroup);
+        auto counted = std::find_if(groups.begin(), groups.end(), [&](const auto &g) { return g.first == row; });
+        if (counted == groups.end())
+        {
+            groups.emplace_back(row, 1);
+        }
+        else
+        {
+            ++counted->second;
+        }
     }
-    std::fprintf(stderr, "[fast-travel] area %d: %zu activated\n", area, g_points.size());
+    if (!groups.empty())
+    {
+        const auto most = std::max_element(groups.begin(), groups.end(),
+                                           [](const auto &a, const auto &b) { return a.second < b.second; });
+        g_area = readName(rdram, read32(rdram, most->first + kGroupName));
+    }
+    std::fprintf(stderr, "[fast-travel] area %d (%s): %zu transporters\n", partyArea, g_area.c_str(), g_points.size());
 }
 
 // Puts the full map's view on the chosen transporter: the offset from the
@@ -374,9 +430,41 @@ void centerMap(uint8_t *rdram, const R5900Context *caller, const Point &p)
     }
     const uint32_t vec = g_scratch + 0xE0u;
     callGuest(rdram, caller, kCharaGetPos, static_cast<int32_t>(leader), static_cast<int32_t>(vec));
-    writeFloat(rdram, mapMgr + kMapOffsetX, readFloat(rdram, p.record + kRecPos) - readFloat(rdram, vec));
-    writeFloat(rdram, mapMgr + kMapOffsetZ,
-               readFloat(rdram, p.record + kRecPos + 8u) - readFloat(rdram, vec + 8u));
+    g_glideTo[0] = readFloat(rdram, p.record + kRecPos) - readFloat(rdram, vec);
+    g_glideTo[1] = readFloat(rdram, p.record + kRecPos + 8u) - readFloat(rdram, vec + 8u);
+    g_gliding = true;
+    g_glideFrame = std::chrono::steady_clock::now();
+}
+
+// A frame of the glide: the view eases toward the chosen transporter (most of the
+// way in about a fifth of a second), then sits on it.
+void glide(uint8_t *rdram, const R5900Context *caller)
+{
+    if (!g_gliding)
+    {
+        return;
+    }
+    const uint32_t mapMgr = callGuest(rdram, caller, kGetMapMgr);
+    if (!mapMgr)
+    {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const float seconds = std::min(std::chrono::duration<float>(now - g_glideFrame).count(), 0.1f);
+    g_glideFrame = now;
+    const float share = 1.0f - std::exp(-seconds * 14.0f);
+    float x = readFloat(rdram, mapMgr + kMapOffsetX);
+    float z = readFloat(rdram, mapMgr + kMapOffsetZ);
+    x += (g_glideTo[0] - x) * share;
+    z += (g_glideTo[1] - z) * share;
+    if (std::fabs(g_glideTo[0] - x) < 1.0f && std::fabs(g_glideTo[1] - z) < 1.0f)
+    {
+        x = g_glideTo[0];
+        z = g_glideTo[1];
+        g_gliding = false;
+    }
+    writeFloat(rdram, mapMgr + kMapOffsetX, x);
+    writeFloat(rdram, mapMgr + kMapOffsetZ, z);
 }
 
 // Puts the full map's view back on the leader (no offset).
@@ -389,15 +477,7 @@ void centerOnLeader(uint8_t *rdram, const R5900Context *caller)
     }
     writeFloat(rdram, mapMgr + kMapOffsetX, 0.0f);
     writeFloat(rdram, mapMgr + kMapOffsetZ, 0.0f);
-}
-
-void announce()
-{
-    if (g_points.empty())
-    {
-        toast(0, 0);
-    }
-    publish(true);
+    g_gliding = false;
 }
 
 // The warp record the transporter menu fills for a Teleport choice
@@ -459,7 +539,7 @@ bool onFullMapFrame(uint8_t *rdram, R5900Context *ctx, bool selectPressed)
     {
         g_open = true;
         buildPoints(rdram, ctx);
-        announce();
+        publish(true);
         centerOnLeader(rdram, ctx); // the map opens on the leader, as the game's does
     }
     const uint32_t held = read32(rdram, kPad1 + 4u);
@@ -471,34 +551,28 @@ bool onFullMapFrame(uint8_t *rdram, R5900Context *ctx, bool selectPressed)
         return selectPressed;
     }
     const int count = static_cast<int>(g_points.size());
-    // The d-pad goes round the list with one more stop, "none", where the map
-    // is on the leader: right and down forward, left and up back.
-    auto choose = [&](int selected)
+    // The d-pad goes round the area's transporters, right and down forward, left and
+    // up back; the first press picks the first (or the last).
+    const auto choose = [&](int selected)
     {
         g_selected = selected;
-        announce();
-        if (g_selected >= 0)
-        {
-            centerMap(rdram, ctx, g_points[static_cast<size_t>(g_selected)]);
-        }
-        else
-        {
-            centerOnLeader(rdram, ctx);
-        }
+        publish(true);
+        centerMap(rdram, ctx, g_points[static_cast<size_t>(g_selected)]);
     };
     if (pressed & (kButtonRight | kButtonDown))
     {
-        choose(g_selected + 1 >= count ? -1 : g_selected + 1);
+        choose(g_selected + 1 >= count ? 0 : g_selected + 1);
     }
     else if (pressed & (kButtonLeft | kButtonUp))
     {
-        choose(g_selected < 0 ? count - 1 : g_selected - 1);
+        choose(g_selected <= 0 ? count - 1 : g_selected - 1);
     }
     else if ((pressed & kButtonCross) && g_selected >= 0)
     {
         travel(rdram, ctx, g_points[static_cast<size_t>(g_selected)]);
         return true; // the game closes the map as it does for Select
     }
+    glide(rdram, ctx);
     return selectPressed;
 }
 
@@ -622,18 +696,6 @@ List list()
 {
     std::lock_guard<std::mutex> lock(g_listMutex);
     return g_list;
-}
-
-bool takeToast(Toast &toast)
-{
-    std::lock_guard<std::mutex> lock(g_toastMutex);
-    if (g_toasts.empty())
-    {
-        return false;
-    }
-    toast = g_toasts.front();
-    g_toasts.erase(g_toasts.begin());
-    return true;
 }
 
 } // namespace rg::fasttravel

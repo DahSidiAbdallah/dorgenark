@@ -116,6 +116,7 @@ struct AchievementList {
 struct TravelList {
     bool open = false;
     int selected = 0;
+    std::string area;
     std::vector<std::string> names;
 };
 

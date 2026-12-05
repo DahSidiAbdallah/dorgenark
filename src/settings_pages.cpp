@@ -143,7 +143,6 @@ constexpr Description kDescriptions[] = {
     {"roaming", "See battles coming: no random encounters."},
     {"snappy_moves", "Start, stop and turn pace faster."},
     {"hit_stop", "Blows freeze the fight for a split second."},
-    {"dodge_step", "[r1] + stick: side step, backflip, or leaping attack forward."},
     {"sword_gun_chain", "Shoot in the middle of a sword swing."},
     {"input_prompts", "Automatic follows what you used last."},
     {"mouse_control", "Camera, attacks, and menus by pointer."},
@@ -153,7 +152,7 @@ constexpr Description kDescriptions[] = {
     {"instant_loading_recap", "Story recap appears whole when loading."},
     {"instant_text", "Text appears a page at a time."},
     {"skip_ability_scene", "Spell and special move scenes are cut."},
-    {"fast_travel", "Full map: Up/Down pick a Transporter, X go."},
+    {"fast_travel", "Map: d-pad picks a transporter here, (X) travels."},
     {"fast_transporter", "Transporter warps play up to twice as fast."},
     {"faster_menus", "Menu fades and slides run twice as fast."},
     {"quick_equipment", "Allies: shortcuts, strongest gear first."},
@@ -215,7 +214,6 @@ constexpr Row kBattleFeel[] = {
     {"roaming", "Roaming Battles", Kind::Switch, ""},
     {"hit_stop", "Hit Impact", Kind::Switch, ""},
     {"snappy_moves", "Snappy Moves", Kind::Switch, ""},
-    {"dodge_step", "Dodge", Kind::Switch, ""},
 };
 constexpr Row kGameplay[] = {
     {"map_stairs", "Map Stairs", Kind::Switch, ""},
