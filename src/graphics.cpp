@@ -1138,15 +1138,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         rg::achievements::signIn(user, password);
     };
     host.achievementSignOut = [] { rg::achievements::signOut(); };
-    host.travelList = [] {
-        const rg::fasttravel::List list = rg::fasttravel::list();
-        dq8::ui::TravelList out;
-        out.open = list.open;
-        out.selected = list.selected;
-        out.area = list.area;
-        out.names = list.names;
-        return out;
-    };
     // The numbers of Battles and rewards stop on their steps alone, dragged
     // too: 0.25x for all, Weapon growth's whole steps aside. A value saved
     // off them (0.3x, from the step of before) is taken as the nearest.

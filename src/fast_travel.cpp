@@ -113,10 +113,21 @@ bool g_open = false;
 int g_selected = -1; // -1: none chosen
 // The area's name (its transporter group's), shown over the choices.
 std::string g_area;
-// The map's view glides to the chosen transporter: where it is going, from the
-// leader, and the last frame's time.
-bool g_gliding = false;
-float g_glideTo[2] = {0.0f, 0.0f};
+// The map shown for the chosen transporter: MapMgrMinimapUpdate (a1 the block the
+// party is in) picks the map's page by the block's name and the leader's height
+// (MinimapSelectEntryByName, from the leader's place it takes with CharaGetPos,
+// returning to 0x1E294C), and centres the view there. While a transporter is
+// chosen it is given the transporter's block and a place gliding from the leader's
+// to the transporter's: the map turns to that floor (with its own crossfade) and
+// shows what is around it.
+constexpr uint32_t kMapMgrMinimapUpdate = 0x001E2860u;
+constexpr uint32_t kMinimapLeaderPosReturn = 0x001E294Cu;
+PS2Runtime::RecompiledFunction g_minimapUpdate = nullptr;
+PS2Runtime::RecompiledFunction g_charaGetPos = nullptr;
+bool g_viewActive = false;
+int32_t g_viewBlock = 0;
+float g_view[3] = {};
+float g_viewTo[3] = {};
 std::chrono::steady_clock::time_point g_glideFrame;
 uint32_t g_scratch = 0;
 // A warp has been queued: the field's first frame after the warp ends (the
@@ -211,39 +222,8 @@ uint32_t callGuest(uint8_t *rdram, const R5900Context *caller, uint32_t address,
 }
 
 
-// A letter with the accent the European text writes as a tag, "<'e>": the
-// accent's mark, then the letter.
-const char *accented(char mark, char letter)
-{
-    struct Entry
-    {
-        char mark;
-        char letter;
-        const char *utf8;
-    };
-    static constexpr Entry kTable[] = {
-        {'\'', 'a', "\u00e1"}, {'\'', 'e', "\u00e9"}, {'\'', 'i', "\u00ed"}, {'\'', 'o', "\u00f3"},
-        {'\'', 'u', "\u00fa"}, {'\'', 'A', "\u00c1"}, {'\'', 'E', "\u00c9"}, {'\'', 'I', "\u00cd"},
-        {'\'', 'O', "\u00d3"}, {'\'', 'U', "\u00da"}, {'`', 'a', "\u00e0"},  {'`', 'e', "\u00e8"},
-        {'`', 'i', "\u00ec"},  {'`', 'o', "\u00f2"},  {'`', 'u', "\u00f9"},  {'`', 'A', "\u00c0"},
-        {'`', 'E', "\u00c8"},  {'^', 'a', "\u00e2"},  {'^', 'e', "\u00ea"},  {'^', 'i', "\u00ee"},
-        {'^', 'o', "\u00f4"},  {'^', 'u', "\u00fb"},  {'^', 'A', "\u00c2"},  {'^', 'E', "\u00ca"},
-        {':', 'a', "\u00e4"},  {':', 'e', "\u00eb"},  {':', 'i', "\u00ef"},  {':', 'o', "\u00f6"},
-        {':', 'u', "\u00fc"},  {':', 'A', "\u00c4"},  {':', 'O', "\u00d6"},  {':', 'U', "\u00dc"},
-        {',', 'c', "\u00e7"},  {',', 'C', "\u00c7"},  {'~', 'n', "\u00f1"},  {'~', 'N', "\u00d1"},
-    };
-    for (const Entry &entry : kTable)
-    {
-        if (entry.mark == mark && entry.letter == letter)
-        {
-            return entry.utf8;
-        }
-    }
-    return nullptr;
-}
-
-// A name in the game's data: ASCII with the accent tags of the European text,
-// as UTF-8; empty when it reads as nothing.
+// A name in the game's data, as the game writes it (ASCII, the European text's
+// accents as tags, which its font draws); empty when it reads as nothing.
 std::string readName(const uint8_t *rdram, uint32_t pointer)
 {
     std::string raw;
@@ -264,21 +244,7 @@ std::string readName(const uint8_t *rdram, uint32_t pointer)
             raw.push_back(static_cast<char>(*p));
         }
     }
-    std::string out;
-    for (size_t i = 0; i < raw.size(); ++i)
-    {
-        if (raw[i] == '<' && i + 3 < raw.size() && raw[i + 3] == '>')
-        {
-            if (const char *letter = accented(raw[i + 1], raw[i + 2]))
-            {
-                out += letter;
-                i += 3;
-                continue;
-            }
-        }
-        out.push_back(raw[i]);
-    }
-    return out;
+    return raw;
 }
 
 // The name a transporter's record points at (+8); "Transporter N" when it reads as nothing.
@@ -410,66 +376,51 @@ void buildPoints(uint8_t *rdram, const R5900Context *caller)
     std::fprintf(stderr, "[fast-travel] area %d (%s): %zu transporters\n", partyArea, g_area.c_str(), g_points.size());
 }
 
-// Puts the full map's view on the chosen transporter: the offset from the
-// leader that reaches it. The map follows, as the Teleport page's does.
+// Turns the map to the chosen transporter: its block, and the view gliding there
+// (from the leader the first time).
 void centerMap(uint8_t *rdram, const R5900Context *caller, const Point &p)
 {
     const uint32_t gameData = callGuest(rdram, caller, kGetGameData);
-    if (!gameData || !g_scratch)
-    {
-        return;
-    }
-    const uint32_t actionMgr = callGuest(rdram, caller, kGetActionMgr);
-    const uint32_t leaderId = static_cast<uint32_t>(read16s(rdram, read32(rdram, gameData + 0x18u) + 0x18Eu));
-    const uint32_t leader =
-        callGuest(rdram, caller, kActionMgrFindById, static_cast<int32_t>(actionMgr), static_cast<int32_t>(leaderId));
     const uint32_t mapMgr = callGuest(rdram, caller, kGetMapMgr);
-    if (!leader || !mapMgr)
+    if (!gameData || !mapMgr || !g_scratch)
     {
         return;
     }
-    const uint32_t vec = g_scratch + 0xE0u;
-    callGuest(rdram, caller, kCharaGetPos, static_cast<int32_t>(leader), static_cast<int32_t>(vec));
-    g_glideTo[0] = readFloat(rdram, p.record + kRecPos) - readFloat(rdram, vec);
-    g_glideTo[1] = readFloat(rdram, p.record + kRecPos + 8u) - readFloat(rdram, vec + 8u);
-    g_gliding = true;
+    if (!g_viewActive)
+    {
+        const uint32_t actionMgr = callGuest(rdram, caller, kGetActionMgr);
+        const uint32_t leaderId = static_cast<uint32_t>(read16s(rdram, read32(rdram, gameData + 0x18u) + 0x18Eu));
+        const uint32_t leader = callGuest(rdram, caller, kActionMgrFindById, static_cast<int32_t>(actionMgr),
+                                          static_cast<int32_t>(leaderId));
+        if (!leader)
+        {
+            return;
+        }
+        const uint32_t vec = g_scratch + 0xE0u;
+        callGuest(rdram, caller, kCharaGetPos, static_cast<int32_t>(leader), static_cast<int32_t>(vec));
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            g_view[i] = readFloat(rdram, vec + 4u * i);
+        }
+    }
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        g_viewTo[i] = readFloat(rdram, p.record + kRecPos + 4u * i);
+    }
+    // The height at once: the page is the transporter's floor from the first frame.
+    g_view[1] = g_viewTo[1];
+    g_viewBlock = p.block;
+    g_viewActive = true;
     g_glideFrame = std::chrono::steady_clock::now();
-}
-
-// A frame of the glide: the view eases toward the chosen transporter (most of the
-// way in about a fifth of a second), then sits on it.
-void glide(uint8_t *rdram, const R5900Context *caller)
-{
-    if (!g_gliding)
-    {
-        return;
-    }
-    const uint32_t mapMgr = callGuest(rdram, caller, kGetMapMgr);
-    if (!mapMgr)
-    {
-        return;
-    }
-    const auto now = std::chrono::steady_clock::now();
-    const float seconds = std::min(std::chrono::duration<float>(now - g_glideFrame).count(), 0.1f);
-    g_glideFrame = now;
-    const float share = 1.0f - std::exp(-seconds * 14.0f);
-    float x = readFloat(rdram, mapMgr + kMapOffsetX);
-    float z = readFloat(rdram, mapMgr + kMapOffsetZ);
-    x += (g_glideTo[0] - x) * share;
-    z += (g_glideTo[1] - z) * share;
-    if (std::fabs(g_glideTo[0] - x) < 1.0f && std::fabs(g_glideTo[1] - z) < 1.0f)
-    {
-        x = g_glideTo[0];
-        z = g_glideTo[1];
-        g_gliding = false;
-    }
-    writeFloat(rdram, mapMgr + kMapOffsetX, x);
-    writeFloat(rdram, mapMgr + kMapOffsetZ, z);
+    // The stick's own offset dropped: the view is on the transporter.
+    writeFloat(rdram, mapMgr + kMapOffsetX, 0.0f);
+    writeFloat(rdram, mapMgr + kMapOffsetZ, 0.0f);
 }
 
 // Puts the full map's view back on the leader (no offset).
 void centerOnLeader(uint8_t *rdram, const R5900Context *caller)
 {
+    g_viewActive = false;
     const uint32_t mapMgr = callGuest(rdram, caller, kGetMapMgr);
     if (!mapMgr)
     {
@@ -477,7 +428,36 @@ void centerOnLeader(uint8_t *rdram, const R5900Context *caller)
     }
     writeFloat(rdram, mapMgr + kMapOffsetX, 0.0f);
     writeFloat(rdram, mapMgr + kMapOffsetZ, 0.0f);
-    g_gliding = false;
+}
+
+void minimapUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_open && g_viewActive)
+    {
+        // Most of the way in about a fifth of a second.
+        const auto now = std::chrono::steady_clock::now();
+        const float seconds = std::min(std::chrono::duration<float>(now - g_glideFrame).count(), 0.1f);
+        g_glideFrame = now;
+        const float share = 1.0f - std::exp(-seconds * 14.0f);
+        g_view[0] += (g_viewTo[0] - g_view[0]) * share;
+        g_view[2] += (g_viewTo[2] - g_view[2]) * share;
+        ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(g_viewBlock));
+    }
+    g_minimapUpdate(rdram, ctx, runtime);
+}
+
+void charaGetPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    const uint32_t out = getRegU32(ctx, 5);
+    g_charaGetPos(rdram, ctx, runtime);
+    if (ra == kMinimapLeaderPosReturn && g_open && g_viewActive)
+    {
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            writeFloat(rdram, out + 4u * i, g_view[i]);
+        }
+    }
 }
 
 // The warp record the transporter menu fills for a Teleport choice
@@ -572,7 +552,6 @@ bool onFullMapFrame(uint8_t *rdram, R5900Context *ctx, bool selectPressed)
         travel(rdram, ctx, g_points[static_cast<size_t>(g_selected)]);
         return true; // the game closes the map as it does for Select
     }
-    glide(rdram, ctx);
     return selectPressed;
 }
 
@@ -649,6 +628,7 @@ void padIsTriggered(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             publish(false);
         }
         g_open = false; // the field is running: the map is closed
+        g_viewActive = false;
         const auto now = std::chrono::steady_clock::now();
         if (g_arrivalPending && now - g_lastFieldFrame > std::chrono::milliseconds(300))
         {
@@ -676,6 +656,11 @@ void install(PS2Runtime &runtime)
         setEnabled(*value && *value != '0');
     }
     rg::timing::hookFunction(runtime, kFuncPointGetPos, &funcPointGetPos, g_funcPointGetPos);
+    if (!rg::timing::hookFunction(runtime, kMapMgrMinimapUpdate, &minimapUpdate, g_minimapUpdate) ||
+        !rg::timing::hookFunction(runtime, kCharaGetPos, &charaGetPos, g_charaGetPos))
+    {
+        std::fprintf(stderr, "[rg] fast travel: the map cannot follow the choice\n");
+    }
     if (!rg::timing::hookFunction(runtime, kPadIsTriggered, &padIsTriggered, g_padIsTriggered))
     {
         std::fprintf(stderr, "[rg] fast travel from the map is unavailable\n");

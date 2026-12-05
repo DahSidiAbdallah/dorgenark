@@ -17,6 +17,8 @@
 #include "square_minimap.h"
 #include "lock_on.h"
 #include "combo_routes.h"
+#include "fast_travel.h"
+#include "return_hook.h"
 #include "transporter_save.h"
 
 namespace rg::landingmarker
@@ -34,6 +36,8 @@ constexpr uint32_t kDrawListAddTexLoad = 0x001418C0u;
 constexpr uint32_t kTextStyleInitPreset = 0x0026C540u;
 constexpr uint32_t kTextStyleSetRgba = 0x0026F280u;
 constexpr uint32_t kFontDrawText = 0x0026CDC0u;
+// FontMeasureString(style, text, &width, &height): a text's size as the style draws it.
+constexpr uint32_t kFontMeasureString = 0x0026DAF0u;
 constexpr uint32_t kCollectMapMarkers = 0x003CC390u;
 constexpr uint32_t kTexLoadOrder = 0x338u;
 constexpr uint32_t kSysTextStyle = 0x004E7BA0u;
@@ -74,8 +78,10 @@ constexpr int kMaxMarkers = 16;
 constexpr uint32_t kMarkerBytes = 16u;
 // The button guide: two layers (its shadow, then it) of up to five lines.
 constexpr int kGuideLines = 14;
-constexpr int kMaxDraws = kMaxMarkers + 5 + 2 * kGuideLines;
-constexpr uint32_t kTextBytes = 24u;
+// The fast travel's picker over the map: two layers of up to three lines.
+constexpr int kPickerLines = 3;
+constexpr int kMaxDraws = kMaxMarkers + 5 + 2 * kGuideLines + 2 * kPickerLines;
+constexpr uint32_t kTextBytes = 64u;
 
 PS2Runtime::RecompiledFunction g_setSpeedScale = nullptr;
 PS2Runtime::RecompiledFunction g_drawStatus = nullptr;
@@ -83,6 +89,7 @@ std::atomic<bool> g_landing{true};
 std::atomic<bool> g_objective{true};
 std::atomic<bool> g_guide{true};
 uint32_t g_texts = 0u;
+uint32_t g_measure = 0u;
 uint32_t g_markers = 0u;
 uint32_t g_markerTypes = 0u;
 
@@ -410,6 +417,88 @@ void guide(uint8_t *rdram, const View &view, uint32_t mode)
     }
 }
 
+// A text's width in the frame's pixels, measured by the game's font as the guide's
+// style draws it; 0 when it cannot be.
+int textWidth(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t text)
+{
+    PS2Runtime::RecompiledFunction measure = runtime ? runtime->lookupFunction(kFontMeasureString) : nullptr;
+    if (!measure || g_measure == 0u)
+    {
+        return 0;
+    }
+    std::memset(rdram + (g_measure & 0x1FFFFFFFu), 0, 8);
+    R5900Context local = *ctx;
+    setRegister(&local, 4, kSysTextStyle);
+    setRegister(&local, 5, text);
+    setRegister(&local, 6, g_measure);
+    setRegister(&local, 7, g_measure + 4u);
+    if (!rg::hooks::runToEnd(measure, kFontMeasureString, rdram, local, runtime))
+    {
+        return 0;
+    }
+    int32_t width = 0;
+    read(rdram, g_measure, width);
+    if (width > 4096 || width < 0)
+    {
+        // Given as a float.
+        float asFloat = 0.0f;
+        std::memcpy(&asFloat, &width, sizeof(asFloat));
+        width = static_cast<int32_t>(asFloat);
+    }
+    return std::clamp(width, 0, 1024);
+}
+
+// The fast travel's picker, while the full map is open: in the game's own letters
+// and button marks, centred at the bottom, as the game writes over its screens: the
+// area in gold, the chosen transporter between the d-pad's arrows, the buttons.
+void travelPicker(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const View &view)
+{
+    const rg::fasttravel::List list = rg::fasttravel::list();
+    if (!list.open)
+    {
+        return;
+    }
+    const int count = static_cast<int>(list.names.size());
+    const int selected = std::min(list.selected, count - 1);
+    char lines[kPickerLines][kTextBytes] = {};
+    uint32_t colours[kPickerLines] = {0xFFC040u, 0xFFFFFFu, 0xFFFFFFu};
+    int used = 0;
+    std::snprintf(lines[used++], kTextBytes, "%s", list.area.empty() ? "Fast Travel" : list.area.c_str());
+    if (count == 0)
+    {
+        std::snprintf(lines[used++], kTextBytes, "No transporter found here yet");
+    }
+    else if (selected < 0)
+    {
+        std::snprintf(lines[used++], kTextBytes, "[ar-l][ar-r]: Choose a transporter");
+    }
+    else
+    {
+        std::snprintf(lines[used++], kTextBytes, "[ar-l] %s [ar-r]", list.names[static_cast<size_t>(selected)].c_str());
+        std::snprintf(lines[used++], kTextBytes, "(X): Travel   %d/%d", selected + 1, count);
+        colours[2] = 0xC8C8C8u;
+    }
+    constexpr int kLine = 20;
+    const int top = static_cast<int>(view.sizeY) - 44 - used * kLine;
+    for (const int layer : {0, 1})
+    {
+        for (int line = 0; line < used && g_drawCount < kMaxDraws; ++line)
+        {
+            const uint32_t at = g_texts + static_cast<uint32_t>(g_drawCount) * kTextBytes;
+            std::memcpy(rdram + (at & 0x1FFFFFFFu), lines[line], kTextBytes);
+            const int width = textWidth(rdram, ctx, runtime, at);
+            Draw &draw = g_draws[g_drawCount];
+            const int shadow = layer == 0 ? kGuideShadow : 0;
+            draw.x = static_cast<int>(view.sizeX * 0.5f) - width / 2 + shadow;
+            draw.y = top + line * kLine + shadow;
+            draw.r = layer == 0 ? 0u : (colours[line] >> 16) & 0xFFu;
+            draw.g = layer == 0 ? 0u : (colours[line] >> 8) & 0xFFu;
+            draw.b = layer == 0 ? 0u : colours[line] & 0xFFu;
+            ++g_drawCount;
+        }
+    }
+}
+
 void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     View view;
@@ -494,6 +583,10 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             guide(rdram, view, mode);
         }
+        if (mode == kModeField)
+        {
+            travelPicker(rdram, ctx, runtime, view);
+        }
     }
     if (g_stage == Stage::TexLoad && g_drawCount == 0)
     {
@@ -560,6 +653,7 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void install(PS2Runtime &runtime)
 {
     g_texts = runtime.guestCalloc(kMaxDraws, kTextBytes);
+    g_measure = runtime.guestCalloc(4, 4);
     g_markers = runtime.guestCalloc(kMaxMarkers, kMarkerBytes);
     g_markerTypes = runtime.guestCalloc(kMaxMarkers, sizeof(int16_t));
     if (const char *value = std::getenv("RG_LANDING_MARKER"))

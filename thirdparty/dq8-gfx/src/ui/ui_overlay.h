@@ -111,15 +111,6 @@ struct AchievementList {
     std::vector<AchievementRow> rows;
 };
 
-// The list the host asks the menu to draw over the game (Rogue Galaxy: added):
-// the transporters a fast travel can go to, the one chosen marked.
-struct TravelList {
-    bool open = false;
-    int selected = 0;
-    std::string area;
-    std::vector<std::string> names;
-};
-
 // Live bestiary data read from the running game's memory (Rogue Galaxy: added):
 // monsters with their possible drops, and droppable items with which monsters
 // drop them.
@@ -189,7 +180,6 @@ struct HostServices {
     std::function<void(const std::string &user, const std::string &password)> achievementSignIn;
     std::function<void()> achievementSignOut;
     // The fast travel list, drawn over the full map while `open`.
-    std::function<TravelList()> travelList;
     std::function<BestiaryAtlas()> bestiaryIcons;
     std::function<BestiaryAtlas(const std::string &modelName)> bestiaryMonsterIcon;
     std::function<BestiaryAtlas()> bestiaryPortraits;
@@ -361,7 +351,6 @@ private:
     void drawCapturePrompt();
     void drawAbout();
     void drawScreenBurst();
-    void drawTravelList();
     void drawShortcuts();
     void drawStats();
     void pictureBounds(ImVec2 &min, ImVec2 &max) const;
