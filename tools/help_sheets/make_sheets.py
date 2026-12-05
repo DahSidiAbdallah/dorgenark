@@ -44,8 +44,8 @@ SHEETS = [
          ('hb0050', (290, 225, 440, 340))),  # Jumping Slashes: a hit from the air
     ]),
     ('Dodging and Hit Impact', [
-        ('Tap {R2} in battle to dodge!',
-         'You hop away along the stick, or back with|the stick at rest. Hold {R2} to sprint.',
+        ('Hold {R1} and push the stick|to dodge!',
+         'Locked on, you step around your target;|if not, you dash out along the stick.',
          ('hb0010', (287, 292, 438, 374))),  # Basic Battle Controls (1): a leap
         ('Blows now land with weight!',
          'Each hit freezes the fight for a split|second, and the controller rumbles.',

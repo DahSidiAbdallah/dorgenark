@@ -323,7 +323,7 @@ void plainLandingText(uint8_t *rdram)
 // show what the player's keyboard or controller calls them (button_glyphs.h).
 constexpr const char *kFieldGuide[] = {"(X): Talk",   "(O): Jump", "(#): Shoot",  "[r2]: Sprint", "[l2]: Walk",
                                        "[rs]: Camera", "[r3]: Look", "[l3]: Switch", "[tri]: Map", "(A): Menu", "[sel]: Pause", "[r1]: Travel"};
-constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): Jump", "[r1]: Guard",
+constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): Jump", "[r1]: Guard/Dodge",
                                         "[r2]: Sprint", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Target"};
 constexpr int kGuideLine = 18;
 constexpr int kGuideShadow = 2;

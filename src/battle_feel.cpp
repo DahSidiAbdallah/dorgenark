@@ -38,29 +38,43 @@ constexpr uint32_t kCancelMask = 0x00210B60u;
 constexpr uint32_t kCancelBits = 0x6u;
 constexpr uint8_t kButtonSquare = 0x80u;
 
-// The dodge: in battle (game mode 7, at 0x4B51A0), R2 (the battle's sprint) tapped
-// (let go within 0.2 s; scePadRead 0x12B800, the second byte, active-low, R2 0x02)
-// makes the leader step aside on the ground with the fighter's own battle step
-// ("1ステ前", "1ステ後", "1ステ左", "1ステ右", the 2 of the second weapon set: the
-// steps locked-on movement uses), toward the stick against where the leader faces,
-// or back with the stick at rest. CharaPlayMotion (0x212590: a0 the character, a1 its
-// +0x3F4, a2 the name, a3 0, f12 the blend) starts it; for its 0.3 s the locomotion's
-// own motions are held off it, and the leader is pushed 3 metres a second more along
-// it through the movement the motions add (CharaAddActMove, 0x238740: a0 the
-// character, a1 the vector, summed at +0xB0 and moved with collision).
+// The dodge (Dah 2026-12-05: Circle is Jump, so R1 + a direction): in battle (game mode
+// 7, at 0x4B51A0), R1 (guard) held with the stick pushed out, or R1 pressed with the
+// stick already out, steps the leader that way with the game's own battle step. The
+// locomotion has the step built in, never used by the player's controls: with STEP
+// (0x80000000) in the character's move word and one of the stick's ways against the
+// character (MOVE_CHR_L 0x80, _R 0x100, _F 0x200, _B 0x400), CharaSelectLocoState
+// (0x21E190) faces the point at +0x470 (the locked enemy) and picks loco states 10-13,
+// the motions "1ステ前/後/左/右" ("2..." with the second weapon set), each moving 60 cm.
+// PlayerControlUpdate hands the word to CharaSetFlags (0x212470: a0 the character, a1
+// the 64-bit word, stored at +0x568; the call returns to 0x1FD340); for the step's
+// 0.3 s it gets STEP and the way, and R1's GUARD (bit 32) is taken out. Not locked on,
+// the point to face is set out along the stick: the leader turns that way and steps out.
+// The step is pushed further, up to 7 metres a second and easing off, along the way the
+// motion itself moves (CharaAddActMove, 0x238740: a0 the character, a1 the vector), so
+// push and animation always agree; if a side step goes against the stick, the two side
+// ways are swapped from then on.
 constexpr uint32_t kScePadRead = 0x0012B800u;
 constexpr uint32_t kGameMode = 0x004B51A0u;
 constexpr uint32_t kModeBattle = 7u;
-constexpr uint8_t kR2 = 0x02u;
-constexpr uint32_t kPlayMotion = 0x00212590u;
-constexpr uint32_t kMotionBank = 0x3F4u;
-constexpr uint32_t kMotionName = 0x404u;
+constexpr uint8_t kR1 = 0x08u;
+constexpr uint32_t kSetFlags = 0x00212470u;
+constexpr uint32_t kSetFlagsFromControl = 0x001FD340u;
 constexpr uint32_t kAddActMove = 0x00238740u;
+constexpr uint32_t kPos = 0x70u;
 constexpr uint32_t kMoveDir = 0x450u;
-constexpr uint32_t kFacing = 0x440u;
-constexpr float kDodgeSpeed = 300.0f; // centimetres a second
-constexpr auto kDodgeFor = std::chrono::milliseconds(300);
-constexpr auto kTapWithin = std::chrono::milliseconds(200);
+constexpr uint32_t kAim = 0x470u;
+constexpr uint64_t kStep = 0x80000000ull;
+constexpr uint64_t kLockOn = 0x40000000ull;
+constexpr uint64_t kWays = 0x780ull;
+constexpr uint64_t kMoving = 0x3ull;
+constexpr uint64_t kMoveFast = 0x2ull;
+constexpr uint64_t kGuard = 1ull << 32;
+constexpr uint64_t kLeft = 0x80ull, kRight = 0x100ull, kFront = 0x200ull, kBack = 0x400ull;
+constexpr float kDodgeSpeed = 700.0f; // centimetres a second at the start, easing to 0
+constexpr float kDodgeSeconds = 0.3f;
+constexpr float kDodgeEvery = 0.5f;   // seconds from one dodge to the next
+constexpr float kStickOut = 0.6f, kStickIn = 0.35f;
 
 // Hit-stop: when the leader's hit deals damage, or the leader takes some
 // (BattleUnitOnHit, 0x3B2210: a0 the one hit, a1 the hit, its dealer at +0 with +4
@@ -79,19 +93,23 @@ PS2Runtime::RecompiledFunction g_padRead = nullptr;
 PS2Runtime::RecompiledFunction g_addActMove = nullptr;
 PS2Runtime::RecompiledFunction g_onHit = nullptr;
 PS2Runtime::RecompiledFunction g_timeStep = nullptr;
-// Off and out of the menus (Dah 2026-11-21: clunky, doesn't work; remove unless done
-// properly, with a real animation). The code stays for that.
-std::atomic<bool> g_dodge{false};
+PS2Runtime::RecompiledFunction g_setFlags = nullptr;
+std::atomic<bool> g_dodge{true};
 std::atomic<bool> g_hitStop{true};
-Clock::time_point g_r2Down{};
-bool g_r2Held = false;
-PS2Runtime::RecompiledFunction g_playMotion = nullptr;
-uint32_t g_stepName = 0u; // guest memory for the step's name
-bool g_ours = false;      // our own CharaPlayMotion call
-uint8_t g_stickX = 128u, g_stickY = 128u; // the left stick, from the last pad report
+bool g_r1Held = false;
+bool g_stickWasIn = true;
+bool g_dodgeAsked = false;      // from the pad, started at the next CharaSetFlags
+Clock::time_point g_dodgeAskedAt{};
+Clock::time_point g_dodgeStart{};
 Clock::time_point g_dodgeUntil{};
 Clock::time_point g_dodgeLast{};
-float g_dodgeDir[2] = {0.0f, 0.0f};
+Clock::time_point g_nextDodge{};
+uint64_t g_dodgeWay = 0u;
+float g_wanted[2] = {0.0f, 0.0f}; // the stick's way, in the world
+float g_aim[2] = {0.0f, 0.0f};
+bool g_checkedSide = false;
+bool g_sidesSwapped = false;
+bool g_lockedDodge = false;
 Clock::time_point g_stopUntil{};
 
 template <typename T>
@@ -104,84 +122,106 @@ bool read(const uint8_t *rdram, uint32_t address, T &out)
     return true;
 }
 
-void startDodge(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+bool dodging(Clock::time_point now)
 {
-    const uint32_t leader = rg::smoothmove::leader();
-    float dir[3] = {}, facing[3] = {};
-    if (leader == 0u || !read(rdram, leader + kMoveDir, dir) || !read(rdram, leader + kFacing, facing))
-        return;
-    float x = dir[0], z = dir[2];
-    float length = std::hypot(x, z);
-    // The stick at rest (or no direction yet): a step back from where the leader faces.
-    const bool stickAtRest = std::abs(int(g_stickX) - 128) < 40 && std::abs(int(g_stickY) - 128) < 40;
-    if (length < 0.1f || stickAtRest)
-    {
-        x = -facing[0];
-        z = -facing[2];
-        length = std::hypot(x, z);
-    }
-    if (length < 0.001f)
-        return;
-    g_dodgeDir[0] = x / length;
-    g_dodgeDir[1] = z / length;
-    // Which step: the dodge's way against the facing.
-    const float facingLength = std::hypot(facing[0], facing[2]);
-    const char *way = "\x8C\xE3"; // back
-    if (facingLength > 0.001f)
-    {
-        const float fx = facing[0] / facingLength, fz = facing[2] / facingLength;
-        const float ahead = fx * g_dodgeDir[0] + fz * g_dodgeDir[1];
-        const float side = fx * g_dodgeDir[1] - fz * g_dodgeDir[0];
-        if (ahead > 0.7f)
-            way = "\x91\x4F"; // front
-        else if (ahead > -0.7f)
-            way = side > 0.0f ? "\x8D\xB6" : "\x89\x45"; // left : right
-    }
-    uint32_t name = 0u, bank = 0u;
-    char set = '1';
-    if (read(rdram, leader + kMotionName, name) && name != 0u)
-        read(rdram, name, set);
-    if (set != '1' && set != '2')
-        set = '1';
-    if (g_stepName == 0u || !read(rdram, leader + kMotionBank, bank))
-        return;
-    char text[16] = {};
-    std::snprintf(text, sizeof(text), "%c\x83\x58\x83\x65%s", set, way);
-    std::memcpy(rdram + (g_stepName & 0x1FFFFFFFu), text, sizeof(text));
-    g_dodgeUntil = Clock::now() + kDodgeFor;
-    g_dodgeLast = Clock::now();
-    R5900Context call = *ctx;
-    call.f[12] = 0.1f;
-    g_ours = true;
-    callGame(rdram, &call, runtime, kPlayMotion, {leader, bank, g_stepName, 0u});
-    g_ours = false;
-    uint32_t now = 0u;
-    char playing[12] = {};
-    if (read(rdram, leader + kMotionName, now) && now != 0u)
-        std::memcpy(playing, rdram + (now & 0x1FFFFFFFu), sizeof(playing) - 1);
-    std::fprintf(stderr, "[dodge] step %s -> now playing %s\n", text, playing);
+    return now < g_dodgeUntil;
 }
 
-// Every other motion held off the leader while the step plays (the locomotion's and
-// the movement action's alike).
-void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+uint64_t sideWay(bool left)
 {
-    const uint32_t ra = getRegU32(ctx, 31);
-    static const bool log = std::getenv("RG_MOTION_LOG") != nullptr;
-    if (log && getRegU32(ctx, 4) == rg::smoothmove::leader())
-    {
-        char name[16] = {};
-        const uint32_t at = getRegU32(ctx, 6) & 0x1FFFFFFFu;
-        if (at != 0u && at + sizeof(name) < PS2_RAM_SIZE)
-            std::memcpy(name, rdram + at, sizeof(name) - 1);
-        std::fprintf(stderr, "[motion] %s from %08X\n", name, ra);
-    }
-    if (!g_ours && Clock::now() < g_dodgeUntil && getRegU32(ctx, 4) == rg::smoothmove::leader())
-    {
-        ctx->pc = ra;
+    return (left != g_sidesSwapped) ? kLeft : kRight;
+}
+
+// Locked on, the step goes the stick's way around the enemy (the leader keeps facing it:
+// a side step, a step back, a step in); not locked on, the leader turns to the stick and
+// steps out that way.
+void startDodge(const uint8_t *rdram, uint32_t leader, bool lockedOn, Clock::time_point now)
+{
+    float dir[3] = {}, pos[3] = {}, aim[3] = {};
+    if (!read(rdram, leader + kMoveDir, dir) || !read(rdram, leader + kPos, pos))
         return;
+    const float length = std::hypot(dir[0], dir[2]);
+    if (length < 0.1f)
+        return;
+    const float x = dir[0] / length, z = dir[2] / length;
+    g_wanted[0] = x;
+    g_wanted[1] = z;
+    g_dodgeWay = kFront;
+    g_aim[0] = pos[0] + x * 500.0f;
+    g_aim[1] = pos[2] + z * 500.0f;
+    if (lockedOn && read(rdram, leader + kAim, aim))
+    {
+        const float fx0 = aim[0] - pos[0], fz0 = aim[2] - pos[2];
+        const float facingLength = std::hypot(fx0, fz0);
+        if (facingLength > 1.0f)
+        {
+            const float fx = fx0 / facingLength, fz = fz0 / facingLength;
+            const float ahead = fx * x + fz * z;
+            const float side = fx * z - fz * x;
+            if (ahead > 0.7f)
+                g_dodgeWay = kFront;
+            else if (ahead < -0.7f)
+                g_dodgeWay = kBack;
+            else
+                g_dodgeWay = sideWay(side > 0.0f);
+        }
     }
-    g_playMotion(rdram, ctx, runtime);
+    g_checkedSide = g_dodgeWay == kFront || g_dodgeWay == kBack;
+    g_lockedDodge = lockedOn;
+    g_dodgeStart = now;
+    g_dodgeLast = now;
+    g_dodgeUntil = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kDodgeSeconds));
+    g_nextDodge = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kDodgeEvery));
+}
+
+// The leader's move word, as the player's controls leave it each frame.
+void setFlags(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t chara = getRegU32(ctx, 4);
+    if (getRegU32(ctx, 31) == kSetFlagsFromControl && chara != 0u && chara == rg::smoothmove::leader())
+    {
+        const Clock::time_point now = Clock::now();
+        uint32_t mode = 0u;
+        const bool battle = read(rdram, kGameMode, mode) && mode == kModeBattle;
+        uint64_t word = static_cast<uint64_t>(_mm_cvtsi128_si64(ctx->r[5]));
+        // Asked for: held until the leader may move (the last frame's allowed word,
+        // +0x570, has the stick's movement in it), at most 0.4 s, so a dodge pressed
+        // during a swing comes out as the swing lets go. R1's guard is kept off meanwhile.
+        if (g_dodgeAsked)
+        {
+            uint64_t allowed = 0u;
+            read(rdram, chara + 0x570u, allowed);
+            if (!battle || dodging(now) || now - g_dodgeAskedAt > std::chrono::milliseconds(400))
+                g_dodgeAsked = false;
+            else if ((allowed & kMoving) != 0u)
+            {
+                startDodge(rdram, chara, (word & kLockOn) != 0u, now);
+                g_dodgeAsked = false;
+            }
+            else
+            {
+                word &= ~kGuard;
+                ctx->r[5] = _mm_set_epi64x(_mm_extract_epi64(ctx->r[5], 1), static_cast<int64_t>(word));
+            }
+        }
+        if (!battle)
+            g_dodgeUntil = {};
+        if (dodging(now))
+        {
+            word &= ~(kGuard | kWays);
+            word |= kStep | g_dodgeWay;
+            if ((word & kMoving) == 0u)
+                word |= kMoveFast;
+            if (!g_lockedDodge)
+            {
+                const uint32_t aim = (chara + kAim) & 0x1FFFFFFFu;
+                std::memcpy(rdram + aim, &g_aim[0], sizeof(float));
+                std::memcpy(rdram + aim + 8u, &g_aim[1], sizeof(float));
+            }
+            ctx->r[5] = _mm_set_epi64x(_mm_extract_epi64(ctx->r[5], 1), static_cast<int64_t>(word));
+        }
+    }
+    g_setFlags(rdram, ctx, runtime);
 }
 
 void padRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -190,41 +230,55 @@ void padRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t data = getRegU32(ctx, 6) & 0x1FFFFFFFu;
     g_padRead(rdram, ctx, runtime);
     uint32_t mode = 0u;
-    if (port != 0u || data == 0u || data + 4u > PS2_RAM_SIZE || !read(rdram, kGameMode, mode))
+    if (port != 0u || data == 0u || data + 8u > PS2_RAM_SIZE || !read(rdram, kGameMode, mode))
         return;
-    uint8_t *report = rdram + data;
-    const bool r2 = (report[3] & kR2) == 0u;
-    // The report: bytes 4 and 5 the right stick, 6 and 7 the left (128 at rest).
-    if (data + 8u <= PS2_RAM_SIZE)
-    {
-        g_stickX = report[6];
-        g_stickY = report[7];
-    }
+    const uint8_t *report = rdram + data;
+    // The report: byte 3 active-low (R1 0x08); bytes 6 and 7 the left stick (128 at rest).
+    const bool r1 = (report[3] & kR1) == 0u;
+    const float stick = std::hypot(float(int(report[6]) - 128), float(int(report[7]) - 128)) / 128.0f;
     const Clock::time_point now = Clock::now();
-    if (mode == kModeBattle && g_dodge.load(std::memory_order_relaxed))
+    if (mode == kModeBattle && g_dodge.load(std::memory_order_relaxed) && r1 && stick > kStickOut &&
+        (!g_r1Held || g_stickWasIn) && now >= g_nextDodge && !dodging(now) && !g_dodgeAsked)
     {
-        if (r2 && !g_r2Held)
-            g_r2Down = now;
-        else if (!r2 && g_r2Held && now - g_r2Down < kTapWithin)
-            startDodge(rdram, ctx, runtime);
+        g_dodgeAsked = true;
+        g_dodgeAskedAt = now;
     }
-    g_r2Held = r2;
+    g_r1Held = r1;
+    g_stickWasIn = stick < kStickIn;
 }
 
+// The step's own movement, pushed further along its way.
 void addActMove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t vec = getRegU32(ctx, 5) & 0x1FFFFFFFu;
     const Clock::time_point now = Clock::now();
-    if (getRegU32(ctx, 4) == rg::smoothmove::leader() && now < g_dodgeUntil && vec != 0u &&
-        vec + 12u <= PS2_RAM_SIZE)
+    if (getRegU32(ctx, 4) == rg::smoothmove::leader() && dodging(now) && vec != 0u && vec + 12u <= PS2_RAM_SIZE)
     {
-        const float seconds = std::min(std::chrono::duration<float>(now - g_dodgeLast).count(), 0.05f);
-        g_dodgeLast = now;
         float move[3] = {};
         std::memcpy(move, rdram + vec, sizeof(move));
-        move[0] += g_dodgeDir[0] * kDodgeSpeed * seconds;
-        move[2] += g_dodgeDir[1] * kDodgeSpeed * seconds;
-        std::memcpy(rdram + vec, move, sizeof(move));
+        const float length = std::hypot(move[0], move[2]);
+        if (length > 0.01f)
+        {
+            const float x = move[0] / length, z = move[2] / length;
+            // A side step going against the stick: the sides are the other way round.
+            if (!g_checkedSide)
+            {
+                g_checkedSide = true;
+                if (x * g_wanted[0] + z * g_wanted[1] < -0.3f)
+                {
+                    g_sidesSwapped = !g_sidesSwapped;
+                    g_dodgeWay = g_dodgeWay == kLeft ? kRight : kLeft;
+                    std::fprintf(stderr, "[dodge] side steps swapped\n");
+                }
+            }
+            const float seconds = std::min(std::chrono::duration<float>(now - g_dodgeLast).count(), 0.05f);
+            const float into = std::chrono::duration<float>(now - g_dodgeStart).count() / kDodgeSeconds;
+            const float speed = kDodgeSpeed * std::max(0.0f, 1.0f - into);
+            move[0] += x * speed * seconds;
+            move[2] += z * speed * seconds;
+            std::memcpy(rdram + vec, move, sizeof(move));
+        }
+        g_dodgeLast = now;
     }
     g_addActMove(rdram, ctx, runtime);
 }
@@ -296,14 +350,13 @@ void cancelMask(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void install(PS2Runtime &runtime)
 {
-    g_stepName = runtime.guestMalloc(16u);
     if (!rg::timing::hookFunction(runtime, kSetActDirect, &setActDirect, g_setActDirect) ||
         !rg::timing::hookFunction(runtime, kCancelMask, &cancelMask, g_cancelMask) ||
         !rg::timing::hookFunction(runtime, kScePadRead, &padRead, g_padRead) ||
         !rg::timing::hookFunction(runtime, kAddActMove, &addActMove, g_addActMove) ||
         !rg::timing::hookFunction(runtime, kOnHit, &onHit, g_onHit) ||
         !rg::timing::hookFunction(runtime, kGetTimeStep, &timeStep, g_timeStep) ||
-        !rg::timing::hookFunction(runtime, kPlayMotion, &playMotion, g_playMotion))
+        !rg::timing::hookFunction(runtime, kSetFlags, &setFlags, g_setFlags))
     {
         std::fprintf(stderr, "[rg] battle feel: hooks missing\n");
     }

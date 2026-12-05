@@ -1,5 +1,6 @@
 #include "combo_routes.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +33,7 @@
 //   with the stick away from the target (MOVE_CHR_B), in place of the string's hit 5;
 // - a launcher: the string's last hit allows a jump from 35% of its swing, into the
 //   jump attacks.
+// - shorter recovery after each blow (quickerRecovery).
 // Simon (c003) has no sword string and is left as he is. Ability-sword sets map these
 // names through their own tables (ABLT_NAME), so they follow too.
 namespace rg::comboroutes
@@ -88,6 +90,34 @@ std::string actionBlock(const std::string &text, const std::string &name)
     return {};
 }
 
+// Shorter recovery: in an attack, the windows that open once the swing is over (moving
+// and jumping, "TIME_PRMT 0.700, 1.000, ..., \"MOVE|JUMP\"", and the links that start
+// over or fire the gun, "TIME_CNCT 0.700, 1.000, ...") open 0.15 of the motion sooner
+// (never before 0.45), so the fighter is free sooner after each blow. Same width: the
+// text keeps its size.
+bool quickerRecovery(std::string &line)
+{
+    const size_t prmt = line.find("TIME_PRMT");
+    const size_t cnct = line.find("TIME_CNCT");
+    const size_t key = prmt != std::string::npos ? prmt : cnct;
+    if (key == std::string::npos)
+        return false;
+    if (prmt != std::string::npos && line.find("MOVE") == std::string::npos)
+        return false;
+    const size_t number = line.find_first_of("0123456789", key + 9u);
+    const size_t comma = number == std::string::npos ? std::string::npos : line.find(',', number);
+    if (comma == std::string::npos || comma - number != 5u)
+        return false;
+    const float from = std::strtof(line.c_str() + number, nullptr);
+    const size_t second = line.find_first_of("0123456789", comma);
+    if (second == std::string::npos || std::strtof(line.c_str() + second, nullptr) < 0.99f || from < 0.6f)
+        return false;
+    char text[8];
+    std::snprintf(text, sizeof(text), "%.3f", std::max(0.45f, from - 0.15f));
+    line.replace(number, 5u, text, 5u);
+    return true;
+}
+
 std::string transform(const std::string &text, int &added)
 {
     std::set<std::string> actions;
@@ -113,7 +143,7 @@ std::string transform(const std::string &text, int &added)
     {
         size_t end = text.find('\n', start);
         end = end == std::string::npos ? text.size() : end + 1;
-        const std::string line = text.substr(start, end - start);
+        std::string line = text.substr(start, end - start);
         start = end;
         // Comment lines go: the edited text then fits where the original was.
         const size_t first = line.find_first_not_of(" \t\r\n");
@@ -123,6 +153,8 @@ std::string transform(const std::string &text, int &added)
             act = quotedAfter(line, at);
         if (const size_t at = line.find("MTN_DEFINE_START"); at != std::string::npos)
             motion = quotedAfter(line, at);
+        if (act.find(kAttack) != std::string::npos && quickerRecovery(line))
+            ++added;
         const auto copyWith = [&](const std::string &from, const std::string &to) {
             std::string copy = line;
             const std::string quoted = "\"" + from + "\"";

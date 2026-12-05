@@ -143,6 +143,7 @@ constexpr Description kDescriptions[] = {
     {"roaming", "See battles coming: no random encounters."},
     {"snappy_moves", "Start, stop and turn pace faster."},
     {"hit_stop", "Blows freeze the fight for a split second."},
+    {"dodge_step", "[r1] + stick: a quick dodge step."},
     {"sword_gun_chain", "Shoot in the middle of a sword swing."},
     {"input_prompts", "Automatic follows what you used last."},
     {"mouse_control", "Camera, attacks, and menus by pointer."},
@@ -214,6 +215,7 @@ constexpr Row kBattleFeel[] = {
     {"roaming", "Roaming Battles", Kind::Switch, ""},
     {"hit_stop", "Hit Impact", Kind::Switch, ""},
     {"snappy_moves", "Snappy Moves", Kind::Switch, ""},
+    {"dodge_step", "Dodge", Kind::Switch, ""},
 };
 constexpr Row kGameplay[] = {
     {"map_stairs", "Map Stairs", Kind::Switch, ""},

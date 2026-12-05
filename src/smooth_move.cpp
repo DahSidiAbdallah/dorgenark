@@ -127,12 +127,14 @@ void setDir(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // CharaPlayMotion (a0 the character, f12 the blend into the new motion): the
 // locomotion state (CharaActLoco, 0x21CC10 to 0x21E190) starts standing, walking and
 // running with a 0.5 blend (1.0 for some), a long cross-fade that makes starting,
-// stopping and changing pace feel floaty. With snappier movement on, those blends
-// are cut to 40%, exploring and in battle alike.
+// stopping and changing pace feel floaty: the run's own movement fades in and out over
+// the blend, so the character eases off and slides. With snappier movement on, those
+// blends are cut to a quarter (Dah 2026-12-05: start and stop more instant, not
+// slower), exploring and in battle alike.
 constexpr uint32_t kPlayMotion = 0x00212590u;
 constexpr uint32_t kLocoFirst = 0x0021CC10u;
 constexpr uint32_t kLocoLast = 0x0021E190u;
-constexpr float kBlendShare = 0.4f;
+constexpr float kBlendShare = 0.25f;
 PS2Runtime::RecompiledFunction g_playMotion = nullptr;
 std::atomic<bool> g_snappy{true};
 
