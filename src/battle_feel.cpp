@@ -39,20 +39,21 @@ constexpr uint32_t kCancelMask = 0x00210B60u;
 constexpr uint32_t kCancelBits = 0x6u;
 constexpr uint8_t kButtonSquare = 0x80u;
 
-// The dodge (Dah 2026-12-05: Circle is Jump, so R1 + a direction; then "clunky, needs
-// to cover distance": no fighter has a roll, so a long quick-step). In battle (game
-// mode 7, at 0x4B51A0), R1 (guard) held with the stick pushed out, or R1 pressed with
-// the stick already out, makes the leader quick-step that way: the fighter's own battle
-// step ("1ステ前/後/左/右", "2..." with the second weapon set) started with a short
-// blend by CharaPlayMotion (0x212590: a0 the character, a1 its +0x3F4, a2 the name, a3
-// 0, f12 the blend), then for the step's 0.45 s the first motion the game asks for the
-// leader swapped for the step (the game applies a motion through its own calls) and the
-// rest dropped, so the step plays through once (a hit ends the dodge),
-// and the leader carried 2.3 m on top of the step's own 60 cm, fast at first and
-// easing to a stop, through the movement the motions add (CharaAddActMove, 0x238740:
-// a0 the character, a1 the vector, moved with collision). The way is taken against
-// where the leader faced the frame before (+0x440), or the locked enemy (+0x470), and
-// the leader keeps facing it: a side step, a step back or a step in. The leader's move
+// The dodge (Dah 2026-12-05: Circle is Jump, so R1 + a direction). In battle (game mode
+// 7, at 0x4B51A0), R1 (guard) held with the stick pushed out, or R1 pressed with the
+// stick already out, dodges that way, taken against where the leader faced when it was
+// pressed (+0x440, held while the dodge waits its turn), or the locked enemy (+0x470):
+// - sideways, the fighter's own battle step ("1ステ左/右", "2..." with the second weapon
+//   set) started by CharaPlayMotion (0x212590: a0 the character, a1 its +0x3F4, a2 the
+//   name, which it looks up at once, so a stack buffer does; a3 0, f12 the blend speed),
+//   the first motion the game asks for meanwhile swapped for the step (the game applies
+//   a motion through its own calls) and the rest dropped, so the step plays through once
+//   (a hit ends the dodge), carried along through the movement the motions add
+//   (CharaAddActMove, 0x238740: a0 the character, a1 the vector, moved with collision),
+//   still facing the same way; at its end the motion the game last asked for (or the
+//   battle stance) is played, or the leader would stay in the step's last pose;
+// - back, the fighter's backflip ("1ばく宙"), played the same way;
+// - forward, the game's own lunge attack (below). The leader's move
 // word (CharaSetFlags, 0x212470: a0 the character, a1 the 64-bit word, from
 // PlayerControlUpdate at 0x1FD340) loses its movement, attacks, jump and R1's guard
 // meanwhile, and the guard stays off until R1 is let go. If the step's own movement goes
@@ -78,10 +79,27 @@ constexpr uint64_t kGuard = 1ull << 32;
 constexpr uint64_t kHeldOff = 0x80000000ull | 0x10000ull | 0x2000ull |
                               ((0x00800000ull | 0x01000000ull | 0x02000000ull | 0x00400000ull | 0x10000000ull | 1ull)
                                << 32);
-constexpr float kDodgeDistance = 230.0f; // centimetres, on top of the step's own 60
-constexpr float kDodgeSeconds = 0.45f;
-constexpr float kMoveSeconds = 0.32f;    // the distance covered in this, the rest the step's finish
+// Dah 2026-12-05 again: "way too far, too suddenly, too harshly", a dodge should feel
+// natural: the side step now carries 0.7 m on top of the step's own 60 cm, eased in and
+// out over most of the step (measured about 1.3-1.5 m in all). Back is the fighter's backflip (below) and forward the game's
+// own lunge attack (each fighter's "ステップ攻撃", with whatever weapon), asked for through
+// the move word: ATTACK_1|LOCKON|MOVE_CHR_F for a few frames.
+constexpr float kDodgeDistance = 70.0f;  // centimetres, on top of the step's own 60
+constexpr float kDodgeSeconds = 0.55f;
+constexpr float kMoveSeconds = 0.42f;    // the distance covered in this, the rest the step's finish
 constexpr float kDodgeEvery = 0.5f;     // seconds from one dodge to the next
+constexpr float kAskSeconds = 0.10f;     // how long the lunge is asked for
+// The backflip: every fighter's "1ばく宙" (the game's own needs STEP in the allowed word,
+// which the battle stance masks), played like the side step. Played this way its launch
+// is not applied (measured: no travel, no height), so it is carried back 1.8 m with a
+// 50 cm arc over its flight (measured about 1.2 m and 40 cm, collisions and blends).
+constexpr float kFlipSeconds = 0.75f;
+constexpr float kFlipDistance = 180.0f;
+constexpr float kFlipHeight = 50.0f;
+constexpr float kFlipAirSeconds = 0.5f;
+float g_flipRise = 0.0f;
+constexpr uint64_t kAskForward = (0x00800000ull << 32) | kLockOn | 0x200ull;  // ATTACK_1, MOVE_CHR_F
+constexpr uint64_t kMoveBits = 0x3ull | 0x4ull | 0x780ull;                     // speeds, stop, the four ways
 constexpr float kStickOut = 0.6f, kStickIn = 0.35f;
 
 // Hit-stop: when the leader's hit deals damage, or the leader takes some
@@ -118,12 +136,25 @@ float g_way[2] = {0.0f, 0.0f};   // the step's way, in the world
 float g_face[3] = {0.0f, 0.0f, 1.0f};
 float g_lastFacing[3] = {0.0f, 0.0f, 1.0f};
 bool g_lockedDodge = false;
+char g_gameStep = 0;             // the side of a step the game itself just started ('L', 'R')
+Clock::time_point g_gameStepAt{};
+uint64_t g_ask = 0u;            // the backflip's or lunge's command, or 0 for the side step
+Clock::time_point g_askUntil{};
 bool g_sideStep = false, g_leftStep = false;
+bool g_flip = false;             // the backflip, played like the side step
 bool g_checkedSide = false;
 bool g_sidesSwapped = false;
 bool g_ours = false;             // our own CharaPlayMotion call
 bool g_stepCommitted = false;    // the game's own call has started the step
-uint32_t g_stepName = 0u;        // guest memory for the step's name
+// The motion names are handed over the way the game does it, in a buffer on the stack
+// below the call (memory from the guest heap did not hold: the block was handed out again).
+char g_stepText[16] = {};        // the step's name
+// The motion the game last asked for during the dodge, played when the dodge ends: the
+// game asks only when its state changes, so without it the leader stays in the dodge's
+// last pose (and the next lunge is not taken).
+char g_restoreText[16] = {};
+bool g_haveRestore = false;
+bool g_wasDodging = false;
 int g_moves = 0;                 // CharaAddActMove calls in this step (the log)
 Clock::time_point g_stopUntil{};
 
@@ -137,9 +168,35 @@ bool read(const uint8_t *rdram, uint32_t address, T &out)
     return true;
 }
 
+// The side step under way (the backflip and the lunge are the game's own).
 bool dodging(Clock::time_point now)
 {
     return now < g_dodgeUntil;
+}
+
+bool asking(Clock::time_point now)
+{
+    return g_ask != 0u && now < g_askUntil;
+}
+
+// Where a name goes for a call made at this stack pointer: below the caller's frame and
+// above the 0x400 callGame (or swapMotion) leaves for the callee's.
+uint32_t nameSlot(uint32_t sp)
+{
+    return (sp - 0x100u) & ~0xFu;
+}
+
+// CharaPlayMotion with a name of ours.
+void playNamed(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t chara, uint32_t bank,
+               const char (&text)[16], float blend)
+{
+    const uint32_t at = nameSlot(getRegU32(ctx, 29));
+    std::memcpy(rdram + (at & 0x1FFFFFFFu), text, sizeof(text));
+    R5900Context call = *ctx;
+    call.f[12] = blend;
+    g_ours = true;
+    callGame(rdram, &call, runtime, kPlayMotion, {chara, bank, at, 0u});
+    g_ours = false;
 }
 
 // Starts the step's motion: way 'F', 'B', 'L' or 'R'.
@@ -151,17 +208,18 @@ void playStep(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint
         read(rdram, name, set);
     if (set != '1' && set != '2')
         set = '1';
-    if (g_stepName == 0u || !read(rdram, leader + kMotionBank, bank))
+    if (!read(rdram, leader + kMotionBank, bank))
         return;
-    const char *word = way == 'F' ? "\x91\x4F" : way == 'B' ? "\x8C\xE3" : way == 'L' ? "\x8D\xB6" : "\x89\x45";
     char text[16] = {};
-    std::snprintf(text, sizeof(text), "%c\x83\x58\x83\x65%s", set, word);
-    std::memcpy(rdram + (g_stepName & 0x1FFFFFFFu), text, sizeof(text));
-    R5900Context call = *ctx;
-    call.f[12] = 0.08f;
-    g_ours = true;
-    callGame(rdram, &call, runtime, kPlayMotion, {leader, bank, g_stepName, 0u});
-    g_ours = false;
+    if (way == 'B')
+        std::snprintf(text, sizeof(text), "%c\x82\xCE\x82\xAD\x92\x88", set); // the backflip, "1ばく宙"
+    else
+    {
+        const char *word = way == 'F' ? "\x91\x4F" : way == 'L' ? "\x8D\xB6" : "\x89\x45";
+        std::snprintf(text, sizeof(text), "%c\x83\x58\x83\x65%s", set, word);
+    }
+    std::memcpy(g_stepText, text, sizeof(text));
+    playNamed(rdram, ctx, runtime, leader, bank, g_stepText, 0.2f);
 }
 
 char sideName(bool left)
@@ -174,6 +232,17 @@ void startDodge(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, ui
 {
     float stick[2] = {}, pos[3] = {}, aim[3] = {};
     if (!rg::smoothmove::stickWorld(stick) || !read(rdram, leader + kPos, pos))
+        return;
+    // Not in the victory pose ("1勝利"), which still counts as battle.
+    char playingNow[16] = {};
+    uint32_t playingAt = 0u;
+    if (read(rdram, leader + kMotionName, playingAt) && playingAt != 0u &&
+        (playingAt & 0x1FFFFFFFu) + sizeof(playingNow) < PS2_RAM_SIZE)
+        std::memcpy(playingNow, rdram + (playingAt & 0x1FFFFFFFu), sizeof(playingNow) - 1);
+    // Battle motions carry the weapon set first ('1' or '2'); field ones ("立ち") do not, and
+    // have no steps: the battle is over.
+    if (std::string_view(playingNow).find("\x8F\x9F\x97\x98") != std::string_view::npos ||
+        (playingNow[0] != '1' && playingNow[0] != '2'))
         return;
     const float length = std::hypot(stick[0], stick[1]);
     if (length < 0.1f)
@@ -207,6 +276,17 @@ void startDodge(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, ui
     {
         g_sideStep = true;
         g_leftStep = side > 0.0f;
+        // R1 + stick while locked on starts the game's own guard step first: its side name
+        // is the right one for this way.
+        if (g_gameStep != 0 && now - g_gameStepAt < std::chrono::milliseconds(120))
+        {
+            if (sideName(g_leftStep) != g_gameStep)
+            {
+                g_sidesSwapped = !g_sidesSwapped;
+                std::fprintf(stderr, "[dodge] side names follow the game's step\n");
+            }
+        }
+        g_gameStep = 0;
         way = sideName(g_leftStep);
         // Square to the facing, on the stick's side.
         const float sx = side > 0.0f ? -fz : fz, sz = side > 0.0f ? fx : -fx;
@@ -214,13 +294,32 @@ void startDodge(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, ui
     }
     g_face[0] = fx, g_face[1] = 0.0f, g_face[2] = fz;
     g_lockedDodge = lockedOn;
+    g_nextDodge = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kDodgeEvery));
+    if (way == 'F')
+    {
+        // The game's own lunge: asked for in the move word, nothing carried.
+        g_ask = kAskForward;
+        g_askUntil = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kAskSeconds));
+        std::fprintf(stderr, "[dodge] t %.3f %c locked %d pos %.0f %.0f (the game's own)\n",
+                     std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(), way,
+                     lockedOn ? 1 : 0, pos[0], pos[2]);
+        return;
+    }
+    g_ask = 0u;
     g_checkedSide = !g_sideStep;
     g_dodgeDone = 0.0f;
     g_moves = 0;
     g_dodgeStart = now;
     g_stepCommitted = false;
-    g_dodgeUntil = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kDodgeSeconds));
-    g_nextDodge = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kDodgeEvery));
+    g_flip = way == 'B';
+    // Back to the battle stance at the end unless the game asks for something meanwhile.
+    std::memset(g_restoreText, 0, sizeof(g_restoreText));
+    std::snprintf(g_restoreText, sizeof(g_restoreText), "%c\x90\xED\x97\xA7\x82\xBF",
+                  playingNow[0] == '2' ? '2' : '1');
+    g_haveRestore = true;
+    g_flipRise = 0.0f;
+    g_dodgeUntil = now + std::chrono::duration_cast<Clock::duration>(
+                             std::chrono::duration<float>(g_flip ? kFlipSeconds : kDodgeSeconds));
     playStep(rdram, ctx, runtime, leader, way);
     uint32_t playing = 0u;
     char now_[12] = {};
@@ -245,6 +344,7 @@ void setFlags(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             g_dodgeUntil = {};
             g_dodgeAsked = false;
+            g_ask = 0u;
         }
         // Asked for: held until the leader may move (the last frame's allowed word,
         // +0x570, has the stick's movement in it), at most 0.4 s, so a dodge pressed
@@ -261,13 +361,31 @@ void setFlags(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 startDodge(rdram, ctx, runtime, chara, (word & kLockOn) != 0u, now);
             }
         }
+        if (g_wasDodging && !dodging(now) && g_haveRestore && battle)
+        {
+            uint32_t bank = 0u;
+            if (read(rdram, chara + kMotionBank, bank))
+            {
+                playNamed(rdram, ctx, runtime, chara, bank, g_restoreText, 0.15f);
+            }
+            g_haveRestore = false;
+        }
+        g_wasDodging = dodging(now);
         if (g_dodgeAsked || g_guardOff)
             word &= ~kGuard;
+        if (battle && asking(now))
+            word = (word & ~(kHeldOff | kMoveBits)) | g_ask;
         if (dodging(now))
         {
             word &= ~kHeldOff;
             if (!g_lockedDodge)
                 std::memcpy(rdram + ((chara + kFacing) & 0x1FFFFFFFu), g_face, sizeof(g_face));
+        }
+        else if (g_dodgeAsked && (word & kLockOn) == 0u)
+        {
+            // Waiting for its turn: the leader would turn to the stick meanwhile and every
+            // dodge would come out forward. The facing from the press is kept.
+            std::memcpy(rdram + ((chara + kFacing) & 0x1FFFFFFFu), g_lastFacing, sizeof(g_lastFacing));
         }
         else
             read(rdram, chara + kFacing, g_lastFacing);
@@ -290,10 +408,22 @@ void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         std::fprintf(stderr, "[motion] %s from %08X%s\n", name, getRegU32(ctx, 31),
                      g_ours ? " (dodge)" : dodging(Clock::now()) ? " held off" : "");
     }
+    if (!g_ours && !dodging(Clock::now()) && getRegU32(ctx, 4) == rg::smoothmove::leader())
+    {
+        char name[8] = {};
+        const uint32_t at = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        if (at != 0u && at + sizeof(name) < PS2_RAM_SIZE)
+            std::memcpy(name, rdram + at, sizeof(name) - 1);
+        if (std::memcmp(name + 1, "\x83\x58\x83\x65", 4) == 0)
+        {
+            g_gameStep = std::memcmp(name + 5, "\x8D\xB6", 2) == 0 ? 'L' : std::memcmp(name + 5, "\x89\x45", 2) == 0 ? 'R' : 0;
+            g_gameStepAt = Clock::now();
+        }
+    }
     // The game's own motion for the leader during the step: the step in its place
     // (the game applies a motion through its own calls), unless the leader is hit, which
     // ends the dodge.
-    if (!g_ours && dodging(Clock::now()) && getRegU32(ctx, 4) == rg::smoothmove::leader() && g_stepName != 0u)
+    if (!g_ours && dodging(Clock::now()) && getRegU32(ctx, 4) == rg::smoothmove::leader())
     {
         char name[16] = {};
         const uint32_t at = getRegU32(ctx, 6) & 0x1FFFFFFFu;
@@ -305,15 +435,29 @@ void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             text.find("\x8E\x80") != std::string_view::npos)              // death
         {
             g_dodgeUntil = {};
+            g_haveRestore = false;
         }
-        else if (!g_stepCommitted)
+        else
+        {
+            // Kept for the dodge's end.
+            std::memcpy(g_restoreText, name, sizeof(name));
+            g_haveRestore = true;
+        }
+        if (dodging(Clock::now()) && !g_stepCommitted)
         {
             // Once: asked again every frame, the step would start over and stand still.
             g_stepCommitted = true;
-            ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(g_stepName));
-            ctx->f[12] = std::min(ctx->f[12], 0.08f);
+            const __m128i sp = ctx->r[29];
+            const uint32_t at = nameSlot(getRegU32(ctx, 29));
+            std::memcpy(rdram + (at & 0x1FFFFFFFu), g_stepText, sizeof(g_stepText));
+            ctx->r[29] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>((getRegU32(ctx, 29) - 0x400u) & ~0xFu)));
+            ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(at)));
+            ctx->f[12] = 0.2f; // a blend speed (1 = at once); the game's own steps use 0.25
+            g_playMotion(rdram, ctx, runtime);
+            ctx->r[29] = sp;
+            return;
         }
-        else
+        else if (dodging(Clock::now()))
         {
             ctx->pc = getRegU32(ctx, 31);
             return;
@@ -330,13 +474,30 @@ void padRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     uint32_t mode = 0u;
     if (port != 0u || data == 0u || data + 8u > PS2_RAM_SIZE || !read(rdram, kGameMode, mode))
         return;
-    const uint8_t *report = rdram + data;
+    uint8_t *report = rdram + data;
+    // Test aid (RG_DODGE_TEST=1): in battle, R1 + left, back, right, forward in turn, one a
+    // second for a quarter second each, so a scripted run gets dodges however soon the
+    // battle ends.
+    static const bool test = std::getenv("RG_DODGE_TEST") != nullptr;
+    if (test && mode == kModeBattle)
+    {
+        static const Clock::time_point start = Clock::now();
+        const float t = std::chrono::duration<float>(Clock::now() - start).count();
+        if (t - std::floor(t) < 0.25f)
+        {
+            static const uint8_t ways[4][2] = {{0, 128}, {128, 255}, {255, 128}, {128, 0}};
+            const int i = static_cast<int>(t) % 4;
+            report[3] = static_cast<uint8_t>(report[3] & ~kR1);
+            report[6] = ways[i][0];
+            report[7] = ways[i][1];
+        }
+    }
     // The report: byte 3 active-low (R1 0x08); bytes 6 and 7 the left stick (128 at rest).
     const bool r1 = (report[3] & kR1) == 0u;
     const float stick = std::hypot(float(int(report[6]) - 128), float(int(report[7]) - 128)) / 128.0f;
     const Clock::time_point now = Clock::now();
     if (mode == kModeBattle && g_dodge.load(std::memory_order_relaxed) && r1 && stick > kStickOut &&
-        (!g_r1Held || g_stickWasIn) && now >= g_nextDodge && !dodging(now) && !g_dodgeAsked)
+        (!g_r1Held || g_stickWasIn) && now >= g_nextDodge && !dodging(now) && !asking(now) && !g_dodgeAsked)
     {
         g_dodgeAsked = true;
         g_dodgeAskedAt = now;
@@ -371,12 +532,21 @@ void addActMove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 playStep(rdram, ctx, runtime, leader, sideName(g_leftStep));
             }
         }
-        const float u = std::min(1.0f, std::chrono::duration<float>(now - g_dodgeStart).count() / kMoveSeconds);
-        const float done = 1.0f - std::pow(1.0f - u, 2.5f);
-        const float step = (done - g_dodgeDone) * kDodgeDistance;
+        const float u = std::min(1.0f, std::chrono::duration<float>(now - g_dodgeStart).count() /
+                                           (g_flip ? kFlipAirSeconds : kMoveSeconds));
+        // Eased in and out (smoothstep), not a burst: the body pushes off, then settles. The
+        // backflip flies at an even pace on an arc.
+        const float done = g_flip ? u : u * u * (3.0f - 2.0f * u);
+        const float step = (done - g_dodgeDone) * (g_flip ? kFlipDistance : kDodgeDistance);
         g_dodgeDone = done;
         move[0] += g_way[0] * step;
         move[2] += g_way[1] * step;
+        if (g_flip)
+        {
+            const float rise = 4.0f * kFlipHeight * u * (1.0f - u);
+            move[1] += rise - g_flipRise;
+            g_flipRise = rise;
+        }
         std::memcpy(rdram + vec, move, sizeof(move));
         if (++g_moves == 1 || u >= 1.0f)
             std::fprintf(stderr, "[dodge] move %d own %.1f u %.2f\n", g_moves, own, u);
@@ -451,7 +621,6 @@ void cancelMask(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void install(PS2Runtime &runtime)
 {
-    g_stepName = runtime.guestMalloc(16u);
     if (!rg::timing::hookFunction(runtime, kSetActDirect, &setActDirect, g_setActDirect) ||
         !rg::timing::hookFunction(runtime, kCancelMask, &cancelMask, g_cancelMask) ||
         !rg::timing::hookFunction(runtime, kScePadRead, &padRead, g_padRead) ||

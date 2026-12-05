@@ -45,7 +45,7 @@ SHEETS = [
     ]),
     ('Dodging and Hit Impact', [
         ('Hold {R1} and push the stick|to dodge!',
-         'You quick-step that way, still facing|your target: sideways, back or in.',
+         'Sideways: a side step. Back: a backflip.|Forward: a leaping attack.',
          ('hb0010', (287, 292, 438, 374))),  # Basic Battle Controls (1): a leap
         ('Blows now land with weight!',
          'Each hit freezes the fight for a split|second, and the controller rumbles.',

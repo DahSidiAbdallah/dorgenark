@@ -961,8 +961,8 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          true},
         {"dodge_step", "Dodge",
          "In battle, hold R1 (guard) and push the stick, or press R1 with the stick pushed: the leader "
-         "quick-steps about two metres that way (sideways, back or in), still facing the same way, or the "
-         "locked enemy. Off: R1 only guards.",
+         "dodges that way: sideways a natural side step (still facing the same way, or the locked enemy), "
+         "back a backflip, forward a leaping attack with the fighter's own weapon. Off: R1 only guards.",
          true},
         {"hit_stop", "Hit impact",
          "A blow that lands freezes the fight for a split second, the leader's own hits and the hits taken: "
