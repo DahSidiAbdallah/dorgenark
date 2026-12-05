@@ -48,6 +48,10 @@
 #include "draw_distance.h"
 #include "free_camera.h"
 #include "instant_text.h"
+#include "skip_ability_scene.h"
+#include "bestiary.h"
+#include "fast_travel.h"
+#include "achievements.h"
 #include "text_language.h"
 #include "voice_language.h"
 #include "map_chests.h"
@@ -395,6 +399,16 @@ void applyGameOption(const std::string &key, bool on)
         rg::loading::setInstantRecap(on);
     else if (key == "instant_text")
         rg::instanttext::setEnabled(on);
+    else if (key == "challenges_any_level")
+        rg::battlerates::setChallengesAnyLevel(on);
+    else if (key == "insects_never_escape")
+        rg::battlerates::setInsectsNeverEscape(on);
+    else if (key == "skip_ability_scene")
+        rg::skipabilityscene::setEnabled(on);
+    else if (key == "fast_travel")
+        rg::fasttravel::setEnabled(on);
+    else if (key == "achievements")
+        rg::achievements::setEnabled(on);
     else if (key.rfind("texture_pack_", 0) == 0)
         rg::texturePack::setPackEnabled(key.substr(13), on);
     else if (key == "japanese_voices")
@@ -508,6 +522,8 @@ void applyGameNumber(const std::string &key, int value)
         rg::shopprices::setPercent(value);
     else if (key == "action_gauge")
         rg::battlerates::setActionGauge(value);
+    else if (key == "challenge_chance")
+        rg::battlerates::setChallengeChance(value);
     else if (key == "drop_amount")
         rg::battlerates::setDropAmount(value);
     else if (key == "walk_mode")
@@ -678,6 +694,25 @@ bool pump(void *userData)
         }
     }
     followQuickScenes();
+    // RetroAchievements: the achievements checked against the game's memory,
+    // and what they have to say as toasts.
+    rg::achievements::frame(g_runtime->memory().getRDRAM());
+    for (rg::achievements::Toast toast; g_menu && rg::achievements::takeToast(toast);)
+    {
+        std::string text = toast.text;
+        if (const size_t at = text.find("%s"); at != std::string::npos)
+            text.replace(at, 2, toast.arg);
+        g_menu->notify(text, toast.earned ? dq8::ui::Icon::Check : dq8::ui::Icon::Info, toast.earned ? 6.0 : 4.0);
+    }
+    // Fast travel from the full map: when no transporter is activated, a notice
+    // (the choices are the menu's own list, travelList).
+    for (rg::fasttravel::Toast toast; rg::fasttravel::takeToast(toast);)
+    {
+        if (g_menu && toast.count == 0)
+        {
+            g_menu->notify("Fast travel: no transporter activated here", dq8::ui::Icon::Info, 2.0);
+        }
+    }
     // The free camera turned on or off, by F6, either menu or Start: a toast.
     static bool freeCameraWas = false;
     if (const bool freeCamera = rg::freecamera::enabled(); freeCamera != freeCameraWas)
@@ -952,6 +987,19 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "Dialogue and messages appear a page at a time instead of letter by letter, as the game itself does "
          "where a scene asks for it; the pauses written into the text stay.",
          false},
+        {"achievements", "RetroAchievements",
+         "Checks the game's 130 RetroAchievements as you play and shows a notice when one is earned. Turn it on, "
+         "then sign in; nothing is sent but your unlocks.",
+         rg::achievements::signedIn(), 0, 0, 0, "", 1, true, false, "achievements"},
+        {"fast_travel", "Fast travel from the map",
+         "With the full map open (Select), Up and Down choose among the transporters you have activated on the "
+         "planet and Cross travels to the one chosen, as the transporter's Teleport does. Nothing goes into your "
+         "save.",
+         true},
+        {"skip_ability_scene", "Skip spell animations",
+         "The scene of a spell or a special move is skipped as soon as the game lets it be skipped, as if you "
+         "pressed its skip button; what the move does is unchanged.",
+         false},
         {"skip_opening", "Skip the opening",
          "At boot, the Sony and Level-5 logos and the opening movie give way to the title screen at once.", false},
         {"instant_loading_recap", "Show the loading recap at once",
@@ -994,7 +1042,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          true},
         {"action_gauge", "Action gauge speed",
          "How fast the party's action gauge fills again in battle, against the game's (1.0x).",
-         false, 25, 400, 200, kTimes, 25},
+         false, 25, 500, 200, kTimes, 25},
         {"full_action_gauge", "Full action gauge",
          "The party's action gauge stays full in battle: attacks cost nothing from it. The enemies' gauges are "
          "as they are.",
@@ -1010,7 +1058,22 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          false},
         {"encounter_rate", "Encounter rate",
          "How often random battles come, against the game's (1.0x); 0.0x turns them off. The story's battles stay.",
-         false, 0, 300, 100, kTimes, 10},
+         false, 0, 500, 100, kTimes, 25},
+        {"challenge_chance", "Challenge chance",
+         "How often a random battle comes with a Challenge, against the game's (1.0x). Each area has a chance of "
+         "its own, from 0 to 100%: 10.0x makes 1% into 10% and 10% into 100%; 0.0x for none. As in the game, none "
+         "come before the story has shown them, nor while the party's level is above the area's, unless "
+         "Challenges at any level is on.",
+         false, 0, 1000, 100, kTimes, 25},
+        {"challenges_any_level", "Challenges at any level",
+         "Random battles keep coming with Challenges once the party's average level is above the area's, where "
+         "the game stops them. They still wait for the story to show them.",
+         false},
+        {"insects_never_escape", "Insects never escape",
+         "Every insect that comes to a trap is caught. In the game one can get away and leave the trap empty, "
+         "more often from a weaker trap or with a bait it does not like. For traps set while it is on; an insect "
+         "a trap cannot catch at all still never comes to it.",
+         false},
         {"battle_experience", "Experience from battles",
          "The experience a won battle gives, against the game's (1.0x), up to the game's 9999 a battle.",
          false, 0, 500, 100, kTimes, 25},
@@ -1025,11 +1088,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "How likely defeated enemies are to leave each of their items, against the game's (1.0x): most have a 2 "
          "to 10% chance, which 10.0x makes 20 to 100%; 0.0x for none. A battle still gives three kinds of items "
          "at most, as the game does.",
-         false, 0, 1000, 100, kTimes, 50},
+         false, 0, 1000, 100, kTimes, 25},
         {"shop_prices", "Shop prices",
          "What shops ask for their items, against the game's (1.0x). Below 1.0x nothing sells for more than it "
          "costs, so buying and selling back makes no money.",
-         false, 10, 200, 100, kTimes, 10},
+         false, 25, 500, 100, kTimes, 25},
         {"keep_items", "Items never run out",
          "Using an item leaves as many as before: potions in battle and the menus, items put into the Revelation "
          "Flow and materials the Factory uses. Getting items still adds to them. Selling one keeps it too.",
@@ -1071,6 +1134,43 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
                                    pack.enabled};
         option.page = "textures";
         host.gameOptions.push_back(std::move(option));
+    }
+    host.screenBurst = [] { return rg::skipabilityscene::burstProgress(); };
+    host.achievements = [] {
+        dq8::ui::AchievementList out;
+        out.summary = rg::achievements::enabled() ? rg::achievements::status() : "RetroAchievements is off";
+        for (rg::achievements::Row &row : rg::achievements::list())
+            out.rows.push_back({std::move(row.title), std::move(row.description), row.points, row.earned,
+                                std::move(row.badge), std::move(row.progress)});
+        return out;
+    };
+    host.achievementAccount = [] {
+        const rg::achievements::Account account = rg::achievements::account();
+        return dq8::ui::AchievementAccount{account.signedIn, account.user, account.message, account.busy,
+                                           account.failed};
+    };
+    host.achievementSignIn = [](const std::string &user, const std::string &password) {
+        rg::achievements::signIn(user, password);
+    };
+    host.achievementSignOut = [] { rg::achievements::signOut(); };
+    host.travelList = [] {
+        const rg::fasttravel::List list = rg::fasttravel::list();
+        dq8::ui::TravelList out;
+        out.open = list.open;
+        out.selected = list.selected;
+        out.names = list.names;
+        return out;
+    };
+    // The numbers of Battles and rewards stop on their steps alone, dragged
+    // too: 0.25x for all, Weapon growth's whole steps aside. A value saved
+    // off them (0.3x, from the step of before) is taken as the nearest.
+    for (dq8::ui::GameOption &option : host.gameOptions)
+    {
+        static const char *const kStepped[] = {"encounter_rate", "battle_experience", "battle_money", "item_drops",
+                                               "weapon_growth",  "shop_prices",       "action_gauge", "challenge_chance"};
+        for (const char *key : kStepped)
+            if (option.key == key)
+                option.wholeSteps = true;
     }
     host.gameSections = {
         {"sixty_fps", "Display"},
@@ -1126,6 +1226,73 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     host.newerRelease = [] {
         rg::updates::Release newer = rg::updates::newer();
         return std::make_pair(std::move(newer.version), std::move(newer.url));
+    };
+    host.bestiary = [&runtime] {
+        const rg::bestiary::Snapshot snap = rg::bestiary::read(runtime.memory().getRDRAM());
+        dq8::ui::BestiaryData out;
+        out.ready = snap.ready;
+        out.monsters.reserve(snap.monsters.size());
+        for (const rg::bestiary::Monster &m : snap.monsters)
+        {
+            dq8::ui::BestiaryMonster entry;
+            entry.name = m.name;
+            entry.modelName = m.modelName;
+            entry.defeated = m.defeated;
+            entry.drops.reserve(m.drops.size());
+            for (const rg::bestiary::Drop &d : m.drops)
+            {
+                entry.drops.push_back({d.itemName, d.iconId, d.ratePercent});
+            }
+            out.monsters.push_back(std::move(entry));
+        }
+        out.items.reserve(snap.items.size());
+        for (const rg::bestiary::Item &item : snap.items)
+        {
+            dq8::ui::BestiaryItem entry;
+            entry.name = item.name;
+            entry.iconId = item.iconId;
+            entry.sources.reserve(item.sources.size());
+            for (const rg::bestiary::ItemSource &s : item.sources)
+            {
+                entry.sources.push_back({s.monsterName, s.modelName, s.ratePercent, s.monsterDefeated});
+            }
+            out.items.push_back(std::move(entry));
+        }
+        out.weapons.reserve(snap.weapons.size());
+        for (const rg::bestiary::Weapon &w : snap.weapons)
+        {
+            out.weapons.push_back({w.name, w.iconId, w.charaIndex, w.subWeapon, w.attack});
+        }
+        out.fusions.reserve(snap.fusions.size());
+        for (const rg::bestiary::Fusion &f : snap.fusions)
+        {
+            out.fusions.push_back({f.inputA, f.inputB, f.output, f.charaIndex, f.subWeapon, f.bonus});
+        }
+        return out;
+    };
+    host.bestiaryIcons = [] {
+        rg::bestiary::IconAtlas atlas = rg::bestiary::loadIconAtlas();
+        dq8::ui::BestiaryAtlas out;
+        out.width = atlas.width;
+        out.height = atlas.height;
+        out.rgba = std::move(atlas.rgba);
+        return out;
+    };
+    host.bestiaryMonsterIcon = [](const std::string &modelName) {
+        rg::bestiary::IconAtlas atlas = rg::bestiary::renderMonsterIcon(modelName);
+        dq8::ui::BestiaryAtlas out;
+        out.width = atlas.width;
+        out.height = atlas.height;
+        out.rgba = std::move(atlas.rgba);
+        return out;
+    };
+    host.bestiaryPortraits = [] {
+        rg::bestiary::IconAtlas atlas = rg::bestiary::loadCharaPortraits();
+        dq8::ui::BestiaryAtlas out;
+        out.width = atlas.width;
+        out.height = atlas.height;
+        out.rgba = std::move(atlas.rgba);
+        return out;
     };
     auto menu = std::make_unique<dq8::ui::Overlay>(backend, std::move(settings), settingsPath, std::move(host));
     std::string error;

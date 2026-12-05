@@ -8,10 +8,12 @@
 #include "ui/ui_multiplier.h"
 #include "ui/ui_settings.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -65,14 +67,134 @@ struct GameOption {
     // A number shown as one button a value, minimum first, instead of a
     // slider: the names of the values (Rogue Galaxy: added).
     std::vector<std::string> choices;
+    // A number whose values are minimum plus whole steps: dragged, its
+    // slider stops on them alone, and a value off them (read from the file,
+    // kept from an older step) is taken as the nearest (Rogue Galaxy: added).
+    bool wholeSteps = false;
     bool number() const { return maximum > minimum; }
+    // `value` as the option takes it: within its range, and on a step when
+    // wholeSteps. The nearest step, the lower on a tie; a value above 0
+    // never becomes 0, which turns an option off (0.1x goes to 0.25x).
+    int fit(int value) const {
+        value = std::clamp(value, minimum, maximum);
+        if (wholeSteps && step > 1) {
+            int fitted = minimum + (value - minimum + (step - 1) / 2) / step * step;
+            if (fitted > maximum)
+                fitted -= step;
+            if (fitted == 0 && value > 0 && step <= maximum)
+                fitted = step;
+            value = fitted;
+        }
+        return value;
+    }
 };
+
+// The host's achievements, for the Achievements window (Rogue Galaxy: added).
+struct AchievementRow {
+    std::string title;
+    std::string description;
+    uint32_t points = 0;
+    bool earned = false;
+    std::string badge; // a PNG on disk, empty while there is none yet
+    std::string progress; // "3/9" while a counted achievement is under way, else empty
+};
+// The signed-in account, and what the last sign-in attempt said.
+struct AchievementAccount {
+    bool signedIn = false;
+    std::string user;
+    std::string message;
+    bool busy = false;   // a sign-in is under way
+    bool failed = false; // `message` is a refusal
+};
+struct AchievementList {
+    std::string summary; // one line: the progress, or why there is none
+    std::vector<AchievementRow> rows;
+};
+
+// The list the host asks the menu to draw over the game (Rogue Galaxy: added):
+// the transporters a fast travel can go to, the one chosen marked.
+struct TravelList {
+    bool open = false;
+    int selected = 0;
+    std::vector<std::string> names;
+};
+
+// Live bestiary data read from the running game's memory (Rogue Galaxy: added):
+// monsters with their possible drops, and droppable items with which monsters
+// drop them.
+struct BestiaryDrop {
+    std::string itemName;
+    int iconId = -1;
+    int ratePercent = 0;
+};
+struct BestiaryMonster {
+    std::string name;
+    std::string modelName;
+    int defeated = 0;
+    std::vector<BestiaryDrop> drops;
+};
+struct BestiaryItemSource {
+    std::string monsterName;
+    std::string modelName;
+    int ratePercent = 0;
+    int monsterDefeated = 0;
+};
+struct BestiaryItem {
+    std::string name;
+    int iconId = -1;
+    std::vector<BestiaryItemSource> sources;
+};
+struct BestiaryWeapon {
+    std::string name;
+    int iconId = -1;
+    int charaIndex = -1;
+    bool subWeapon = false;
+    int attack = 0;
+};
+struct BestiaryFusion {
+    int inputA = -1;
+    int inputB = -1;
+    int output = -1;
+    int charaIndex = -1;
+    bool subWeapon = false;
+    bool bonus = false;
+};
+struct BestiaryData {
+    bool ready = false;
+    std::vector<BestiaryMonster> monsters;
+    std::vector<BestiaryItem> items;
+    std::vector<BestiaryWeapon> weapons;
+    std::vector<BestiaryFusion> fusions;
+};
+struct BestiaryAtlas {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> rgba;
+};
+
 
 struct HostServices {
     std::string version;
     // The commit it was built from, beside the version in the About window
     // (Rogue Galaxy: added).
     std::string revision;
+    // The Bestiary page's live data and pictures (Rogue Galaxy: added; from
+    // the Deck Galaxy fork).
+    std::function<BestiaryData()> bestiary;
+    // RetroAchievements: the set, and the account (signing in with a user and
+    // a password kept nowhere, signing out) (Rogue Galaxy: added).
+    std::function<AchievementList()> achievements;
+    std::function<AchievementAccount()> achievementAccount;
+    std::function<void(const std::string &user, const std::string &password)> achievementSignIn;
+    std::function<void()> achievementSignOut;
+    // The fast travel list, drawn over the full map while `open`.
+    std::function<TravelList()> travelList;
+    std::function<BestiaryAtlas()> bestiaryIcons;
+    std::function<BestiaryAtlas(const std::string &modelName)> bestiaryMonsterIcon;
+    std::function<BestiaryAtlas()> bestiaryPortraits;
+    // A short burst over the picture (a skipped spell's transition): how far
+    // along it is, 0 to 1, or below 0 when there is none (Rogue Galaxy: added).
+    std::function<float()> screenBurst;
     std::function<void(float)> setVolume; // 0 to 1
     std::function<void(bool)> setPaused;
     // The game's speed against real time; 0 runs it as fast as it can go.
@@ -103,7 +225,7 @@ struct HostServices {
 // Game: Rogue Galaxy's own switches (added).
 // Language and Textures: the options a host puts there (GameOption::page),
 // apart from Game's (Rogue Galaxy: added).
-enum class SettingsPage : uint8_t { Display, Sound, Controls, Game, Language, Textures, Interface, Count };
+enum class SettingsPage : uint8_t { Display, Sound, Controls, Game, Language, Textures, Interface, Bestiary, Achievements, Count };
 
 class Overlay final : public gfx::SdlGpuOverlay {
 public:
@@ -233,8 +355,12 @@ private:
     // The host's switches whose page is `page`, in its sections.
     void drawGameOptions(const std::string &page, const char *emptyText, const char *firstTitle);
     void drawInterfacePage();
+    void drawBestiaryPage();
+    void drawAchievementsPage();
     void drawCapturePrompt();
     void drawAbout();
+    void drawScreenBurst();
+    void drawTravelList();
     void drawShortcuts();
     void drawStats();
     void pictureBounds(ImVec2 &min, ImVec2 &max) const;
@@ -292,6 +418,33 @@ private:
     SettingsPage m_page = SettingsPage::Display;
     bool m_aboutOpen = false;
     bool m_shortcutsOpen = false;
+    bool m_achievementsLockedOnly = false;
+    bool m_achievementsSignedIn = false;
+    bool m_achievementsSignedInKnown = false;
+    char m_raUser[64] = {};
+    char m_raPassword[128] = {};
+    int m_bestiaryTab = 0;
+    int m_bestiaryChara = 0; // 0 = All, 1..8 = Jaster..Deego
+    int m_bestiaryWeaponKind = 0; // 0 = All, 1 = Main, 2 = Sub
+    int m_bestiaryFusionInput = -1;  // -1 = Any, else index in m_bestiaryCache.weapons
+    int m_bestiaryFusionOutput = -1; // -1 = Any, else index in m_bestiaryCache.weapons
+    bool m_bestiaryDefeatedOnly = false;
+    char m_bestiarySearch[64] = {};
+    BestiaryData m_bestiaryCache;
+    double m_bestiaryAt = -1.0;
+    bool m_bestiaryAtlasTried = false;
+    bool m_bestiaryAtlasReady = false;
+    ImTextureRef m_bestiaryAtlasTex{};
+    ImVec2 m_bestiaryAtlasSize{};
+    bool m_bestiaryPortraitsTried = false;
+    bool m_bestiaryPortraitsReady = false;
+    ImTextureRef m_bestiaryPortraitsTex{};
+    ImVec2 m_bestiaryPortraitsSize{};
+    struct MonsterIconCache {
+        bool ready = false;
+        ImTextureRef tex{};
+    };
+    std::map<std::string, MonsterIconCache> m_bestiaryMonsterIcons;
     bool m_statsOpen = false;
     std::string m_showMenu;
     bool m_windowFocused = true;

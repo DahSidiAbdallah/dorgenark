@@ -10,6 +10,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <initializer_list>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -170,7 +171,7 @@ void Overlay::setGameNumberValue(const std::string &key, int value) {
     for (const GameOption &option : m_host.gameOptions) {
         if (option.key != key || !option.number())
             continue;
-        value = std::clamp(value, option.minimum, option.maximum);
+        value = option.fit(value);
         m_settings.gameNumbers[key] = value;
         m_settings.gameOptions.erase(key);
         markDirty();
@@ -191,8 +192,7 @@ void Overlay::setSides(gfx::SdlGpuSides sides) {
 
 int Overlay::gameNumber(const GameOption &option) const {
     const auto found = m_settings.gameNumbers.find(option.key);
-    const int value = found != m_settings.gameNumbers.end() ? found->second : option.defaultNumber;
-    return std::clamp(value, option.minimum, option.maximum);
+    return option.fit(found != m_settings.gameNumbers.end() ? found->second : option.defaultNumber);
 }
 
 bool Overlay::capturesInput() const { return m_menuOpen || m_capture.active; }
@@ -731,6 +731,168 @@ void Overlay::updateNavigation() {
     }
 }
 
+namespace {
+// Smoothstep of t clamped to [0, 1].
+float burstSmooth(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+} // namespace
+
+// Rogue Galaxy: added. The host's burst (a skipped spell's transition): a
+// white-blue flash that blooms from the centre, light streaks that shoot out
+// and thin away, and dark corners that open again.
+void Overlay::drawScreenBurst() {
+    if (!m_host.screenBurst)
+        return;
+    const float p = m_host.screenBurst();
+    if (p < 0.0f || p >= 1.0f)
+        return;
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    const ImVec2 origin = viewport->Pos, view = viewport->Size;
+    const ImVec2 corner(origin.x + view.x, origin.y + view.y);
+    const ImVec2 centre(origin.x + view.x * 0.5f, origin.y + view.y * 0.5f);
+    const float reach = std::sqrt(view.x * view.x + view.y * view.y) * 0.5f;
+    const float unit = view.y / 720.0f;
+    ImDrawList *list = ImGui::GetBackgroundDrawList();
+    constexpr float kPi = 3.14159265f;
+
+    // The flash: quick up (to p = 0.14), then a long smooth fall.
+    const float rise = burstSmooth(p / 0.14f);
+    const float fall = 1.0f - burstSmooth((p - 0.14f) / 0.86f);
+    const float flash = std::min(rise, fall);
+    const ImU32 white = IM_COL32(225, 240, 255, 255);
+    list->AddRectFilled(origin, corner, withAlpha(white, 0.34f * flash));
+
+    // The bloom: rings from the centre, brightest in the middle, growing.
+    const float grow = 0.25f + 0.95f * (1.0f - (1.0f - std::min(1.0f, p * 1.8f)) * (1.0f - std::min(1.0f, p * 1.8f)));
+    constexpr int kRings = 14;
+    for (int ring = kRings; ring >= 1; --ring) {
+        const float k = static_cast<float>(ring) / kRings;
+        list->AddCircleFilled(centre, reach * grow * k, withAlpha(IM_COL32(255, 255, 255, 255), 0.045f * flash * (1.0f - k * 0.4f)), 48);
+    }
+
+    // The streaks: thin triangles, tip outwards, shot out in the first third
+    // and then thinning away.
+    constexpr int kStreaks = 16;
+    const float shoot = 1.0f - (1.0f - std::min(1.0f, p / 0.35f)) * (1.0f - std::min(1.0f, p / 0.35f));
+    const float streakAlpha = (1.0f - burstSmooth((p - 0.2f) / 0.6f)) * std::min(1.0f, p / 0.05f);
+    for (int i = 0; i < kStreaks; ++i) {
+        // A fixed scatter from the index: neither random nor repeating.
+        const float a = static_cast<float>((i * 2654435761u) % 1000u) / 1000.0f;
+        const float b = static_cast<float>((i * 40503u + 17u) % 1000u) / 1000.0f;
+        const float angle = (static_cast<float>(i) + (a - 0.5f) * 0.8f) * (2.0f * kPi / kStreaks);
+        const float inner = reach * (0.06f + 0.10f * b + 0.55f * (1.0f - streakAlpha) * 0.5f) ;
+        const float outer = reach * (0.25f + 0.45f * (0.4f + 0.6f * a)) * shoot;
+        if (outer <= inner + 2.0f)
+            continue;
+        const float width = (1.0f + 2.0f * b) * unit * (1.0f - 0.6f * p);
+        const ImVec2 dir(std::cos(angle), std::sin(angle));
+        const ImVec2 side(-dir.y, dir.x);
+        const ImVec2 base(centre.x + dir.x * inner, centre.y + dir.y * inner);
+        const ImVec2 tip(centre.x + dir.x * outer, centre.y + dir.y * outer);
+        list->AddTriangleFilled(ImVec2(base.x + side.x * width, base.y + side.y * width),
+                                ImVec2(base.x - side.x * width, base.y - side.y * width), tip,
+                                withAlpha(IM_COL32(255, 255, 255, 255), streakAlpha * (0.30f + 0.25f * a)));
+    }
+
+    // The dark corners: in as the flash peaks, open again after.
+    const float dark = 0.32f * std::min(burstSmooth(p / 0.3f), 1.0f - burstSmooth((p - 0.3f) / 0.7f));
+    const ImU32 edge = withAlpha(IM_COL32(0, 4, 16, 255), dark);
+    const ImU32 none = withAlpha(IM_COL32(0, 4, 16, 255), 0.0f);
+    const float bandX = view.x * 0.28f, bandY = view.y * 0.30f;
+    list->AddRectFilledMultiColor(origin, ImVec2(origin.x + bandX, corner.y), edge, none, none, edge);
+    list->AddRectFilledMultiColor(ImVec2(corner.x - bandX, origin.y), corner, none, edge, edge, none);
+    list->AddRectFilledMultiColor(origin, ImVec2(corner.x, origin.y + bandY), edge, edge, none, none);
+    list->AddRectFilledMultiColor(ImVec2(origin.x, corner.y - bandY), corner, none, none, edge, edge);
+}
+
+// The fast travel's choices, in the corner over the game's map: the
+// transporters activated on the planet, the one chosen in gold on a soft
+// plate, a few rows around it when there are many.
+void Overlay::drawTravelList() {
+    if (!m_host.travelList || m_menuOpen)
+        return;
+    const TravelList list = m_host.travelList();
+    if (!list.open || list.names.empty())
+        return;
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    const ImVec2 min = viewport->WorkPos;
+    const ImVec2 max(viewport->WorkPos.x + viewport->WorkSize.x, viewport->WorkPos.y + viewport->WorkSize.y);
+    if (list.selected >= 0) {
+        // The chosen transporter is at the middle of the map: a gold ring
+        // there, flattened like the circles the map draws on the ground, and
+        // a second that swells and fades, so it stands out from the other
+        // icons.
+        const ImVec2 centre((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(now()) * 4.5f);
+        constexpr float kFlatten = 0.55f;
+        ImDrawList *front = ImGui::GetForegroundDrawList();
+        const float radius = em(1.5f);
+        front->AddEllipse(centre, ImVec2(radius, radius * kFlatten), withAlpha(palette::kGold, 0.95f), 0, 0,
+                          em(0.18f));
+        const float swell = radius + em(1.2f) * pulse;
+        front->AddEllipse(centre, ImVec2(swell, swell * kFlatten), withAlpha(palette::kGold, 0.75f * (1.0f - pulse)),
+                          0, 0, em(0.14f));
+    }
+    const float margin = em(0.8f);
+    ImGui::SetNextWindowPos(ImVec2(min.x + margin, min.y + margin + (m_fastForward ? em(2.6f) : 0.0f)),
+                            ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(em(15.0f), 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(0.9f), em(0.7f)));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+    if (beginWindow("##travel", nullptr, flags)) {
+        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        const int count = static_cast<int>(list.names.size());
+        const int selected = std::min(list.selected, count - 1); // -1: none chosen
+        constexpr int kVisible = 8;
+        const int first = std::clamp(std::max(selected, 0) - kVisible / 2, 0, std::max(0, count - kVisible));
+        const int last = std::min(count, first + kVisible);
+        ImGui::PushStyleColor(ImGuiCol_Text, palette::kGold);
+        ImGui::TextUnformatted("Fast travel");
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0.0f, em(0.2f)));
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        for (int index = first; index < last; ++index) {
+            const bool chosen = index == selected;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float width = ImGui::GetContentRegionAvail().x;
+            const float height = ImGui::GetTextLineHeight() + em(0.3f);
+            if (chosen)
+                draw->AddRectFilled(ImVec2(at.x - em(0.3f), at.y - em(0.1f)),
+                                    ImVec2(at.x + width + em(0.3f), at.y - em(0.1f) + height), palette::kGoldSoft,
+                                    em(0.3f));
+            ImGui::PushStyleColor(ImGuiCol_Text, chosen ? palette::kGold : palette::kText);
+            ImGui::Text("%s%s", chosen ? "> " : "  ", list.names[static_cast<size_t>(index)].c_str());
+            ImGui::PopStyleColor();
+            ImGui::Dummy(ImVec2(0.0f, em(0.1f)));
+        }
+        // The buttons, as the pad marks them: Up and Down choose, Cross
+        // travels (Rogue Galaxy: every shortcut shows its buttons).
+        ImGui::Dummy(ImVec2(0.0f, em(0.25f)));
+        const float glyph = std::floor(ImGui::GetTextLineHeight() * 1.05f);
+        const ImVec2 row = ImGui::GetCursorScreenPos();
+        float x = row.x;
+        const float mid = row.y + glyph * 0.5f;
+        const auto hint = [&](std::initializer_list<gfx::PadInput> inputs, const char *what) {
+            for (const gfx::PadInput input : inputs) {
+                drawPadGlyph(draw, input, ImVec2(x + glyph * 0.5f, mid), glyph);
+                x += glyph + em(0.15f);
+            }
+            const ImVec2 size = ImGui::CalcTextSize(what);
+            draw->AddText(ImVec2(x + em(0.1f), mid - size.y * 0.5f), palette::kTextMuted, what);
+            x += em(0.1f) + size.x + em(0.9f);
+        };
+        hint({gfx::PadInput::Up, gfx::PadInput::Down}, "Choose");
+        hint({gfx::PadInput::Cross}, "Travel");
+        ImGui::Dummy(ImVec2(x - row.x, glyph));
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
 void Overlay::drawFrame() {
     if (m_closePopups) {
         // All of them: a Quit question left open would stay on ImGui's
@@ -766,6 +928,8 @@ void Overlay::drawFrame() {
     if (m_menuOpen && !m_capture.active && !m_navBefore.modalOpen &&
         (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false))
         toggleBarFocus();
+    drawScreenBurst();
+    drawTravelList();
     if (m_menuOpen)
         drawMenuBar();
     if (m_settingsOpen)
@@ -863,7 +1027,7 @@ void Overlay::drawMenuBar() {
         }
         if (beginMenu("Settings")) {
             static constexpr const char *kPages[] = {"Display", "Sound", "Controls", "Game",
-                                                     "Language", "Textures", "Interface"};
+                                                     "Language", "Textures", "Interface", "Bestiary", "Achievements"};
             for (int page = 0; page < static_cast<int>(SettingsPage::Count); ++page)
                 if (menuItem(kPages[page], nullptr, m_settingsOpen && m_page == static_cast<SettingsPage>(page)))
                     openSettings(static_cast<SettingsPage>(page));

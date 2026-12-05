@@ -60,6 +60,10 @@
 #include "draw_distance.h"
 #include "free_camera.h"
 #include "instant_text.h"
+#include "skip_ability_scene.h"
+#include "fast_travel.h"
+#include "achievements.h"
+#include "Stubs/SIF.h"
 #include "text_language.h"
 #include "voice_language.h"
 #include "sharp_letters.h"
@@ -125,6 +129,27 @@ bool configureMemory(PS2Runtime &runtime)
     runtime.configureGuestHeap(kRuntimeHeapBase, kRuntimeHeapEnd);
     return true;
 }
+
+// The game frees IOP memory through sceSifFreeIopHeap (0x11E9C8) and
+// sceSifFreeSysMemory (0x11EA40); recompiled as they are, their RPC never
+// reached the runtime's IOP heap, which filled up over a long session. They
+// go to the runtime's own versions, as the other sceSif calls do (from the
+// Deck Galaxy fork, 39edf83; config/.../main.toml lists them as stubs too,
+// for the next full recompile).
+namespace
+{
+void sifFreeIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    ctx->pc = getRegU32(ctx, 31);
+    ps2_stubs::sceSifFreeIopHeap(rdram, ctx, runtime);
+}
+
+void sifFreeSysMemory(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    ctx->pc = getRegU32(ctx, 31);
+    ps2_stubs::sceSifFreeSysMemory(rdram, ctx, runtime);
+}
+} // namespace
 
 std::filesystem::path elfPath(int argc, char **argv)
 {
@@ -236,6 +261,14 @@ int run(int argc, char **argv)
     rg::roaming::install(runtime);
     rg::shopprices::install(runtime);
     rg::instanttext::install(runtime);
+    rg::skipabilityscene::install(runtime);
+    rg::fasttravel::install(runtime);
+    rg::achievements::setExecutable(elf.string());
+    if (!runtime.replaceFunction(0x0011E9C8u, &sifFreeIopHeap) ||
+        !runtime.replaceFunction(0x0011EA40u, &sifFreeSysMemory))
+    {
+        std::fprintf(stderr, "[rg] the IOP heap's frees are not in the function table\n");
+    }
     rg::voicelanguage::install(runtime);
     rg::letters::install(runtime);
     rg::dcbalance::install(runtime);

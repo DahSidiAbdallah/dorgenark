@@ -68,5 +68,11 @@ void setFullActionGauge(bool on);
 void setAlwaysDrop(bool on);
 // How many of each dropped item, 1 to 10.
 void setDropAmount(int amount);
+// Challenges (upstream 20fddf7): the chance a random battle comes with one,
+// a percentage of the area's; whether the party's level stops them; and
+// traps that every insect that comes is caught in.
+void setChallengeChance(int percent);
+void setChallengesAnyLevel(bool on);
+void setInsectsNeverEscape(bool on);
 
 } // namespace rg::battlerates

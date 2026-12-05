@@ -151,6 +151,8 @@ constexpr Description kDescriptions[] = {
     {"skip_opening", "Goes straight to the title screen."},
     {"instant_loading_recap", "Story recap appears whole when loading."},
     {"instant_text", "Text appears a page at a time."},
+    {"skip_ability_scene", "Spell and special move scenes are cut."},
+    {"fast_travel", "Full map: Up/Down pick a Transporter, X go."},
     {"fast_transporter", "Transporter warps play up to twice as fast."},
     {"faster_menus", "Menu fades and slides run twice as fast."},
     {"quick_equipment", "Allies: shortcuts, strongest gear first."},
@@ -172,6 +174,9 @@ constexpr Description kDescriptions[] = {
     {"always_drop", "Enemies leave every item they can."},
     {"drop_amount", "How many items each drop gives."},
     {"encounter_rate", "How often you meet enemies."},
+    {"challenge_chance", "How often battles come with a Challenge."},
+    {"challenges_any_level", "Challenges even when you outlevel an area."},
+    {"insects_never_escape", "Every insect at a trap is caught."},
     {"battle_experience", "How much experience battles give."},
     {"battle_money", "How much money battles give."},
     {"item_drops", "How likely enemies are to drop items."},
@@ -213,9 +218,11 @@ constexpr Row kBattleFeel[] = {
 constexpr Row kGameplay[] = {
     {"map_stairs", "Map Stairs", Kind::Switch, ""},
     {"instant_text", "Instant Text", Kind::Switch, ""},
+    {"skip_ability_scene", "Skip Spell Scenes", Kind::Switch, ""},
     {"skip_opening", "Skip the Opening", Kind::Switch, ""},
     {"instant_loading_recap", "Quick Loading Recap", Kind::Switch, ""},
     {"insect_care", "Easy Insector Care", Kind::Switch, ""},
+    {"insects_never_escape", "Insects Never Escape", Kind::Switch, ""},
     {"factory_autobuild", "Factory Autobuild", Kind::Switch, ""},
     {"calm_completed", "Calm Completed Planets", Kind::Switch, ""},
 };
@@ -225,6 +232,7 @@ constexpr Row kExtrasBattle[] = {
     {"allies_keep_distance", "Allies Keep Distance", Kind::Switch, ""},
     {"save_anywhere", "Save Anywhere", Kind::Switch, ""},
     {"encounter_rate", "Encounters", Kind::Number, "%"},
+    {"challenge_chance", "Challenges", Kind::Number, "%"},
     {"battle_experience", "Experience", Kind::Number, "%"},
     {"battle_money", "Money", Kind::Number, "%"},
     {"weapon_growth", "Weapon Growth", Kind::Number, "%"},
@@ -235,6 +243,7 @@ constexpr Row kExtrasItems[] = {
     {"keep_items", "Items Never Run Out", Kind::Switch, ""},
     {"always_drop", "Always Drop Items", Kind::Switch, ""},
     {"drop_amount", "Items per Drop", Kind::Number, "x"},
+    {"challenges_any_level", "Any-Level Challenges", Kind::Switch, ""},
     {"bigger_bag", "Bag Page 7 (Next Start)", Kind::Switch, ""},
 };
 
