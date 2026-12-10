@@ -95,7 +95,9 @@ constexpr uint32_t kModeMenu = 17u;
 constexpr uint32_t kModeBattle = 7u;
 // The panel: Rogue Galaxy's menu navy, and its border.
 constexpr uint32_t kPanelR = 0x14u, kPanelG = 0x1Cu, kPanelB = 0x34u;
-constexpr uint32_t kBorderShade = 0x38u;
+// The panel's outer rim, a shade darker (0x38 was heavy on the parchment and showed
+// the composite's triangles as streaks at the corners).
+constexpr uint32_t kBorderShade = 0x6Cu;
 
 PS2Runtime::RecompiledFunction g_drawEntry = nullptr;
 PS2Runtime::RecompiledFunction g_setRGBAQ = nullptr;
@@ -104,6 +106,11 @@ PS2Runtime::RecompiledFunction g_iterNext = nullptr;
 PS2Runtime::RecompiledFunction g_setWinSize = nullptr;
 PS2Runtime::RecompiledFunction g_slotUpdate = nullptr;
 PS2Runtime::RecompiledFunction g_setColor = nullptr;
+PS2Runtime::RecompiledFunction g_mesWinBg = nullptr;
+// The corner map's top-left on screen, as its composite was last placed (setXYZf),
+// for the message window's band below (mesWinBg).
+float g_mapLeft = 1.0e9f, g_mapTop = 1.0e9f;
+std::chrono::steady_clock::time_point g_mapPlaced{};
 PS2Runtime::RecompiledFunction g_setAnchor = nullptr;
 PS2Runtime::RecompiledFunction g_setXYZf = nullptr;
 PS2Runtime::RecompiledFunction g_emitQuadTris = nullptr;
@@ -360,6 +367,16 @@ void setXYZf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         ctx->f[12] = narrowed(ctx->f[12]);
         ctx->f[13] = lowered(ctx->f[13]);
+        // A new frame's composite (a pause of more than a few ms) starts afresh.
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_mapPlaced > std::chrono::milliseconds(5))
+        {
+            g_mapLeft = ctx->f[12];
+            g_mapTop = ctx->f[13];
+        }
+        g_mapLeft = std::min(g_mapLeft, ctx->f[12]);
+        g_mapTop = std::min(g_mapTop, ctx->f[13]);
+        g_mapPlaced = now;
     }
     g_setXYZf(rdram, ctx, runtime);
 }
@@ -634,6 +651,37 @@ void setColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ctx->r[8] = _mm_set_epi64x(0, kFullViewAlphaRedrawn);
     }
     g_setColor(rdram, ctx, runtime);
+}
+
+// A message window's background (MesWinDrawFrameBg: a0 the packet, a1 its rect, x, y,
+// w, h in pixels; the field's "Use transporter" prompt is one): a dark band whose
+// right end fades out over 0x30 pixels past its width, and ran on under the corner map's lower third,
+// darkening the parchment. Ended a little before the map instead.
+constexpr uint32_t kMesWinBg = 0x00277720u;
+constexpr int kMesWinFade = 0x30;
+constexpr int kMesWinMapGap = 6;
+
+void mesWinBg(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t rect = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+    if (std::chrono::steady_clock::now() - g_mapPlaced < std::chrono::milliseconds(100) && rect != 0u && rect + 16u <= PS2_RAM_SIZE)
+    {
+        int32_t r[4];
+        std::memcpy(r, rdram + rect, sizeof(r));
+        const float left = g_mapLeft >= 1024.0f ? g_mapLeft - 1792.0f : g_mapLeft;
+        const float top = g_mapTop >= 1024.0f ? g_mapTop - 1824.0f : g_mapTop;
+        const int end = static_cast<int>(left) - kMesWinMapGap;
+        // The fade is drawn past the rect's width, from x + w to x + w + 0x30.
+        if (r[1] + r[3] > static_cast<int>(top) && r[0] + r[2] + kMesWinFade > end && end - kMesWinFade - r[0] > kMesWinFade)
+        {
+            int32_t narrowedRect[4] = {r[0], r[1], end - kMesWinFade - r[0], r[3]};
+            std::memcpy(rdram + rect, narrowedRect, sizeof(narrowedRect));
+            g_mesWinBg(rdram, ctx, runtime);
+            std::memcpy(rdram + rect, r, sizeof(r));
+            return;
+        }
+    }
+    g_mesWinBg(rdram, ctx, runtime);
 }
 
 // a1 and a2 the window's size.
@@ -1242,6 +1290,7 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
                           rg::timing::hookFunction(runtime, kSlotUpdate, &slotUpdate, g_slotUpdate) &&
                           rg::timing::hookFunction(runtime, kSetColor, &setColor, g_setColor) &&
+                          rg::timing::hookFunction(runtime, kMesWinBg, &mesWinBg, g_mesWinBg) &&
                           rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor) &&
                           rg::timing::hookFunction(runtime, kSetXYZf, &setXYZf, g_setXYZf) &&
                           rg::timing::hookFunction(runtime, kEmitQuadTris, &emitQuadTris, g_emitQuadTris) &&
