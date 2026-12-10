@@ -377,7 +377,9 @@ bool lineShown(const char *line)
 
 void guide(uint8_t *rdram, const View &view, uint32_t mode)
 {
-    if (!g_guide.load(std::memory_order_relaxed))
+    // Not over the full map: none of the field's buttons act there, and the picker
+    // writes its own.
+    if (!g_guide.load(std::memory_order_relaxed) || (mode == kModeField && rg::fasttravel::list().open))
     {
         return;
     }

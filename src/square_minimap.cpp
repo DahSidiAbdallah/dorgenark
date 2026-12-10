@@ -102,6 +102,8 @@ PS2Runtime::RecompiledFunction g_setRGBAQ = nullptr;
 PS2Runtime::RecompiledFunction g_setTexFilter = nullptr;
 PS2Runtime::RecompiledFunction g_iterNext = nullptr;
 PS2Runtime::RecompiledFunction g_setWinSize = nullptr;
+PS2Runtime::RecompiledFunction g_slotUpdate = nullptr;
+PS2Runtime::RecompiledFunction g_setColor = nullptr;
 PS2Runtime::RecompiledFunction g_setAnchor = nullptr;
 PS2Runtime::RecompiledFunction g_setXYZf = nullptr;
 PS2Runtime::RecompiledFunction g_emitQuadTris = nullptr;
@@ -592,6 +594,46 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const int32_t shown = flags | 1;
         std::memcpy(rdram + person + kPersonFlags, &shown, sizeof(shown));
     }
+}
+
+// The map's icons held steady (Dah, 2026-12-10: no pulsing, nothing fading out and
+// back). MinimapUpdate (a0 the slot) steps two waves each frame: +0x164, (1 + cos)/2
+// over the first half of its cycle and 1 after, the alpha the rings and markers are
+// drawn at (0x80 times it: they faded to nothing and back); +0x16C, a timer whose
+// ease (MinimapEaseFactor 0x323DD0, 1 once past the float at 0x482B98) sizes them.
+// Both are put at rest after it.
+constexpr uint32_t kSlotUpdate = 0x003295A0u;
+constexpr uint32_t kSlotPulse = 0x164u;
+constexpr uint32_t kSlotEaseTime = 0x16Cu;
+constexpr uint32_t kEaseRestTime = 0x00482B98u;
+
+void slotUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t slot = getRegU32(ctx, 4) & 0x1FFFFFFFu;
+    g_slotUpdate(rdram, ctx, runtime);
+    if (slot != 0u && slot + kSlotEaseTime + 4u <= PS2_RAM_SIZE)
+    {
+        const float rest = 1.0f;
+        std::memcpy(rdram + slot + kSlotPulse, &rest, sizeof(rest));
+        std::memcpy(rdram + slot + kSlotEaseTime, rdram + kEaseRestTime, sizeof(float));
+    }
+}
+
+// The full map's colour (MinimapSetFullView gives black at 0x40, half seen through):
+// with the maps redrawn, more solid, so the rooms read over a busy scene.
+// MinimapSetColor(minimap, r, g, b, t0 alpha).
+constexpr uint32_t kSetColor = 0x00324990u;
+constexpr uint32_t kFullViewColorReturn = 0x001D9CDCu;
+constexpr uint32_t kFullViewAlpha = 0x40u, kFullViewAlphaRedrawn = 0x5Cu;
+
+void setColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_relief.load(std::memory_order_relaxed) && getRegU32(ctx, 31) == kFullViewColorReturn &&
+        getRegU32(ctx, 8) == kFullViewAlpha)
+    {
+        ctx->r[8] = _mm_set_epi64x(0, kFullViewAlphaRedrawn);
+    }
+    g_setColor(rdram, ctx, runtime);
 }
 
 // a1 and a2 the window's size.
@@ -1184,6 +1226,10 @@ void install(PS2Runtime &runtime)
     {
         g_reveal.store(*value != '0', std::memory_order_relaxed);
     }
+    if (const char *value = std::getenv("RG_MAP_RELIEF"))
+    {
+        g_relief.store(*value != '0', std::memory_order_relaxed);
+    }
     if (const char *value = std::getenv("RG_MODERN_MINIMAP"))
     {
         g_enabled.store(*value != '0', std::memory_order_relaxed);
@@ -1194,6 +1240,8 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kIterNext, &iterNext, g_iterNext) &&
                           rg::timing::hookFunction(runtime, kNpcInfoGet, &npcInfoGet, g_npcInfoGet) &&
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
+                          rg::timing::hookFunction(runtime, kSlotUpdate, &slotUpdate, g_slotUpdate) &&
+                          rg::timing::hookFunction(runtime, kSetColor, &setColor, g_setColor) &&
                           rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor) &&
                           rg::timing::hookFunction(runtime, kSetXYZf, &setXYZf, g_setXYZf) &&
                           rg::timing::hookFunction(runtime, kEmitQuadTris, &emitQuadTris, g_emitQuadTris) &&

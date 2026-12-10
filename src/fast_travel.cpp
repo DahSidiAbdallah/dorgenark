@@ -447,6 +447,12 @@ void minimapUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_view[0] += (g_viewTo[0] - g_view[0]) * share;
         g_view[2] += (g_viewTo[2] - g_view[2]) * share;
         ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(g_viewBlock));
+        // No offset: the game keeps, as the stick's offset, what its scroll was clamped
+        // by, and it clamps to the page shown before it turns to the new floor's (in the
+        // same update), so a transporter near that page's edge stayed off the middle.
+        const uint32_t mapMgr = getRegU32(ctx, 4);
+        writeFloat(rdram, mapMgr + kMapOffsetX, 0.0f);
+        writeFloat(rdram, mapMgr + kMapOffsetZ, 0.0f);
     }
     g_minimapUpdate(rdram, ctx, runtime);
     if (g_open && g_viewActive)
