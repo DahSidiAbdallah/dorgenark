@@ -107,6 +107,7 @@ PS2Runtime::RecompiledFunction g_setWinSize = nullptr;
 PS2Runtime::RecompiledFunction g_slotUpdate = nullptr;
 PS2Runtime::RecompiledFunction g_setColor = nullptr;
 PS2Runtime::RecompiledFunction g_mesWinBg = nullptr;
+PS2Runtime::RecompiledFunction g_mesWinCalcPos = nullptr;
 // The corner map's top-left on screen, as its composite was last placed (setXYZf),
 // for the message window's band below (mesWinBg).
 float g_mapLeft = 1.0e9f, g_mapTop = 1.0e9f;
@@ -661,16 +662,74 @@ constexpr uint32_t kMesWinBg = 0x00277720u;
 constexpr int kMesWinFade = 0x30;
 constexpr int kMesWinMapGap = 6;
 
+// And the window itself moved left as far as its text needs to end clear of the map
+// (the field prompt's "Use transporter" touched it): MesWinCalcPos (a0 the window,
+// called only from MesWinDraw, before the band is drawn) leaves the window's x at
+// +0x40; the shift each window needs is learnt from its band below, measured from where
+// it would be unshifted, so it holds steady. The text ends about 0x4B short of the
+// band's full width (measured: 0x10 short of the rect at a full-width band was an
+// overestimate by about 0x3B).
+constexpr uint32_t kMesWinCalcPos = 0x002710B0u;
+constexpr uint32_t kMesWinX = 0x40u;
+constexpr uint32_t kMesWinWidth = 0x54u;
+constexpr uint32_t kMesWinMargin = 0x0045F200u;
+constexpr int kMesWinTextInset = 0x4B;
+constexpr int kMesWinTextGap = 8;
+uint32_t g_calcWin = 0u;
+std::unordered_map<uint32_t, int32_t> g_winShift;
+
+bool cornerMapShown()
+{
+    return std::chrono::steady_clock::now() - g_mapPlaced < std::chrono::milliseconds(100);
+}
+
+void mesWinCalcPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t win = getRegU32(ctx, 4) & 0x1FFFFFFFu;
+    g_mesWinCalcPos(rdram, ctx, runtime);
+    g_calcWin = win;
+    if (win == 0u || win + kMesWinX + 4u > PS2_RAM_SIZE || !cornerMapShown())
+    {
+        return;
+    }
+    const auto it = g_winShift.find(win);
+    if (it != g_winShift.end() && it->second > 0)
+    {
+        int32_t x = 0;
+        std::memcpy(&x, rdram + win + kMesWinX, sizeof(x));
+        x -= it->second;
+        std::memcpy(rdram + win + kMesWinX, &x, sizeof(x));
+    }
+}
+
 void mesWinBg(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t rect = getRegU32(ctx, 5) & 0x1FFFFFFFu;
-    if (std::chrono::steady_clock::now() - g_mapPlaced < std::chrono::milliseconds(100) && rect != 0u && rect + 16u <= PS2_RAM_SIZE)
+    if (cornerMapShown() && rect != 0u && rect + 16u <= PS2_RAM_SIZE)
     {
         int32_t r[4];
         std::memcpy(r, rdram + rect, sizeof(r));
         const float left = g_mapLeft >= 1024.0f ? g_mapLeft - 1792.0f : g_mapLeft;
         const float top = g_mapTop >= 1024.0f ? g_mapTop - 1824.0f : g_mapTop;
         const int end = static_cast<int>(left) - kMesWinMapGap;
+        if (g_calcWin != 0u && r[1] + r[3] > static_cast<int>(top))
+        {
+            int32_t &shift = g_winShift[g_calcWin];
+            // From the band's full width, not this rect's: it is scaled about its centre
+            // while the window opens. MesWinDraw: width 2n + 0x70 + the window's (+0x54),
+            // n the word at 0x45F200 less 1.
+            int32_t n = 0;
+            int16_t winWidth = 0;
+            std::memcpy(&n, rdram + kMesWinMargin, sizeof(n));
+            std::memcpy(&winWidth, rdram + g_calcWin + kMesWinWidth, sizeof(winWidth));
+            n = static_cast<int16_t>(n - 1);
+            const int fullWidth = 2 * n + 0x70 + winWidth;
+            const int textEnd = r[0] + r[2] / 2 + fullWidth / 2 - kMesWinTextInset + shift;
+            const int limit = static_cast<int>(left) - kMesWinTextGap;
+            const int32_t want = std::max(0, textEnd - limit);
+            // Takes effect from the next draw: this frame's band is placed already.
+            shift = want;
+        }
         // The fade is drawn past the rect's width, from x + w to x + w + 0x30.
         if (r[1] + r[3] > static_cast<int>(top) && r[0] + r[2] + kMesWinFade > end && end - kMesWinFade - r[0] > kMesWinFade)
         {
@@ -1291,6 +1350,7 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSlotUpdate, &slotUpdate, g_slotUpdate) &&
                           rg::timing::hookFunction(runtime, kSetColor, &setColor, g_setColor) &&
                           rg::timing::hookFunction(runtime, kMesWinBg, &mesWinBg, g_mesWinBg) &&
+                          rg::timing::hookFunction(runtime, kMesWinCalcPos, &mesWinCalcPos, g_mesWinCalcPos) &&
                           rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor) &&
                           rg::timing::hookFunction(runtime, kSetXYZf, &setXYZf, g_setXYZf) &&
                           rg::timing::hookFunction(runtime, kEmitQuadTris, &emitQuadTris, g_emitQuadTris) &&
