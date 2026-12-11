@@ -738,7 +738,10 @@ vec4 mapRelief(vec2 t, bool panel) {
     float a = MAP_OPAQUE;
     if (!panel && exact.a <= 0.1 && room <= 0.0 && other <= 0.0 && lavender <= 0.0 && red <= 0.0)
         return vec4(0.0);
-    if (!panel && exact.a <= 0.1)
+    // On the see-through maps only what is drawn below shows: the art's wall texels
+    // around the rooms, filled with parchment, made a blocky rim outside the ink once
+    // these maps were drawn solid (2026-12-11).
+    if (!panel)
         a = 0.0;
 
     const float slope = max(length(vec2(dFdx(room), dFdy(room))), 1.0e-4);

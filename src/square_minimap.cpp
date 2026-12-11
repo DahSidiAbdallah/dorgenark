@@ -433,6 +433,15 @@ void setRGBAQ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     // cost, 6 ms of every frame at 5x (RenderDoc, 2026-11-20).
     if (g_relief.load(std::memory_order_relaxed) && inComposite(getRegU32(ctx, 31)))
     {
+        // The full map's and the transporter's picture solid as the corner's: drawn at
+        // the game's 0x40 the rooms showed the people behind them (Dah, 2026-12-11).
+        // Twice the alpha, so its fade in and out is kept; the clear stays clear (the
+        // shader gives it no alpha).
+        if (!g_active)
+        {
+            const uint32_t alpha = getRegU32(ctx, 8) & 0xFFu;
+            ctx->r[8] = _mm_set_epi64x(0, std::min<uint32_t>(0x80u, alpha * 2u));
+        }
         const uint32_t r = getRegU32(ctx, 5) & 0xFFu, g = getRegU32(ctx, 6) & 0xFFu, b = getRegU32(ctx, 7) & 0xFFu;
         if (r == g && g == b && r >= 0x21u)
         {
@@ -462,7 +471,9 @@ bool orbColour(int32_t flags, uint32_t (&rgb)[3])
         int32_t bit;
         uint32_t r, g, b;
     };
-    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x58, 0x08}, {0x4, 0x40, 0xB0, 0xFF}, {0x8, 0x50, 0xF0, 0x60},
+    // Orange (Factory blueprints) deep: the colour multiplies the icon's light texels
+    // at twice its value, so 0x58 green came out a yellow orange (Dah, 2026-12-11).
+    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x2C, 0x00}, {0x4, 0x40, 0xB0, 0xFF}, {0x8, 0x50, 0xF0, 0x60},
                              {0x10, 0xF0, 0x50, 0xF0}};
     bool any = false;
     for (const Orb &orb : kOrbs)
