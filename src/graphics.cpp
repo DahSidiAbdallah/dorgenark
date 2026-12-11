@@ -941,8 +941,9 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "closer, for a moment), never back and forth. Off: the lock stays until you change it.",
          true},
         {"snappy_moves", "Snappier movement",
-         "Starting, stopping and changing pace blend faster, exploring and in battle: less floaty. Off: the "
-         "game's own blends.",
+         "The leader moves the moment you push the stick and stops as soon as you let go, with starts, "
+         "stops and pace changes blending faster, exploring and in battle. Jumps rise in an arc and fall "
+         "back without floating at the top: same height, nearly the same reach. Off: the game's own.",
          true},
         {"hit_stop", "Hit impact",
          "A blow that lands freezes the fight for a split second, the leader's own hits and the hits taken: "
