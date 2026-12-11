@@ -199,26 +199,39 @@ void landingArrow(const uint8_t *rdram, const View &view)
     }
 }
 
-// The lock-on reticle: two arrows pointing in at the locked enemy, a warm red, in
-// place of the game's spinning marker (lock_on.cpp hides it).
-constexpr int kReticleGap = 34;
+// The lock-on reticle: a ring in four quarters round the locked enemy, a warm red, in
+// place of the game's spinning marker (lock_on.cpp hides it). On a new target it closes
+// in from outside, so the eye is led to it. The quarters are special characters of our
+// own (button_art.h's kPromptLock), drawn at the screen's own sharpness.
+constexpr int kQuarter = 22;
+constexpr float kReticleOpen = 26.0f;       // how far out each quarter starts
+constexpr float kReticleCloseSeconds = 0.16f;
 void lockReticle(uint8_t *rdram, const View &view)
 {
+    static int32_t shownId = -1;
+    static std::chrono::steady_clock::time_point since;
     float at[3] = {}, screenX = 0.0f, screenY = 0.0f;
-    if (!rg::lockon::reticle(at) || !project(view, at[0], at[1], at[2], screenX, screenY) ||
-        g_drawCount + 2 >= kMaxDraws)
+    const bool known = rg::lockon::reticle(at);
+    const int32_t id = known ? rg::lockon::reticleId() : -1;
+    const auto now = std::chrono::steady_clock::now();
+    if (id != shownId)
+    {
+        shownId = id;
+        since = now;
+    }
+    if (!known || !project(view, at[0], at[1], at[2], screenX, screenY) || g_drawCount + 4 >= kMaxDraws)
         return;
-    const char *const arrows[2] = {"[ar-r]", "[ar-l]"};
-    for (int side = 0; side < 2; ++side)
+    const float left = 1.0f - std::min(1.0f, std::chrono::duration<float>(now - since).count() / kReticleCloseSeconds);
+    const int out = static_cast<int>(std::lround(kReticleOpen * left * left));
+    const int x = static_cast<int>(std::lround(screenX)), y = static_cast<int>(std::lround(screenY));
+    for (int quarter = 0; quarter < 4; ++quarter)
     {
         Draw &draw = g_draws[g_drawCount];
-        draw.x = static_cast<int>(screenX) - kHalfWidth + (side == 0 ? -kReticleGap : kReticleGap);
-        draw.y = static_cast<int>(screenY) - kHeight / 2;
-        draw.r = 0xFFu;
-        draw.g = 0x50u;
-        draw.b = 0x30u;
+        draw.x = (quarter & 1) != 0 ? x + out : x - kQuarter - out;
+        draw.y = (quarter & 2) != 0 ? y + out : y - kQuarter - out;
+        draw.r = draw.g = draw.b = 0x80u; // the art has its own red
         char text[kTextBytes] = {};
-        std::snprintf(text, sizeof(text), "%s", arrows[side]);
+        std::snprintf(text, sizeof(text), "[lk%d]", quarter + 1);
         std::memcpy(rdram + ((g_texts + static_cast<uint32_t>(g_drawCount) * kTextBytes) & 0x1FFFFFFFu), text,
                     sizeof(text));
         ++g_drawCount;

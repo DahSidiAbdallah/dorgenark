@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "Stubs/Pad.h"
+#include "debug/input_script.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -133,17 +134,18 @@ void setDir(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_setDir(rdram, ctx, runtime);
 }
 
-// CharaPlayMotion (a0 the character, f12 the blend into the new motion): the
-// locomotion state (CharaActLoco, 0x21CC10 to 0x21E190) starts standing, walking and
-// running with a 0.5 blend (1.0 for some), a long cross-fade that makes starting,
-// stopping and changing pace feel floaty: the run's own movement fades in and out over
-// the blend, so the character eases off and slides. With snappier movement on, those
-// blends are cut to a quarter (Dah 2026-12-05: start and stop more instant, not
-// slower), exploring and in battle alike.
+// CharaPlayMotion (a0 the character, a2 the motion, f12 the blend's SPEED into it: the
+// share of the cross-fade done each game frame, through ModelObjSetMotionBlendSpeed, 1
+// at once). The locomotion state (CharaActLoco, 0x21CC10 to 0x21E190) starts running at
+// 0.5, the battle's sidesteps at 0.25 and standing at 0.2 or less, so a strafe slides in
+// the standing pose for a moment before the legs follow. With snappier movement on the
+// slow ones are quickened, never to a pop. (Until 2026-12-11 this took the speed for a
+// time and cut it to a quarter: every change of pose lagged, strafing by 22 frames.)
 constexpr uint32_t kPlayMotion = 0x00212590u;
 constexpr uint32_t kLocoFirst = 0x0021CC10u;
 constexpr uint32_t kLocoLast = 0x0021E190u;
-constexpr float kBlendShare = 0.25f;
+constexpr float kBlendFaster = 2.0f;
+constexpr float kBlendMost = 0.5f;
 PS2Runtime::RecompiledFunction g_playMotion = nullptr;
 std::atomic<bool> g_snappy{true};
 
@@ -152,12 +154,12 @@ void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t ra = getRegU32(ctx, 31);
     if (g_snappy.load(std::memory_order_relaxed) && ra >= kLocoFirst && ra < kLocoLast && ctx->f[12] > 0.0f)
     {
-        ctx->f[12] *= kBlendShare;
+        ctx->f[12] = std::max(ctx->f[12], std::min(ctx->f[12] * kBlendFaster, kBlendMost));
     }
     if (g_probe && getRegU32(ctx, 4) == g_leader)
     {
         char name[24] = {};
-        const uint32_t at = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+        const uint32_t at = getRegU32(ctx, 6) & 0x1FFFFFFFu;
         if (at != 0u && at + sizeof(name) < PS2_RAM_SIZE)
             std::memcpy(name, rdram + at, sizeof(name) - 1);
         std::fprintf(stderr, "[motion] ra %06X %s blend %.3f\n", ra, name, static_cast<double>(ctx->f[12]));
@@ -190,6 +192,19 @@ void probe(const uint8_t *rdram)
     {
         std::memcpy(motion, rdram + (name & 0x1FFFFFFFu), sizeof(motion) - 1);
     }
+    uint32_t mode = 0u;
+    int32_t locked = -1;
+    read(rdram, 0x004B51A0u, mode);   // 6 exploring, 7 a battle
+    read(rdram, 0x00482A4Cu, locked); // the locked enemy
+    if (mode == 7u)
+    {
+        rg::debug::battleBegan();
+        // RG_UNHURT=1: hits do not land on the leader, so every run measures the same thing.
+        static const bool unhurt = std::getenv("RG_UNHURT") != nullptr;
+        const float always = 1000.0f;
+        if (unhurt)
+            std::memcpy(const_cast<uint8_t *>(rdram) + (g_leader & 0x1FFFFFFFu) + 0xAE0u, &always, sizeof(always));
+    }
     const auto &pad = ps2_stubs::getPadDebugSnapshot().ports[0][0].lastData;
     static const auto start = std::chrono::steady_clock::now();
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -197,9 +212,9 @@ void probe(const uint8_t *rdram)
     // and left stick, then the leader.
     std::fprintf(stderr,
                  "[move] t %.4f btn %02X%02X lx %u ly %u | %u stick %.2f %.2f yaw %.3f pos %.1f %.1f %.1f speed %.2f "
-                 "motion %s %.1f\n",
+                 "motion %s %.3f mode %u lock %d\n",
                  t, pad[2], pad[3], pad[6], pad[7], frame, stick[0], stick[1], rot[1], pos[0], pos[1], pos[2], speed,
-                 motion, motionFrame);
+                 motion, motionFrame, mode, locked);
 }
 
 void jumpFrame(uint8_t *rdram);
@@ -352,10 +367,80 @@ void addActMove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_addActMove(rdram, ctx, runtime);
 }
 
+// CharaSetVelocity (a0 the character, f12 f13 f14): as a jump begins CharaActMoveMotion
+// stops the character dead, then gives a run's speed back if the stick counts as held by
+// then. With snappier movement on and the stick held, the leader keeps the speed it had.
+// (The spot the jump stuck to for 3 frames is common.cfg's: combo_routes.cpp.)
+constexpr uint32_t kSetVelocity = 0x00238770u;
+constexpr uint32_t kJumpStopReturn = 0x0021B3E0u;
+PS2Runtime::RecompiledFunction g_setVelocity = nullptr;
+// The take-off's speed, held for the first frames of the jump: the game then sets the
+// run's own, and a sprint (faster) dipped by a third before it built up again.
+constexpr int kCarryFrames = 10;
+float g_carry[2] = {};
+int g_carryFrames = 0;
+float g_lastStep = 0.0f; // how far the leader went across the ground in the last frame
+
+void setVelocity(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t chara = getRegU32(ctx, 4);
+    if (getRegU32(ctx, 31) == kJumpStopReturn && chara != 0u && chara == g_leader &&
+        g_modernJump.load(std::memory_order_relaxed))
+    {
+        float speed[3] = {}, stick[2] = {};
+        read(rdram, chara + 0x80u, speed);
+        read(rdram, chara + kStick, stick);
+        if (g_probe)
+            std::fprintf(stderr, "[takeoff] speed %.2f %.2f stick %.2f %.2f\n", static_cast<double>(speed[0]),
+                         static_cast<double>(speed[2]), static_cast<double>(stick[0]), static_cast<double>(stick[1]));
+        if (stick[0] * stick[0] + stick[1] * stick[1] > 0.25f)
+        {
+            // At least the pace really run: a sprint's is more than +0x80 says. The game's
+            // speeds are a 30th of a second's, a step here a 60th's.
+            const float kept = std::hypot(speed[0], speed[2]);
+            const float share = kept > 0.1f ? std::clamp(g_lastStep * 2.0f / kept, 1.0f, 1.6f) : 1.0f;
+            ctx->f[12] = speed[0] * share;
+            ctx->f[14] = speed[2] * share;
+            g_carry[0] = ctx->f[12];
+            g_carry[1] = ctx->f[14];
+            g_carryFrames = kCarryFrames;
+        }
+    }
+    g_setVelocity(rdram, ctx, runtime);
+}
+
 // Once a frame, after the leader's control: the fast float and the harder fall.
 // (ジャ発 holds its last frame through the fall; the fall is +0x84 going negative.)
 void jumpFrame(uint8_t *rdram)
 {
+    {
+        static float was[3] = {};
+        float at[3] = {};
+        if (g_leader != 0u && read(rdram, g_leader + kPos, at))
+        {
+            g_lastStep = std::hypot(at[0] - was[0], at[2] - was[2]);
+            std::memcpy(was, at, sizeof(was));
+        }
+    }
+    if (g_carryFrames > 0 && g_leader != 0u)
+    {
+        --g_carryFrames;
+        const uint32_t at = (g_leader & 0x1FFFFFFFu) + 0x80u;
+        float stick[2] = {}, speed[3] = {};
+        read(rdram, g_leader + kStick, stick);
+        read(rdram, g_leader + 0x80u, speed);
+        const float now = std::hypot(speed[0], speed[2]), kept = std::hypot(g_carry[0], g_carry[1]);
+        if (g_probe)
+            std::fprintf(stderr, "[carry] %.2f of %.2f\n", static_cast<double>(now), static_cast<double>(kept));
+        if (std::hypot(stick[0], stick[1]) < 0.5f)
+            g_carryFrames = 0;
+        else if (now > 0.1f && now < kept) // a wall's stop stays a stop
+        {
+            speed[0] *= kept / now;
+            speed[2] *= kept / now;
+            std::memcpy(rdram + at, speed, sizeof(speed));
+        }
+    }
     if (!g_modernJump.load(std::memory_order_relaxed) || g_leader == 0u)
         return;
     const uint32_t chara = g_leader & 0x1FFFFFFFu;
@@ -423,7 +508,8 @@ void install(PS2Runtime &runtime)
         !rg::timing::hookFunction(runtime, kPlayMotion, &playMotion, g_playMotion) ||
         !rg::timing::hookFunction(runtime, kPlayerControlUpdate, &control, g_control) ||
         !rg::timing::hookFunction(runtime, kLoco, &loco, g_loco) ||
-        !rg::timing::hookFunction(runtime, kAddActMove, &addActMove, g_addActMove))
+        !rg::timing::hookFunction(runtime, kAddActMove, &addActMove, g_addActMove) ||
+        !rg::timing::hookFunction(runtime, kSetVelocity, &setVelocity, g_setVelocity))
     {
         std::fprintf(stderr, "[rg] smooth movement: hooks missing\n");
     }

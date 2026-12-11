@@ -9,6 +9,7 @@
 #include "game_call.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
+#include "smooth_move.h"
 
 // Battle lock-on: when the locked enemy falls, the lock moves to the nearest one left;
 // while locked, a clearly nearer enemy takes the lock.
@@ -32,7 +33,9 @@ namespace
 
 constexpr uint32_t kClearOnLost = 0x00313A60u;
 constexpr uint32_t kLostReturn = 0x002818F4u;
-constexpr uint32_t kTargetMngStep = 0x0031F330u;
+// TargetMngStep (0x31F330) by its only caller, the task (TaskStepTargetMng): that one jumps
+// straight to it, past the function table, so a hook on it never runs.
+constexpr uint32_t kTargetMngStep = 0x003135A0u;
 constexpr uint32_t kTargetMng = 0x004E7E60u;
 constexpr uint32_t kLockedId = 0x00482A4Cu; // < 0: no lock
 constexpr uint32_t kGetTargetRef = 0x00320820u;
@@ -43,7 +46,6 @@ constexpr uint32_t kUnitId = 0xCu;
 constexpr uint32_t kParty = 0x00483820u;
 constexpr uint32_t kPartyCount = 0x18Cu;
 constexpr uint32_t kPartyIds = 0x190u;
-constexpr uint32_t kGameData = 0x004B8B30u;
 constexpr uint32_t kCharaIsDead = 0x003B1C80u;
 constexpr uint32_t kRefCtor = 0x002E71F0u;
 constexpr uint32_t kRefSetAttach = 0x002E65F0u;
@@ -55,14 +57,16 @@ constexpr uint32_t kKindChara = 0x82u;
 // reticle it is placed far below, out of sight.
 constexpr uint32_t kModelSetPos = 0x00151110u;
 constexpr uint32_t kMarkerPlaceReturn = 0x0031F1DCu;
+// And its four darts round the target (TargetSlotDraw), left out while the ring shows.
+constexpr uint32_t kTargetSlotDraw = 0x00320B00u;
 
 using Clock = std::chrono::steady_clock;
 
 // A lock moves to a nearer enemy only when that one is at most 60% as far and 3 metres
-// nearer (the game's units are centimetres), has stayed so for 0.8 s, and the last
+// nearer (the game's units are 20 to the metre), has stayed so for 0.8 s, and the last
 // move was 2 s ago or more.
 constexpr float kCloserShare = 0.6f;
-constexpr float kCloserBy = 300.0f;
+constexpr float kCloserBy = 60.0f;
 constexpr auto kCloserFor = std::chrono::milliseconds(800);
 constexpr auto kSwitchGap = std::chrono::milliseconds(2000);
 
@@ -74,6 +78,7 @@ std::atomic<bool> g_closer{true};
 std::atomic<bool> g_reticle{true};
 PS2Runtime::RecompiledFunction g_modelSetPos = nullptr;
 bool g_reticleKnown = false;
+int32_t g_reticleId = -1;
 float g_reticleAt[3] = {};
 Clock::time_point g_relockUntil{};
 int32_t g_lostId = -1;
@@ -191,12 +196,14 @@ int32_t nearestEnemy(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int
     return best;
 }
 
-bool leaderPosition(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, float out[3])
+// The leader's own place, from their character (a reference to the party's does not resolve).
+bool leaderPosition(uint8_t *rdram, float out[3])
 {
-    uint32_t record = 0u;
-    int16_t leader = -1;
-    return read(rdram, kGameData + 0x18u, record) && read(rdram, record + 0x18Eu, leader) && leader >= 0 &&
-           positionOf(rdram, ctx, runtime, leader, out);
+    const uint32_t leader = rg::smoothmove::leader() & 0x1FFFFFFFu;
+    for (uint32_t i = 0; i < 3u; ++i)
+        if (leader == 0u || !read(rdram, leader + 0x70u + 4u * i, out[i]))
+            return false;
+    return true;
 }
 
 bool lockOn(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int32_t id)
@@ -223,6 +230,17 @@ void modelSetPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_modelSetPos(rdram, ctx, runtime);
 }
 
+PS2Runtime::RecompiledFunction g_slotDraw = nullptr;
+void slotDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_reticleKnown && lockedId(rdram) >= 0)
+    {
+        ctx->pc = getRegU32(ctx, 31);
+        return;
+    }
+    g_slotDraw(rdram, ctx, runtime);
+}
+
 void clearOnLost(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
@@ -240,7 +258,7 @@ void closerSwitch(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int32_
     const Clock::time_point now = Clock::now();
     float leader[3] = {}, target[3] = {}, nearest = 0.0f;
     int32_t candidate = -1;
-    if (now - g_lastSwitch > kSwitchGap && leaderPosition(rdram, ctx, runtime, leader) &&
+    if (now - g_lastSwitch > kSwitchGap && leaderPosition(rdram, leader) &&
         positionOf(rdram, ctx, runtime, locked, target))
     {
         const float current = std::hypot(target[0] - leader[0], target[2] - leader[2]);
@@ -266,6 +284,7 @@ void step(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     static uint32_t frame = 0u;
     ++frame;
     const int32_t locked = lockedId(rdram);
+    g_reticleId = locked;
     g_reticleKnown = locked >= 0 && g_reticle.load(std::memory_order_relaxed) &&
                      positionOf(rdram, ctx, runtime, locked, g_reticleAt);
     static int32_t lastLogged = -1;
@@ -290,7 +309,7 @@ void step(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     // The nearest enemy left, else the one the game's aim picks.
     float leader[3] = {}, nearest = 0.0f;
-    if (leaderPosition(rdram, ctx, runtime, leader))
+    if (leaderPosition(rdram, leader))
     {
         const int32_t id = nearestEnemy(rdram, ctx, runtime, g_lostId, leader, nearest);
         if (id >= 0 && lockOn(rdram, ctx, runtime, id))
@@ -316,6 +335,7 @@ void install(PS2Runtime &runtime)
     if (!rg::timing::hookFunction(runtime, kClearOnLost, &clearOnLost, g_clear) ||
         !rg::timing::hookFunction(runtime, kTargetMngStep, &step, g_step) ||
         !rg::timing::hookFunction(runtime, kUnitBaseUpdate, &unitUpdate, g_unitUpdate) ||
+        !rg::timing::hookFunction(runtime, kTargetSlotDraw, &slotDraw, g_slotDraw) ||
         !rg::timing::hookFunction(runtime, kModelSetPos, &modelSetPos, g_modelSetPos))
     {
         std::fprintf(stderr, "[rg] lock-on: hooks missing\n");
@@ -335,6 +355,11 @@ void setReticle(bool on)
 bool reticleShown()
 {
     return g_reticleKnown;
+}
+
+int32_t reticleId()
+{
+    return g_reticleKnown ? g_reticleId : -1;
 }
 
 bool reticle(float position[3])

@@ -87,7 +87,8 @@ constexpr uint32_t kFindMetric = 0x0026F8C0u;
 constexpr uint32_t kMetricTable = 0x0044E680u;
 constexpr uint16_t kTriangleCode = 0xFD07u;
 constexpr uint32_t kMetricBytes = 12u;
-constexpr const char *kExtraTags[] = {"[sel]", "[r3]", "[rs]", "[l3]", "[tri]"};
+constexpr const char *kExtraTags[] = {"[sel]", "[r3]", "[rs]", "[l3]", "[tri]",
+                                       "[lk1]", "[lk2]", "[lk3]", "[lk4]"};
 constexpr uint16_t kExtraFirstCode = 0xFD48u;
 constexpr size_t kExtraCount = std::size(kExtraTags);
 // In the game's memory: the tag entries (8 bytes each), the metrics, the tags' text.

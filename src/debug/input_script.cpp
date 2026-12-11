@@ -1,6 +1,7 @@
 #include "debug/input_script.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -94,6 +95,8 @@ std::vector<Step> parse(const char *script)
     return steps;
 }
 
+std::atomic<bool> g_battle{false};
+
 // The game's reads of pad 1 so far: one per game frame while it polls.
 uint32_t padReads()
 {
@@ -101,6 +104,11 @@ uint32_t padReads()
 }
 
 } // namespace
+
+void battleBegan()
+{
+    g_battle.store(true, std::memory_order_relaxed);
+}
 
 void startInputScript()
 {
@@ -113,20 +121,28 @@ void startInputScript()
     const char *clock = std::getenv("RG_INPUT_CLOCK");
     const bool padClock = clock && std::strcmp(clock, "pad") == 0;
     const auto start = std::chrono::steady_clock::now();
-    std::thread([steps, start, padClock]() {
+    const char *battleScript = std::getenv("RG_BATTLE_INPUT");
+    const std::vector<Step> battle = battleScript && *battleScript ? parse(battleScript) : std::vector<Step>{};
+    std::thread([steps, battle, start, padClock]() {
         constexpr uint8_t kCenter = 0x80;
         // Polled: the game reads the pad once a frame, far slower than this.
-        const auto waitForReads = [](uint32_t target) {
-            while (padReads() < target)
+        bool inBattle = battle.empty(); // the battle's own steps run to their end
+        const auto waitForReads = [&inBattle](uint32_t target) {
+            while (padReads() < target && (inBattle || !g_battle.load(std::memory_order_relaxed)))
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         };
-        for (const Step &step : steps)
+        const auto play = [&](const std::vector<Step> &list, uint32_t base) {
+        for (const Step &step : list)
         {
+            if (!inBattle && g_battle.load(std::memory_order_relaxed))
+                return;
             if (padClock)
             {
-                waitForReads(static_cast<uint32_t>(step.seconds));
+                waitForReads(base + static_cast<uint32_t>(step.seconds));
+                if (!inBattle && g_battle.load(std::memory_order_relaxed))
+                    return;
             }
             else
             {
@@ -147,6 +163,14 @@ void startInputScript()
                 std::this_thread::sleep_for(std::chrono::milliseconds(step.ms));
             }
             ps2_stubs::setPadOverrideState(0xFFFFu, kCenter, kCenter, kCenter, kCenter);
+        }
+        };
+        play(steps, 0u);
+        if (!battle.empty() && padClock)
+        {
+            waitForReads(UINT32_MAX); // till a battle
+            inBattle = true;
+            play(battle, padReads());
         }
         ps2_stubs::clearPadOverrideState();
     }).detach();

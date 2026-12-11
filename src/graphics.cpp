@@ -926,14 +926,15 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "you come near. Touch one and its battle starts where you stand; keep away and it leaves you be. Off: "
          "random battles, as in the game.",
          false},
-        {"more_combos", "More combos",
-         "Extra routes through each fighter's own close-range attacks, whatever the weapon: mid-string, attack "
+        {"more_combos", "More combos, quicker attacks",
+         "Attacks wind up faster and let you move, jump or attack again sooner; the blows themselves are the "
+         "game's. Extra routes through each fighter's own close-range attacks, whatever the weapon: mid-string, attack "
          "with the stick toward the target to dash in (the string then carries on from its middle), or away from "
          "it for a heavy finisher; jump right as the string's last hit lands to go straight into the air "
          "attacks. Takes effect from the next area loaded.",
          true},
         {"lock_reticle", "New lock-on marker",
-         "In battle the locked enemy is marked by two red arrows pointing in at it, in place of the game's "
+         "In battle a red ring closes in on the enemy you lock on to and stays round it, in place of the game's "
          "spinning marker. Off: the game's marker.",
          true},
         {"closer_switch", "Lock on to a nearer enemy",
@@ -943,7 +944,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"snappy_moves", "Snappier movement",
          "The leader moves the moment you push the stick and stops as soon as you let go, with starts, "
          "stops and pace changes blending faster, exploring and in battle. Jumps rise in an arc and fall "
-         "back without floating at the top: same height, nearly the same reach. Off: the game's own.",
+         "back without floating at the top: same height and reach, and a running jump keeps its speed. Off: the game's own.",
          true},
         {"hit_stop", "Hit impact",
          "A blow that lands freezes the fight for a split second, the leader's own hits and the hits taken: "

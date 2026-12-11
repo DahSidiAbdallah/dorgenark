@@ -1120,9 +1120,59 @@ float promptWidth(int prompt, float height)
     return plate ? height * 1.6f : height;
 }
 
+namespace
+{
+
+// A quarter of the lock-on ring: an arc about the cell's inner corner, with a small wedge
+// pointing in at the enemy from its middle, a warm red in a dark edge
+// (the text's own colour does not reach special characters).
+void drawLockQuarter(int quarter, int outWidth, int outHeight, float boxX, float boxY, float box, uint32_t scale,
+                     std::vector<uint8_t> &out)
+{
+    const bool right = (quarter & 1) != 0, low = (quarter & 2) != 0;
+    const float radius = box * 0.8f, half = box * 0.055f, edge = box * 0.05f;
+    const float wedgeTip = box * 0.46f, wedgeBase = radius, wedgeHalf = box * 0.13f;
+    constexpr float kSpan = 0.56f; // radians each side of the diagonal
+    out.assign(size_t(outWidth) * outHeight * 4u, 0u);
+    for (int j = 0; j < outHeight; ++j)
+    {
+        for (int i = 0; i < outWidth; ++i)
+        {
+            const float px = (float(i) + 0.5f) / float(scale) - boxX, py = (float(j) + 0.5f) / float(scale) - boxY;
+            if (px < 0.0f || py < 0.0f || px > box || py > box)
+                continue;
+            // From the ring's centre, outward along the diagonal and across it.
+            const float x = right ? px : box - px, y = low ? py : box - py;
+            const float along = (x + y) * 0.70710678f, across = (x - y) * 0.70710678f;
+            const float angle = std::clamp(std::atan2(across, along), -kSpan, kSpan);
+            const float arc = half - std::hypot(along - radius * std::cos(angle), across - radius * std::sin(angle));
+            const float share = (along - wedgeTip) / (wedgeBase - wedgeTip);
+            const float wedge = std::min({(share * wedgeHalf - std::fabs(across)) * 0.85f, wedgeBase - along});
+            const float inside = std::max(arc, wedge);
+            const float alpha = cover(inside + edge, scale);
+            if (alpha <= 0.0f)
+                continue;
+            const Colour colour = mix(colourOf(kKeyOutline), Colour{255.0f, 92.0f, 56.0f}, cover(inside, scale));
+            uint8_t *pixel = &out[(size_t(j) * outWidth + i) * 4u];
+            pixel[0] = uint8_t(colour.r + 0.5f);
+            pixel[1] = uint8_t(colour.g + 0.5f);
+            pixel[2] = uint8_t(colour.b + 0.5f);
+            pixel[3] = uint8_t(128.0f * alpha + 0.5f);
+        }
+    }
+}
+
+} // namespace
+
 bool drawPrompt(int prompt, uint32_t regionWidth, uint32_t regionHeight, float boxX, float boxY, float boxWidth,
                 float boxHeight, uint32_t scale, std::vector<uint8_t> &out)
 {
+    if (prompt >= kPromptLock && prompt <= kPromptLockLast && scale >= 1u)
+    {
+        drawLockQuarter(prompt - kPromptLock, int(regionWidth * scale), int(regionHeight * scale), boxX, boxY, boxWidth,
+                        scale, out);
+        return true;
+    }
     if (!promptDrawn(prompt) || scale < 1u)
     {
         return false;

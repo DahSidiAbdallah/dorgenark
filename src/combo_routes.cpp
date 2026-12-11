@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -34,6 +35,8 @@
 // - a launcher: the string's last hit allows a jump from 35% of its swing, into the
 //   jump attacks.
 // - shorter recovery after each blow (quickerRecovery).
+// The leader's swings also wind up and recover faster (attackPace, for the character's clock
+// in field_pace.cpp), the blow itself at the game's own speed so it keeps its weight.
 // Simon (c003) has no sword string and is left as he is. Ability-sword sets map these
 // names through their own tables (ABLT_NAME), so they follow too.
 namespace rg::comboroutes
@@ -91,31 +94,72 @@ std::string actionBlock(const std::string &text, const std::string &name)
 }
 
 // Shorter recovery: in an attack, the windows that open once the swing is over (moving
-// and jumping, "TIME_PRMT 0.700, 1.000, ..., \"MOVE|JUMP\"", and the links that start
-// over or fire the gun, "TIME_CNCT 0.700, 1.000, ...") open 0.15 of the motion sooner
-// (never before 0.45), so the fighter is free sooner after each blow. Same width: the
-// text keeps its size.
-bool quickerRecovery(std::string &line)
+// and jumping, "TIME_PRMT 0.700, 1.000, 0.800, \"MOVE|JUMP\"", and the links that start
+// over or fire the gun, "TIME_CNCT 0.700, 1.000, 0.850, ..."). The first two numbers are
+// when the button counts, the third when it is acted on, so it is the third that frees
+// the fighter: it comes kSooner earlier, never before the blow has landed (`struck`, the
+// end of the motion's TIME_CLSN). Same width: the text keeps its size.
+constexpr float kSooner = 0.25f, kEarliest = 0.5f;
+bool quickerRecovery(std::string &line, float struck)
 {
     const size_t prmt = line.find("TIME_PRMT");
     const size_t cnct = line.find("TIME_CNCT");
     const size_t key = prmt != std::string::npos ? prmt : cnct;
-    if (key == std::string::npos)
+    if (key == std::string::npos || (prmt != std::string::npos && line.find("MOVE") == std::string::npos))
         return false;
-    if (prmt != std::string::npos && line.find("MOVE") == std::string::npos)
+    size_t at[3] = {};
+    float value[3] = {};
+    size_t from = key + 9u;
+    for (int i = 0; i < 3; ++i)
+    {
+        at[i] = line.find_first_of("0123456789", from);
+        from = at[i] == std::string::npos ? at[i] : line.find(',', at[i]);
+        if (from == std::string::npos || from - at[i] != 5u)
+            return false;
+        value[i] = std::strtof(line.c_str() + at[i], nullptr);
+    }
+    if (value[0] < 0.6f || value[1] < 0.99f || value[2] < value[0])
         return false;
-    const size_t number = line.find_first_of("0123456789", key + 9u);
-    const size_t comma = number == std::string::npos ? std::string::npos : line.find(',', number);
-    if (comma == std::string::npos || comma - number != 5u)
-        return false;
-    const float from = std::strtof(line.c_str() + number, nullptr);
-    const size_t second = line.find_first_of("0123456789", comma);
-    if (second == std::string::npos || std::strtof(line.c_str() + second, nullptr) < 0.99f || from < 0.6f)
-        return false;
+    const float act = std::min(value[2], std::max({kEarliest, struck + 0.02f, value[2] - kSooner}));
+    const float open = std::min(act, std::max(0.45f, value[0] - 0.15f));
     char text[8];
-    std::snprintf(text, sizeof(text), "%.3f", std::max(0.45f, from - 0.15f));
-    line.replace(number, 5u, text, 5u);
+    std::snprintf(text, sizeof(text), "%.3f", static_cast<double>(open));
+    line.replace(at[0], 5u, text, 5u);
+    std::snprintf(text, sizeof(text), "%.3f", static_cast<double>(act));
+    line.replace(at[2], 5u, text, 5u);
     return true;
+}
+
+// When each motion's first blow begins, the soonest of the party's: its wind-up's end.
+// Game thread only.
+std::map<std::string, float> g_windUp;
+
+// When each motion's last blow ends: the second number of its TIME_CLSN lines.
+std::map<std::string, float> strikeEnds(const std::string &text)
+{
+    std::map<std::string, float> ends;
+    std::string motion;
+    for (size_t from = 0; from < text.size();)
+    {
+        size_t to = text.find('\n', from);
+        to = to == std::string::npos ? text.size() : to + 1;
+        const std::string line = text.substr(from, to - from);
+        from = to;
+        if (const size_t at = line.find("MTN_DEFINE_START"); at != std::string::npos)
+            motion = quotedAfter(line, at);
+        const size_t clsn = line.find("TIME_CLSN");
+        const size_t comma = clsn == std::string::npos ? clsn : line.find(',', clsn);
+        if (comma == std::string::npos)
+            continue;
+        ends[motion] = std::max(ends[motion], std::strtof(line.c_str() + comma + 1, nullptr));
+        if (const size_t number = line.find_first_of("0123456789", clsn + 9u); number < comma)
+        {
+            const float begins = std::strtof(line.c_str() + number, nullptr);
+            const auto known = g_windUp.emplace(motion, begins).first;
+            known->second = std::min(known->second, begins);
+        }
+    }
+    return ends;
 }
 
 std::string transform(const std::string &text, int &added)
@@ -127,6 +171,9 @@ std::string transform(const std::string &text, int &added)
         const size_t end = text.find('\n', at);
         actions.insert(quotedAfter(text.substr(at, end == std::string::npos ? std::string::npos : end - at), 0));
     }
+    // Only the party's files have the string's shared motions: enemies keep their pace.
+    const bool party = text.find("\"" + kGeneric + "\"") != std::string::npos;
+    std::map<std::string, float> strikes = party ? strikeEnds(text) : std::map<std::string, float>{};
     const bool hasStep = actions.count(kStep) != 0u;
     const bool hasFourth = actions.count(kAttack + "4") != 0u;
     // The heavy finisher: a copy of the character's down attack under a name of its own,
@@ -153,7 +200,7 @@ std::string transform(const std::string &text, int &added)
             act = quotedAfter(line, at);
         if (const size_t at = line.find("MTN_DEFINE_START"); at != std::string::npos)
             motion = quotedAfter(line, at);
-        if (act.find(kAttack) != std::string::npos && quickerRecovery(line))
+        if (party && act.find(kAttack) != std::string::npos && quickerRecovery(line, strikes[motion]))
             ++added;
         const auto copyWith = [&](const std::string &from, const std::string &to) {
             std::string copy = line;
@@ -232,10 +279,32 @@ std::string transform(const std::string &text, int &added)
     return out;
 }
 
+// chara\common.cfg's jump ignores movement across the ground for the first tenth of its
+// motion (TIME_ATTR 0.000, 0.100, "LAND|IGNORE_XZ"), so a running jump sticks to the spot
+// for 3 frames. That part of the line is blanked; the landing's own one, later, stays.
+void jumpKeepsMoving(char *text, uint32_t size)
+{
+    static const std::string kJump = "\"#\x83\x57\x83\x83\x83\x93\x83\x76\""; // "#ジャンプ"
+    static const std::string kFrozen = "\"LAND|IGNORE_XZ\"";
+    char *const end = text + size;
+    char *const jump = std::search(text, end, kJump.begin(), kJump.end());
+    if (jump == end)
+        return;
+    char *const line = std::search(jump, std::min(end, jump + 700), kFrozen.begin(), kFrozen.end());
+    if (line == std::min(end, jump + 700))
+        return;
+    std::memcpy(line, "\"LAND\";          ", kFrozen.size() + 1u); // the line's own ; too
+    std::fprintf(stderr, "[combos] a running jump keeps moving\n");
+}
+
 void load(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t text = getRegU32(ctx, 4) & 0x1FFFFFFFu;
     const uint32_t size = getRegU32(ctx, 5);
+    if (text != 0u && size > 0u && text + size <= PS2_RAM_SIZE && std::getenv("RG_FEEL_ORIGINAL") == nullptr)
+    {
+        jumpKeepsMoving(reinterpret_cast<char *>(rdram + text), size);
+    }
     if (g_enabled.load(std::memory_order_relaxed) && text != 0u && size > 0u && text + size <= PS2_RAM_SIZE)
     {
         int added = 0;
@@ -272,6 +341,15 @@ bool enabled()
 void setEnabled(bool on)
 {
     g_enabled.store(on, std::memory_order_relaxed);
+}
+
+float attackPace(const char *motion, float at)
+{
+    if (!g_enabled.load(std::memory_order_relaxed) || std::strstr(motion, kAttack.c_str()) == nullptr)
+        return 1.0f;
+    const auto known = g_windUp.find(motion);
+    const float begins = known == g_windUp.end() ? 0.18f : known->second;
+    return at < begins - 0.04f ? 1.35f : at > std::max(0.45f, begins + 0.25f) ? 1.2f : 1.0f;
 }
 
 } // namespace rg::comboroutes

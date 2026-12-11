@@ -14,4 +14,8 @@ namespace rg::debug
 // VU interpreter); each [input] line logs the read count to convert with.
 void startInputScript();
 
+// RG_BATTLE_INPUT (test only): a second script whose times count from the first battle,
+// taking over from RG_INPUT there. The movement probe says when a battle is on.
+void battleBegan();
+
 } // namespace rg::debug

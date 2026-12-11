@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "combo_routes.h"
+#include "smooth_move.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
@@ -457,6 +459,26 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     if (!leader)
     {
+        uint32_t name = 0u;
+        float at = 0.0f;
+        const uint32_t c = chara & 0x1FFFFFFFu;
+        if (!g_field && c != 0u && chara == rg::smoothmove::leader() && readGuest(rdram, c + 0x404u, name) &&
+            readGuest(rdram, c + 0x3FCu, at) && (name &= 0x1FFFFFFFu) != 0u && name + 24u <= PS2_RAM_SIZE)
+        {
+            char motion[25] = {};
+            std::memcpy(motion, rdram + name, 24u);
+            const float pace = rg::comboroutes::attackPace(motion, at);
+            if (pace != 1.0f)
+            {
+                rg::hooks::callThen(
+                    g_effectiveSpeedScale, rdram, ctx, runtime,
+                    [](uint8_t *, R5900Context *cpu, PS2Runtime *, uint32_t percent) {
+                        cpu->f[0] *= static_cast<float>(percent) / 100.0f;
+                    },
+                    static_cast<uint32_t>(pace * 100.0f + 0.5f));
+                return;
+            }
+        }
         g_effectiveSpeedScale(rdram, ctx, runtime);
         return;
     }

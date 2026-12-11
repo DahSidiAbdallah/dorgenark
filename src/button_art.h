@@ -107,6 +107,10 @@ enum Prompt : int
     kPromptRightStick,
     // Triangle's own button while exploring (the whole map), where its text is Start's.
     kPromptTriangle,
+    // Not buttons: the four quarters of the lock-on ring (top left, top right, bottom
+    // left, bottom right), drawn by landing_marker.cpp.
+    kPromptLock,
+    kPromptLockLast = kPromptLock + 3,
     kPrompts
 };
 // Buttons the game's text never had, given special characters of their own in the empty
@@ -123,6 +127,10 @@ constexpr ExtraCell kExtraCells[] = {
     {44, 176, kPromptRightStick},
     {66, 176, kPromptL3},
     {88, 176, kPromptTriangle},
+    {110, 176, kPromptLock},
+    {132, 176, kPromptLock + 1},
+    {154, 176, kPromptLock + 2},
+    {176, 176, kPromptLock + 3},
 };
 // Whether a prompt's look was drawn into a region since last asked (and forget it).
 bool takePromptDrawn();

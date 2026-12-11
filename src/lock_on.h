@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 class PS2Runtime;
 
 // Battle lock-on improvements (src/lock_on.cpp).
@@ -16,4 +18,6 @@ void setReticle(bool on);
 // Whether the reticle is drawn now, and where the locked enemy is (game thread).
 bool reticleShown();
 bool reticle(float position[3]);
+// Which enemy it is on, -1 for none.
+int32_t reticleId();
 } // namespace rg::lockon
