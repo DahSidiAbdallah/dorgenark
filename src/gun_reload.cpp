@@ -69,15 +69,59 @@ void limited(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_limited(rdram, ctx, runtime);
 }
 
+// Set while CharaUseActionGaugeOnce runs (gunGate below), and whether it spent for the
+// sub weapon.
+bool g_inGaugeOnce = false;
+bool g_gaugeOnceGun = false;
+
 // a0 the character, a1 the kind: 1 the sub weapon.
 void gaugeSpend(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    if (g_inGaugeOnce && getRegU32(ctx, 5) == kKindSubWeapon)
+    {
+        g_gaugeOnceGun = true;
+    }
     if (g_separate.load(std::memory_order_relaxed) && getRegU32(ctx, 5) == kKindSubWeapon)
     {
         ctx->pc = getRegU32(ctx, 31);
         return;
     }
     g_spend(rdram, ctx, runtime);
+}
+
+// The gun on a spent Action Gauge, with the separate gauges on (Dah: it would not
+// fire). An action script's "use ATG" command (CharaCmdUseAtg 0x22B840) calls
+// CharaUseActionGaugeOnce (0x214010), which answers the unit's "can it use the gauge"
+// (vtable slot 0x274, cost -1) and then spends it by the action's kind
+// (CharaActionGaugeSpend 0x3ABCA0, kind 1 the sub weapon); the script runs its shot
+// only on a yes (CharaCmdRunIfElseEvnt). On a spent gauge that was no, so the gun's
+// script skipped its bullet. A gun's use answers yes: its own limit is its ammo.
+constexpr uint32_t kGaugeOnce = 0x00214010u;
+PS2Runtime::RecompiledFunction g_gaugeOnce = nullptr;
+
+void gunGate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const bool outer = !g_inGaugeOnce;
+    if (outer)
+    {
+        g_inGaugeOnce = true;
+        g_gaugeOnceGun = false;
+    }
+    g_gaugeOnce(rdram, ctx, runtime);
+    if (!outer)
+    {
+        return;
+    }
+    g_inGaugeOnce = false;
+    if (g_gaugeOnceGun && g_separate.load(std::memory_order_relaxed) && (getRegU32(ctx, 2) & 0xFFu) == 0u)
+    {
+        static int logged = 0;
+        if (logged++ < 4)
+        {
+            std::fprintf(stderr, "[gun] fired on a spent Action Gauge (separate gauges)\n");
+        }
+        setReturnS32(ctx, 1);
+    }
 }
 
 // UnitIsActionGaugeEmpty (0x3B0610), a leaf through the units' table (slot 0x270): who
@@ -286,6 +330,8 @@ void install(PS2Runtime &runtime)
         rg::timing::hookFunction(runtime, 0x002EF660u, &getGauge, g_getGauge);
     }
     rg::timing::hookFunction(runtime, kGaugeEmpty, &gaugeEmpty, g_gaugeEmpty);
+    // After the probe's own hook on the same function (RG_GUN_PROBE), so it wraps it.
+    rg::timing::hookFunction(runtime, kGaugeOnce, &gunGate, g_gaugeOnce);
     if (const char *value = std::getenv("RG_GUN_RELOAD"))
     {
         g_enabled.store(*value != '0', std::memory_order_relaxed);
