@@ -1,9 +1,11 @@
-#pragma once
+﻿#pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 class PS2Runtime;
+struct R5900Context;
 
 // Fast travel from the full map (Select in the field).
 //
@@ -42,5 +44,8 @@ List list();
 
 // Whether the full map is open with the picker (the game thread's; the minimap asks).
 bool pickerOpen();
+// The block of the area's transporter nearest a place (the picker's list, or one built
+// for the Teleport page), -1 if none; known says whether there are any.
+int nearestTransporterBlock(uint8_t *rdram, const R5900Context *ctx, float x, float y, float z, bool &known);
 
 } // namespace rg::fasttravel

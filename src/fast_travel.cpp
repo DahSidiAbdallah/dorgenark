@@ -300,6 +300,7 @@ int32_t blockArea(uint8_t *rdram, const R5900Context *caller, uint32_t mapMgr, i
 // The transporters the Teleport page lists (its own view over the group of
 // records, TransWarpListBuild, 0x51B120), activated, and in the area the party
 // is in: the party's location row (party +0x24) has the area's id at +0.
+bool g_quietBuild = false;
 void buildPoints(uint8_t *rdram, const R5900Context *caller)
 {
     g_points.clear();
@@ -380,7 +381,8 @@ void buildPoints(uint8_t *rdram, const R5900Context *caller)
                                            [](const auto &a, const auto &b) { return a.second < b.second; });
         g_area = readName(rdram, read32(rdram, most->first + kGroupName));
     }
-    std::fprintf(stderr, "[fast-travel] area %d (%s): %zu transporters\n", partyArea, g_area.c_str(), g_points.size());
+    if (!g_quietBuild)
+        std::fprintf(stderr, "[fast-travel] area %d (%s): %zu transporters\n", partyArea, g_area.c_str(), g_points.size());
 }
 
 // Turns the map to the chosen transporter: its block, and the view gliding there
@@ -719,6 +721,50 @@ void setEnabled(bool on)
 bool enabled()
 {
     return g_enabled.load(std::memory_order_relaxed);
+}
+
+int nearestTransporterBlock(uint8_t *rdram, const R5900Context *ctx, float x, float y, float z, bool &known)
+{
+    // The area's transporters: the picker's own list while it is open, else one built
+    // for the purpose (the Teleport page's map), kept a second.
+    static std::vector<Point> cache;
+    static std::chrono::steady_clock::time_point built{};
+    const std::vector<Point> *list = &g_points;
+    if (g_points.empty())
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (cache.empty() || now - built > std::chrono::seconds(1))
+        {
+            const int selected = g_selected;
+            const std::string area = g_area;
+            g_quietBuild = true;
+            buildPoints(rdram, ctx);
+            g_quietBuild = false;
+            cache.swap(g_points);
+            g_points.clear();
+            g_selected = selected;
+            g_area = area;
+            built = now;
+        }
+        list = &cache;
+    }
+    int best = -1;
+    float bestDistance = 0.0f;
+    for (const Point &p : *list)
+    {
+        const float dx = readFloat(rdram, p.record + kRecPos) - x;
+        const float dy = readFloat(rdram, p.record + kRecPos + 4u) - y;
+        const float dz = readFloat(rdram, p.record + kRecPos + 8u) - z;
+        // A floor apart counts for more than the same distance across.
+        const float distance = dx * dx + dz * dz + 4.0f * dy * dy;
+        if (best < 0 || distance < bestDistance)
+        {
+            best = p.block;
+            bestDistance = distance;
+        }
+    }
+    known = !list->empty();
+    return best;
 }
 
 bool pickerOpen()

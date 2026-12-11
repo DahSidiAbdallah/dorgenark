@@ -151,7 +151,11 @@ bool g_people = false;
 bool g_inField = true;
 // Probe: the people pass is on a remembered copy after the party has travelled.
 bool g_passCopyShown = false;
-bool g_passReveal = false;         // the people pass is on a record the reward reveals
+uint32_t g_revealPerson = 0u;       // the record the reward reveals that the pass is on
+bool g_passReveal = false;
+// Where the map is turned to (the minimap's +0x10): the leader, the picked transporter,
+// or the Teleport page's choice.
+float g_pageCentre[3] = {};         // the people pass is on a record the reward reveals
 uint32_t g_passPerson = 0u;        // the record the people pass is on now (one it may draw)
 int32_t g_passPersonBlock = -1;    // the block it stands in
 constexpr uint32_t kPeopleDrawReturn = 0x00327074u;
@@ -194,6 +198,8 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_widen = std::clamp(rg::widescreen::shownAspect() / (4.0f / 3.0f), 1.0f, 2.67f);
     }
     g_stairsPending = true;
+    if (minimap != 0u && minimap + 0x1Cu < PS2_RAM_SIZE)
+        std::memcpy(g_pageCentre, rdram + minimap + 0x10u, sizeof(g_pageCentre));
     // Left set: the drawing can pause and resume past this call, and the packet hooks
     // act only on this function's own calls.
     g_drawEntry(rdram, ctx, runtime);
@@ -307,6 +313,20 @@ void afterBlockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *, uint32_t s
     g_objectiveSeen.store(secondsNow(), std::memory_order_relaxed);
 }
 
+// A person the reward reveals shows on the page of the transporter they stand nearest;
+// the page's is the one nearest where the map is turned to. Another place's rooms are
+// not drawn on a page, so its people would float beside the map (Dah, 2026-12-11).
+bool revealedOnThisPage(uint8_t *rdram, const R5900Context *ctx)
+{
+    float pos[3];
+    std::memcpy(pos, rdram + (g_revealPerson & 0x1FFFFFFFu) + 0x38u, sizeof(pos));
+    bool known = false;
+    const int person = rg::fasttravel::nearestTransporterBlock(rdram, ctx, pos[0], pos[1], pos[2], known);
+    const int page = rg::fasttravel::nearestTransporterBlock(rdram, ctx, g_pageCentre[0], g_pageCentre[1],
+                                                             g_pageCentre[2], known);
+    return !known || person == page;
+}
+
 void blockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     // A remembered copy is of the picker's area (nextSnapshot): shown on the page whose
@@ -314,6 +334,12 @@ void blockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (getRegU32(ctx, 31) == kPeopleBlockCheckReturn && (g_passCopyShown || g_passReveal))
     {
         g_blockCheck(rdram, ctx, runtime);
+        if (g_passReveal && !revealedOnThisPage(rdram, ctx))
+        {
+            g_passReveal = false;
+            setReturnS32(ctx, 0);
+            return;
+        }
         setReturnS32(ctx, 1);
         return;
     }
@@ -865,6 +891,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             {
                 ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(person));
                 g_passReveal = true;
+                g_revealPerson = person;
             }
         }
         else if (picker && !g_snaps.empty())
