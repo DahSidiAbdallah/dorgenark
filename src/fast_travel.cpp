@@ -705,6 +705,11 @@ bool enabled()
     return g_enabled.load(std::memory_order_relaxed);
 }
 
+bool pickerOpen()
+{
+    return g_open && g_enabled.load(std::memory_order_relaxed);
+}
+
 List list()
 {
     std::lock_guard<std::mutex> lock(g_listMutex);

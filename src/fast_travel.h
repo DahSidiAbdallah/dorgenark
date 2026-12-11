@@ -40,4 +40,7 @@ struct List
 };
 List list();
 
+// Whether the full map is open with the picker (the game thread's; the minimap asks).
+bool pickerOpen();
+
 } // namespace rg::fasttravel

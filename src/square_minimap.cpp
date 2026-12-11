@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "fast_travel.h"
 #include "field_pace.h"
 #include "game_call.h"
 #include "ps2_runtime.h"
@@ -147,6 +148,13 @@ bool g_people = false;
 // Exploring now: only then do the orb people seen go stale (in a menu the world, and
 // so its orb icons, is not drawn).
 bool g_inField = true;
+// Probe: the people pass is on a remembered copy after the party has travelled.
+bool g_passCopyShown = false;
+uint32_t g_passPerson = 0u;        // the record the people pass is on now (one it may draw)
+int32_t g_passPersonBlock = -1;    // the block it stands in
+constexpr uint32_t kPeopleDrawReturn = 0x00327074u;
+void keepDrawnPerson(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
+constexpr uint32_t kPeopleBlockCheckReturn = 0x00326EF4u, kPeopleExploredReturn = 0x00327024u;
 // The frame is shown wider than 4:3 by this much: the window narrows by it to stay square
 // on screen.
 float g_widen = 1.0f;
@@ -191,7 +199,16 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void isCellExplored(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    // A remembered copy was seen where it stands: its cell is asked of the party's own
+    // block's grid (the people pass's call returns to 0x327024), which may not hold it.
+    if (getRegU32(ctx, 31) == kPeopleExploredReturn && g_passCopyShown)
+    {
+        g_isCellExplored(rdram, ctx, runtime);
+        setReturnS32(ctx, 1);
+        return;
+    }
     g_isCellExplored(rdram, ctx, runtime);
+
     if (g_reveal.load(std::memory_order_relaxed))
     {
         setReturnS32(ctx, 1);
@@ -290,6 +307,14 @@ void afterBlockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *, uint32_t s
 
 void blockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    // A remembered copy is of the picker's area (nextSnapshot): shown on the page whose
+    // map it stands in, though the page is named after the party's own block.
+    if (getRegU32(ctx, 31) == kPeopleBlockCheckReturn && g_passCopyShown)
+    {
+        g_blockCheck(rdram, ctx, runtime);
+        setReturnS32(ctx, 1);
+        return;
+    }
     if (getRegU32(ctx, 31) == kBlockCheckStarReturn)
     {
         rg::hooks::callThen(g_blockCheck, rdram, ctx, runtime, &afterBlockCheck, getRegU32(ctx, 29));
@@ -315,6 +340,8 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             }
         }
     }
+    if (getRegU32(ctx, 31) == kPeopleDrawReturn && !g_passCopyShown && g_passPerson != 0u)
+        keepDrawnPerson(rdram, ctx, runtime);
     uint32_t u = getRegU32(ctx, 10);
     const uint32_t v = getRegU32(ctx, 11);
     // The game's people marker is its shop letter, for the shopkeepers (kind 2|4); the
@@ -557,6 +584,187 @@ uint32_t nextOrbPerson(const uint8_t *rdram)
     return 0u;
 }
 
+// The people and orbs the maps have shown, remembered (Dah, 2026-12-11): the game keeps
+// only the people of the block the party is in, so the transporter picker's pages of
+// other places had none. Each one the field's people pass draws is copied (its record's
+// first 0x58 bytes, with the block id it stands in and the party's area). While the
+// picker is open, the copies of the party's area are written to guest memory of their
+// own and handed to the people's pass after its own list and the orb people; the pass
+// draws each where the person stood, since the map places icons from world positions.
+// Two of its checks know only the party's own block and are answered for a copy: the
+// page's name check and the explored-cell check (it was drawn, so it was explored).
+// Copies of records the pass meets live, at the same place, are left out.
+constexpr uint32_t kPersonBytes = 0x58u, kSnapStride = 0x60u;
+constexpr size_t kSnapMax = 256u;
+struct Snapshot
+{
+    uint32_t source = 0u;
+    int32_t blockId = -1;      // MapFindBlockIdAtPos's answer for it, once asked
+    int32_t area = -1;         // the party's area (location id) when it was seen
+    uint8_t bytes[kPersonBytes] = {};
+};
+std::vector<Snapshot> g_snaps;     // the game thread's
+std::vector<Snapshot> g_snapsPending; // last pass's sightings, not yet steady
+uint32_t g_snapPool = 0u;          // kSnapMax records of kSnapStride bytes, guest memory
+size_t g_snapNext = 0u;            // the next copy this pass may be handed
+std::vector<uint32_t> g_passLive;  // the records the pass's own list gave this pass
+
+bool isSnapshot(uint32_t record)
+{
+    return g_snapPool != 0u && record >= g_snapPool && record < g_snapPool + kSnapMax * kSnapStride;
+}
+
+bool samePlace(const uint8_t *a, const uint8_t *b)
+{
+    float pa[3], pb[3];
+    std::memcpy(pa, a + 0x38, sizeof(pa));
+    std::memcpy(pb, b + 0x38, sizeof(pb));
+    return std::fabs(pa[0] - pb[0]) < 50.0f && std::fabs(pa[1] - pb[1]) < 50.0f && std::fabs(pa[2] - pb[2]) < 50.0f;
+}
+
+// A record the field's people pass met. One it may show is marked; its copy is made (or
+// refreshed) if the pass then draws it (keepDrawnPerson), with the block findBlockId
+// learnt for it. One it won't: a copy of it at the same place is forgotten (an orb
+// picked up).
+void rememberPerson(const uint8_t *rdram, uint32_t person, bool shown)
+{
+    g_passPerson = 0u;
+    if (!g_inField || isSnapshot(person))
+        return;
+    if (shown)
+    {
+        g_passPerson = person;
+        return;
+    }
+    g_snaps.erase(std::remove_if(g_snaps.begin(), g_snaps.end(),
+                                 [&](const Snapshot &snap)
+                                 { return snap.source == person && samePlace(snap.bytes, rdram + person); }),
+                  g_snaps.end());
+}
+
+// The party's area, the game's coarse location id (the Factory 450): the party's
+// location row (GetGameData +0x18, its +0x24) holds it at +0.
+int32_t partyArea(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t gameData = callGame(rdram, ctx, runtime, 0x001FEDE0u, {}) & 0x1FFFFFFFu;
+    if (gameData == 0u || gameData + 0x1Cu > PS2_RAM_SIZE)
+        return -1;
+    uint32_t here = 0u, location = 0u;
+    std::memcpy(&here, rdram + gameData + 0x18u, 4);
+    here &= 0x1FFFFFFFu;
+    if (here == 0u || here + 0x28u > PS2_RAM_SIZE)
+        return -1;
+    std::memcpy(&location, rdram + here + 0x24u, 4);
+    location &= 0x1FFFFFFFu;
+    if (location == 0u || location + 2u > PS2_RAM_SIZE)
+        return -1;
+    int16_t area = 0;
+    std::memcpy(&area, rdram + location, 2);
+    return area;
+}
+int32_t g_pickerArea = -1;          // the party's area while the picker is open
+
+// MapFindBlockIdAtPos (a0 the map, a1 the place; the people pass's call returns to
+// 0x326EE0) knows only the blocks loaded: a copy is answered the block it was seen in.
+constexpr uint32_t kFindBlockId = 0x001E39D0u, kPeopleBlockReturn = 0x00326EE0u;
+PS2Runtime::RecompiledFunction g_findBlockId = nullptr;
+uint32_t g_passCopy = 0u;          // the copy the pass is on now
+
+void findBlockId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const bool people = getRegU32(ctx, 31) == kPeopleBlockReturn;
+    g_findBlockId(rdram, ctx, runtime);
+    if (!people)
+        return;
+    const int32_t id = static_cast<int32_t>(getRegU32(ctx, 2));
+    if (g_passCopy != 0u)
+    {
+        const size_t index = (g_passCopy - g_snapPool) / kSnapStride;
+        if (index < g_snaps.size())
+            ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(g_snaps[index].blockId));
+        g_passCopyShown = true;
+        g_passCopy = 0u;
+        return;
+    }
+    g_passPersonBlock = id;
+}
+
+
+// The people pass drew the person it is on (MinimapEmitSprite returning to 0x327074): a
+// copy is kept of what the map showed, where it showed it.
+void keepDrawnPerson(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t person = g_passPerson;
+    const int32_t id = g_passPersonBlock;
+    g_passPerson = 0u;
+    if (person == 0u || id < 0 || !g_inField || rg::fasttravel::pickerOpen())
+        return;
+    // Taken only once the person stands in the same place and block on two passes running
+    // (while a block loads, a record can still hold another place: one copy landed off the map).
+    Snapshot seen{person, id, -1, {}};
+    std::memcpy(seen.bytes, rdram + person, kPersonBytes);
+    auto pending = std::find_if(g_snapsPending.begin(), g_snapsPending.end(),
+                                [&](const Snapshot &snap) { return snap.source == person; });
+    const bool steady = pending != g_snapsPending.end() && pending->blockId == id && samePlace(pending->bytes, seen.bytes);
+    if (pending != g_snapsPending.end())
+        *pending = seen;
+    else if (g_snapsPending.size() < 64u)
+        g_snapsPending.push_back(seen);
+    else
+        g_snapsPending.front() = seen;
+    if (!steady)
+        return;
+    auto it = std::find_if(g_snaps.begin(), g_snaps.end(), [&](const Snapshot &snap)
+                           { return snap.source == person && snap.blockId == id; });
+    if (it == g_snaps.end())
+    {
+        if (g_snaps.size() >= kSnapMax)
+            g_snaps.erase(g_snaps.begin());
+        g_snaps.push_back({person, id, partyArea(rdram, ctx, runtime), {}});
+        it = g_snaps.end() - 1;
+        if (g_snaps.size() <= 24u)
+        {
+            float place[3];
+            std::memcpy(place, seen.bytes + 0x38, sizeof(place));
+            std::fprintf(stderr, "[minimap] remember %08X in block %d (area %d) at %.0f %.0f %.0f\n", person, id, it->area, place[0], place[1],
+                         place[2]);
+        }
+    }
+    std::memcpy(it->bytes, rdram + person, kPersonBytes);
+    // As it was before the pass lent it the map's bits (an orb person), so the pass
+    // lends them again when it meets the copy.
+    if (g_lent == person)
+    {
+        std::memcpy(it->bytes + kPersonKind, &g_lentKind, sizeof(g_lentKind));
+        std::memcpy(it->bytes + kPersonFlags, &g_lentFlags, sizeof(g_lentFlags));
+        it->bytes[kPersonShown] = g_lentShown;
+    }
+}
+
+// The next copy for the picker's pass, written into its guest record, or 0 (and the
+// pass is done with them).
+uint32_t nextSnapshot(uint8_t *rdram, PS2Runtime *runtime)
+{
+    if (g_snapPool == 0u && runtime != nullptr)
+        g_snapPool = runtime->guestMalloc(static_cast<uint32_t>(kSnapMax * kSnapStride), 16u) & 0x1FFFFFFFu;
+    while (g_snapPool != 0u && g_snapNext < g_snaps.size())
+    {
+        const size_t index = g_snapNext++;
+        const Snapshot &snap = g_snaps[index];
+        if (snap.area != g_pickerArea ||
+            std::find(g_passLive.begin(), g_passLive.end(), snap.source) != g_passLive.end() &&
+            samePlace(snap.bytes, rdram + snap.source))
+            continue;
+        const uint32_t record = g_snapPool + static_cast<uint32_t>(index) * kSnapStride;
+        std::memcpy(rdram + record, snap.bytes, kPersonBytes);
+        g_passCopy = record;
+        return record;
+    }
+    g_snapNext = 0u;
+    g_passLive.clear();
+    return 0u;
+}
+
 void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
@@ -572,15 +780,31 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     }
     giveBack(rdram);
+    g_passCopy = 0u;
+    g_passCopyShown = false;
+    g_passPerson = 0u;
+    g_passPersonBlock = -1;
     {
         const uint32_t own = getRegU32(ctx, 2) & 0x1FFFFFFFu;
+        const bool picker = !g_active && rg::fasttravel::pickerOpen();
         if (own != 0u)
         {
             g_passPeople.push_back(own);
+            if (picker)
+                g_passLive.push_back(own);
         }
         else if (const uint32_t orb = nextOrbPerson(rdram))
         {
             ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(orb | 0x00000000u));
+            if (picker)
+                g_passLive.push_back(orb);
+        }
+        else if (picker && !g_snaps.empty())
+        {
+            if (g_snapNext == 0u)
+                g_pickerArea = partyArea(rdram, ctx, runtime);
+            if (const uint32_t copy = nextSnapshot(rdram, runtime))
+                ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(copy));
         }
     }
     g_dot[0] = g_dot[1] = g_dot[2] = 0x80u;
@@ -611,6 +835,12 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             seen[count++] = person;
             std::fprintf(stderr, "[orb] person %08X kind %d flags %X shown %u\n", person, kind, flags, shown);
         }
+    }
+    {
+        uint32_t colour[3] = {};
+        const bool drawnHere = ((kind & 6) && (flags & 1) && (shown & 1)) || orbColour(flags, colour);
+        if (!rg::fasttravel::pickerOpen())
+            rememberPerson(rdram, person, drawnHere);
     }
     if (orbColour(flags, g_dot) && (!(kind & 6) || !(flags & 1) || !(shown & 1)))
     {
@@ -647,6 +877,30 @@ void slotUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         std::memcpy(rdram + slot + kSlotPulse, &rest, sizeof(rest));
         std::memcpy(rdram + slot + kSlotEaseTime, rdram + kEaseRestTime, sizeof(float));
     }
+}
+
+// The full map's dark sheet (MinimapDrawEntry's backdrop: a black sprite from the
+// window's corner at +0xFC/+0xFE, GsPktSetXYZPixel's second corner returning to
+// 0x327C8C) covers the whole frame after everything else is drawn, the transporter
+// picker's window and prompt with it (Dah, 2026-12-11: "greyed out"). While the picker
+// is open it ends above them, so they stay as bright as the map.
+constexpr uint32_t kSetXYZPixel = 0x0013F110u;
+constexpr uint32_t kBackdropCornerReturn = 0x00327C8Cu;
+constexpr int32_t kBackdropBottomWithPicker = 330;
+PS2Runtime::RecompiledFunction g_setXYZPixel = nullptr;
+
+void setXYZPixel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (getRegU32(ctx, 31) == kBackdropCornerReturn && !g_active && rg::fasttravel::pickerOpen())
+    {
+        const int32_t bottom = static_cast<int32_t>(getRegU32(ctx, 6));
+        static int logged = 0;
+        if (logged++ < 2)
+            std::fprintf(stderr, "[minimap] backdrop corner %d,%d\n", static_cast<int32_t>(getRegU32(ctx, 5)), bottom);
+        if (bottom > kBackdropBottomWithPicker)
+            ctx->r[6] = _mm_set_epi64x(0, kBackdropBottomWithPicker);
+    }
+    g_setXYZPixel(rdram, ctx, runtime);
 }
 
 // The full map's colour (MinimapSetFullView gives black at 0x40, half seen through):
@@ -1357,10 +1611,12 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSetRGBAQ, &setRGBAQ, g_setRGBAQ) &&
                           rg::timing::hookFunction(runtime, kSetTexFilter, &setTexFilter, g_setTexFilter) &&
                           rg::timing::hookFunction(runtime, kIterNext, &iterNext, g_iterNext) &&
+                          rg::timing::hookFunction(runtime, kFindBlockId, &findBlockId, g_findBlockId) &&
                           rg::timing::hookFunction(runtime, kNpcInfoGet, &npcInfoGet, g_npcInfoGet) &&
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
                           rg::timing::hookFunction(runtime, kSlotUpdate, &slotUpdate, g_slotUpdate) &&
                           rg::timing::hookFunction(runtime, kSetColor, &setColor, g_setColor) &&
+                          rg::timing::hookFunction(runtime, kSetXYZPixel, &setXYZPixel, g_setXYZPixel) &&
                           rg::timing::hookFunction(runtime, kMesWinBg, &mesWinBg, g_mesWinBg) &&
                           rg::timing::hookFunction(runtime, kMesWinCalcPos, &mesWinCalcPos, g_mesWinCalcPos) &&
                           rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor) &&
