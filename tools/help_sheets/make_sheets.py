@@ -63,8 +63,8 @@ SHEETS = [
         ('Choose Teleport there to travel|to any transporter you have found!',
          'A save made away from a transporter|loads at the transporter of its area.',
          ('hb0001', (111, 268, 266, 365))),  # Transporter Functions (2): the warp
-        ('Open the map and press {LR}|to pick a transporter in this area!',
-         'The map glides to it, on any floor;|press {X} to travel there.',
+        ('On a transporter, open the map and|press {LR} to pick another one!',
+         'The map glides to it, on any floor of|the area; press {X} to travel there.',
          ('hb0170', (72, 97, 440, 272))),  # The Map Display
     ]),
     ('Sprinting and Walking', [

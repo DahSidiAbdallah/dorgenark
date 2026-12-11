@@ -1,4 +1,4 @@
-#include "graphics.h"
+﻿#include "graphics.h"
 
 #include <algorithm>
 #include <atomic>
@@ -973,7 +973,8 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "then sign in; nothing is sent but your unlocks.",
          rg::achievements::signedIn(), 0, 0, 0, "", 1, true, false, "achievements"},
         {"fast_travel", "Fast travel from the map",
-         "With the map open, the d-pad goes between the transporters you have found in the area you are in, "
+         "Standing on a transporter, open the map: the d-pad goes between the transporters you have found in "
+         "the area you are in, "
          "on any floor, and the map glides to each; A (Cross) travels there, as the transporter's Teleport does. "
          "Nothing goes into your save.",
          true},

@@ -844,7 +844,9 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_passPersonBlock = -1;
     {
         const uint32_t own = getRegU32(ctx, 2) & 0x1FFFFFFFu;
-        const bool picker = !g_active && rg::fasttravel::pickerOpen();
+        // Other places' pages: the map's picker on a transporter, and the maps outside the
+        // field (the transporter menu's Teleport page, Dah 2026-12-11, and the main menu's).
+        const bool picker = !g_active && (rg::fasttravel::pickerOpen() || !g_inField);
         if (own != 0u)
         {
             g_passPeople.push_back(own);

@@ -1,4 +1,4 @@
-#include "fast_travel.h"
+﻿#include "fast_travel.h"
 
 #include <smmintrin.h>
 
@@ -115,6 +115,8 @@ struct Point
 // Built when the full map opens; empty while it is closed.
 std::vector<Point> g_points;
 bool g_open = false;
+// The full map was opened while standing on a transporter: the picker is shown.
+bool g_onTransporter = false;
 int g_selected = -1; // -1: none chosen
 // The area's name (its transporter group's), shown over the choices.
 std::string g_area;
@@ -546,9 +548,23 @@ bool onFullMapFrame(uint8_t *rdram, R5900Context *ctx, bool selectPressed)
     if (!g_open)
     {
         g_open = true;
+        // Only on a transporter (Dah, 2026-12-11: not from anywhere while exploring): the
+        // one the party stands on is at 0x481B2C, -1 when none. Elsewhere the map is the
+        // game's own.
+        g_onTransporter = static_cast<int32_t>(read32(rdram, kActiveFuncPoint)) >= 0;
+        if (!g_onTransporter)
+        {
+            g_points.clear();
+            publish(false);
+            return selectPressed;
+        }
         buildPoints(rdram, ctx);
         publish(true);
         centerOnLeader(rdram, ctx); // the map opens on the leader, as the game's does
+    }
+    if (!g_onTransporter)
+    {
+        return selectPressed;
     }
     const uint32_t held = read32(rdram, kPad1 + 4u);
     const uint32_t before = read32(rdram, kPad1 + 0x5Cu);
@@ -707,7 +723,7 @@ bool enabled()
 
 bool pickerOpen()
 {
-    return g_open && g_enabled.load(std::memory_order_relaxed);
+    return g_open && g_onTransporter && g_enabled.load(std::memory_order_relaxed);
 }
 
 List list()
