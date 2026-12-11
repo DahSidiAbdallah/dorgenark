@@ -30,6 +30,7 @@
 #include "movie_audio.h"
 #include "libc_rand.h"
 #include "loading_screen.h"
+#include "art_fixes.h"
 #include "battle_rates.h"
 #include "factory_autobuild.h"
 #include "insect_care.h"
@@ -243,6 +244,7 @@ int run(int argc, char **argv)
     rg::saveanywhere::install(runtime);
     rg::inventory::install(runtime);
     rg::buttons::install(runtime);
+    rg::artfix::install(runtime);
     rg::opening::install(runtime);
     rg::devtools::install(runtime);
     rg::mousecontrol::install(runtime);

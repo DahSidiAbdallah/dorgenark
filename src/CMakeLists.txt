@@ -85,6 +85,7 @@ add_executable(roguegalaxy
     achievements.cpp
     main.cpp
     graphics.cpp
+    art_fixes.cpp
     battle_rates.cpp
     button_art.cpp
     button_glyphs.cpp
