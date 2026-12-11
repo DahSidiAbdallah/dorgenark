@@ -130,6 +130,12 @@ void setCalm(bool on)
     g_calm.store(on, std::memory_order_relaxed);
 }
 
+bool planetComplete(const uint8_t *rdram)
+{
+    static const bool force = std::getenv("RG_PLANET_COMPLETE_FORCE") != nullptr;
+    return force || complete(rdram);
+}
+
 bool calmHere(const uint8_t *rdram)
 {
     static const bool force = std::getenv("RG_CALM_FORCE") != nullptr;

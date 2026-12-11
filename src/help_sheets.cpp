@@ -51,7 +51,7 @@ constexpr Sheet kSheets[] = {
     {2, "HELPSHEET_DATA\t63, 207, 2, 350, 400, \"Lock-On Upgrades\", \"?/hb902%d_?.img\", \"hb902%d\";\r\n"},
     {3, "HELPSHEET_DATA\t64, 501, 3, 350, 400, \"Saving and Fast Travel\", \"?/hb903%d_?.img\", \"hb903%d\";\r\n"},
     {2, "HELPSHEET_DATA\t65, 208, 2, 350, 400, \"Sprinting and Walking\", \"?/hb904%d_?.img\", \"hb904%d\";\r\n"},
-    {2, "HELPSHEET_DATA\t66, 506, 2, 350, 400, \"Map Upgrades\", \"?/hb905%d_?.img\", \"hb905%d\";\r\n"},
+    {3, "HELPSHEET_DATA\t66, 506, 3, 350, 400, \"Map Upgrades\", \"?/hb905%d_?.img\", \"hb905%d\";\r\n"},
 };
 constexpr int kMaxPages = 10;
 

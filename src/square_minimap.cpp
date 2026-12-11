@@ -21,6 +21,7 @@
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
+#include "transporter_reward.h"
 #include "widescreen.h"
 
 namespace rg::squareminimap
@@ -150,6 +151,7 @@ bool g_people = false;
 bool g_inField = true;
 // Probe: the people pass is on a remembered copy after the party has travelled.
 bool g_passCopyShown = false;
+bool g_passReveal = false;         // the people pass is on a record the reward reveals
 uint32_t g_passPerson = 0u;        // the record the people pass is on now (one it may draw)
 int32_t g_passPersonBlock = -1;    // the block it stands in
 constexpr uint32_t kPeopleDrawReturn = 0x00327074u;
@@ -201,7 +203,7 @@ void isCellExplored(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     // A remembered copy was seen where it stands: its cell is asked of the party's own
     // block's grid (the people pass's call returns to 0x327024), which may not hold it.
-    if (getRegU32(ctx, 31) == kPeopleExploredReturn && g_passCopyShown)
+    if (getRegU32(ctx, 31) == kPeopleExploredReturn && (g_passCopyShown || g_passReveal))
     {
         g_isCellExplored(rdram, ctx, runtime);
         setReturnS32(ctx, 1);
@@ -309,7 +311,7 @@ void blockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     // A remembered copy is of the picker's area (nextSnapshot): shown on the page whose
     // map it stands in, though the page is named after the party's own block.
-    if (getRegU32(ctx, 31) == kPeopleBlockCheckReturn && g_passCopyShown)
+    if (getRegU32(ctx, 31) == kPeopleBlockCheckReturn && (g_passCopyShown || g_passReveal))
     {
         g_blockCheck(rdram, ctx, runtime);
         setReturnS32(ctx, 1);
@@ -765,6 +767,61 @@ uint32_t nextSnapshot(uint8_t *rdram, PS2Runtime *runtime)
     return 0u;
 }
 
+// The reward for every transporter of a planet found (transporter_reward.h): the picker's
+// pages show every person and orb person of the area, seen or not. The game keeps them all
+// in its people table (game data +8, its +0x6C; groups of 0x98 bytes from its +0xC, as many
+// as the count at 0x4644A8; each group's records, 0x58 bytes each, from +0x8C, +0x7C of
+// them), places not visited included, with their places. The pass is handed each one it
+// would show (a person on the map, +0x48 bit 0, or one with an orb) after its own list;
+// the two checks that keep to the party's own block are answered yes for them.
+size_t g_revealNext = 0u;           // the next record of the table for this pass
+
+uint32_t nextRevealed(uint8_t *rdram)
+{
+    auto word = [&](uint32_t address) -> uint32_t
+    {
+        address &= 0x1FFFFFFFu;
+        uint32_t value = 0u;
+        if (address != 0u && address + 4u <= PS2_RAM_SIZE)
+            std::memcpy(&value, rdram + address, 4);
+        return value & 0x1FFFFFFFu;
+    };
+    const uint32_t table = word(word(0x004B8B30u + 8u) + 0x6Cu);
+    const uint32_t groups = table ? word(table + 0xCu) : 0u;
+    int32_t count = 0;
+    std::memcpy(&count, rdram + 0x004644A8u, 4);
+    size_t index = 0u;
+    for (int32_t g = 0; groups != 0u && g < count && g < 64; ++g)
+    {
+        const uint32_t group = groups + uint32_t(g) * 0x98u;
+        int16_t people = 0;
+        std::memcpy(&people, rdram + group + 0x7Cu, 2);
+        const uint32_t records = word(group + 0x8Cu);
+        for (int i = 0; records != 0u && i < people; ++i, ++index)
+        {
+            if (index < g_revealNext)
+                continue;
+            const uint32_t record = records + uint32_t(i) * kPersonBytes;
+            if (record + kPersonBytes > PS2_RAM_SIZE)
+                continue;
+            g_revealNext = index + 1u;
+            int16_t kind = 0;
+            int32_t flags = 0;
+            std::memcpy(&kind, rdram + record + kPersonKind, 2);
+            std::memcpy(&flags, rdram + record + kPersonFlags, 4);
+            const bool onMap = (kind & 6) && (flags & 1);
+            if (!onMap && (flags & 0x1E) == 0)
+                continue;
+            if (std::find(g_passLive.begin(), g_passLive.end(), record) != g_passLive.end())
+                continue;
+            return record;
+        }
+    }
+    g_revealNext = 0u;
+    g_passLive.clear();
+    return 0u;
+}
+
 void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
@@ -782,6 +839,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     giveBack(rdram);
     g_passCopy = 0u;
     g_passCopyShown = false;
+    g_passReveal = false;
     g_passPerson = 0u;
     g_passPersonBlock = -1;
     {
@@ -798,6 +856,14 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(orb | 0x00000000u));
             if (picker)
                 g_passLive.push_back(orb);
+        }
+        else if (picker && rg::transporterreward::planetComplete(rdram))
+        {
+            if (const uint32_t person = nextRevealed(rdram))
+            {
+                ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(person));
+                g_passReveal = true;
+            }
         }
         else if (picker && !g_snaps.empty())
         {

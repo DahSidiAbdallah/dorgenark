@@ -82,6 +82,9 @@ SHEETS = [
         ('Chests you have not opened|show on your maps too!',
          'In the parts you have explored,|before every save point is found.',
          ('hb0170', (72, 97, 440, 272))),  # The Map Display
+        ('Find every transporter on a|planet for a big reward!',
+         '50,000 Zehn, no more random battles,|and every orb and person on its maps.',
+         ('hb0001', (111, 268, 266, 365))),  # Transporter Functions (2): the warp
     ]),
 ]
 
