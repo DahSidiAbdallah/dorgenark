@@ -471,9 +471,10 @@ bool orbColour(int32_t flags, uint32_t (&rgb)[3])
         int32_t bit;
         uint32_t r, g, b;
     };
-    // Orange (Factory blueprints) deep: the colour multiplies the icon's light texels
-    // at twice its value, so 0x58 green came out a yellow orange (Dah, 2026-12-11).
-    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x2C, 0x00}, {0x4, 0x40, 0xB0, 0xFF}, {0x8, 0x50, 0xF0, 0x60},
+    // Orange (Factory blueprints) the field's orb orange: the colour multiplies the
+    // icon's light texels at about twice its value, so 0x58 green came out a yellow
+    // orange and 0x2C a red (Dah, 2026-12-11); the field's orb is about (240, 150, 30).
+    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x4A, 0x08}, {0x4, 0x40, 0xB0, 0xFF}, {0x8, 0x50, 0xF0, 0x60},
                              {0x10, 0xF0, 0x50, 0xF0}};
     bool any = false;
     for (const Orb &orb : kOrbs)

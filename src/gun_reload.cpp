@@ -1,6 +1,7 @@
 #include "gun_reload.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -102,6 +103,25 @@ PS2Runtime::RecompiledFunction g_gaugeOnce = nullptr;
 void gunGate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const bool outer = !g_inGaugeOnce;
+    static const bool probe = std::getenv("RG_GUN_PROBE") != nullptr;
+    if (probe)
+    {
+        static uint32_t seenTables[8] = {};
+        static int tables = 0;
+        uint32_t table = 0u, fn = 0u;
+        const uint32_t unit = getRegU32(ctx, 5);
+        if (read(rdram, unit, table) && read(rdram, table + 0x274u, fn))
+        {
+            bool known = false;
+            for (int i = 0; i < tables; ++i)
+                known = known || seenTables[i] == table;
+            if (!known && tables < 8)
+            {
+                seenTables[tables++] = table;
+                std::fprintf(stderr, "[gunprobe] unit %08X table %08X slot274 %08X\n", unit, table, fn);
+            }
+        }
+    }
     if (outer)
     {
         g_inGaugeOnce = true;
@@ -119,6 +139,88 @@ void gunGate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (logged++ < 4)
         {
             std::fprintf(stderr, "[gun] fired on a spent Action Gauge (separate gauges)\n");
+        }
+        setReturnS32(ctx, 1);
+    }
+}
+
+// The gun on a spent Action Gauge, the check that stopped it (Dah's battle, 2026-12-11:
+// the shot never started, so the gate above was not reached). The character's unit
+// answers "may it act on the gauge" (vtable slot 0x274, 0x3ABD60, a jump to
+// UnitIsActionGaugeFull 0x3B6540: +0x1C0, cleared while the gauge is spent) for every
+// action alike. CharaTryStartAction asks it with a1 the action's gauge kind (1 the
+// sub weapon) at 0x216B00 and 0x216BE0 and buzzes "no" (sound 0x2B); the gauge shot
+// command (CharaCmdAtgShot, 0x229B60, a1 -1) asks it again. With the separate gauges
+// on, kind 1 is answered yes, and so is that unit's shot command while its last
+// started action was the sub weapon's.
+constexpr uint32_t kUnitMayAct = 0x003ABD60u;
+constexpr uint32_t kTryStartAsk1 = 0x00216B08u;
+constexpr uint32_t kTryStartAsk2 = 0x00216BE8u;
+constexpr uint32_t kAtgShotAsk = 0x00229B68u;
+PS2Runtime::RecompiledFunction g_mayAct = nullptr;
+struct LastKind
+{
+    uint32_t unit;
+    int32_t kind;
+};
+LastKind g_lastKind[8] = {};
+
+void mayAct(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31);
+    const uint32_t unit = getRegU32(ctx, 4);
+    const int32_t kind = static_cast<int32_t>(getRegU32(ctx, 5));
+    bool gun = false;
+    if (ra == kTryStartAsk1 || ra == kTryStartAsk2)
+    {
+        int slot = 0;
+        for (int i = 7; i >= 0; --i)
+        {
+            if (g_lastKind[i].unit == unit || (g_lastKind[i].unit == 0u && g_lastKind[slot].unit != unit))
+            {
+                slot = i;
+            }
+        }
+        g_lastKind[slot] = {unit, kind};
+        gun = kind == static_cast<int32_t>(kKindSubWeapon);
+    }
+    else if (ra == kAtgShotAsk)
+    {
+        for (const LastKind &last : g_lastKind)
+        {
+            gun = gun || (last.unit == unit && last.kind == static_cast<int32_t>(kKindSubWeapon));
+        }
+    }
+    g_mayAct(rdram, ctx, runtime);
+    static const bool askProbe = std::getenv("RG_GUN_PROBE") != nullptr;
+    if (askProbe)
+    {
+        static uint64_t seen[32] = {};
+        static int count = 0;
+        const uint64_t key = (static_cast<uint64_t>(ra) << 32) | static_cast<uint32_t>(kind);
+        bool known = false;
+        for (int i = 0; i < count; ++i)
+            known = known || seen[i] == key;
+        if (!known && count < 32)
+        {
+            seen[count++] = key;
+            std::fprintf(stderr, "[gunprobe] mayAct from %08X unit %08X kind %d -> %u\n", ra, unit, kind,
+                         getRegU32(ctx, 2) & 0xFFu);
+        }
+    }
+    static const bool spentTest = std::getenv("RG_GAUGE_SPENT") != nullptr;
+    // RG_GAUGE_SPENT=1 (test only): every unit answers "spent", as the game's own spent
+    // gauge does (with RG_GUN_TEST=1 a hidden battle shows the gun still firing).
+    if (spentTest)
+    {
+        setReturnS32(ctx, 0);
+    }
+    if (gun && g_separate.load(std::memory_order_relaxed) && (getRegU32(ctx, 2) & 0xFFu) == 0u)
+    {
+        static int logged = 0;
+        if (logged++ < 4)
+        {
+            std::fprintf(stderr, "[gun] may fire on a spent Action Gauge (from %08X)\n", ra);
         }
         setReturnS32(ctx, 1);
     }
@@ -229,6 +331,24 @@ void gunShoot(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     probeLine("gunShoot", rdram, g_probeChara, &before, ra);
 }
 
+// RG_GUN_PROBE: the action scripts' shot commands, each call counted (first 6 logged).
+template <int N>
+struct ShotProbe
+{
+    static inline PS2Runtime::RecompiledFunction orig = nullptr;
+    static inline const char *name = "";
+    static inline int calls = 0;
+    static void fn(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t ra = getRegU32(ctx, 31);
+        const uint32_t a0 = getRegU32(ctx, 4);
+        orig(rdram, ctx, runtime);
+        if (calls++ < 6)
+            std::fprintf(stderr, "[gunprobe] %s from %08X a0 %08X -> %d\n", name, ra, a0,
+                         static_cast<int32_t>(getRegU32(ctx, 2)));
+    }
+};
+
 // CharaTryStartAction (a0 the character, its input mask at +0x570): each distinct
 // mask and result logged once, with the spent flag of the gauge.
 PS2Runtime::RecompiledFunction g_tryStart = nullptr;
@@ -237,6 +357,32 @@ void tryStart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t chara = getRegU32(ctx, 4);
     uint64_t mask = 0u;
     read(rdram, chara + 0x570u, mask);
+    {
+        // The unit TryStartAction asks (slot 0x274, a1 the action's kind): the game
+        // data's pool (+0x14) entry for the character's id.
+        static uint32_t seenTables[8] = {};
+        static int tables = 0;
+        const R5900Context &call = *ctx;
+        const uint32_t gameData = rg::callGame(rdram, &call, runtime, 0x001FEDE0u, {});
+        const uint32_t id = rg::callGame(rdram, &call, runtime, 0x00214A80u, {chara});
+        uint32_t pool = 0u, table = 0u, fn = 0u;
+        if (gameData && read(rdram, gameData + 0x14u, pool))
+        {
+            const uint32_t unit = rg::callGame(rdram, &call, runtime, 0x003A8C60u, {pool, id});
+            if (unit && read(rdram, unit, table) && read(rdram, table + 0x274u, fn))
+            {
+                bool known = false;
+                for (int i = 0; i < tables; ++i)
+                    known = known || seenTables[i] == table;
+                if (!known && tables < 8)
+                {
+                    seenTables[tables++] = table;
+                    std::fprintf(stderr, "[gunprobe] tryStart unit %08X table %08X slot274 %08X\n", unit, table,
+                                 fn);
+                }
+            }
+        }
+    }
     g_tryStart(rdram, ctx, runtime);
     const uint32_t result = getRegU32(ctx, 2);
     static uint64_t seen[64] = {};
@@ -315,10 +461,32 @@ void canUseSpecial(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                  id, chara, result, ammo, item, d8, arg, check);
 }
 
+// Test aid (RG_GUN_TEST=1): in battle, Square (the gun) held a quarter second each
+// second, so a scripted run shoots however soon its battle starts.
+constexpr uint32_t kScePadRead = 0x0012B800u;
+constexpr uint32_t kGameMode = 0x004B51A0u;
+PS2Runtime::RecompiledFunction g_padRead = nullptr;
+
+void padRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t port = getRegU32(ctx, 4);
+    const uint32_t data = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+    g_padRead(rdram, ctx, runtime);
+    uint32_t mode = 0u;
+    if (port != 0u || data == 0u || data + 8u > PS2_RAM_SIZE || !read(rdram, kGameMode, mode) || mode != 7u)
+        return;
+    static const auto start = std::chrono::steady_clock::now();
+    const float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+    if (t - static_cast<float>(static_cast<int>(t)) < 0.25f)
+        rdram[data + 3u] = static_cast<uint8_t>(rdram[data + 3u] & ~0x80u);
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
 {
+    if (std::getenv("RG_GUN_TEST"))
+        rg::timing::hookFunction(runtime, kScePadRead, &padRead, g_padRead);
     rg::timing::hookFunction(runtime, kCanUseSpecial, &canUseSpecial, g_canUse);
     if (std::getenv("RG_GUN_PROBE"))
     {
@@ -328,10 +496,17 @@ void install(PS2Runtime &runtime)
         rg::timing::hookFunction(runtime, 0x00228F80u, &gunShoot, g_gunShoot);
         rg::timing::hookFunction(runtime, 0x00229760u, &joBullet, g_joBullet);
         rg::timing::hookFunction(runtime, 0x002EF660u, &getGauge, g_getGauge);
+        ShotProbe<0>::name = "weaponShot";
+        rg::timing::hookFunction(runtime, 0x00229470u, &ShotProbe<0>::fn, ShotProbe<0>::orig);
+        ShotProbe<1>::name = "cmdShot";
+        rg::timing::hookFunction(runtime, 0x00229BC0u, &ShotProbe<1>::fn, ShotProbe<1>::orig);
+        ShotProbe<2>::name = "atgShot";
+        rg::timing::hookFunction(runtime, 0x00229A80u, &ShotProbe<2>::fn, ShotProbe<2>::orig);
     }
     rg::timing::hookFunction(runtime, kGaugeEmpty, &gaugeEmpty, g_gaugeEmpty);
     // After the probe's own hook on the same function (RG_GUN_PROBE), so it wraps it.
     rg::timing::hookFunction(runtime, kGaugeOnce, &gunGate, g_gaugeOnce);
+    rg::timing::hookFunction(runtime, kUnitMayAct, &mayAct, g_mayAct);
     if (const char *value = std::getenv("RG_GUN_RELOAD"))
     {
         g_enabled.store(*value != '0', std::memory_order_relaxed);
