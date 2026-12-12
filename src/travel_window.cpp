@@ -63,7 +63,8 @@ constexpr int kShadow = 2;
 constexpr int32_t kOneRowFrame = 0x715E;
 constexpr int kOneRowHeight = 0x24;
 constexpr int kScreenW = 512;
-constexpr int kListTop = 372;
+constexpr int kListTop = 344;
+constexpr int kTextLeft = 116; // clear of the compass
 // The title fits itself centred at line 164; moved to sit over the list.
 constexpr int kTitleShift = kListTop - 26 - 164;
 // The full map's window (MinimapSetFullView: from line 32, 384 high) ends over the
@@ -170,7 +171,8 @@ int measure(uint8_t *rdram, const R5900Context *ctx, const std::string &text)
 
 // The prompt under the window, in the game's letters and button marks as it
 // writes over the field: its shadow, then it.
-void drawPrompt(uint8_t *rdram, const R5900Context *ctx, const std::string &text, int y)
+void drawPrompt(uint8_t *rdram, const R5900Context *ctx, const std::string &text, int y, int centre, int red = 0xFF, int green = 0xFF,
+                int blue = 0xFF)
 {
     if (!g_prompt)
     {
@@ -182,12 +184,13 @@ void drawPrompt(uint8_t *rdram, const R5900Context *ctx, const std::string &text
     std::memcpy(&drawContext, rdram + kDrawContext, sizeof(drawContext));
     callWide(rdram, ctx, kDrawListAddTexLoad, static_cast<int32_t>(drawContext), kFontTexture, 0, 0, 0, 1.0f);
     call(rdram, ctx, kTextStyleInitPreset, static_cast<int32_t>(kSysTextStyle), 1);
-    const int x = (kScreenW - width) / 2 + g_titleShiftX;
+    const int x = std::max(centre - width / 2, kTextLeft);
     for (const int layer : {0, 1})
     {
-        const int shade = layer == 0 ? 0x00 : 0xFF;
+        const int shade = layer == 0 ? 0x00 : red;
         const int shift = layer == 0 ? kShadow : 0;
-        callWide(rdram, ctx, kTextStyleSetRgba, static_cast<int32_t>(kSysTextStyle), shade, shade, shade, 0x80);
+        callWide(rdram, ctx, kTextStyleSetRgba, static_cast<int32_t>(kSysTextStyle), shade,
+                 layer ? green : 0, layer ? blue : 0, 0x80);
         call(rdram, ctx, kFontDrawText, static_cast<int32_t>(kSysTextStyle), static_cast<int32_t>(g_prompt), x + shift,
              y + shift);
     }
@@ -327,9 +330,17 @@ int draw(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const rg:
     {
         char prompt[kTextBytes] = {};
         std::snprintf(prompt, sizeof(prompt), "(X): Travel    %d/%d", selected + 1, count);
-        drawPrompt(rdram, ctx, prompt, bottom + envInt("RG_TW_PROMPTDY", 6));
+        drawPrompt(rdram, ctx, prompt, bottom + envInt("RG_TW_PROMPTDY", 5), kScreenW / 2 + g_titleShiftX);
     }
     return bottom;
+}
+
+void drawBounties(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const std::string &bounties, bool picker)
+{
+    g_runtime = runtime;
+    if (!bounties.empty())
+        drawPrompt(rdram, ctx, "Bounties: " + bounties, kListTop + kOneRowHeight + 26,
+                   kScreenW / 2 + (picker ? g_titleShiftX : 0), 0x80, 0x68, 0x58);
 }
 
 void close(uint8_t *rdram)

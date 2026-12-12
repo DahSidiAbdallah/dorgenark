@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 class PS2Runtime;
 struct R5900Context;
@@ -24,6 +25,11 @@ namespace rg::travelwindow
 // From a draw task, the game thread, each frame the picker is open; returns the
 // window's bottom in the frame's lines (for what is written under it), or -1.
 int draw(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const rg::fasttravel::List &list);
+
+// The unfinished bounties' line in the space under the full map: under the picker when it
+// shows. From the same draw task, each frame the map is open.
+void drawBounties(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const std::string &bounties,
+                  bool picker);
 
 // The picker closed.
 void close(uint8_t *rdram);

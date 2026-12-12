@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "bounty_places.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "runtime/ps2_memory.h"
@@ -111,6 +112,7 @@ struct Point
     int32_t id = 0;
     int32_t block = 0;
     std::string name;
+    std::string bounties;
 };
 // Built when the full map opens; empty while it is closed.
 std::vector<Point> g_points;
@@ -120,6 +122,8 @@ bool g_onTransporter = false;
 int g_selected = -1; // -1: none chosen
 // The area's name (its transporter group's), shown over the choices.
 std::string g_area;
+std::string g_bountiesHere;
+std::vector<rg::bountyplaces::Spot> g_spots;
 // The map shown for the chosen transporter: MapMgrMinimapUpdate (a1 the block the
 // party is in) picks the map's page by the block's name and the leader's height
 // (MinimapSelectEntryByName, from the leader's place it takes with CharaGetPos,
@@ -269,11 +273,15 @@ void publish(bool open)
     g_list.selected = g_selected;
     g_list.area = open ? g_area : std::string();
     g_list.names.clear();
+    g_list.bounties.clear();
+    g_list.mapOpen = g_open;
+    g_list.bountiesHere = g_open ? g_bountiesHere : std::string();
     if (open)
     {
         for (const Point &point : g_points)
         {
             g_list.names.push_back(point.name);
+            g_list.bounties.push_back(point.bounties);
         }
     }
 }
@@ -543,6 +551,33 @@ void travel(uint8_t *rdram, const R5900Context *caller, const Point &p)
     std::fprintf(stderr, "[fast-travel] warp to transporter %d (block %d)\n", p.id, p.block);
 }
 
+// The rooms with unfinished bounties, and each transporter's share of them (the rooms it
+// is the nearest to): worked out once, as the map opens.
+void findBounties(uint8_t *rdram, const R5900Context *ctx)
+{
+    constexpr size_t kLetters = 38;
+    const auto started = std::chrono::steady_clock::now();
+    g_spots = rg::bountyplaces::spots(rdram, ctx, g_runtime);
+    std::fprintf(stderr, "[bounty] %zu places with a bounty under way, found in %.1f ms\n", g_spots.size(),
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+    std::vector<rg::bountyplaces::Bounty> all;
+    std::vector<std::vector<rg::bountyplaces::Bounty>> shares(g_points.size());
+    for (const rg::bountyplaces::Spot &spot : g_spots)
+    {
+        rg::bountyplaces::merge(all, spot.bounties);
+        bool known = false;
+        if (g_points.empty())
+            continue;
+        const int block = nearestTransporterBlock(rdram, ctx, spot.place[0], spot.place[1], spot.place[2], known);
+        for (size_t i = 0; i < g_points.size(); ++i)
+            if (g_points[i].block == block)
+                rg::bountyplaces::merge(shares[i], spot.bounties);
+    }
+    g_bountiesHere = rg::bountyplaces::line(all, kLetters);
+    for (size_t i = 0; i < g_points.size(); ++i)
+        g_points[i].bounties = rg::bountyplaces::line(shares[i], kLetters);
+}
+
 // Once per frame while the full map is open, with the result the game
 // would give to "Select pressed?"; returns what to give instead.
 bool onFullMapFrame(uint8_t *rdram, R5900Context *ctx, bool selectPressed)
@@ -557,10 +592,12 @@ bool onFullMapFrame(uint8_t *rdram, R5900Context *ctx, bool selectPressed)
         if (!g_onTransporter)
         {
             g_points.clear();
+            findBounties(rdram, ctx);
             publish(false);
             return selectPressed;
         }
         buildPoints(rdram, ctx);
+        findBounties(rdram, ctx);
         publish(true);
         centerOnLeader(rdram, ctx); // the map opens on the leader, as the game's does
     }
@@ -671,9 +708,10 @@ void padIsTriggered(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         if (g_open)
         {
+            g_open = false; // the field is running: the map is closed
+            g_spots.clear();
             publish(false);
         }
-        g_open = false; // the field is running: the map is closed
         g_viewActive = false;
         const auto now = std::chrono::steady_clock::now();
         if (g_arrivalPending && now - g_lastFieldFrame > std::chrono::milliseconds(300))
@@ -765,6 +803,16 @@ int nearestTransporterBlock(uint8_t *rdram, const R5900Context *ctx, float x, fl
     }
     known = !list->empty();
     return best;
+}
+
+const std::vector<rg::bountyplaces::Spot> &bountySpots()
+{
+    return g_spots;
+}
+
+int viewedBlock()
+{
+    return g_viewActive ? g_viewBlock : -1;
 }
 
 bool pickerOpen()

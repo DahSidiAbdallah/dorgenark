@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "bounty_places.h"
+
 class PS2Runtime;
 struct R5900Context;
 
@@ -39,11 +41,21 @@ struct List
     int selected = 0;
     std::string area;
     std::vector<std::string> names;
+    // The unfinished bounties (bounty_places.h) of the rooms nearest each one, a line
+    // each, empty for none; and those of the whole area, for none chosen.
+    std::vector<std::string> bounties;
+    std::string bountiesHere;
+    // The full map is open, with the picker or (away from a transporter) without it.
+    bool mapOpen = false;
 };
 List list();
 
 // Whether the full map is open with the picker (the game thread's; the minimap asks).
 bool pickerOpen();
+// The rooms with unfinished bounties, while the full map is open (the game thread's),
+// and the block the map is turned to: the chosen transporter's, -1 the party's own.
+const std::vector<rg::bountyplaces::Spot> &bountySpots();
+int viewedBlock();
 // The block of the area's transporter nearest a place (the picker's list, or one built
 // for the Teleport page), -1 if none; known says whether there are any.
 int nearestTransporterBlock(uint8_t *rdram, const R5900Context *ctx, float x, float y, float z, bool &known);

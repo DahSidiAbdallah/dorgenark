@@ -872,6 +872,7 @@ DiscCache &discCache()
             if ((name.rfind("chara\\mob\\", 0) == 0 && name.size() > 4 &&
                  name.compare(name.size() - 4, 4, ".chr") == 0) ||
                 name == "menu\\rc\\menu_static_img_en.pac" ||
+                name == "rc\\param\\purpose\\btl_recorder_2_en.pac" ||
                 name.rfind("rc\\param\\purpose\\gama_2_", 0) == 0)
             {
                 cache.files.emplace(name, ArchiveFile{layer, ((v >> 18u) & 0x3FFFFFu) * 2048ull,
@@ -1800,6 +1801,20 @@ IconAtlas loadCharaPortraits()
         }
     }
     return out;
+}
+
+std::vector<uint8_t> readDiscFile(const std::string &name)
+{
+    const DiscCache &cache = discCache();
+    const auto it = cache.files.find(name);
+    if (it == cache.files.end() || it->second.size > 4u * 1024u * 1024u)
+        return {};
+    std::ifstream file(cache.datPaths[it->second.layer], std::ios::binary);
+    std::vector<uint8_t> bytes(static_cast<size_t>(it->second.size));
+    file.seekg(static_cast<std::streamoff>(it->second.offset), std::ios::beg);
+    if (!file.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+        return {};
+    return bytes;
 }
 
 } // namespace rg::bestiary

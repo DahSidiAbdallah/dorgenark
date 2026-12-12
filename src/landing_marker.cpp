@@ -399,7 +399,7 @@ void guide(uint8_t *rdram, const View &view, uint32_t mode)
 {
     // Not over the full map: none of the field's buttons act there, and the picker
     // writes its own.
-    if (!g_guide.load(std::memory_order_relaxed) || (mode == kModeField && rg::fasttravel::list().open))
+    if (!g_guide.load(std::memory_order_relaxed) || (mode == kModeField && rg::fasttravel::list().mapOpen))
     {
         return;
     }
@@ -447,6 +447,15 @@ void travelWindow(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
     else
     {
         rg::travelwindow::close(rdram);
+    }
+    if (list.mapOpen && read(rdram, kGameMode, mode) && mode == kModeField)
+    {
+        const int count = static_cast<int>(list.bounties.size());
+        rg::travelwindow::drawBounties(rdram, ctx, runtime,
+                                       list.open && list.selected >= 0 && list.selected < count
+                                           ? list.bounties[static_cast<size_t>(list.selected)]
+                                           : list.bountiesHere,
+                                       list.open);
     }
 }
 

@@ -104,6 +104,7 @@ add_executable(roguegalaxy
     instant_text.cpp
     bestiary.cpp
     fast_travel.cpp
+    bounty_places.cpp
     skip_ability_scene.cpp
     keep_items.cpp
     factory_autobuild.cpp

@@ -94,4 +94,8 @@ IconAtlas renderMonsterIcon(const std::string &modelName);
 // menu\rc\menu_static_img_en.pac -> menu_pt_b_EN.img) into an RGBA32 image.
 IconAtlas loadCharaPortraits();
 
+// A file of the player's disc archives, whole, of those its index keeps (bestiary.cpp);
+// empty when it is not there. The name lower case, with backslashes.
+std::vector<uint8_t> readDiscFile(const std::string &name);
+
 } // namespace rg::bestiary
