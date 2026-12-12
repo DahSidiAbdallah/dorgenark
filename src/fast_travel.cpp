@@ -125,6 +125,7 @@ std::string g_bountyLine;
 std::vector<rg::bountyplaces::Spot> g_spots;
 std::chrono::steady_clock::time_point g_spotsFound;
 uint32_t g_spotsPlace = 0u; // the place they were found in (bounty_places.h's place())
+int32_t g_spotsArea = -1;   // and its area (the party's location row, +0), -1 none
 // The map shown for the chosen transporter: MapMgrMinimapUpdate (a1 the block the
 // party is in) picks the map's page by the block's name and the leader's height
 // (MinimapSelectEntryByName, from the leader's place it takes with CharaGetPos,
@@ -556,6 +557,8 @@ void findBounties(uint8_t *rdram, const R5900Context *ctx)
     const auto started = std::chrono::steady_clock::now();
     g_spots = rg::bountyplaces::spots(rdram, ctx, g_runtime);
     g_spotsFound = started;
+    const uint32_t row = read32(rdram, read32(rdram, 0x004B8B30u + 0x18u) + 0x24u);
+    g_spotsArea = row != 0u ? read16s(rdram, row) : -1;
     static int logged = 0;
     if (logged++ < 20)
         std::fprintf(stderr, "[bounty] %zu quarries to hunt here, found in %.1f ms\n", g_spots.size(),
@@ -815,6 +818,11 @@ bool bountyLineShown()
 const std::vector<rg::bountyplaces::Spot> &bountySpots()
 {
     return g_spots;
+}
+
+int bountyArea()
+{
+    return g_spotsArea;
 }
 
 int viewedBlock()
