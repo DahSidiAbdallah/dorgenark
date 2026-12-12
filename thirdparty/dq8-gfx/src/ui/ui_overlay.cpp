@@ -20,6 +20,7 @@
 namespace dq8::ui {
 namespace {
 constexpr double kCaptureSeconds = 6.0;
+constexpr Uint64 kPairTogetherNs = 250u * SDL_NS_PER_MS;
 // Keys the menu owns (Esc opens and closes it), and F6, the game's free camera (Rogue Galaxy:
 // added); binding one would fight the shortcut.
 bool reservedKey(SDL_Scancode scancode) {
@@ -342,15 +343,31 @@ bool Overlay::hotkey(const SDL_KeyboardEvent &key) {
     const bool shift = (key.mod & SDL_KMOD_SHIFT) != 0;
     const bool alt = (key.mod & SDL_KMOD_ALT) != 0;
     switch (key.scancode) {
-    case SDL_SCANCODE_F1:
+    case SDL_SCANCODE_F1: {
+        const Uint64 at = SDL_GetTicksNS();
+        if (pairRecentlyToggled(at)) {
+            std::fprintf(stderr, "[launcher] F1 ignored right after Start + Select\n");
+            return true;
+        }
         toggleMenu(false);
+        m_shortcutToggledAt = at;
+        std::fprintf(stderr, "[launcher] F1: %s\n", m_menuOpen ? "opened" : "closed");
         return true;
-    case SDL_SCANCODE_ESCAPE:
+    }
+    case SDL_SCANCODE_ESCAPE: {
+        const Uint64 at = SDL_GetTicksNS();
+        if (pairRecentlyToggled(at)) {
+            std::fprintf(stderr, "[launcher] Esc ignored right after Start + Select\n");
+            return true;
+        }
         // Open, it goes back a step at a time (backOut()), and closes from the first.
         if (m_menuOpen)
             return false;
         toggleMenu(false);
+        m_shortcutToggledAt = at;
+        std::fprintf(stderr, "[launcher] Esc: opened\n");
         return true;
+    }
     case SDL_SCANCODE_F2:
         if (!canPause())
             return false;
@@ -390,7 +407,14 @@ bool Overlay::hotkey(const SDL_KeyboardEvent &key) {
 bool Overlay::gamepadShortcut(const SDL_GamepadButtonEvent &event) {
     const auto button = static_cast<SDL_GamepadButton>(event.button);
     if (button == SDL_GAMEPAD_BUTTON_GUIDE) {
+        const Uint64 at = SDL_GetTicksNS();
+        if (pairRecentlyToggled(at)) {
+            std::fprintf(stderr, "[launcher] Guide ignored right after Start + Select\n");
+            return true;
+        }
         toggleMenu(true);
+        m_shortcutToggledAt = at;
+        std::fprintf(stderr, "[launcher] Guide: %s\n", m_menuOpen ? "opened" : "closed");
         return true;
     }
     if (button != SDL_GAMEPAD_BUTTON_BACK && button != SDL_GAMEPAD_BUTTON_START)
@@ -414,6 +438,11 @@ bool Overlay::pairButtonHeld(SDL_GamepadButton button) const {
     return false;
 }
 
+bool Overlay::pairRecentlyToggled(Uint64 at) const {
+    return (m_pairLatched && m_pairHeld[0] && m_pairHeld[1]) ||
+           (m_pairToggledAt != 0u && at - m_pairToggledAt < kPairTogetherNs);
+}
+
 // Start and Select together open the launcher, and again close it. Two thumbs seldom land
 // at once, so the pair is both held, or the second pressed within a moment of the first
 // (one tapped and let go before the other lands). Once it has toggled, nothing more until
@@ -422,7 +451,6 @@ bool Overlay::pairButtonHeld(SDL_GamepadButton button) const {
 void Overlay::afterEvents() {
     if (!m_context)
         return;
-    constexpr Uint64 kTogether = 250u * SDL_NS_PER_MS;
     static constexpr SDL_GamepadButton kPair[2] = {SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK};
     static constexpr const char *kNames[2] = {"Start", "Select (Back)"};
     const Uint64 at = SDL_GetTicksNS();
@@ -445,11 +473,16 @@ void Overlay::afterEvents() {
         return;
     bool together = held[0] && held[1];
     for (int i = 0; i < 2 && !together; ++i)
-        together = pressedNow[i] && m_pairPressedAt[1 - i] != 0u && at - m_pairPressedAt[1 - i] < kTogether;
+        together = pressedNow[i] && m_pairPressedAt[1 - i] != 0u && at - m_pairPressedAt[1 - i] < kPairTogetherNs;
     if (!together)
         return;
     m_pairLatched = true;
     m_pairPressedAt[0] = m_pairPressedAt[1] = 0u;
+    m_pairToggledAt = at;
+    if (m_shortcutToggledAt != 0u && at - m_shortcutToggledAt < kPairTogetherNs) {
+        std::fprintf(stderr, "[launcher] Start + Select: %s (already toggled)\n", m_menuOpen ? "opened" : "closed");
+        return;
+    }
     toggleMenu(true);
     std::fprintf(stderr, "[launcher] Start + Select: %s\n", m_menuOpen ? "opened" : "closed");
 }
@@ -526,6 +559,7 @@ void Overlay::backOut() {
         return;
     }
     setMenuOpen(false);
+    std::fprintf(stderr, "[launcher] Back: closed\n");
 }
 
 void Overlay::rememberNavigation() {
@@ -787,8 +821,11 @@ void Overlay::drawFrame() {
                              ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
         const bool keyBack = (io.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) &&
                              ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-        if (padBack || keyBack)
+        if (padBack || keyBack) {
             backOut();
+            if (keyBack && !m_menuOpen)
+                m_shortcutToggledAt = SDL_GetTicksNS();
+        }
     }
     collectSavedScreenshots();
     sampleFrameRate();

@@ -367,9 +367,15 @@ private:
     // whether each is down, when each last went down (SDL_GetTicksNS()), and whether the
     // pair has opened or closed the launcher and is still held since.
     bool pairButtonHeld(SDL_GamepadButton button) const;
+    bool pairRecentlyToggled(Uint64 at) const;
     bool m_pairHeld[2] = {false, false};
     Uint64 m_pairPressedAt[2] = {0u, 0u};
     bool m_pairLatched = false;
+    // When a non-pair shortcut (F1, Esc, Guide) or the Start+Select pair last toggled the
+    // launcher (SDL_GetTicksNS()): a controller chord that sends Guide or Esc alongside
+    // Start+Select must not toggle it a second time and undo it.
+    Uint64 m_shortcutToggledAt = 0u;
+    Uint64 m_pairToggledAt = 0u;
     SDL_JoystickID m_lastPad = 0u;
     SDL_Joystick *m_scriptPad = nullptr; // the test script's
     bool captureEvent(const SDL_Event &event);
