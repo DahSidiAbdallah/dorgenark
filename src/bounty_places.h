@@ -9,8 +9,9 @@ class PS2Runtime;
 struct R5900Context;
 
 // The red circles with a "?" (the game's Thinking Circles) there now, for the maps: a
-// quest's, or a quarry's still to be hunted, which is there once the party holds its sheet,
-// bought at the Galaxy Corporation, and comes out when that sheet is used in the circle.
+// quarry's still to be hunted, which is there once the party holds its sheet,
+// bought at the Galaxy Corporation, and comes out when that sheet is used in the circle,
+// or one the story puts up for a while, where a key item opens the way.
 //
 // Only these have a place. The Hunter menu's other bounties (defeat 25 of a monster) are
 // counted over random battles and are to be found nowhere in particular: they were marked
@@ -29,7 +30,7 @@ struct Bounty
     int where = 0;    // told once near it: 1 well above the party, -1 well below
 };
 
-// A circle, its map block, and its quarry (none for a quest's).
+// A circle, its map block, and its quarry (none for the story's).
 struct Spot
 {
     std::array<float, 3> place{};

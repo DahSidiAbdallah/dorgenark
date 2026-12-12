@@ -248,9 +248,10 @@ std::array<float, 3> nearestRoom(uint8_t *rdram, const R5900Context *ctx, PS2Run
 // them as kind 3, the name of a node of the map at +4, and bit 1 of +0x1C while the circle
 // is there, which the game keeps (MapObjParamRefreshConds, from its conditions: for a
 // quarry's, id 18000 + the quarry's own number, the party holds its sheet and has not
-// hunted it yet). Using the sheet in the circle brings the beast out. Every circle the game
-// shows is marked (Dah, 2026-12-12: a quest's "?" by the Crashed Cruiser in Juraika was on
-// no map); only a quarry's has a line under the full map.
+// hunted it yet; the story's, where a key item opens the way, only for that while). Using
+// the sheet in the circle brings the beast out. Every circle up is marked, on the game's
+// bit alone (Dah, 2026-12-12: a quarry's "?" by the Crashed Cruiser in Juraika, its sheet
+// held, was on no map); only a quarry's has a line under the full map.
 constexpr uint32_t kGetWorldData = 0x001FEDF0u, kMapObjLists = 0x34u, kMapObjListSize = 180u;
 constexpr uint32_t kMapOfFirst = 0x001E5750u, kMapOfSecond = 0x001E5760u, kFindNode = 0x001E7190u;
 constexpr uint32_t kNodePlace = 0x00186650u, kIterInit = 0x00370170u, kIterNext = 0x00370040u;
@@ -283,11 +284,11 @@ void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
             const auto wanted = std::find_if(wantedList().begin(), wantedList().end(),
                                              [&](const Wanted &w) { return w.id == id; });
             Spot spot;
-            if (wanted != wantedList().end())
+            // The game's own bit says the circle is there (for a quarry's: its sheet held, the
+            // beast not hunted yet), so it is marked whatever else; a quarry's also gets its
+            // line under the full map.
+            if (wanted != wantedList().end() && hunter)
             {
-                // A quarry's: only once the Hunter menu is open, and while it is still to hunt.
-                if (!hunter)
-                    continue;
                 const uint32_t defeated =
                     call(rdram, ctx, runtime, kDefeatedCount, state, static_cast<uint32_t>(wanted->monster));
                 Bounty bounty;
@@ -296,9 +297,7 @@ void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
                 bounty.need = wanted->kills;
                 bounty.name = monsterName(rdram, ctx, runtime, bounty.monster);
                 bounty.area = sheetPlace(id);
-                if (bounty.have >= bounty.need)
-                    continue;
-                if (!bounty.name.empty())
+                if (!bounty.name.empty() && bounty.have < bounty.need)
                     spot.bounties.push_back(bounty);
             }
             const uint32_t node = call(rdram, ctx, runtime, kFindNode, map, get<uint32_t>(rdram, object + 4u));
