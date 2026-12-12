@@ -1,4 +1,4 @@
-# Desert Claw: the installer behind Install-European.bat.
+# Desert Seeker: the installer behind Install-European.bat.
 #
 # Builds the texts of the player's own European disc image (SCES-54552:
 # French, German, Spanish, Italian) into the US game's files, in disc\EU
@@ -40,7 +40,7 @@ function Select-DiscImage {
 }
 
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
-Write-Host "Desert Claw: European texts (French, German, Spanish, Italian)" -ForegroundColor Green
+Write-Host "Desert Seeker: European texts (French, German, Spanish, Italian)" -ForegroundColor Green
 Write-Host "Builds the texts of your own European disc into this folder:"
 Write-Host "  $Root"
 

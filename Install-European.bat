@@ -1,5 +1,5 @@
 @echo off
-rem Desert Claw: the texts in French, German, Spanish and Italian
+rem Desert Seeker: the texts in French, German, Spanish and Italian
 rem from your own European disc image. Run Install.bat first. Double-click this,
 rem or drop the European .iso onto it. The work is done by
 rem tools\install\install-european.ps1.

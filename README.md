@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/logo.png" width="180" alt="Desert Claw"></p>
+<p align="center"><img src="docs/logo.png" width="180" alt="Desert Seeker"></p>
 
-# Desert Claw
+# Desert Seeker
 
 Built on [Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp), by victor-takai.
 
@@ -54,7 +54,7 @@ connection and your own uncompressed `.iso` of Rogue Galaxy USA
 2. Extract it to a short path, such as `C:\`.
 3. Double-click `Install.bat` and choose your disc image.
 4. Wait about 20 minutes on a fast PC, up to an hour on a slower one.
-5. Play with `Desert Claw.exe`.
+5. Play with `Desert Seeker.exe`.
 
 To update later, double-click `Update.bat`.
 

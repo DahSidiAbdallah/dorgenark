@@ -73,7 +73,7 @@ guide to writing a hook.
 
 ## What happens when you press play
 
-1. `Desert Claw.exe` starts `roguegalaxy.exe` and writes its log to
+1. `Desert Seeker.exe` starts `roguegalaxy.exe` and writes its log to
    `build/last-run.log`.
 2. The runtime loads the game's program from `disc/`, sets up the PS2's
    memory and installs the hooks.

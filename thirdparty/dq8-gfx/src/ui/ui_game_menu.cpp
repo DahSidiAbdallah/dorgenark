@@ -872,16 +872,17 @@ void Overlay::drawPorthole(const Canvas &c, float left) {
     const auto controllers = m_backend.padInput().controllers();
     const auto active = std::find_if(controllers.begin(), controllers.end(),
                                      [](const gfx::ControllerInfo &info) { return info.active; });
-    std::string device = active != controllers.end() ? controllerFamilyName(active->type) : "Keyboard";
-    if (active != controllers.end() && active->batteryPercent >= 0 &&
-        (active->power == SDL_POWERSTATE_ON_BATTERY || active->power == SDL_POWERSTATE_CHARGING))
-        device += " " + std::to_string(active->batteryPercent) + "%";
-    char frames[32];
-    std::snprintf(frames, sizeof(frames), pausing() ? "Paused" : "%.0f FPS", m_fps);
+    // Only what needs telling: the game paused, or a controller about to run out.
+    std::string note;
+    if (pausing())
+        note = "Paused";
+    else if (active != controllers.end() && active->power == SDL_POWERSTATE_ON_BATTERY && active->batteryPercent >= 0 &&
+             active->batteryPercent <= 20)
+        note = "Controller battery low: " + std::to_string(active->batteryPercent) + "%";
     ImTextureRef logo;
     float indent = 10.0f;
     if (logoTexture(logo)) {
-        const float side = 48.0f, across = side * c.sy / c.sx;
+        const float side = 62.0f, across = side * c.sy / c.sx;
         c.list->AddImage(logo, c.at(px + 8.0f, py + (ph - side) * 0.5f), c.at(px + 8.0f + across, py + (ph + side) * 0.5f));
         indent = across + 16.0f;
     }
@@ -889,9 +890,16 @@ void Overlay::drawPorthole(const Canvas &c, float left) {
         const float wide = c.textWidth(text.c_str(), size), space = pw - indent - 8.0f;
         c.text(px + indent, ty, text.c_str(), colour, wide > space ? size * space / wide : size);
     };
-    fitted(py + 16.0f, m_host.name, IM_COL32(248, 206, 112, 255), 21.0f);
-    fitted(py + 37.0f, frames, kLetter, 18.0f);
-    fitted(py + 57.0f, device, kLetter, 18.0f);
+    // The name, a word a line.
+    const size_t gap = m_host.name.find(' ');
+    const std::string first = m_host.name.substr(0, gap), second = gap == std::string::npos ? "" : m_host.name.substr(gap + 1);
+    const ImU32 gold = IM_COL32(248, 206, 112, 255);
+    const float up = note.empty() ? 0.0f : 8.0f, size = note.empty() ? 27.0f : 23.0f;
+    fitted(py + (second.empty() ? 37.0f : 24.0f) - up, first, gold, size);
+    if (!second.empty())
+        fitted(py + 50.0f - up * 1.5f, second, gold, size);
+    if (!note.empty())
+        fitted(py + 60.0f, note, kLetter, 15.0f);
 }
 
 // What the buttons do, along the foot, for what the player holds.

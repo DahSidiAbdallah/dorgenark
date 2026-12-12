@@ -165,7 +165,7 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
 std::string serializeSettings(const Settings &s) {
     std::ostringstream out;
     const auto flag = [](bool value) { return value ? "1" : "0"; };
-    out << "; Desert Claw settings, written by its menu (F1).\n\n"
+    out << "; Desert Seeker settings, written by its menu (F1).\n\n"
         << "[window]\nfullscreen = " << flag(s.fullscreen) << "\nmaximized = " << flag(s.maximized)
         << "\nwidth = " << s.windowWidth << "\nheight = " << s.windowHeight << "\n";
     if (s.windowPlaced)

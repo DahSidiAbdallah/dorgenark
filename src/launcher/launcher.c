@@ -1,4 +1,4 @@
-// "Desert Claw.exe": debug\RogueGalaxy.bat's work without its terminal.
+// "Desert Seeker.exe": debug\RogueGalaxy.bat's work without its terminal.
 //
 // A batch file always opens a terminal, and RogueGalaxy.bat's stays the whole
 // game: it waits for the game to keep its log and show an error. This does
@@ -19,7 +19,7 @@
 #include <stdio.h>
 #include <wchar.h>
 
-static const wchar_t kTitle[] = L"Desert Claw";
+static const wchar_t kTitle[] = L"Desert Seeker";
 static const wchar_t kGame[] = L"build\\game\\src\\roguegalaxy.exe";
 static const wchar_t kDisc[] = L"disc\\SCUS_974.90";
 static const wchar_t kLog[] = L"build\\last-run.log";

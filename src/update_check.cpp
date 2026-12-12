@@ -20,7 +20,7 @@ namespace
 {
 
 constexpr const wchar_t *kHost = L"api.github.com";
-// Desert Claw has no releases of its own yet, and another project's would replace it: with no
+// Desert Seeker has no releases of its own yet, and another project's would replace it: with no
 // path the check is never made, and the settings have no row for it. With a page, the path is
 // L"/repos/<owner>/<name>/releases?per_page=10", the page below its ".../releases/tag/".
 constexpr const wchar_t *kPath = L"";

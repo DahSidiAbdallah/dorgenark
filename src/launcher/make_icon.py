@@ -1,10 +1,9 @@
-"""Draws the logo: the programs' icon, desert-claw.ico, docs/logo.png, and src/logo_data.h
+"""Draws the logo: the programs' icon, desert-seeker.ico, docs/logo.png, and src/logo_data.h
 (the launcher's, a PNG as bytes).
 
-A desert under its moon in a brass rim, torn open by a claw: three cuts with the
-galaxy's light behind them. Drawn from nothing (no game art), at 1024 pixels and
-scaled down to each size Windows asks for; at 32 and below a plainer one, its cuts
-wider and its rim thinner. Needs Pillow:
+A sword in black ink over a blue brushed swirl, on rough paper: brush strokes laid down
+bristle by bristle, so the edges are dry and uneven as a hand's. Drawn from nothing (no game
+art). Needs Pillow:
 
     python src/launcher/make_icon.py
 """
@@ -14,111 +13,147 @@ import math
 import random
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 SIZE = 1024
 C = SIZE / 2
 HERE = Path(__file__).resolve()
-ICON = HERE.with_name("desert-claw.ico")
+ICON = HERE.with_name("desert-seeker.ico")
 HEADER = HERE.parents[1] / "logo_data.h"
 LOGO = HERE.parents[2] / "docs" / "logo.png"
+INK = (18, 16, 20)
 
 
-def mix(a, b, t):
-    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+def stroke(picture, path, width, colours, dry, seed):
+    """A brush along `path` (t from 0 to 1 -> x, y), `width`(t) wide. Each bristle has its own
+    colour, wobble and load of paint: past its load it skips, more so the higher `dry`."""
+    rng = random.Random(seed)
+    layer = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    steps = 220
+    spine = []
+    for i in range(steps + 1):
+        t = i / steps
+        x, y = path(t)
+        x2, y2 = path(min(1.0, t + 0.004))
+        x1, y1 = path(max(0.0, t - 0.004))
+        length = math.hypot(x2 - x1, y2 - y1) or 1.0
+        spine.append((t, x, y, -(y2 - y1) / length, (x2 - x1) / length))
+    bristles = max(24, int(max(width(i / 20) for i in range(21)) / 2.2))
+    order = list(range(bristles))
+    rng.shuffle(order)
+    for b in order:
+        across = (b + 0.5) / bristles * 2 - 1 + rng.uniform(-0.03, 0.03)
+        colour = rng.choice(colours)
+        start = max(0.0, rng.gauss(0.0, 0.012)) + 0.02 * abs(across)
+        load = 1.0 - dry * rng.random() * (0.35 + 0.65 * abs(across))
+        phase, pace = rng.uniform(0, 6.3), rng.uniform(5, 12)
+        thick = rng.uniform(3.5, 6.5)
+        last = None
+        skip = 0
+        for t, x, y, nx, ny in spine:
+            if t < start:
+                continue
+            if skip > 0:
+                skip -= 1
+                last = None
+                continue
+            if t > load and rng.random() < 0.10 + 0.5 * (t - load):
+                skip = rng.randint(2, 14)
+            reach = across * width(t) / 2 + math.sin(phase + t * pace) * 2.2
+            point = (x + nx * reach, y + ny * reach)
+            if last:
+                draw.line((last, point), fill=colour + (255,), width=round(thick if width(t) > 14 else 3))
+            last = point
+    picture.alpha_composite(layer)
 
 
-def gradient(stops) -> Image.Image:
-    """Down the picture, `stops` as (where from 0 to 1, colour)."""
-    column = Image.new("RGB", (1, SIZE))
-    for y in range(SIZE):
-        t = y / (SIZE - 1)
-        for (a, low), (b, high) in zip(stops, stops[1:]):
-            if a <= t <= b:
-                column.putpixel((0, y), mix(low, high, (t - a) / (b - a)))
-    return column.resize((SIZE, SIZE)).convert("RGBA")
+def blob(picture, points, colour, seed, rough=5):
+    """A filled shape with a wavering edge."""
+    rng = random.Random(seed)
+    edge = []
+    for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1]):
+        count = max(2, int(math.hypot(x2 - x1, y2 - y1) / 14))
+        for i in range(count):
+            t = i / count
+            edge.append((x1 + (x2 - x1) * t + rng.uniform(-rough, rough), y1 + (y2 - y1) * t + rng.uniform(-rough, rough)))
+    ImageDraw.Draw(picture).polygon(edge, fill=colour + (255,))
 
 
-def disc(radius, centre=(C, C)) -> Image.Image:
-    mask = Image.new("L", (SIZE, SIZE), 0)
-    x, y = centre
-    ImageDraw.Draw(mask).ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
-    return mask
+def spatter(picture, spots, colour, seed):
+    rng = random.Random(seed)
+    draw = ImageDraw.Draw(picture)
+    for x, y, spread, count, most in spots:
+        for _ in range(count):
+            px, py, r = rng.gauss(x, spread), rng.gauss(y, spread), most * rng.random() ** 2.5 + 1.5
+            draw.ellipse((px - r, py - r * rng.uniform(0.7, 1), px + r, py + r), fill=colour + (255,))
 
 
-def dune(height, waves) -> Image.Image:
-    mask = Image.new("L", (SIZE, SIZE), 0)
-    edge = [(x, height + sum(a * math.sin(x / w + p) for a, w, p in waves)) for x in range(0, SIZE + 1, 4)]
-    ImageDraw.Draw(mask).polygon(edge + [(SIZE, SIZE), (0, SIZE)], fill=255)
-    return mask
+def swirl(turn, begin, end, sweep, squash=0.74):
+    """A spiral arm: from radius `begin` to `end` over `sweep` degrees, flattened and tilted."""
+    def path(t):
+        angle = math.radians(turn + sweep * t)
+        radius = begin + (end - begin) * t
+        x, y = math.cos(angle) * radius, math.sin(angle) * radius * squash
+        tilt = math.radians(-24)
+        return C + x * math.cos(tilt) - y * math.sin(tilt), C + x * math.sin(tilt) + y * math.cos(tilt)
+    return path
 
 
-def claws(width) -> Image.Image:
-    """Three curved cuts from the upper right to the lower left, sharp at both ends."""
-    mask = Image.new("L", (SIZE, SIZE), 0)
-    draw = ImageDraw.Draw(mask)
-    for across, length, wide in ((-205, 0.84, 0.88), (0, 1.0, 1.0), (205, 0.84, 0.88)):
-        left, right = [], []
-        for step in range(61):
-            t = step / 60 * 2 - 1  # along the cut
-            along = t * 395 * length
-            bend = 62 * (1 - t * t)
-            half = width * wide * max(0.0, 1 - abs(t) ** 2.2) * (1 - 0.18 * t)
-            # The cut's own axes, turned by 58 degrees.
-            angle = math.radians(122)
-            ax, ay = math.cos(angle), math.sin(angle)
-            bx, by = -ay, ax
-            x, y = C + ax * along + bx * (across + bend - 40), C + ay * along + by * (across + bend - 40)
-            left.append((x + bx * half, y + by * half))
-            right.append((x - bx * half, y - by * half))
-        draw.polygon(left + right[::-1], fill=255)
-    return mask.filter(ImageFilter.GaussianBlur(1.5))
-
-
-def badge(small: bool) -> Image.Image:
-    rim, inner = (470, 412) if small else (470, 392)
+def drawing(small: bool) -> Image.Image:
     picture = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    # The rim: a dark line, brass, wood, and brass again, as the game's round frames.
-    picture.paste((20, 14, 12, 255), mask=disc(500))
-    picture.paste(gradient(((0, (250, 226, 168)), (0.5, (206, 166, 104)), (1, (126, 86, 46)))), mask=disc(488))
+    # The paper: a torn round of it, so the ink reads on dark and light alike.
+    ring = [(C + math.cos(a / 40 * math.tau) * 492, C + math.sin(a / 40 * math.tau) * 492) for a in range(40)]
+    blob(picture, ring, (240, 233, 214), 3, 4)
     if not small:
-        picture.paste(gradient(((0, (128, 58, 28)), (1, (74, 30, 14)))), mask=disc(456))
-        picture.paste(gradient(((0, (150, 106, 60)), (1, (246, 218, 160)))), mask=disc(410))
-    else:
-        inner = 430
-    # Dusk, the moon, and the dunes.
-    scene = gradient(((0, (22, 22, 62)), (0.35, (62, 44, 104)), (0.62, (214, 106, 76)), (1, (250, 176, 92))))
-    random.seed(7)
-    draw = ImageDraw.Draw(scene)
-    for _ in range(0 if small else 90):
-        x, y, r = random.uniform(100, 924), random.uniform(90, 470), random.uniform(1.2, 3.6)
-        draw.ellipse((x - r, y - r, x + r, y + r), fill=(236, 232, 255, 255))
-    moon = disc(96, (322, 330))
-    scene.paste((255, 226, 170, 255), mask=moon)
-    far = dune(690, ((34, 150, 0.4), (14, 61, 1.0)))
-    scene.paste(gradient(((0, (206, 120, 70)), (0.62, (206, 120, 70)), (1, (120, 54, 40)))), mask=far)
-    near = dune(800, ((46, 190, 2.4), (10, 70, 0.0)))
-    scene.paste(gradient(((0, (134, 62, 44)), (0.74, (134, 62, 44)), (1, (52, 22, 34)))), mask=near)
-    shade = Image.new("L", (SIZE, SIZE), 0)
-    ImageDraw.Draw(shade).ellipse((C - inner, C - inner, C + inner, C + inner), outline=150, width=40)
-    scene.paste((10, 8, 24, 255), mask=shade.filter(ImageFilter.GaussianBlur(26)))
-    picture.paste(scene, mask=disc(inner))
-    # The cuts: dark torn edges, then the light behind.
-    cut = claws(62 if small else 46)
-    edge = claws(86 if small else 66)
-    picture.paste((14, 10, 30, 255), mask=edge)
-    glow = cut.filter(ImageFilter.GaussianBlur(20)).point(lambda v: int(v * 0.65))
-    light = gradient(((0.0, (236, 252, 255)), (0.45, (120, 226, 255)), (1.0, (36, 120, 232))))
-    inside = ImageChops.multiply(glow, disc(500))
-    picture.paste(light, mask=inside)
-    picture.paste(light, mask=cut)
-    return picture
+        rng = random.Random(11)
+        draw = ImageDraw.Draw(picture)
+        for _ in range(420):
+            a, r = rng.uniform(0, math.tau), 470 * math.sqrt(rng.random())
+            x, y, l = C + math.cos(a) * r, C + math.sin(a) * r, rng.uniform(4, 22)
+            draw.line((x, y, x + l, y + rng.uniform(-3, 3)), fill=(224, 214, 190, 255), width=2)
+    deep, mid, light = [(18, 66, 150), (24, 84, 176)], [(28, 122, 206), (40, 146, 220)], [(86, 200, 236), (130, 220, 240)]
+    def belly(most):
+        return lambda t: most * (0.25 + 0.75 * math.sin(math.pi * min(1.0, t * 0.9 + 0.1)) ** 0.7)
+    grow = 1.25 if small else 1.0
+    stroke(picture, swirl(20, 400, 120, 330), belly(120 * grow), deep + mid, 0.75, 5)
+    stroke(picture, swirl(200, 410, 130, 320), belly(112 * grow), mid + light, 0.85, 6)
+    if not small:
+        stroke(picture, swirl(110, 330, 190, 190), belly(46), light, 0.9, 8)
+        spatter(picture, ((800, 250, 60, 26, 11), (220, 790, 60, 26, 11)), (28, 122, 206), 9)
+    # The sword, from the lower left to the upper right: its own axes, `along` and `out`.
+    angle = math.radians(-52)
+    ax, ay = math.cos(angle), math.sin(angle)
+    def at(along, out):
+        return C + ax * along - ay * out, C + ay * along + ax * out
+    w = 1.5 if small else 1.0
+    # A pale edge round it first, left where the brush missed the paper.
+    halo = [at(-205, -62 * w), at(300, -66 * w), at(475, 30), at(330, 72 * w), at(-205, 58 * w)]
+    blob(picture, halo, (240, 233, 214), 21, 7)
+    def blade(t):
+        along = -190 + 640 * t
+        return at(along, 10 * math.sin(t * 2.6) + 26 * t ** 3)
+    stroke(picture, blade, lambda t: 92 * w * (0.86 + 0.3 * t) * (1 - max(0.0, (t - 0.72) / 0.28) ** 1.6) + 2, [INK, (34, 31, 38)],
+           0.30 if small else 0.5, 13)
+    if not small:
+        # Where the light runs along the edge: bare paper.
+        stroke(picture, lambda t: at(-150 + 470 * t, 24 + 14 * t), lambda t: 11 * math.sin(math.pi * t) + 2, [(240, 233, 214)], 0.7, 14)
+    stroke(picture, lambda t: at(-200 + 26 * math.sin(math.pi * t), -150 * w ** 0.5 + 300 * w ** 0.5 * t), lambda t: 44 * w * (1 - 0.45 * abs(2 * t - 1)), [INK], 0.5, 15)
+    stroke(picture, lambda t: at(-215 - 205 * t, 8 * math.sin(t * 5)), lambda t: 40 * w, [(150, 34, 26), (172, 46, 32)], 0.35, 16)
+    blob(picture, [at(-412, -30 * w), at(-412, 30 * w), at(-458, 22 * w), at(-458, -22 * w)], INK, 17)
+    if not small:
+        spatter(picture, ((760, 190, 46, 14, 12), (300, 830, 40, 10, 9)), INK, 18)
+    # Nothing past the paper's own edge, and the ink soaked in a little.
+    paper = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    blob(paper, ring, (255, 255, 255), 3, 4)
+    picture.putalpha(paper.getchannel("A"))
+    return picture.filter(ImageFilter.GaussianBlur(0.8))
 
 
 def main() -> None:
-    big, small = badge(False), badge(True)
+    big, small = drawing(False), drawing(True)
     sizes = (256, 128, 64, 48, 32, 24, 16)
-    frames = [(small if size <= 32 else big).resize((size, size), Image.LANCZOS) for size in sizes]
+    frames = [(small if size <= 48 else big).resize((size, size), Image.LANCZOS) for size in sizes]
     frames[0].save(ICON, sizes=[(size, size) for size in sizes], append_images=frames[1:])
     big.resize((512, 512), Image.LANCZOS).save(LOGO)
     png = io.BytesIO()

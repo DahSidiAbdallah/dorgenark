@@ -1,5 +1,5 @@
 @echo off
-rem Desert Claw: brings this folder to the newest release and
+rem Desert Seeker: brings this folder to the newest release and
 rem rebuilds what changed. Double-click it, or drop a downloaded
 rem RogueGalaxy-<version>.zip onto it. The work is done by
 rem tools\install\update.ps1, which says more.

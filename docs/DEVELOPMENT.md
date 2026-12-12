@@ -6,7 +6,7 @@ and data behind something in the game, see
 
 ## Launchers
 
-On Windows, double-click `Desert Claw.exe`, which the build puts in the
+On Windows, double-click `Desert Seeker.exe`, which the build puts in the
 repository's folder: it starts the built game on `disc/SCUS_974.90`, writes
 the game's log to `build/last-run.log` (the run before survives as
 `build/last-run.prev.log`) and opens no terminal; a game that ends with an
@@ -22,7 +22,7 @@ them in the terminal before running it. Both launchers also set
 `VK_LOADER_LAYERS_DISABLE=~implicit~`, which keeps other programs' Vulkan
 layers (OBS's capture hook, ReShade, the Steam, GOG and Epic overlays) out
 of the game's process; set it yourself when running from a terminal.
-`Desert Claw.exe` leaves it unset under Wine or Proton, where it would
+`Desert Seeker.exe` leaves it unset under Wine or Proton, where it would
 reach the host's loader and keep out the layers the picture needs there.
 Both launchers also set `DQ8_GFX_STATS_EVERY=60` unless it is set already:
 a `[gfx]` line a second in `build/last-run.log` (the worker's share of the
