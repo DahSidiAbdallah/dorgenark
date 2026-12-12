@@ -14,31 +14,58 @@ by victor-takai.
 the USA version (SCUS-97490) to play.
 
 <p align="center">
-  <img src="docs/images/salgin-plaza.jpg" width="49%" alt="Salgin">
-  <img src="docs/images/battle.jpg" width="49%" alt="A battle">
-  <img src="docs/images/salgin-above.jpg" width="49%" alt="Salgin from above">
-  <img src="docs/images/map.jpg" width="49%" alt="The map">
+  <img src="docs/images/field.jpg" width="49%" alt="Exploring the Starship Factory">
+  <img src="docs/images/map.jpg" width="49%" alt="The redesigned map">
+  <img src="docs/images/factory.jpg" width="49%" alt="A plan built by Factory Autobuild">
+  <img src="docs/images/hunting-record.jpg" width="49%" alt="Bounty locations in the Hunting Record">
 </p>
 
 > **This is a beta.** Performance still needs work and you may run into bugs.
 
 ## Features
 
-- 60 FPS
-- Widescreen
-- Up to 8x internal resolution
-- Xbox, PlayStation and keyboard controls, with matching button prompts
-- Fast travel between transporters
-- 3D maps
-- Sprinting and smoother movement
-- Faster combat with new combo moves
-- Save anywhere
+### New in Dorgenark
+
+**Exploration**
+- Fast travel between transporters, straight from the map
+- Redesigned maps and minimap, with new icons
+- People and orbs you've found stay marked on the maps
+- Quarry locations on the map
+- Sprinting, smoother turning and a better jump
+- Autosave at transporters, and save anywhere
+
+**Combat**
+- Faster attacks and recovery
+- New combo moves: a dash-in attack and a heavy finisher
+- Shoot in the middle of a sword combo
+- Better lock-on, which moves to the next enemy after a kill
+- Skip the long ability scenes
+- Controller vibration
+
+**Side content**
+- Factory Autobuild: pick a plan and the whole factory is set up for you
+- Alchemax Almanac: see what your weapons can be fused into before you do it
+- Bounty locations in the Hunting Record
+- Easier Insector catching and raising
+- Use items from storage directly in the Revelation Flow
+
+**Quality of life**
 - Fast-forward
-- Factory Autobuild
-- Adjustable encounter rate, EXP, money and item drops
+- Xbox, PlayStation and keyboard button prompts
+- Bestiary with enemy drops
+- RetroAchievements
+- Many more options for battles, controls and display
+- New Help pages that explain all of this in the game
+
+### From the original project
+
+- 60 FPS, widescreen and up to 8x internal resolution
 - [Texture pack](docs/TEXTURE_PACKS.md) support, including PCSX2 packs
 - Japanese voices (requires the Japanese disc)
-- RetroAchievements
+- Japanese Director's Cut battle changes (requires the Japanese disc)
+- French, German, Spanish and Italian text (requires the European disc)
+- Instant text and bigger item limits
+- Adjustable encounter rate, EXP, money and item drops
 
 Most of these can be changed or turned off in the settings. See the
 [full list of options](docs/OPTIONS.md).
@@ -96,6 +123,11 @@ Japanese voices and moving your saves from PCSX2.
 
 F11 switches to full screen and F12 takes a screenshot. All controls can be
 changed in the settings.
+
+## Contributing
+
+Contributions are welcome, whether it's code, bug reports or testing on
+different PCs. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 
 ## Documentation
 

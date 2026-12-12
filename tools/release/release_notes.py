@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "https://github.com/DahSidiAbdallah/dorgenark"
 RAW = "https://raw.githubusercontent.com/DahSidiAbdallah/dorgenark"
-PICTURE = "docs/images/battle.jpg"
+PICTURE = "docs/images/field.jpg"
 
 
 def section(text: str, version: str) -> list[str]:

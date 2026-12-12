@@ -20,12 +20,17 @@ You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
 ### New
 
 - Fast travel between transporters
-- 3D maps with new icons
+- Redesigned maps and minimap, with new icons
 - Quarry locations on the map, and bounty locations in the Hunting Record
 - Sprinting and smoother movement
 - Faster attacks and two new combo moves
 - Improved lock-on
+- Shoot in the middle of a sword combo
 - Factory Autobuild
+- Alchemax Almanac, which shows what your weapons can be fused into
+- Easier Insector catching and raising
+- Save anywhere, autosave at transporters and fast-forward
+- Bestiary and RetroAchievements
 - Controller vibration
 - Japanese Director's Cut battle changes, as options (requires the Japanese
   Director's Cut disc)
