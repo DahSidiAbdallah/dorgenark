@@ -626,15 +626,18 @@ bool orbColour(int32_t flags, uint32_t (&rgb)[3])
     return any;
 }
 
-// A person's flags (+0x48) without the orbs already had from them, so that they leave every
-// map once talked to (Dah, 2026-12-12; the world keeps the orb over their head). Each orb's
-// id is beside it (+0x1C for bit 0x2, the Factory's blueprints; +0x1E for 0x4, the Info
-// Edge's memos; +0x20 and +0x22 for the other two), one of the save's own flags, set when it
-// is given: StateFlagTest (0x3CCD70), the bits from the save's +0x28, below 0x800.
+// A person's flags (+0x48) with the orbs still to be had from them, so that they are on the
+// maps until talked to (Dah, 2026-12-12). Each orb's id is in the record (+0x1C for bit 0x2,
+// the Factory's blueprints; +0x1E for 0x4, the Info Edge's memos; +0x20 and +0x22 for the
+// other two), one of the save's own flags, set when it is given: StateFlagTest (0x3CCD70),
+// the bits from the save's +0x28, below 0x800. The record's own orb bits say the opposite:
+// NpcDataRefreshConds (0x3EB930) clears them and sets one only once its flag is on (the orb
+// over the head of someone already talked to), so they are never read here.
 int32_t orbsLeft(const uint8_t *rdram, const uint8_t *person)
 {
     int32_t flags = 0;
     std::memcpy(&flags, person + kPersonFlags, sizeof(flags));
+    flags &= ~0x1E;
     uint32_t save = 0u;
     std::memcpy(&save, rdram + 0x004B8B30u + 0x10u, sizeof(save));
     save &= 0x1FFFFFFFu;
@@ -642,14 +645,14 @@ int32_t orbsLeft(const uint8_t *rdram, const uint8_t *person)
     {
         int16_t id = -1;
         std::memcpy(&id, person + 0x1Cu + orb * 2, sizeof(id));
-        if (id >= 0 && id < 0x800 && (rdram[save + 0x28u + (id >> 3)] >> (id & 7) & 1) != 0)
-            flags &= ~(2 << orb);
+        if (id > 0 && id < 0x800 && (rdram[save + 0x28u + (id >> 3)] >> (id & 7) & 1) == 0)
+            flags |= 2 << orb;
     }
     return flags;
 }
 
-// The people with an orb the world draws (NpcObjDrawIcons looks each one's record up
-// with NpcInfoGet, 0x41C2A0, returning to 0x2FBB8C), kept a few seconds after the last
+// The people with an orb left the world draws (NpcObjDrawIcons looks each one's record up
+// with NpcInfoGet, 0x41C2A0, returning to 0x2FBB8C, orb or not), kept a few seconds after the last
 // sighting: many are not in the minimap's own list of people (Silma, a blue orb in the
 // Gladius Towers, was not), so the people's pass is handed them after its list, and
 // draws them as it draws its own, in the orb's colour, always, like a shop or a chest.
@@ -660,10 +663,26 @@ PS2Runtime::RecompiledFunction g_npcInfoGet = nullptr;
 struct OrbPerson
 {
     uint32_t record;
+    int16_t id;                        // whose record it was: another district's may take its place
     std::chrono::steady_clock::time_point seen;
 };
 std::vector<OrbPerson> g_orbPeople;    // the game thread's
 std::vector<uint32_t> g_passPeople;    // who this pass has drawn
+
+int16_t personId(const uint8_t *rdram, uint32_t record)
+{
+    int16_t id = -1;
+    std::memcpy(&id, rdram + record, sizeof(id));
+    return id;
+}
+
+// Whether the world has drawn this person (g_orbPeople).
+bool drawnInWorld(const uint8_t *rdram, uint32_t record)
+{
+    return std::any_of(g_orbPeople.begin(), g_orbPeople.end(), [&](const OrbPerson &orb) {
+        return orb.record == record && orb.id == personId(rdram, record);
+    });
+}
 
 void npcInfoGet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -674,25 +693,29 @@ void npcInfoGet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         return;
     }
-    int32_t flags = 0;
-    std::memcpy(&flags, rdram + record + kPersonFlags, sizeof(flags));
-    if ((flags & 0x1E) == 0)
+    if ((orbsLeft(rdram, rdram + record) & 0x1E) == 0)
     {
         return;
     }
+    const int16_t id = personId(rdram, record);
     const auto now = std::chrono::steady_clock::now();
     for (OrbPerson &known : g_orbPeople)
     {
         if (known.record == record)
         {
+            known.id = id;
             known.seen = now;
             return;
         }
     }
     if (g_orbPeople.size() < 64u)
     {
-        g_orbPeople.push_back({record, now});
+        g_orbPeople.push_back({record, id, now});
+        return;
     }
+    // Full: the one not seen for longest goes.
+    *std::min_element(g_orbPeople.begin(), g_orbPeople.end(),
+                      [](const OrbPerson &a, const OrbPerson &b) { return a.seen < b.seen; }) = {record, id, now};
 }
 
 // The next orb person this pass has not drawn, or 0 (and the pass's list is cleared).
@@ -702,7 +725,7 @@ uint32_t nextOrbPerson(const uint8_t *rdram)
     for (const OrbPerson &orb : g_orbPeople)
     {
         const int32_t flags = orbsLeft(rdram, rdram + orb.record);
-        if ((g_inField && now - orb.seen > kOrbKeep) || (flags & 0x1E) == 0 ||
+        if ((g_inField && now - orb.seen > kOrbKeep) || (flags & 0x1E) == 0 || orb.id != personId(rdram, orb.record) ||
             std::find(g_passPeople.begin(), g_passPeople.end(), orb.record) != g_passPeople.end())
         {
             continue;
@@ -881,10 +904,9 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
                 break;
             // As it is without the bits a pass may have lent it.
             const bool lent = record == g_lent;
-            const int32_t flags = lent ? g_lentFlags : static_cast<int32_t>(guestWord(rdram, record + kPersonFlags));
+            const int32_t flags = orbsLeft(rdram, rdram + record);
             const int32_t kind = lent ? g_lentKind : static_cast<int16_t>(guestWord(rdram, record + kPersonKind) & 0xFFFFu);
-            const bool seen = std::any_of(g_orbPeople.begin(), g_orbPeople.end(),
-                                          [&](const OrbPerson &orb) { return orb.record == record; });
+            const bool seen = drawnInWorld(rdram, record);
             const bool here = ((lent ? g_lentShown : rdram[record + kPersonShown]) & 1u) != 0u;
             if (!lent && (here || seen) && (((kind & 6) && (flags & 1)) || (flags & 0x1E)))
                 keep(false, record, 0x38u);
@@ -1039,7 +1061,8 @@ uint32_t nextRevealed(uint8_t *rdram)
             const int32_t flags = orbsLeft(rdram, rdram + record);
             std::memcpy(&kind, rdram + record + kPersonKind, 2);
             const bool onMap = (kind & 6) && (flags & 1);
-            if (!onMap && (flags & 0x1E) == 0)
+            // An orb only of someone who is there now (+0x56 bit 0).
+            if (!onMap && ((flags & 0x1E) == 0 || (rdram[record + kPersonShown] & 1u) == 0u))
                 continue;
             if (std::find(g_passLive.begin(), g_passLive.end(), record) != g_passLive.end())
                 continue;
@@ -1256,9 +1279,10 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     // +0x48 & 0x3E): Silma, a blue orb in the Gladius tower, had none and no dot. The
     // bit is lent with the pointer's kind and given back with the next person.
     const uint8_t shown = rdram[person + kPersonShown];
-    // Each person with an orb the pass meets, logged once (at most 32): who it lets
+    // Each person with an orb left the pass meets, logged once (at most 32): who it lets
     // through and what their record says ("[orb] ...", for Silma's case).
-    if (flags & 0x1E)
+    const int32_t left = orbsLeft(rdram, rdram + person);
+    if (left & 0x1E)
     {
         static uint32_t seen[32] = {};
         static int count = 0;
@@ -1268,10 +1292,14 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (!known && count < 32)
         {
             seen[count++] = person;
-            std::fprintf(stderr, "[orb] person %08X kind %d flags %X shown %u\n", person, kind, flags, shown);
+            std::fprintf(stderr, "[orb] person %08X id %d kind %d flags %X left %X shown %u\n", person, personId(rdram, person), kind, flags,
+                         left & 0x1E, shown);
         }
     }
-    if (orbColour(orbsLeft(rdram, rdram + person), g_dot) && (!(kind & 6) || !(flags & 1) || !(shown & 1)))
+    // One whose conditions aren't met isn't there, unless the world has drawn them (Silma) or
+    // they were when copied.
+    const bool there = (shown & 1) || g_passCopyShown || drawnInWorld(rdram, person);
+    if (there && orbColour(left, g_dot) && (!(kind & 6) || !(flags & 1) || !(shown & 1)))
     {
         g_lent = person;
         g_lentKind = kind;
