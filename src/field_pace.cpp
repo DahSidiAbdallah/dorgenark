@@ -830,6 +830,12 @@ uint32_t leader()
     return g_leader;
 }
 
+uint32_t member(const uint8_t *rdram, int id)
+{
+    const int slot = memberSlot(rdram, id);
+    return slot >= 0 && g_memberId[slot] == id ? g_memberChara[slot] : 0u;
+}
+
 void setSprintEnabled(bool on)
 {
     g_sprintOn.store(on, std::memory_order_relaxed);

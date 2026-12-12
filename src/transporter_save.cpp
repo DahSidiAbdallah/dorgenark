@@ -10,12 +10,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <string>
 #include <vector>
 
 #include <smmintrin.h>
 
-#include "game_call.h"
+#include "companion_talk.h"
 #include "landing_marker.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
@@ -292,91 +291,6 @@ void stamp(uint8_t *rdram)
     }
 }
 
-// Why Travel waits, told by whoever walks with the leader, in the game's own message box
-// with their name on it: MesSlot0ShowText (0x278E90: a0 the text, a1 the speaker's name or
-// 0, a2 the frames it stays, f12 f13 its place, negative for its own). The name is the one
-// the game's scripts use (EvCmdMesWinSetCharaName): the character table's record for the id,
-// then its own name function (+0x60 of its vtable).
-constexpr uint32_t kMesShowText = 0x00278E90u;
-constexpr uint32_t kGetDataMgr = 0x001FEDE0u, kCharaRecordById = 0x003A8C60u;
-constexpr uint32_t kPartyIdCount = 0x18Cu, kPartyLeader = 0x18Eu, kPartyIds = 0x190u;
-constexpr uint32_t kToldFrames = 300u, kToldBytes = 256u;
-enum class Told
-{
-    HelmFirst,
-    NotNow,
-};
-struct Line
-{
-    const char *who, *helm, *notNow;
-};
-// At most 30 letters a line: longer ones run into the minimap.
-constexpr Line kLines[] = {
-    {"Kisala", "Wait, Jaster! Let's go back to\nthe Dorgenark first. We should\ncheck in at the helm.",
-     "We can't leave yet, Jaster!\nThere's still something we\nhave to do."},
-    {"Lilika", "Hold on. We should return to\nthe Dorgenark and stop by the\nhelm first.",
-     "We cannot leave now.\nOur work here isn't finished."},
-    {"Zegram", "Not so fast, kid. Get back to\nthe Dorgenark and see to the\nhelm first.",
-     "Nobody's leaving yet, kid.\nFinish what you started."},
-    {"", "Let's go back to the Dorgenark\nand stop by the helm first.",
-     "We can't leave right now.\nThere's still something to do."},
-};
-uint32_t g_toldText = 0u;
-
-std::string gameText(const uint8_t *rdram, uint32_t address)
-{
-    address &= 0x1FFFFFFFu;
-    if (address == 0u || address + 32u > PS2_RAM_SIZE)
-        return {};
-    const char *const at = reinterpret_cast<const char *>(rdram + address);
-    return std::string(at, strnlen(at, 31u));
-}
-
-void companionSays(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Told what)
-{
-    if (g_toldText == 0u)
-        return;
-    const uint32_t party = readU32(rdram, kGameData + kGameDataParty) & 0x1FFFFFFFu;
-    int16_t count = 0, leader = -1, speaker = -1;
-    if (party != 0u && party + kPartyIds + 32u <= PS2_RAM_SIZE)
-    {
-        std::memcpy(&count, rdram + party + kPartyIdCount, sizeof(count));
-        std::memcpy(&leader, rdram + party + kPartyLeader, sizeof(leader));
-        for (int16_t i = 0; i < count && i < 8 && speaker < 0; ++i)
-        {
-            int16_t id = -1;
-            std::memcpy(&id, rdram + party + kPartyIds + 2u * static_cast<uint32_t>(i), sizeof(id));
-            if (id >= 0 && id != leader)
-                speaker = id;
-        }
-    }
-    uint32_t name = 0u;
-    if (speaker >= 0)
-    {
-        const uint32_t table = readU32(rdram, callGame(rdram, ctx, runtime, kGetDataMgr, {}) + 0x14u);
-        const uint32_t record = table != 0u ? callGame(rdram, ctx, runtime, kCharaRecordById,
-                                                       {table, static_cast<uint32_t>(speaker)})
-                                            : 0u;
-        const uint32_t methods = record != 0u ? readU32(rdram, record) : 0u;
-        const uint32_t naming = methods != 0u ? readU32(rdram, methods + 0x60u) : 0u;
-        name = naming != 0u ? callGame(rdram, ctx, runtime, naming, {record}) : 0u;
-    }
-    const std::string who = gameText(rdram, name);
-    const Line *line = &kLines[std::size(kLines) - 1];
-    for (const Line &known : kLines)
-        if (known.who[0] != 0 && who == known.who)
-            line = &known;
-    char text[kToldBytes] = {};
-    std::snprintf(text, sizeof(text), "%s", what == Told::HelmFirst ? line->helm : line->notNow);
-    std::memcpy(rdram + (g_toldText & 0x1FFFFFFFu), text, sizeof(text));
-    std::fprintf(stderr, "[story] Travel waits, said by %d '%s'\n", speaker, who.c_str());
-    const float x = ctx->f[12], y = ctx->f[13];
-    ctx->f[12] = ctx->f[13] = -1.0f;
-    callGame(rdram, ctx, runtime, kMesShowText, {g_toldText, who.empty() ? 0u : name, kToldFrames});
-    ctx->f[12] = x;
-    ctx->f[13] = y;
-}
-
 // a0 and on as the field's update is called. Our calls return here too.
 void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -402,6 +316,7 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             ctx->pc = 0x001F5B50u;
             return;
         }
+        rg::companiontalk::frame(rdram, ctx, runtime);
         const bool on = static_cast<int32_t>(readU32(rdram, kFuncPointActive)) >= 0;
         const auto now = std::chrono::steady_clock::now();
         {
@@ -412,11 +327,11 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             g_lastPad = pad;
             if (here && pressed && g_galaxyBlocked)
             {
-                companionSays(rdram, ctx, runtime, Told::NotNow);
+                rg::companiontalk::start(rdram, ctx, runtime, rg::companiontalk::Topic::NotNow);
             }
             else if (here && pressed && g_storyMoved.load(std::memory_order_relaxed))
             {
-                companionSays(rdram, ctx, runtime, Told::HelmFirst);
+                rg::companiontalk::start(rdram, ctx, runtime, rg::companiontalk::Topic::HelmFirst);
             }
             else if (here && pressed && now - g_fieldSince > kFieldSettle)
             {
@@ -665,7 +580,6 @@ bool loadIcon(PS2Runtime &runtime)
 
 void install(PS2Runtime &runtime)
 {
-    g_toldText = runtime.guestCalloc(1, kToldBytes);
     g_manager = runtime.guestCalloc(1, kManagerBytes, 64u);
     g_stack = runtime.guestCalloc(1, kStackObjectBytes, 64u);
     g_heap = kHeapPlace;

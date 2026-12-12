@@ -121,6 +121,7 @@ add_executable(roguegalaxy
     party_tactics.cpp
     pc_saves.cpp
     transporter_save.cpp
+    companion_talk.cpp
     field_pace.cpp
     smooth_move.cpp
     lock_on.cpp

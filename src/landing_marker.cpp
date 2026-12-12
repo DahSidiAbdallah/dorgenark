@@ -1,5 +1,7 @@
 #include "landing_marker.h"
 
+#include "companion_talk.h"
+
 #include <chrono>
 #include <algorithm>
 #include <atomic>
@@ -356,6 +358,10 @@ constexpr int kBattleGuideY = 40;
 bool lineShown(const char *line)
 {
     namespace art = rg::buttons::art;
+    if (rg::companiontalk::talking())
+    {
+        return false;
+    }
     // The combos' lines (combo_routes.h): mid-string, the stick toward or away from the
     // target with the attack, and a jump on the string's last hit.
     if (std::strstr(line, ": Dash In") || std::strstr(line, ": Finisher") || std::strstr(line, ": Launch"))
@@ -475,7 +481,7 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             lockReticle(rdram, view);
         }
-        if (mode == kModeField && g_objective.load(std::memory_order_relaxed) &&
+        if (mode == kModeField && g_objective.load(std::memory_order_relaxed) && !rg::companiontalk::talking() &&
             read(rdram, kGameData + kGameDataState, state) && state != 0u)
         {
             g_stage = Stage::Collecting;

@@ -47,6 +47,7 @@
 #include "party_tactics.h"
 #include "pc_saves.h"
 #include "transporter_save.h"
+#include "companion_talk.h"
 #include "keep_items.h"
 #include "field_pace.h"
 #include "smooth_move.h"
@@ -109,6 +110,7 @@ namespace
 // inside the game heap, where a CallRpc wrote into a file the game had
 // loaded there; issue #103). So:
 //   0x00020000..0x00070000  the transporters' autosave's heap (transporter_save.cpp)
+//   0x00070000..0x00076000  a talk's wall test (companion_talk.cpp)
 //   0x00080000..0x000CF000  runtime heap (EE kernel space, unused here)
 //   0x000CF000..0x00100000  runtime pools (kRpcPacketPoolBase and the rest)
 //   0x00528200..0x01F80000  game heap (EndOfHeap returns the end)
@@ -267,6 +269,7 @@ int run(int argc, char **argv)
     rg::partytactics::install(runtime);
     rg::pcsaves::install(runtime);
     rg::transportersave::install(runtime);
+    rg::companiontalk::install(runtime);
     rg::fieldpace::install(runtime);
     rg::smoothmove::install(runtime);
     rg::lockon::install(runtime);

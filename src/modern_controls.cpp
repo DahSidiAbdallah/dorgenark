@@ -1,5 +1,7 @@
 #include "modern_controls.h"
 
+#include "companion_talk.h"
+
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -122,6 +124,10 @@ void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (g_triangleIsMap && field)
     {
         report[kFirst] &= static_cast<uint8_t>(~kSelect);
+    }
+    if (data + 8u <= PS2_RAM_SIZE)
+    {
+        rg::companiontalk::holdPad(report);
     }
 }
 

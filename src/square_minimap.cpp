@@ -1,6 +1,8 @@
 ﻿#include "travel_window.h"
 #include "square_minimap.h"
 
+#include "companion_talk.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -175,6 +177,11 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     uint8_t view = 0xFFu;
     uint32_t mode = 0u;
+    if (rg::companiontalk::talking())
+    {
+        ctx->pc = getRegU32(ctx, 31);
+        return;
+    }
     const uint32_t minimap = getRegU32(ctx, 4) & 0x1FFFFFFFu;
     if (minimap != 0u && minimap + kView < PS2_RAM_SIZE)
     {

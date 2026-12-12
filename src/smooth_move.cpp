@@ -1,5 +1,7 @@
 #include "smooth_move.h"
 
+#include "companion_talk.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -152,6 +154,11 @@ std::atomic<bool> g_snappy{true};
 void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
+    const uint32_t motion = rg::companiontalk::motion(getRegU32(ctx, 4), getRegU32(ctx, 6));
+    if (motion != getRegU32(ctx, 6))
+    {
+        ctx->r[6] = _mm_set_epi64x(0, motion);
+    }
     if (g_snappy.load(std::memory_order_relaxed) && ra >= kLocoFirst && ra < kLocoLast && ctx->f[12] > 0.0f)
     {
         ctx->f[12] = std::max(ctx->f[12], std::min(ctx->f[12] * kBlendFaster, kBlendMost));

@@ -30,6 +30,9 @@ void setSprintEnabled(bool on);
 // The character the player controls, as PlayerControlUpdate last set its speed; 0 before.
 uint32_t leader();
 
+// A party member's character in the field by their id, 0 when the game has none.
+uint32_t member(const uint8_t *rdram, int id);
+
 // The enemy locked on in battle, where it stands: false with none.
 bool lockedTarget(const uint8_t *rdram, float &x, float &z);
 
