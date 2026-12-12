@@ -268,6 +268,7 @@ public:
     void applySettings();
 
     bool handleEvent(const SDL_Event &event) override;
+    void afterEvents() override;
     void render(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, uint32_t width,
                 uint32_t height) override;
     bool wantsFrames() override;
@@ -362,10 +363,13 @@ private:
     // Event side.
     bool hotkey(const SDL_KeyboardEvent &key);
     bool gamepadShortcut(const SDL_GamepadButtonEvent &button);
-    // When Start and Select last went down, and when the two last opened or closed the
-    // launcher, in SDL's nanoseconds.
-    Uint64 m_pairDown[2] = {0u, 0u};
-    Uint64 m_pairToggled = 0u;
+    // Start and Select (Back) together, read from what the controllers hold (afterEvents()):
+    // whether each is down, when each last went down (SDL_GetTicksNS()), and whether the
+    // pair has opened or closed the launcher and is still held since.
+    bool pairButtonHeld(SDL_GamepadButton button) const;
+    bool m_pairHeld[2] = {false, false};
+    Uint64 m_pairPressedAt[2] = {0u, 0u};
+    bool m_pairLatched = false;
     SDL_JoystickID m_lastPad = 0u;
     SDL_Joystick *m_scriptPad = nullptr; // the test script's
     bool captureEvent(const SDL_Event &event);
