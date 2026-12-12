@@ -37,6 +37,8 @@ Rogue Galaxy (USA, SCUS-97490).
 - The Hunting Record lists where the selected bounty is found.
 - New pages in the game's Help menu explain all this.
 - The frame counter, messages and pause sign match the game's menus.
+- The launcher shows the buttons of the controller you used last, Xbox or
+  PlayStation.
 - `Make-Portable.bat` makes a copy for another PC.
 - The name is Dorgenark, with a logo of its own; the program to start is
   `Dorgenark.exe`.

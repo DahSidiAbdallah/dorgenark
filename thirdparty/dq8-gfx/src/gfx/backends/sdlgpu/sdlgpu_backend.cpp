@@ -5737,7 +5737,9 @@ struct SdlGpuBackend::Impl {
         if (overlayCaptured && !captured)
             pad.suppressHeld();
         overlayCaptured = captured;
-        pad.poll(SDL_GetKeyboardState(nullptr), SDL_GetKeyboardFocus() == window && !captured);
+        // A test's hidden window never has the focus, and is played by its script's controller.
+        static const bool hidden = std::getenv("DQ8_GFX_HIDDEN_WINDOW") != nullptr;
+        pad.poll(SDL_GetKeyboardState(nullptr), (hidden || SDL_GetKeyboardFocus() == window) && !captured);
         // Only once the game has stopped presenting: between its own frames a
         // refresh would double the presents and could hold the next one up.
         const auto now = std::chrono::steady_clock::now();

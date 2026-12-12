@@ -1257,16 +1257,36 @@ void Overlay::drawShortcuts() {
     }
     sectionHeader("Controller");
     if (table("##pad")) {
-        const std::string start = padButtonName(SDL_GAMEPAD_BUTTON_START), select = padButtonName(SDL_GAMEPAD_BUTTON_BACK),
-                          left = padButtonName(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER),
-                          right = padButtonName(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER),
-                          back = padButtonName(SDL_GAMEPAD_BUTTON_EAST), clear = padButtonName(SDL_GAMEPAD_BUTTON_WEST);
-        const char *both[] = {start.c_str(), select.c_str()}, *turn[] = {left.c_str(), right.c_str()};
-        const char *out[] = {back.c_str()}, *wipe[] = {clear.c_str()};
-        shortcutRow(both, 2, "Open or close this menu");
-        shortcutRow(turn, 2, "Previous or next page", "/");
-        shortcutRow(out, 1, "Back");
-        shortcutRow(wipe, 1, "Clear a button in Buttons and Keys");
+        const SDL_GamepadType type = displayedControllerType();
+        const auto row = [&](std::initializer_list<SDL_GamepadButton> buttons, const char *what, const char *joiner = "+") {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            bool first = true;
+            for (const SDL_GamepadButton button : buttons) {
+                if (!first) {
+                    ImGui::SameLine(0.0f, em(0.3f));
+                    ImGui::AlignTextToFramePadding();
+                    mutedText("%s", joiner);
+                    ImGui::SameLine(0.0f, em(0.3f));
+                }
+                first = false;
+                const auto binding = gfx::PadBinding::button(button);
+                const float height = std::floor(ImGui::GetFrameHeight());
+                ImGui::PushFont(m_plainFont, height * 0.62f / std::max(ImGui::GetStyle().FontScaleMain, 0.01f));
+                const ImVec2 min = ImGui::GetCursorScreenPos();
+                drawBindingChip(ImGui::GetWindowDrawList(), binding, type, min, height);
+                const float width = bindingChipWidth(binding, type, height);
+                ImGui::PopFont();
+                ImGui::Dummy(ImVec2(width, height));
+            }
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(what);
+        };
+        row({SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK}, "Open or close this menu");
+        row({SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}, "Previous or next page", "/");
+        row({SDL_GAMEPAD_BUTTON_EAST}, "Back");
+        row({SDL_GAMEPAD_BUTTON_WEST}, "Clear a button in Buttons and Keys");
         ImGui::EndTable();
     }
     ImGui::Dummy(ImVec2(0.0f, em(0.4f)));

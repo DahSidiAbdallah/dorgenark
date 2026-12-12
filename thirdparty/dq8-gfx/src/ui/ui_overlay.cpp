@@ -323,6 +323,7 @@ bool Overlay::handleEvent(const SDL_Event &event) {
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         m_lastInputPad = true;
+        m_lastPad = event.gbutton.which;
         if (gamepadShortcut(event.gbutton))
             return true;
         break;
@@ -394,11 +395,24 @@ bool Overlay::gamepadShortcut(const SDL_GamepadButtonEvent &event) {
     }
     if (button != SDL_GAMEPAD_BUTTON_BACK && button != SDL_GAMEPAD_BUTTON_START)
         return false;
-    SDL_Gamepad *gamepad = SDL_GetGamepadFromID(event.which);
-    const SDL_GamepadButton other = button == SDL_GAMEPAD_BUTTON_BACK ? SDL_GAMEPAD_BUTTON_START
-                                                                      : SDL_GAMEPAD_BUTTON_BACK;
-    if (!gamepad || !SDL_GetGamepadButton(gamepad, other))
+    // Together means one while the other is down, on any controller (Steam shows one pad as
+    // two), or just after it: two thumbs seldom land or lift at once.
+    constexpr Uint64 kTogether = 250u * SDL_NS_PER_MS;
+    const bool start = button == SDL_GAMEPAD_BUTTON_START;
+    const Uint64 at = event.timestamp, before = m_pairDown[start ? 1 : 0];
+    m_pairDown[start ? 0 : 1] = at;
+    // Both can land between two frames: each then finds the other down, and the second
+    // would undo the first.
+    if (m_pairToggled != 0u && at - m_pairToggled < kTogether)
+        return true;
+    bool together = before != 0u && at - before < kTogether;
+    for (const auto &controller : m_backend.padInput().controllers())
+        if (SDL_Gamepad *gamepad = SDL_GetGamepadFromID(controller.id))
+            together = together || SDL_GetGamepadButton(gamepad, start ? SDL_GAMEPAD_BUTTON_BACK : SDL_GAMEPAD_BUTTON_START);
+    if (!together)
         return false;
+    m_pairToggled = at;
+    m_pairDown[0] = m_pairDown[1] = 0u;
     toggleMenu(true);
     return true;
 }
@@ -1079,9 +1093,21 @@ bool Overlay::padInUse() const {
 }
 
 SDL_GamepadType Overlay::displayedControllerType() const {
-    if (const int prompts = settingValue("input_prompts"); prompts == 1 || prompts == 2)
-        return prompts == 1 ? SDL_GAMEPAD_TYPE_XBOXONE : SDL_GAMEPAD_TYPE_PS5;
+    const int prompts = settingValue("input_prompts");
+    if (prompts == 1)
+        return SDL_GAMEPAD_TYPE_XBOXONE;
     const auto controllers = m_backend.padInput().controllers();
+    if (prompts == 2) {
+        // The marks of the PlayStation pad there is; without one, the PS2's, as in the game.
+        for (const auto &controller : controllers)
+            if (controller.type == SDL_GAMEPAD_TYPE_PS4 || controller.type == SDL_GAMEPAD_TYPE_PS5)
+                return controller.type;
+        return SDL_GAMEPAD_TYPE_PS3;
+    }
+    // Of several, the one last used.
+    for (const auto &controller : controllers)
+        if (controller.active && controller.id == m_lastPad)
+            return controller.type;
     for (const auto &controller : controllers)
         if (controller.active)
             return controller.type;

@@ -271,6 +271,10 @@ public:
     void render(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, uint32_t width,
                 uint32_t height) override;
     bool wantsFrames() override;
+    // Whether a controller is what the player holds, or the prompts are set to one.
+    bool padInUse() const;
+    // The kind of controller the hints show.
+    SDL_GamepadType displayedControllerType() const;
     bool capturesInput() const override;
     SDL_GPUTexture *previewTarget(uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint32_t &w,
                                   uint32_t &h) override;
@@ -358,6 +362,12 @@ private:
     // Event side.
     bool hotkey(const SDL_KeyboardEvent &key);
     bool gamepadShortcut(const SDL_GamepadButtonEvent &button);
+    // When Start and Select last went down, and when the two last opened or closed the
+    // launcher, in SDL's nanoseconds.
+    Uint64 m_pairDown[2] = {0u, 0u};
+    Uint64 m_pairToggled = 0u;
+    SDL_JoystickID m_lastPad = 0u;
+    SDL_Joystick *m_scriptPad = nullptr; // the test script's
     bool captureEvent(const SDL_Event &event);
     // Back, one level at a time.
     void backOut();
@@ -368,7 +378,6 @@ private:
     void feedGamepad();
     void rememberNavigation();
     // A controller's buttons in the hints: the last input was one's, or the prompts are set so.
-    bool padInUse() const;
     // A controller button as the controller in use labels it ("B", "Circle").
     std::string padButtonName(SDL_GamepadButton button) const;
     void drawQuitPrompt();
@@ -441,7 +450,6 @@ private:
     bool canPause() const { return static_cast<bool>(m_host.setPaused); }
     bool canChangeSpeed() const { return static_cast<bool>(m_host.setSpeed); }
     std::string speedLabel(float speed) const;
-    SDL_GamepadType displayedControllerType() const;
     double now() const;
 
     gfx::SdlGpuBackend &m_backend;

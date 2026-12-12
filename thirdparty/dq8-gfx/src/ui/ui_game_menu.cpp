@@ -1191,8 +1191,8 @@ void Overlay::drawToasts() {
         // The keys or buttons themselves, as they are on what is in hand; else a small picture.
         float lead = 17.0f;
         if (toast.menuKeys)
-            lead = drawKeyOn(c, keys[0], 0.0f, 0.0f, 15.0f, false) + c.textWidth(between, 14.0f) +
-                   drawKeyOn(c, keys[1], 0.0f, 0.0f, 15.0f, false) + 14.0f;
+            lead = drawKeyOn(c, keys[0], 0.0f, 0.0f, 17.0f, false) + c.textWidth(between, 14.0f) +
+                   drawKeyOn(c, keys[1], 0.0f, 0.0f, 17.0f, false) + 14.0f;
         const float natural = c.textWidth(toast.text.c_str(), 16.0f);
         const float room = c.wide - kLead - lead - 30.0f;
         const float size = natural > room ? 16.0f * room / natural : 16.0f;
@@ -1202,10 +1202,10 @@ void Overlay::drawToasts() {
         drawPlate(c, x, y, w, kTall, true, false, alpha);
         float at = x + kLead;
         if (toast.menuKeys) {
-            at += drawKeyOn(c, keys[0], at, middle, 15.0f, true, alpha) + 4.0f;
+            at += drawKeyOn(c, keys[0], at, middle, 17.0f, true, alpha) + 4.0f;
             c.text(at, middle, between, faded(kLetter, alpha), 14.0f);
             at += c.textWidth(between, 14.0f) + 4.0f;
-            at += drawKeyOn(c, keys[1], at, middle, 15.0f, true, alpha) + 6.0f;
+            at += drawKeyOn(c, keys[1], at, middle, 17.0f, true, alpha) + 6.0f;
         } else {
             drawIcon(c.list, toast.icon, c.at(at + 6.0f, middle), 13.0f * c.sy, faded(IM_COL32(248, 206, 112, 255), alpha));
             at += lead;

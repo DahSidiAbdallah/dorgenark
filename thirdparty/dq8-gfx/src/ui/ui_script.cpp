@@ -164,6 +164,21 @@ void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
             event.key.down = down;
             SDL_PushEvent(&event);
         }
+    } else if (command == "vpad") {
+        // A controller that isn't there, of a kind: "vpad xbox", "vpad ps5", "vpad ps4".
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"); // the test's window is hidden
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.vendor_id = first == "xbox" ? 0x045E : 0x054C;
+        desc.product_id = first == "xbox" ? 0x02EA : first == "ps4" ? 0x09CC : 0x0CE6;
+        m_scriptPad = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&desc));
+    } else if (command == "press" || command == "release") {
+        // Its buttons: "press start back".
+        for (const std::string &name : step.arguments)
+            SDL_SetJoystickVirtualButton(m_scriptPad, SDL_GetGamepadButtonFromString(name.c_str()), command == "press");
     } else if (command == "screenshot") {
         takeScreenshot(first == "menu");
     } else if (command == "notify") {

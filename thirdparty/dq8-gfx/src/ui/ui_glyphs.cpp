@@ -220,12 +220,12 @@ void stick(ImDrawList *list, ImVec2 c, float size, char side, int direction, ImU
     arrow(list, ImVec2(c.x + offsets[direction].x, c.y + offsets[direction].y), size * 0.2f, direction, color);
 }
 
-enum class Family { Xbox, Xbox360, PlayStation, PlayStation5, Nintendo, GameCube };
+enum class Family { Xbox, Xbox360, PlayStationOld, PlayStation, PlayStation5, Nintendo, GameCube };
 
 Family familyOf(SDL_GamepadType type) {
     switch (type) {
     case SDL_GAMEPAD_TYPE_XBOX360: return Family::Xbox360;
-    case SDL_GAMEPAD_TYPE_PS3:
+    case SDL_GAMEPAD_TYPE_PS3: return Family::PlayStationOld; // Start and Select, as the PS2's
     case SDL_GAMEPAD_TYPE_PS4: return Family::PlayStation;
     case SDL_GAMEPAD_TYPE_PS5: return Family::PlayStation5;
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
@@ -239,7 +239,7 @@ Family familyOf(SDL_GamepadType type) {
     }
 }
 
-bool playStation(Family family) { return family == Family::PlayStation || family == Family::PlayStation5; }
+bool playStation(Family family) { return family == Family::PlayStationOld || family == Family::PlayStation || family == Family::PlayStation5; }
 bool nintendo(Family family) { return family == Family::Nintendo || family == Family::GameCube; }
 
 const char *buttonText(SDL_GamepadButton button, Family family) {
@@ -250,9 +250,9 @@ const char *buttonText(SDL_GamepadButton button, Family family) {
     case SDL_GAMEPAD_BUTTON_LEFT_STICK: return ps ? "L3" : "LS";
     case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return ps ? "R3" : "RS";
     case SDL_GAMEPAD_BUTTON_BACK:
-        return family == Family::PlayStation5 ? "Create" : ps ? "Share" : nin ? "-" : family == Family::Xbox360 ? "Back" : "View";
+        return family == Family::PlayStationOld ? "Select" : family == Family::PlayStation5 ? "Create" : ps ? "Share" : nin ? "-" : family == Family::Xbox360 ? "Back" : "View";
     case SDL_GAMEPAD_BUTTON_START:
-        return ps ? "Options" : nin ? "+" : family == Family::Xbox360 ? "Start" : "Menu";
+        return family == Family::PlayStationOld ? "Start" : ps ? "Options" : nin ? "+" : family == Family::Xbox360 ? "Start" : "Menu";
     case SDL_GAMEPAD_BUTTON_GUIDE: return ps ? "PS" : nin ? "Home" : "Guide";
     case SDL_GAMEPAD_BUTTON_MISC1: return family == Family::PlayStation5 ? "Mic" : nin ? "Capture" : "Share";
     case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "Touchpad";
@@ -366,7 +366,58 @@ ImU32 letterColor(SDL_GamepadButtonLabel label, Family family) {
     }
 }
 
-enum class ChipKind { Empty, Text, Key, ArrowKey, Face, Letter, Dpad, Stick };
+// The marks on the two middle buttons, where the controller has marks and not words.
+enum class Mark { None, Menu, View, Options, Create };
+
+Mark markOf(SDL_GamepadButton button, Family family) {
+    const bool start = button == SDL_GAMEPAD_BUTTON_START;
+    if (!start && button != SDL_GAMEPAD_BUTTON_BACK)
+        return Mark::None;
+    if (family == Family::Xbox || family == Family::Xbox360)
+        return start ? Mark::Menu : Mark::View;
+    if (family == Family::PlayStation5)
+        return start ? Mark::Options : Mark::Create;
+    return Mark::None;
+}
+
+// Round and dark with a light rim, as the game's own prompts draw them; the DualSense's
+// are narrow and upright, their mark above them.
+void markButton(ImDrawList *list, Mark mark, ImVec2 c, float size, float alpha) {
+    const ImU32 cap = IM_COL32(38, 38, 42, static_cast<int>(255 * alpha)), rim = IM_COL32(200, 200, 206, static_cast<int>(255 * alpha));
+    const ImU32 ink = IM_COL32(235, 235, 238, static_cast<int>(255 * alpha));
+    const float pen = std::max(1.0f, size / 12.0f);
+    const auto at = [&](float x, float y) { return ImVec2(c.x + (x - 0.5f) * size, c.y + (y - 0.5f) * size); };
+    if (mark == Mark::Menu || mark == Mark::View) {
+        list->AddCircleFilled(c, size * 0.5f, cap);
+        list->AddCircle(c, size * 0.5f - 0.5f, rim, 0, std::max(1.0f, size / 18.0f));
+        if (mark == Mark::Menu) {
+            for (const float y : {0.35f, 0.5f, 0.65f})
+                list->AddLine(at(0.3f, y), at(0.7f, y), ink, pen);
+            return;
+        }
+        // Two windows, the front one hiding the back one's corner.
+        list->PathLineTo(at(0.37f, 0.54f));
+        list->PathLineTo(at(0.28f, 0.54f));
+        list->PathLineTo(at(0.28f, 0.31f));
+        list->PathLineTo(at(0.58f, 0.31f));
+        list->PathLineTo(at(0.58f, 0.39f));
+        list->PathStroke(ink, pen);
+        list->AddRect(at(0.42f, 0.45f), at(0.73f, 0.69f), ink, 0.0f, pen);
+        return;
+    }
+    list->AddRectFilled(at(0.36f, 0.4f), at(0.64f, 1.0f), cap, size * 0.14f);
+    list->AddRect(at(0.36f, 0.4f), at(0.64f, 1.0f), rim, size * 0.14f, std::max(1.0f, size / 18.0f));
+    if (mark == Mark::Options) {
+        for (const float y : {0.03f, 0.15f, 0.27f})
+            list->AddLine(at(0.3f, y), at(0.7f, y), ink, pen * 0.9f);
+        return;
+    }
+    list->AddLine(at(0.5f, 0.0f), at(0.5f, 0.26f), ink, pen);
+    list->AddLine(at(0.24f, 0.08f), at(0.35f, 0.29f), ink, pen);
+    list->AddLine(at(0.76f, 0.08f), at(0.65f, 0.29f), ink, pen);
+}
+
+enum class ChipKind { Empty, Text, Key, ArrowKey, Face, Letter, Dpad, Stick, Marked };
 struct Chip {
     ChipKind kind = ChipKind::Empty;
     std::string text;
@@ -374,6 +425,7 @@ struct Chip {
     PadInput face = PadInput::Count;
     ImU32 color = palette::kText;
     char side = 'L';
+    Mark mark = Mark::None;
 };
 
 Chip describe(const PadBinding &binding, SDL_GamepadType type) {
@@ -399,6 +451,8 @@ Chip describe(const PadBinding &binding, SDL_GamepadType type) {
             }
         } else if ((chip.direction = dpadDirection(button)) >= 0) {
             chip.kind = ChipKind::Dpad;
+        } else if ((chip.mark = markOf(button, family)) != Mark::None) {
+            chip.kind = ChipKind::Marked;
         } else {
             chip.kind = ChipKind::Text;
             chip.text = buttonText(button, family);
@@ -700,6 +754,9 @@ void drawBindingChip(ImDrawList *list, const PadBinding &binding, SDL_GamepadTyp
             list->AddText(ImGui::GetFont(), font, placed.at, withAlpha(chip.color, alpha), chip.text.c_str());
         break;
     }
+    case ChipKind::Marked:
+        markButton(list, chip.mark, c, height, alpha);
+        break;
     case ChipKind::Dpad:
         dpad(list, c, height * 0.92f, chip.direction, text, IM_COL32(255, 255, 255, static_cast<int>(52 * alpha)));
         break;
@@ -755,6 +812,7 @@ std::string bindingLabel(const PadBinding &binding, SDL_GamepadType type) {
 const char *controllerFamilyName(SDL_GamepadType type) {
     switch (familyOf(type)) {
     case Family::Xbox360: return "Xbox 360";
+    case Family::PlayStationOld:
     case Family::PlayStation: return "PlayStation";
     case Family::PlayStation5: return "DualSense";
     case Family::Nintendo: return "Nintendo Switch";

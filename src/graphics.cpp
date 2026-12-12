@@ -306,6 +306,11 @@ void updateButtonGlyphs(dq8::gfx::SdlGpuBackend &backend)
                 break;
             }
         }
+        // Of several, the one last used, as in the launcher.
+        if (active && g_menu)
+        {
+            type = g_menu->displayedControllerType();
+        }
         // Always Xbox: with the keyboard or a PlayStation pad too, named as
         // an Xbox pad bound the same way.
         if (prompts == 1)
@@ -593,11 +598,11 @@ bool SDLCALL countMarkKeys(void *, SDL_Event *event)
 
 // Start and Select together open the launcher, and a thumb is seldom on both in the same
 // instant: a controller's first of the two waits a moment for the other, so that opening the
-// launcher doesn't open the game's menu or its map as well. Let go sooner, it counts as a tap.
+// launcher doesn't open the game's menu or its map as well. Let go meanwhile, it counts as a tap.
 void holdMenuPair(dq8::gfx::SdlGpuBackend &backend, uint32_t &held, uint32_t &pressed)
 {
     using Clock = std::chrono::steady_clock;
-    constexpr auto kWait = std::chrono::milliseconds(80);
+    constexpr auto kWait = std::chrono::milliseconds(120);
     struct Button
     {
         uint32_t bit; // the PS2 pad's own
@@ -605,7 +610,7 @@ void holdMenuPair(dq8::gfx::SdlGpuBackend &backend, uint32_t &held, uint32_t &pr
         Clock::time_point since{};
     };
     static Button buttons[] = {{0x0008u}, {0x0001u}}; // Start, Select
-    bool pad = false;
+    bool pad = g_menu && g_menu->padInUse();
     for (const auto &controller : backend.padInput().controllers())
     {
         SDL_Gamepad *gamepad = SDL_GetGamepadFromID(controller.id);
@@ -634,7 +639,7 @@ void holdMenuPair(dq8::gfx::SdlGpuBackend &backend, uint32_t &held, uint32_t &pr
         }
         held &= ~bit;
         pressed &= ~bit;
-        if (!down || now - button.since >= kWait)
+        if (now - button.since >= kWait)
         {
             button.waiting = false;
             pressed |= bit;
