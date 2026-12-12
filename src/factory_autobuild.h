@@ -16,8 +16,15 @@ class PS2Runtime;
 // FactoryProduceCheck, which would ask for the machines to be ready, instead
 // asks for the materials and for room in the bag. Plans stay as the game gives
 // them, a material short names itself only if the plan names it, and with this
-// off the Factory is the game's. With nothing to lay out, setting a plan does not
-// offer a layout template.
+// off the Factory is the game's.
+//
+// Picking a plan also puts its factory on the floor, in place of what stood there and of
+// the game's offer of a layout template: the layouts are worked out beforehand by the
+// game's own rules (tools/factory/make_layouts.py, factory_layouts.inc), one for each way
+// the plans' materials meet, and laid as the game lays a saved one, so each would also
+// succeed run by hand. A material the bag lacks leaves its table bare; one the plan does not
+// name says nothing. Opening the Factory, or ending a production, fills the tables again,
+// but only over a layout of ours: one changed by hand is left alone.
 //
 // It speaks in the Factory's own notice window (FactoryMenuShowNotice, 0x4EA590,
 // closed with Cross or Circle, the button tags drawn as the controller's

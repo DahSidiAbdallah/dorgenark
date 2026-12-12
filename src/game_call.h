@@ -21,7 +21,8 @@ inline uint32_t callScratch(const R5900Context *ctx)
 // Runs a game function to its end from a hook, on a copy of the hook's context, as the
 // game's own run loop would: an indirect call (jalr) or a scheduler checkpoint inside it
 // comes back here with the next pc set, and is resumed until the function returns to us
-// (pc 0). Arguments go in a0..t3 (at most eight); `stackArguments` are the ones past those,
+// (pc 0); each turn of a loop may be such a checkpoint (clearing the Factory takes over
+// 100,000). Arguments go in a0..t3 (at most eight); `stackArguments` are the ones past those,
 // written where the callee finds them (its caller's sp+0, +8, ...). The callee's frame is
 // made 0x400 below the hook's sp. Returns v0.
 inline uint32_t callGame(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t function,
@@ -48,7 +49,7 @@ inline uint32_t callGame(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *ru
     set(29, sp);
     set(31, 0u);
     local.pc = function;
-    for (int step = 0; step < 100000 && local.pc != 0u; ++step)
+    for (int step = 0; step < 10000000 && local.pc != 0u; ++step)
     {
         if (!runtime->hasFunction(local.pc))
         {

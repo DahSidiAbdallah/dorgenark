@@ -4,9 +4,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #include <smmintrin.h>
 
+#include "game_call.h"
 #include "overlay/overlay_manager.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
@@ -95,6 +97,47 @@ constexpr uint32_t kStackCount = 0x14u;
 // An item's name.
 constexpr uint32_t kItemName = 0xCu;
 
+// The floor: what is on it, its conveyors' and machines' groups (how many of each stand
+// on it and where), its sockets' cords, and the calls that clear it and lay a saved one.
+constexpr uint32_t kFloorClearAll = 0x00501150u;
+constexpr uint32_t kLayoutLoad = 0x00503050u;
+constexpr uint32_t kFloorDef = 0x234u;
+// Its two grids (cells, then width and height), machines' and cords': a cell is three
+// halves, the last the way its part faces and, set by a production, that it is in use.
+constexpr uint32_t kFineGrid = 0x294u;
+constexpr uint32_t kGrid = 0x2A0u;
+constexpr uint32_t kGridWidth = 0x2A4u;
+constexpr uint32_t kCellBytes = 6u;
+constexpr uint32_t kCellFacing = 0x4u;
+constexpr uint16_t kCellInUse = 0x8000u;
+constexpr uint32_t kCordCount = 0x2B0u;
+constexpr uint32_t kPartGroups = 0xD4u;
+constexpr uint32_t kPartGroupCount = 0xD8u;
+constexpr uint32_t kGroupStride = 0x68u;
+constexpr uint32_t kGroupType = 0x4u;
+constexpr uint32_t kGroupPlaced = 0xCu;
+constexpr uint32_t kGroupObjects = 0x10u;
+constexpr uint32_t kObjectStride = 0x40u;
+constexpr uint32_t kObjectFacing = 0x26u;
+constexpr uint32_t kObjectCells = 0x30u;
+constexpr int16_t kLayoutVersion = 100;
+constexpr uint32_t kLayoutBytes = 0xC00u; // as the save keeps one
+// An item's kind, which machine it goes through (item +4).
+constexpr uint32_t kItemKind = 0x4u;
+constexpr uint32_t kPlanType = 0x2u;
+
+// A plan's factory, by how its materials meet and their kinds: C, D, E and B each go
+// through a machine of their own, M (metal) is melted, pressed and cooled. The data at
+// `at`: the parts (how many; column, row, part << 2 | facing), each material's table
+// (column, row), the cords (how many; socket, corners, their column and row).
+struct Layout
+{
+    int type;
+    const char *kinds;
+    uint32_t at;
+};
+#include "factory_layouts.inc"
+
 PS2Runtime::RecompiledFunction g_menuStateMain = nullptr;
 PS2Runtime::RecompiledFunction g_menuOpen = nullptr;
 PS2Runtime::RecompiledFunction g_produceCheck = nullptr;
@@ -112,6 +155,11 @@ bool g_noticeWaiting = false;
 uint32_t g_lastButtons = 0u;
 // The plan built, until its materials are consumed.
 uint32_t g_builtPlan = 0u;
+// A plan was just picked: its factory goes up in place of what stands there. A
+// production is over: the tables are filled again.
+bool g_planPicked = false;
+bool g_refill = false;
+uint32_t g_layout = 0u;
 
 // Our notice, in guest memory: a line break is the game's own, as in its
 // longer notices (FontMapAsciiChar).
@@ -251,6 +299,212 @@ bool hasMaterials(uint8_t *rdram, uint32_t plan)
     return true;
 }
 
+// Our factory for a plan, or null.
+const Layout *layoutOf(const uint8_t *rdram, uint32_t plan)
+{
+    int16_t type = -1, rowCount = 0;
+    uint32_t rows = 0u;
+    if (!read(rdram, plan + kPlanType, type) || !read(rdram, plan + kRowCount, rowCount) ||
+        !read(rdram, plan + kRows, rows) || rowCount < 1 || rowCount > kMaxRows)
+    {
+        return nullptr;
+    }
+    char kinds[kMaxRows + 1] = {};
+    for (int index = 0; index < rowCount; ++index)
+    {
+        uint32_t item = 0u;
+        int16_t kind = 0;
+        if (!read(rdram, rows + static_cast<uint32_t>(index) * kRowStride, item) ||
+            !read(rdram, item + kItemKind, kind) || kind < 0x44C || kind > 0x450)
+        {
+            return nullptr;
+        }
+        kinds[index] = "CDEMB"[kind - 0x44C];
+    }
+    for (const Layout &layout : kLayouts)
+    {
+        if (layout.type == type && std::strcmp(layout.kinds, kinds) == 0)
+        {
+            return &layout;
+        }
+    }
+    return nullptr;
+}
+
+// What stands on the floor, beside a layout: nothing, the layout's own parts, or others.
+enum class Standing
+{
+    nothing,
+    ours,
+    others
+};
+
+Standing standing(const uint8_t *rdram, uint32_t factory, const Layout &layout)
+{
+    uint32_t groups = 0u, groupCount = 0u;
+    if (!read(rdram, factory + kPartGroups, groups) || !read(rdram, factory + kPartGroupCount, groupCount))
+    {
+        return Standing::others;
+    }
+    const uint8_t *data = kLayoutData + layout.at;
+    const int parts = *data++;
+    int placed = 0, same = 0;
+    for (uint32_t index = 0u; index < groupCount && index < 32u; ++index)
+    {
+        const uint32_t group = groups + index * kGroupStride;
+        int16_t type = 0, count = 0;
+        uint32_t objects = 0u;
+        if (!read(rdram, group + kGroupType, type) || !read(rdram, group + kGroupPlaced, count) ||
+            !read(rdram, group + kGroupObjects, objects))
+        {
+            return Standing::others;
+        }
+        for (int which = 0; which < count; ++which)
+        {
+            const uint32_t object = objects + static_cast<uint32_t>(which) * kObjectStride;
+            int16_t x = 0, y = 0;
+            uint8_t facing = 0u;
+            read(rdram, object + kObjectCells, x);
+            read(rdram, object + kObjectCells + 2u, y);
+            read(rdram, object + kObjectFacing, facing);
+            ++placed;
+            for (int part = 0; part < parts; ++part)
+            {
+                const uint8_t *at = data + part * 3;
+                if (at[0] == x && at[1] == y && at[2] == (type << 2 | (facing & 3)))
+                {
+                    ++same;
+                    break;
+                }
+            }
+        }
+    }
+    return placed == 0 ? Standing::nothing : placed == parts && same == parts ? Standing::ours : Standing::others;
+}
+
+// The plan's factory on the floor, as laid by hand: the machines its materials need, the
+// conveyors between them, a cord to each, and on the tables what the bag has of each
+// material, a table bare while it has none (or while a material the plan doesn't name is
+// short: the table would tell). Over a factory of the player's own only when `replace`.
+void layOut(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t factory, uint32_t plan, bool replace)
+{
+    const Layout *layout = layoutOf(rdram, plan);
+    uint32_t request = 1u, floor = 0u, rows = 0u;
+    int16_t width = 0, cords = 0, floorId = 0, planId = 0, rowCount = 0;
+    if (!layout || g_layout == 0u || !read(rdram, factory + kRequest, request) || static_cast<int32_t>(request) > 0 ||
+        !read(rdram, factory + kFloorDef, floor) || !read(rdram, floor, floorId) ||
+        !read(rdram, factory + kGridWidth, width) || width != 16 || !read(rdram, factory + kCordCount, cords) ||
+        cords != 24 || !read(rdram, plan, planId) || !read(rdram, plan + kRowCount, rowCount) ||
+        !read(rdram, plan + kRows, rows) ||
+        (!replace && standing(rdram, factory, *layout) == Standing::others))
+    {
+        return;
+    }
+    // As the game saves one (FactoryLayoutSave): a head, then the parts, the cords and
+    // the tables, each from a multiple of four.
+    std::vector<uint8_t> blob(16, 0u);
+    const auto put16 = [&blob](size_t at, int value) {
+        const int16_t half = static_cast<int16_t>(value);
+        std::memcpy(blob.data() + at, &half, sizeof(half));
+    };
+    const auto add16 = [&blob, &put16](int value) {
+        blob.resize(blob.size() + 2u);
+        put16(blob.size() - 2u, value);
+    };
+    const auto align = [&blob]() { blob.resize((blob.size() + 3u) & ~size_t{3}); };
+    const uint8_t *data = kLayoutData + layout->at;
+    const int parts = *data++;
+    blob.insert(blob.end(), data, data + parts * 3);
+    data += parts * 3;
+    align();
+    const uint8_t *const tables = data;
+    data += rowCount * 2;
+    const int wires = *data++;
+    for (int wire = 0; wire < wires; ++wire)
+    {
+        // The sockets are four rows of six: along the top, the bottom, the left, the right.
+        constexpr int kAlong[6] = {10, 13, 16, 31, 34, 37};
+        const int socket = *data++;
+        const int along = kAlong[socket % 6], side = socket / 6;
+        int x = side == 0 || side == 1 ? along : side == 2 ? 1 : 46;
+        int y = side == 0 ? 1 : side == 1 ? 46 : along;
+        add16(socket);
+        const size_t countAt = blob.size();
+        add16(0);
+        add16(0); // the socket's own point, not read
+        int points = 1;
+        for (int corners = *data++; corners > 0; --corners, data += 2)
+        {
+            while (x != data[0] || y != data[1])
+            {
+                x += (data[0] > x) - (data[0] < x);
+                y += (data[1] > y) - (data[1] < y);
+                blob.push_back(static_cast<uint8_t>(x));
+                blob.push_back(static_cast<uint8_t>(y));
+                ++points;
+            }
+        }
+        put16(countAt, points);
+        align();
+    }
+    int filled = 0;
+    for (int index = 0; index < rowCount; ++index)
+    {
+        const uint32_t row = rows + static_cast<uint32_t>(index) * kRowStride;
+        uint32_t item = 0u;
+        int16_t id = -1, needed = 0;
+        uint8_t flags = 0u;
+        if (!read(rdram, row, item) || !read(rdram, item, id) || !read(rdram, row + kRowNeeded, needed) ||
+            !read(rdram, row + kRowFlags, flags))
+        {
+            continue;
+        }
+        const int have = inBag(rdram, id);
+        if (have <= 0 || (have < needed && !(flags & kRowNamed)))
+        {
+            continue;
+        }
+        add16(id);
+        add16(needed);
+        blob.push_back(tables[index * 2]);
+        blob.push_back(tables[index * 2 + 1]);
+        ++filled;
+    }
+    align();
+    if (blob.size() > kLayoutBytes)
+    {
+        return;
+    }
+    put16(0, kLayoutVersion);
+    put16(2, floorId);
+    put16(4, wires);
+    put16(6, parts);
+    put16(8, filled);
+    put16(10, planId);
+    std::memcpy(rdram + (g_layout & 0x1FFFFFFFu), blob.data(), blob.size());
+    // Clearing takes the marks of use off cell by cell as it lifts the parts, and a part
+    // beside a cell still marked stays (FactoryPartLift): all of them off first.
+    for (const uint32_t grid : {kGrid, kFineGrid})
+    {
+        uint32_t cells = 0u;
+        int16_t across = 0, down = 0;
+        read(rdram, factory + grid, cells);
+        read(rdram, factory + grid + 4u, across);
+        read(rdram, factory + grid + 6u, down);
+        for (int cell = 0; cell < across * down; ++cell)
+        {
+            const uint32_t at = cells + static_cast<uint32_t>(cell) * kCellBytes + kCellFacing;
+            uint16_t facing = 0u;
+            if (read(rdram, at, facing) && (facing & kCellInUse))
+            {
+                write(rdram, at, static_cast<uint16_t>(facing & ~kCellInUse));
+            }
+        }
+    }
+    rg::callGame(rdram, ctx, runtime, kFloorClearAll, {factory});
+    rg::callGame(rdram, ctx, runtime, kLayoutLoad, {factory, g_layout, kLayoutBytes});
+}
+
 void menuStateMain(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     uint32_t factory = 0u, screen = 0u, plan = 0u;
@@ -290,11 +544,19 @@ void menuStateMain(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 showNotice(rdram, ctx);
                 return;
             }
-            if (plan != g_lastPlan)
+            if (on && plan != 0u && g_refill)
+            {
+                layOut(rdram, ctx, runtime, factory, plan, false);
+            }
+            g_refill = false;
+            if (plan != g_lastPlan || g_planPicked)
             {
                 g_lastPlan = plan;
+                const bool picked = g_planPicked;
+                g_planPicked = false;
                 if (on && plan != 0u)
                 {
+                    layOut(rdram, ctx, runtime, factory, plan, picked);
                     if (hasMaterials(rdram, plan))
                     {
                         setText(rdram, "You have everything for this plan.\nChoose Run to build it.");
@@ -342,7 +604,7 @@ void produceCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     ctx->pc = kInvHasRoom;
 }
 
-// With nothing to lay out, closing "has been set" does not ask about a template:
+// The plan's factory goes up by itself (layOut), so closing "has been set" does not ask about a template:
 // it closes as answering No to that would. a0 the plans screen.
 void planCancel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -352,6 +614,7 @@ void planCancel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         dialog == kDialogPlanSet)
     {
         write(rdram, screen + kPlanDialog, kDialogTemplate);
+        g_planPicked = true;
     }
     g_planCancel(rdram, ctx, runtime);
 }
@@ -399,6 +662,7 @@ void produceConsume(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         }
     }
     g_builtPlan = 0u;
+    g_refill = true;
     g_produceConsume(rdram, ctx, runtime);
 }
 
@@ -407,6 +671,7 @@ void menuOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_lastPlan = 0u;
     g_noticeWaiting = false;
     g_builtPlan = 0u;
+    g_planPicked = g_refill = false;
     g_menuOpen(rdram, ctx, runtime);
 }
 
@@ -427,6 +692,7 @@ void msgTableLookup(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void install(PS2Runtime &runtime)
 {
     g_text = runtime.guestCalloc(1, kTextBytes);
+    g_layout = runtime.guestCalloc(1, kLayoutBytes);
     if (const char *value = std::getenv("RG_FACTORY_AUTOBUILD"))
     {
         g_enabled.store(*value != '0', std::memory_order_relaxed);

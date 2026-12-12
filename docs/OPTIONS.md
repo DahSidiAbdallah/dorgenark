@@ -106,7 +106,7 @@ The numbers are against the game's own, 1.0x.
 | Option | |
 |---|---|
 | Items never run out | Using an item, in battle, the menus, the Revelation Flow or the Factory, leaves as many as before. Getting items still adds to them; selling keeps them too. |
-| Factory Autobuild | On by default; Square on the Factory's main menu turns it on and off too. With a production plan picked and its materials in the bag, Run succeeds: no parts, routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. |
+| Factory Autobuild | On by default; Square on the Factory's main menu turns it on and off too. With a production plan picked and its materials in the bag, Run succeeds: no parts, routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. Picking a plan also builds its factory on the floor, machines, conveyors, power and materials, in place of what stood there; a table stays empty while its material is missing. |
 | Easy Insector care | On by default. Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up their life; their hungry marker always shows. The game also tells you when a trap has caught something, and why a spot won't take a trap. |
 | Battle hints | On by default. When your attack lands for no damage, the battle's message window says what to try: a Charge Attack or a Jump Attack. |
 | Gun auto-reload | On by default. A gun that runs out reloads three times as fast, with no limit on reloads in a battle. |
