@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -83,12 +84,8 @@ void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
     const bool on = first != "off";
     std::fprintf(stderr, "[ui] script frame %llu, %.1f s: %s %s\n", static_cast<unsigned long long>(frame),
                  now() - m_scriptStart, command.c_str(), joined(step.arguments).c_str());
-    static constexpr const char *kPages[] = {"display", "sound", "controls", "game",
-                                             "language", "textures", "interface", "bestiary", "achievements"};
-    static constexpr SettingsPage kPageValues[] = {SettingsPage::Display, SettingsPage::Sound, SettingsPage::Controls,
-                                                   SettingsPage::Game, SettingsPage::Language, SettingsPage::Textures,
-                                                   SettingsPage::Interface, SettingsPage::Bestiary,
-                                                   SettingsPage::Achievements};
+    static constexpr const char *kViews[] = {"bindings", "achievements", "bestiary", "shortcuts", "about"};
+    static constexpr View kViewValues[] = {View::Bindings, View::Achievements, View::Bestiary, View::Shortcuts, View::About};
     static constexpr const char *kAspects[] = {"auto", "4:3", "16:9", "native", "stretch"};
     static constexpr gfx::SdlGpuAspect kAspectValues[] = {gfx::SdlGpuAspect::Auto, gfx::SdlGpuAspect::Standard,
                                                           gfx::SdlGpuAspect::Wide, gfx::SdlGpuAspect::Native,
@@ -99,23 +96,30 @@ void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
     static constexpr const char *kSides[] = {"black", "blurred", "image"};
     static constexpr gfx::SdlGpuSides kSidesValues[] = {gfx::SdlGpuSides::Black, gfx::SdlGpuSides::Blurred,
                                                         gfx::SdlGpuSides::Image};
-    SettingsPage page{};
+    View view{};
     // Settings the script changes are saved as the menu's own changes are.
     static constexpr const char *kSaved[] = {"aspect", "filter", "sides", "integer", "scale", "fps", "speed"};
     if (std::find(std::begin(kSaved), std::end(kSaved), command) != std::end(kSaved))
         markDirty();
     if (command == "menu") {
         setMenuOpen(on);
-    } else if (command == "settings" && pick(first, kPages, kPageValues, page)) {
-        openSettings(page);
+    } else if (command == "settings") {
+        // The launcher's page of that name, and the row there, from 1.
+        for (size_t page = 0; page < m_host.menuPages.size(); ++page) {
+            std::string name = m_host.menuPages[page].name;
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+            if (name == first) {
+                setMenuOpen(true);
+                showPage(static_cast<int>(page));
+                m_rowIndex = step.arguments.size() > 1 ? std::atoi(step.arguments[1].c_str()) - 1 : 0;
+            }
+        }
+    } else if (command == "set" && step.arguments.size() > 1) {
+        setSettingValue(first, std::atoi(step.arguments[1].c_str()));
+    } else if (command == "view" && pick(first, kViews, kViewValues, view)) {
+        openView(view);
     } else if (command == "bindings") {
         showBindings(first == "keyboard");
-    } else if (command == "show") {
-        showMenu(joined(step.arguments).c_str());
-    } else if (command == "about") {
-        openAbout();
-    } else if (command == "shortcuts") {
-        openShortcuts();
     } else if (command == "stats") {
         m_statsOpen = on;
     } else if (command == "pad") {

@@ -872,6 +872,8 @@ DiscCache &discCache()
             if ((name.rfind("chara\\mob\\", 0) == 0 && name.size() > 4 &&
                  name.compare(name.size() - 4, 4, ".chr") == 0) ||
                 name == "menu\\rc\\menu_static_img_en.pac" ||
+                name == "menu\\rc\\menu_static_img2_en.pac" || name == "menu\\rc\\main_menu_img2_en.pac" ||
+                name == "meswin\\fontset_main_en.pak" ||
                 name == "rc\\param\\purpose\\btl_recorder_2_en.pac" || name == "rc\\param\\param_2_en.pac" ||
                 (name.rfind("rc\\param\\planet\\", 0) == 0 && name.size() > 9u && name.compare(name.size() - 9u, 9u, "_2_en.pac") == 0) ||
                 name.rfind("rc\\param\\purpose\\gama_2_", 0) == 0)

@@ -104,6 +104,12 @@ public:
     virtual bool wantsFrames() = 0;
     // True while the game must read an idle pad.
     virtual bool capturesInput() const = 0;
+    // A texture of the overlay's, w by h, to have the game's picture in as well before
+    // render(), or null (Rogue Galaxy: added). `width` by `height` is the picture's size in
+    // the window.
+    virtual SDL_GPUTexture *previewTarget(uint32_t, uint32_t, SDL_GPUTextureFormat, uint32_t &, uint32_t &) {
+        return nullptr;
+    }
 };
 
 struct SdlGpuCapture {

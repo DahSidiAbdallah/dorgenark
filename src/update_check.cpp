@@ -20,8 +20,11 @@ namespace
 {
 
 constexpr const wchar_t *kHost = L"api.github.com";
-constexpr const wchar_t *kPath = L"/repos/victor-takai/rogue-galaxy-recomp/releases?per_page=10";
-constexpr const char *kReleasePage = "https://github.com/victor-takai/rogue-galaxy-recomp/releases/tag/";
+// Desert Claw has no releases of its own yet, and another project's would replace it: with no
+// path the check is never made, and the settings have no row for it. With a page, the path is
+// L"/repos/<owner>/<name>/releases?per_page=10", the page below its ".../releases/tag/".
+constexpr const wchar_t *kPath = L"";
+constexpr const char *kReleasePage = "";
 // Long enough for the menu to have applied its settings, and for the game's
 // first loading to be under way.
 constexpr auto kDelay = std::chrono::seconds(4);
@@ -164,6 +167,10 @@ bool isNewer(const std::string &tag, const std::string &current)
 
 void start(const char *current)
 {
+    if (kPath[0] == L'\0')
+    {
+        return;
+    }
     // RG_UPDATE_AS=VERSION checks as that version, to see the notice.
     if (const char *as = std::getenv("RG_UPDATE_AS"); as && *as)
     {

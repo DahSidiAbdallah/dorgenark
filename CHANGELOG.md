@@ -4,6 +4,12 @@
 
 ### New
 
+- The name is Desert Claw, with a logo of its own; the program to start is
+  `Desert Claw.exe`.
+- A new launcher in the game's own menu look, its pictures and letters read
+  from your disc: F1, Esc or Start + Select, over the running game. It and the
+  game's Settings show one list and share their values, the game's own ten
+  settings included. Esc no longer works as Circle; Backspace does.
 - What the Japanese Director's Cut changed in battles, which the US
   release did not get, as three options (Game, off by default, from the
   next start):

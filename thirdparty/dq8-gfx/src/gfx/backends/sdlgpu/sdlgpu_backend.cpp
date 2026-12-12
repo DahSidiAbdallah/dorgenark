@@ -1406,7 +1406,7 @@ struct SdlGpuBackend::Impl {
         uint32_t width = 0u, height = 0u;
         SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID;
     };
-    ScratchTexture sharpTexture, compositeTexture, captureTexture, fsrTexture;
+    ScratchTexture sharpTexture, compositeTexture, captureTexture, fsrTexture, hiddenTexture;
     // FSR 1 (Rogue Galaxy: added): whether the last picture was enlarged on
     // both sides, and whether its passes failed (no SPIR-V, as on Metal),
     // for the menu to say when it cannot act.
@@ -5044,6 +5044,22 @@ struct SdlGpuBackend::Impl {
         }
         // Also when minimised, so an idle overlay does not retry every pump.
         lastShown = std::chrono::steady_clock::now();
+        // A hidden test window (DQ8_GFX_HIDDEN_WINDOW) has no swapchain image: the menu and
+        // its captures are drawn into a picture of the window's size instead.
+        static const bool hiddenRun = [] {
+            const char *value = std::getenv("DQ8_GFX_HIDDEN_WINDOW");
+            return value && *value && *value != '0';
+        }();
+        if (hiddenRun && !swapchain) {
+            int w = 0, h = 0;
+            SDL_GetWindowSizeInPixels(window, &w, &h);
+            if (w > 0 && h > 0 && ensureScratch(hiddenTexture, uint32_t(w), uint32_t(h),
+                                                SDL_GetGPUSwapchainTextureFormat(device.handle(), window))) {
+                swapchain = hiddenTexture.texture;
+                swapchainWidth = uint32_t(w);
+                swapchainHeight = uint32_t(h);
+            }
+        }
         if (!swapchain || swapchainWidth == 0u || swapchainHeight == 0u) {
             // Minimised or otherwise unavailable this frame; nothing to show.
             if (!submitAfterPending([&] { return SDL_SubmitGPUCommandBuffer(commands); }))
@@ -5119,6 +5135,13 @@ struct SdlGpuBackend::Impl {
         };
         if (capture && !capture->withOverlay)
             copyOut(rect);
+        if (overlay && slot) {
+            uint32_t w = 0u, h = 0u;
+            if (SDL_GPUTexture *preview = overlay->previewTarget(
+                    rect.width, rect.height, SDL_GetGPUSwapchainTextureFormat(device.handle(), window), w, h))
+                blitRegion(commands, slot->texture, pictureRegion(*slot), preview, {0u, 0u, w, h},
+                           SDL_GPU_FILTER_LINEAR, SDL_GPU_LOADOP_DONT_CARE);
+        }
         if (overlay)
             overlay->render(commands, target, swapchainWidth, swapchainHeight);
         if (capture && capture->withOverlay)
@@ -5774,7 +5797,7 @@ SdlGpuBackend::~SdlGpuBackend() {
             SDL_ReleaseGPUTransferBuffer(m_impl->device.handle(), m_impl->feedbackUpload);
         if (m_impl->presentUpload)
             SDL_ReleaseGPUTexture(m_impl->device.handle(), m_impl->presentUpload);
-        for (auto *scratch : {&m_impl->sharpTexture, &m_impl->compositeTexture, &m_impl->captureTexture,
+        for (auto *scratch : {&m_impl->hiddenTexture, &m_impl->sharpTexture, &m_impl->compositeTexture, &m_impl->captureTexture,
                               &m_impl->fsrTexture, &m_impl->roundTrip.copy})
             m_impl->releaseScratch(*scratch);
         for (auto &level : m_impl->blurLevels)

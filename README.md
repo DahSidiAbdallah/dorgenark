@@ -1,4 +1,8 @@
-# Rogue Galaxy Recompiled
+<p align="center"><img src="docs/logo.png" width="180" alt="Desert Claw"></p>
+
+# Desert Claw
+
+Built on [Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp), by victor-takai.
 
 **Rogue Galaxy** (Level-5 / SCE, PlayStation 2) as a native Windows game: a
 static recompilation of the USA release (SCUS-97490), built on
@@ -50,7 +54,7 @@ connection and your own uncompressed `.iso` of Rogue Galaxy USA
 2. Extract it to a short path, such as `C:\`.
 3. Double-click `Install.bat` and choose your disc image.
 4. Wait about 20 minutes on a fast PC, up to an hour on a slower one.
-5. Play with `Rogue Galaxy.exe`.
+5. Play with `Desert Claw.exe`.
 
 To update later, double-click `Update.bat`.
 
@@ -65,7 +69,7 @@ Keyboard or gamepad (PlayStation layout).
 |---|---|
 | Left stick | W A S D |
 | D-pad | Arrow keys |
-| ✕ / ○ / ▢ / △ | X or Space / C or Esc / Z / V |
+| ✕ / ○ / ▢ / △ | X or Space / C or Backspace / Z / V |
 | L1 / R1 / L2 / R2 | Q / E / Left Shift / Right Shift |
 | L3 / R3 | R / F |
 | Start / Select | Enter / Tab |
@@ -73,18 +77,15 @@ Keyboard or gamepad (PlayStation layout).
 
 F11 or Alt+Enter toggles fullscreen. F12 takes a screenshot.
 
-### The F1 menu
+### The launcher
 
-**F1** (or the Guide button, or Back+Start) opens the menu: display, sound,
-controls, the game options, Language (the text's language, the undub) and
-Textures. Most game options are also on the game's own Settings screen
-(System > Settings). Every option and where it is:
-[docs/OPTIONS.md](docs/OPTIONS.md).
+**F1**, **Esc**, or **Start + Select** together on a controller shows and hides
+it, drawn over the game in the game's own menu look; the game keeps running
+behind it. Its pages hold the same settings as the game's own Settings screen
+(System > Settings, or Options on the title): a change in one shows in the
+other. Every option: [docs/OPTIONS.md](docs/OPTIONS.md).
 
-With a controller: ✕ opens a page, ○ goes back, △ reaches the menu bar,
-L1 and R1 turn the pages.
-
-<p align="center"><img src="docs/images/menu-game.jpg" width="70%" alt="The F1 menu's Game page"></p>
+<p align="center"><img src="docs/images/menu-game.jpg" width="70%" alt="The launcher"></p>
 
 ## More
 

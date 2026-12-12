@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rogue Galaxy Recompiled: disc and recompiler-input tooling.
+"""Desert Claw: disc and recompiler-input tooling.
 
     python setup.py verify   --iso "Rogue Galaxy (USA).iso" [--full]
     python setup.py extract  --iso "Rogue Galaxy (USA).iso" [--out disc] [--force]
@@ -884,7 +884,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     run_step("build the game", ["cmake", "--build", str(GAME_BUILD)])
     make_help_sheets()
     make_map_icons()
-    print(f"built {GAME_BUILD / 'src' / 'roguegalaxy.exe'}; start it with \"Rogue Galaxy.exe\"")
+    print(f"built {GAME_BUILD / 'src' / 'roguegalaxy.exe'}; start it with \"Desert Claw.exe\"")
     return 0
 
 
@@ -935,7 +935,7 @@ def cmd_portable(args: argparse.Namespace) -> int:
     """The built game in a folder of its own, to copy to another machine (a Steam Deck, through Proton)."""
     out = Path(args.out).resolve()
     game_dir = GAME_BUILD / "src"
-    launcher = ROOT / "Rogue Galaxy.exe"
+    launcher = ROOT / "Desert Claw.exe"
     disc = ROOT / "disc"
     for needed in (game_dir / "roguegalaxy.exe", launcher, disc / "manifest.json"):
         if not needed.is_file():
@@ -955,7 +955,7 @@ def cmd_portable(args: argparse.Namespace) -> int:
     if (ROOT / "borders").is_dir():
         shutil.copytree(ROOT / "borders", out / "borders")
     print(f"done: {out}\n"
-          "On a Steam Deck: copy the folder over, add \"Rogue Galaxy.exe\" to Steam as a non-Steam game, and in its "
+          "On a Steam Deck: copy the folder over, add \"Desert Claw.exe\" to Steam as a non-Steam game, and in its "
           "Properties > Compatibility force a Proton version. It starts in fullscreen there.")
     return 0
 
@@ -1008,7 +1008,7 @@ def cmd_install(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Rogue Galaxy Recompiled: disc and recompiler-input tooling")
+    ap = argparse.ArgumentParser(description="Desert Claw: disc and recompiler-input tooling")
     ap.add_argument("--version", default=DEFAULT_VERSION, help=f"config/<version> to use (default {DEFAULT_VERSION})")
     sub = ap.add_subparsers(dest="command", required=True)
 

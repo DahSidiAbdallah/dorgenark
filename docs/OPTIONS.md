@@ -1,44 +1,21 @@
 # Options
 
-<p align="center"><img src="images/menu-game.jpg" width="70%" alt="The F1 menu's Game page"></p>
+<p align="center"><img src="images/menu-game.jpg" width="70%" alt="The launcher"></p>
 
-**F1** opens a menu bar at the top of the window: Rogue Galaxy (About,
-Quit), Game (pause, fast-forward, mute, screenshots), Settings, View
-(fullscreen, the frame-rate counter) and Help. The Guide button, or
-Back+Start, opens the Settings window at once; L1 and R1 turn its pages.
+**F1**, **Esc**, the Guide button or **Start + Select** together opens the
+launcher, and closes it again. The game is not paused. Up and down choose a
+row, left and right change it, L1 and R1 (Q and E) turn the pages, ○ (Esc)
+goes back; the mouse works too. The buttons shown are those of the controller
+in use, or of Controls > Prompts.
 
-With only a controller (the menu names its buttons as the controller does:
-A and ✕ are the same button, B and ○, X and ▢, Y and △):
+Its pages: **Game** (the game's own ten settings, kept in the save),
+**Display**, **View**, **Sound**, **Controls**, **Feel**, **Gameplay**,
+**Extras** and **System** (with the achievements, the bestiary, the shortcuts,
+About and Quit). The game's own Settings screen has the same pages, from the
+same list (`src/settings_list.cpp`), and the two share their values.
 
-- In the page list, A or Right goes into the page; moving along the list
-  shows each page.
-- B comes back one level at a time: out of a slider, a list or the menu
-  bar, then from the page to the page list, and from the page list to the
-  game.
-- Y reaches the menu bar at the top. L1 and R1 turn the pages, the left
-  stick moves like the D-pad and the right stick scrolls.
-- A strip along the bottom of the window names the buttons for where the
-  cursor is.
-- "Quit game", at the end of the page list, asks first, as does the menu
-  bar's Quit.
-- On Controls, X clears a binding. While one is being set, a tap of B binds
-  B and holding it cancels.
-
-Settings has seven pages, written here as F1 > Settings > Game and so on:
-
-- **Display**: window or fullscreen, vertical sync, internal resolution
-  (2x by default), aspect ratio, scaling filter, **Borders**, what fills
-  the sides of a 4:3 picture (black, the picture blurred, or your own image
-  from the `borders` folder), integer scaling, and **Sharper picture**,
-  which drops the PS2's line blending (it only blurs on a monitor).
-- **Sound**: volume and muting.
-- **Controls**: controller and keyboard remapping, dead zones.
-- **Game**: the game options below.
-- **Language**: the text's language and the undub, [below](#language).
-- **Textures**: a switch for each texture pack found
-  ([TEXTURE_PACKS.md](TEXTURE_PACKS.md)).
-- **Interface**: the menu's size, notifications, pause and fast-forward,
-  the frame-rate counter.
+The tables below say what each option does; some were named or grouped
+differently in the project this one is built on.
 
 | Key | |
 |---|---|
@@ -52,7 +29,7 @@ Settings has seven pages, written here as F1 > Settings > Game and so on:
 
 ## Game options
 
-F1 > Settings > Game, in these sections:
+In these groups:
 
 **Camera and view**
 

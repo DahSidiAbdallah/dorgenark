@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "game_options.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
@@ -195,6 +196,10 @@ void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t port = getRegU32(ctx, 4);
     const uint32_t data = getRegU32(ctx, 6) & 0x1FFFFFFFu;
     g_scePadRead(rdram, ctx, runtime);
+    if (port == 0u)
+    {
+        rg::gameoptions::tick(rdram, ctx, runtime);
+    }
     if (port != 0u || data == 0u || data + 8u > PS2_RAM_SIZE)
     {
         return;

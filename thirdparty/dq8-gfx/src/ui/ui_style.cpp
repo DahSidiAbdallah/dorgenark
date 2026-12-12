@@ -1,6 +1,7 @@
 #include "ui/ui_style.h"
 
 #include <cmath>
+#include <cstring>
 
 // Roboto Medium, from Dear ImGui's misc/fonts, embedded at build time.
 extern const unsigned char kUiFontData[];
@@ -23,6 +24,22 @@ ImFont *loadFonts() {
                                           static_cast<int>(kUiFontData_size), kBaseFontSize, &config);
 }
 
+ImFont *addGameFont(std::vector<uint8_t> font) {
+    ImGuiIO &io = ImGui::GetIO();
+    void *bytes = IM_ALLOC(font.size()); // the atlas's to free
+    std::memcpy(bytes, font.data(), font.size());
+    ImFont *game = io.Fonts->AddFontFromMemoryTTF(bytes, static_cast<int>(font.size()), kBaseFontSize);
+    if (!game)
+        return nullptr;
+    ImFontConfig rest;
+    rest.FontDataOwnedByAtlas = false;
+    rest.MergeMode = true;
+    io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(kUiFontData), static_cast<int>(kUiFontData_size),
+                                   kBaseFontSize, &rest);
+    io.FontDefault = game;
+    return game;
+}
+
 void applyStyle(float scale) {
     ImGuiStyle style;
     ImGui::StyleColorsDark(&style);
@@ -39,10 +56,10 @@ void applyStyle(float scale) {
     style.PopupBorderSize = 2.0f;
     style.FrameBorderSize = 0.0f;
     style.TabBorderSize = 0.0f;
-    style.WindowRounding = 10.0f;
+    style.WindowRounding = 6.0f;
     style.ChildRounding = 8.0f;
-    style.FrameRounding = 7.0f;
-    style.PopupRounding = 9.0f;
+    style.FrameRounding = 4.0f;
+    style.PopupRounding = 5.0f;
     style.ScrollbarRounding = 8.0f;
     style.GrabRounding = 7.0f;
     style.TabRounding = 7.0f;
@@ -69,29 +86,29 @@ void applyStyle(float scale) {
     c[ImGuiCol_ScrollbarBg] = rgba(0, 0, 0, 0.0f);
     c[ImGuiCol_ScrollbarGrab] = rgba(255, 255, 255, 0.18f);
     c[ImGuiCol_ScrollbarGrabHovered] = rgba(255, 255, 255, 0.28f);
-    c[ImGuiCol_ScrollbarGrabActive] = rgba(244, 203, 82, 0.70f);
+    c[ImGuiCol_ScrollbarGrabActive] = rgba(248, 206, 112, 0.70f);
     c[ImGuiCol_CheckMark] = color(palette::kGold);
     c[ImGuiCol_SliderGrab] = color(palette::kGold);
     c[ImGuiCol_SliderGrabActive] = rgba(255, 224, 130, 1.0f);
     c[ImGuiCol_Button] = rgba(255, 255, 255, 0.08f);
-    c[ImGuiCol_ButtonHovered] = rgba(110, 140, 255, 0.30f);
-    c[ImGuiCol_ButtonActive] = rgba(110, 140, 255, 0.45f);
-    c[ImGuiCol_Header] = rgba(110, 140, 255, 0.22f);
-    c[ImGuiCol_HeaderHovered] = rgba(110, 140, 255, 0.30f);
-    c[ImGuiCol_HeaderActive] = rgba(110, 140, 255, 0.42f);
+    c[ImGuiCol_ButtonHovered] = rgba(60, 130, 200, 0.30f);
+    c[ImGuiCol_ButtonActive] = rgba(60, 130, 200, 0.45f);
+    c[ImGuiCol_Header] = rgba(60, 130, 200, 0.22f);
+    c[ImGuiCol_HeaderHovered] = rgba(60, 130, 200, 0.30f);
+    c[ImGuiCol_HeaderActive] = rgba(60, 130, 200, 0.42f);
     c[ImGuiCol_Separator] = rgba(255, 255, 255, 0.16f);
-    c[ImGuiCol_SeparatorHovered] = rgba(244, 203, 82, 0.60f);
+    c[ImGuiCol_SeparatorHovered] = rgba(248, 206, 112, 0.60f);
     c[ImGuiCol_SeparatorActive] = color(palette::kGold);
     c[ImGuiCol_ResizeGrip] = rgba(255, 255, 255, 0.0f);
-    c[ImGuiCol_ResizeGripHovered] = rgba(244, 203, 82, 0.40f);
-    c[ImGuiCol_ResizeGripActive] = rgba(244, 203, 82, 0.70f);
+    c[ImGuiCol_ResizeGripHovered] = rgba(248, 206, 112, 0.40f);
+    c[ImGuiCol_ResizeGripActive] = rgba(248, 206, 112, 0.70f);
     c[ImGuiCol_InputTextCursor] = color(palette::kGold);
     c[ImGuiCol_Tab] = rgba(255, 255, 255, 0.05f);
-    c[ImGuiCol_TabHovered] = rgba(110, 140, 255, 0.30f);
-    c[ImGuiCol_TabSelected] = rgba(244, 203, 82, 0.20f);
+    c[ImGuiCol_TabHovered] = rgba(60, 130, 200, 0.30f);
+    c[ImGuiCol_TabSelected] = rgba(248, 206, 112, 0.20f);
     c[ImGuiCol_TabSelectedOverline] = color(palette::kGold);
     c[ImGuiCol_TabDimmed] = rgba(255, 255, 255, 0.04f);
-    c[ImGuiCol_TabDimmedSelected] = rgba(244, 203, 82, 0.14f);
+    c[ImGuiCol_TabDimmedSelected] = rgba(248, 206, 112, 0.14f);
     c[ImGuiCol_PlotLines] = color(palette::kGold);
     c[ImGuiCol_PlotHistogram] = color(palette::kGold);
     c[ImGuiCol_TableHeaderBg] = rgba(255, 255, 255, 0.05f);
@@ -100,9 +117,9 @@ void applyStyle(float scale) {
     c[ImGuiCol_TableRowBg] = rgba(0, 0, 0, 0.0f);
     c[ImGuiCol_TableRowBgAlt] = rgba(255, 255, 255, 0.025f);
     c[ImGuiCol_TextLink] = color(palette::kSky);
-    c[ImGuiCol_TextSelectedBg] = rgba(244, 203, 82, 0.30f);
+    c[ImGuiCol_TextSelectedBg] = rgba(248, 206, 112, 0.30f);
     // Softer than the cursor, which already marks the focused entry in menus.
-    c[ImGuiCol_NavCursor] = rgba(244, 203, 82, 0.55f);
+    c[ImGuiCol_NavCursor] = rgba(248, 206, 112, 0.55f);
     c[ImGuiCol_ModalWindowDimBg] = rgba(0, 0, 10, 0.55f);
 
     style.FontSizeBase = kBaseFontSize;

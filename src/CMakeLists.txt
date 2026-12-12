@@ -104,6 +104,7 @@ add_executable(roguegalaxy
     instant_text.cpp
     bestiary.cpp
     fast_travel.cpp
+    game_options.cpp
     bounty_places.cpp
     bounty_hints.cpp
     skip_ability_scene.cpp
@@ -118,6 +119,7 @@ add_executable(roguegalaxy
     alchemax_preview.cpp
     alchemax_almanac.cpp
     items_menu.cpp
+    menu_art.cpp
     menu_equip.cpp
     mouse_control.cpp
     party_tactics.cpp
@@ -144,6 +146,7 @@ add_executable(roguegalaxy
     save_anywhere.cpp
     update_check.cpp
     scene_timing.cpp
+    settings_list.cpp
     settings_pages.cpp
     sharp_letters.cpp
     shop_prices.cpp
@@ -267,16 +270,16 @@ if(WIN32)
         set(rg_game_resources "${CMAKE_CURRENT_BINARY_DIR}/game_resources.res")
         add_custom_command(OUTPUT "${rg_game_resources}"
             COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/launcher/make_resources.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/rogue-galaxy.ico"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/desert-claw.ico"
                     "${CMAKE_CURRENT_SOURCE_DIR}/roguegalaxy.manifest" "${rg_game_resources}"
-            DEPENDS launcher/make_resources.py launcher/rogue-galaxy.ico roguegalaxy.manifest
+            DEPENDS launcher/make_resources.py launcher/desert-claw.ico roguegalaxy.manifest
             VERBATIM)
         set_source_files_properties("${rg_game_resources}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
         target_sources(roguegalaxy PRIVATE "${rg_game_resources}")
     endif()
 endif()
 
-# "Rogue Galaxy.exe", the launcher to double-click: debug\RogueGalaxy.bat's
+# "Desert Claw.exe", the launcher to double-click: debug\RogueGalaxy.bat's
 # work without its terminal (launcher/launcher.c). It goes to the
 # repository's folder; the batch file keeps the terminal for the other
 # debug\ launchers and for runs from a terminal. Plain C linked statically, so it
@@ -290,16 +293,16 @@ if(WIN32)
         set(rg_launcher_resources "${CMAKE_CURRENT_BINARY_DIR}/launcher_resources.res")
         add_custom_command(OUTPUT "${rg_launcher_resources}"
             COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/launcher/make_resources.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/rogue-galaxy.ico"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/desert-claw.ico"
                     "${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher.manifest" "${rg_launcher_resources}"
-            DEPENDS launcher/make_resources.py launcher/rogue-galaxy.ico launcher/launcher.manifest
+            DEPENDS launcher/make_resources.py launcher/desert-claw.ico launcher/launcher.manifest
             VERBATIM)
         set_source_files_properties("${rg_launcher_resources}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
         list(APPEND rg_launcher_sources "${rg_launcher_resources}")
     endif()
     add_executable(rg_launcher WIN32 ${rg_launcher_sources})
     set_target_properties(rg_launcher PROPERTIES
-        OUTPUT_NAME "Rogue Galaxy"
+        OUTPUT_NAME "Desert Claw"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
     if(MINGW)
         target_link_options(rg_launcher PRIVATE -static)

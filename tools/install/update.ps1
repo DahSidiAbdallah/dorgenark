@@ -1,4 +1,4 @@
-# Rogue Galaxy Recompiled: the updater behind Update.bat.
+# Desert Claw: the updater behind Update.bat.
 #
 # Brings a folder that Install.bat built to the newest release and rebuilds
 # what changed. It asks GitHub for the releases (one request, nothing sent
@@ -26,6 +26,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Desert Claw has no download page yet, and the releases asked for below are the project's it
+# is built on, which would replace it: without a file of its own there is nothing to bring.
+if (-not $Zip) {
+    Write-Host "Desert Claw has no updates to download yet."
+    exit 0
+}
 if (-not $Root) { $Root = Join-Path $PSScriptRoot "..\.." }
 $Root = (Resolve-Path -LiteralPath $Root).Path.TrimEnd("\")
 $System32 = Join-Path $env:SystemRoot "System32"
@@ -342,7 +348,7 @@ function Remove-Stale([hashtable]$Delivered) {
 function Main {
     try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
     try { Start-Transcript -LiteralPath (Join-Path $Root "update.log") -Force | Out-Null } catch { }
-    Write-Host "Rogue Galaxy Recompiled: update" -ForegroundColor Green
+    Write-Host "Desert Claw: update" -ForegroundColor Green
     Write-Host "Brings this folder to the newest release and rebuilds what changed:"
     Write-Host "  $Root"
 

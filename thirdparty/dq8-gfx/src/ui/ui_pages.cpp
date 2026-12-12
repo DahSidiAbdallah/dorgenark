@@ -34,82 +34,9 @@ namespace {
 using gfx::PadInput;
 
 constexpr const char *kTimes = "\xC3\x97"; // U+00D7, spelled out for compilers without /utf-8
-constexpr const char *kPageNames[] = {"Display", "Sound", "Controls", "Game", "Language", "Textures", "Interface",
-                                      "Bestiary", "Achievements"};
-constexpr Icon kPageIcons[] = {Icon::Display, Icon::Sound, Icon::Controls, Icon::Disc, Icon::Info, Icon::Folder,
-                               Icon::Interface, Icon::Crown, Icon::Check};
 constexpr const char *kProjectUrl = "https://github.com/victor-takai/rogue-galaxy-recomp";
-constexpr const char *kIssuesUrl = "https://github.com/victor-takai/rogue-galaxy-recomp/issues";
-
-constexpr ImGuiWindowFlags kDialogFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
-                                          ImGuiWindowFlags_AlwaysAutoResize;
 
 ImVec4 color(ImU32 packed) { return ImGui::ColorConvertU32ToFloat4(packed); }
-
-// A setting that does nothing now, given the line that says what would make
-// it work (null while it works): what is drawn while this lives is greyed
-// out, and the line goes under it (Rogue Galaxy: added; from upstream).
-class Blocked {
-public:
-    explicit Blocked(const char *reason) : m_reason(reason) { ImGui::BeginDisabled(reason != nullptr); }
-    ~Blocked() {
-        ImGui::EndDisabled();
-        if (m_reason) {
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextColored(color(palette::kWarn), "%s", m_reason);
-            ImGui::PopTextWrapPos();
-        }
-    }
-    Blocked(const Blocked &) = delete;
-    Blocked &operator=(const Blocked &) = delete;
-
-private:
-    const char *m_reason;
-};
-
-// A round "x" in a window's corner, for the mouse: keyboard and controller
-// close with Back, and the cursor would otherwise start on it.
-bool closeButton(const char *id) {
-    const float size = ImGui::GetFrameHeight();
-    const ImVec2 pos = ImGui::GetCursorScreenPos();
-    const bool pressed = ImGui::InvisibleButton(id, ImVec2(size, size));
-    const ImVec2 center(pos.x + size * 0.5f, pos.y + size * 0.5f);
-    ImDrawList *list = ImGui::GetWindowDrawList();
-    if (ImGui::IsItemHovered())
-        list->AddCircleFilled(center, size * 0.5f, palette::kHover);
-    drawIcon(list, Icon::Close, center, size * 0.62f,
-             ImGui::IsItemHovered() ? palette::kText : palette::kTextMuted);
-    return pressed;
-}
-
-// A window's title row: icon, title, and a close button at the right end.
-void dialogHeader(Icon kind, const char *title, bool *open) {
-    icon(kind, em(1.4f), palette::kGold);
-    ImGui::SameLine(0.0f, em(0.6f));
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.3f);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(title);
-    ImGui::PopFont();
-    if (open) {
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::GetFrameHeight());
-        if (closeButton("##close"))
-            *open = false;
-    }
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, at.y + em(0.15f)),
-                                        ImVec2(at.x + ImGui::GetContentRegionAvail().x, at.y + em(0.15f)),
-                                        withAlpha(palette::kGold, 0.35f), 1.0f);
-    ImGui::Dummy(ImVec2(0.0f, em(0.5f)));
-}
-
-void centerNextWindow() {
-    const ImGuiViewport *viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
-                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
-                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-}
 
 // `joiner` sits between the keys: "+" for a chord, "/" for either of them.
 void shortcutRow(const char *const *keys, int count, const char *what, const char *joiner = "+") {
@@ -143,606 +70,6 @@ std::string conflictWith(const gfx::PadConfig &config, PadInput input, bool keyb
     return {};
 }
 } // namespace
-
-void Overlay::drawSettingsWindow() {
-    ImGuiContext &g = *ImGui::GetCurrentContext();
-    const ImGuiViewport *viewport = ImGui::GetMainViewport();
-    const ImVec2 area = viewport->WorkSize;
-    const ImVec2 size(std::min(area.x - em(2.0f), em(54.0f)), std::min(area.y - em(2.0f), em(37.0f)));
-    centerNextWindow();
-    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
-    if (m_focusSettings) {
-        ImGui::SetNextWindowFocus();
-        m_focusSettings = false;
-    }
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(1.2f), em(1.0f)));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                                   ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
-                                   ImGuiWindowFlags_NoScrollWithMouse;
-    if (beginWindow("Settings##dq8", nullptr, flags)) {
-        dialogHeader(Icon::Gear, "Settings", &m_settingsOpen);
-        // The controller's buttons along the bottom edge while one is in use.
-        const float hints = padInUse() ? ImGui::GetFrameHeight() + em(1.2f) : 0.0f;
-        const int count = static_cast<int>(SettingsPage::Count);
-
-        // The page list and the page are apart for keyboard and controller:
-        // the cursor stays in one until Right or A takes it into the page, and
-        // Left at the page's edge or Back brings it out. Moving along the
-        // list shows each page.
-        const float navWidth = em(12.5f);
-        ImGui::BeginChild("##nav", ImVec2(navWidth, -hints), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-        m_listPane = ImGui::GetCurrentWindow();
-        const bool inList = g.NavWindow == m_listPane;
-        const bool follow = inList && g.NavCursorVisible && !m_focusList;
-        for (int page = 0; page < count; ++page) {
-            const auto which = static_cast<SettingsPage>(page);
-            if (navItem(kPageNames[page], kPageIcons[page], m_page == which)) {
-                m_page = which;
-                // Chosen with A or Enter rather than a click: on into it.
-                if (g.NavCursorVisible)
-                    m_focusPage = true;
-            } else if (follow && m_page != which && ImGui::IsItemFocused()) {
-                m_page = which;
-            }
-            if (m_focusList && m_page == which) {
-                ImGui::FocusItem();
-                if (padInUse())
-                    ImGui::SetNavCursorVisible(true);
-                m_focusList = false;
-            }
-        }
-        // A way out for a player with only a controller, asked first.
-        if (navItem("Quit game", Icon::Close, false))
-            m_quitAsk = true;
-        if (inList && !m_focusPage &&
-            (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) || ImGui::IsKeyPressed(ImGuiKey_RightArrow, false))) {
-            // Nothing lies right of the list in it; the request would only
-            // find the page's items once the page has the focus.
-            ImGui::NavMoveRequestCancel();
-            m_focusPage = true;
-        }
-        const float footer = ImGui::GetTextLineHeightWithSpacing() * 2.0f;
-        if (ImGui::GetContentRegionAvail().y > footer) {
-            ImGui::SetCursorPosY(ImGui::GetWindowHeight() - footer);
-            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.84f);
-            mutedText("Rogue Galaxy Recompiled %s", m_host.version.c_str());
-            mutedText("Changes save automatically");
-            ImGui::PopFont();
-        }
-        ImGui::EndChild();
-
-        ImGui::SameLine(0.0f, em(0.8f));
-        const ImVec2 rule = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(rule.x, rule.y),
-                                            ImVec2(rule.x, rule.y + ImGui::GetContentRegionAvail().y - hints),
-                                            IM_COL32(255, 255, 255, 34), 1.0f);
-        ImGui::SetCursorScreenPos(ImVec2(rule.x + em(0.9f), rule.y));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        // One window a page, so each keeps its own scroll and cursor.
-        ImGui::PushID(static_cast<int>(m_page));
-        ImGui::BeginChild("##page", ImVec2(0.0f, -hints), ImGuiChildFlags_None);
-        ImGui::PopStyleVar();
-        m_pagePane = ImGui::GetCurrentWindow();
-        if (m_focusPage) {
-            // Back where it was in this page, or on its first item.
-            ImGui::FocusWindow(m_pagePane);
-            ImGui::NavInitWindow(m_pagePane, false);
-            ImGui::SetNavCursorVisible(true);
-            m_focusPage = false;
-        }
-        // Leaves room for the scrollbar without the page touching it.
-        ImGui::PushItemWidth(-em(0.6f));
-        ImGui::Indent(em(0.1f));
-        switch (m_page) {
-        case SettingsPage::Display: drawDisplayPage(); break;
-        case SettingsPage::Sound: drawSoundPage(); break;
-        case SettingsPage::Controls: drawControlsPage(); break;
-        case SettingsPage::Game: drawGamePage(); break;
-        case SettingsPage::Language: drawLanguagePage(); break;
-        case SettingsPage::Textures: drawTexturesPage(); break;
-        case SettingsPage::Interface: drawInterfacePage(); break;
-        case SettingsPage::Bestiary: drawBestiaryPage(); break;
-        case SettingsPage::Achievements: drawAchievementsPage(); break;
-        case SettingsPage::Count: break;
-        }
-        ImGui::Unindent(em(0.1f));
-        ImGui::PopItemWidth();
-        ImGui::Dummy(ImVec2(0.0f, em(0.5f)));
-        ImGui::EndChild();
-        ImGui::PopID(); // the ID stack is the settings window's again
-        const bool inPage = g.NavWindow == m_pagePane;
-        // Left with nothing further left in the page: back to the list.
-        if (inPage && g.NavMoveDir == ImGuiDir_Left && ImGui::NavMoveRequestButNoResultYet()) {
-            ImGui::NavMoveRequestCancel();
-            m_focusList = true;
-        }
-
-        // L1 and R1 turn the pages, as in the game's own menus; not while a
-        // slider is held (they speed it up and slow it down) or a list is open.
-        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive() &&
-            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
-            const int turn = ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)   ? count - 1
-                             : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1
-                                                                              : 0;
-            if (turn != 0) {
-                m_page = static_cast<SettingsPage>((static_cast<int>(m_page) + turn) % count);
-                // The cursor stays on its side: in the new page, or on its entry.
-                if (inPage)
-                    m_focusPage = true;
-                else
-                    m_focusList = true;
-            }
-        }
-        if (hints > 0.0f)
-            drawPadHints(hints);
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-}
-
-void Overlay::drawPadHints(float height) {
-    const ImGuiContext &g = *ImGui::GetCurrentContext();
-    const SDL_GamepadType type = displayedControllerType();
-    struct Hint {
-        SDL_GamepadButton first;
-        SDL_GamepadButton second; // SDL_GAMEPAD_BUTTON_INVALID for none
-        const char *text;
-    };
-    constexpr SDL_GamepadButton kNone = SDL_GAMEPAD_BUTTON_INVALID;
-    std::vector<Hint> hints;
-    const bool inPage = g.NavWindow && m_pagePane && g.NavWindow->RootWindowForNav == m_pagePane;
-    if (ImGui::IsAnyItemActive()) {
-        hints = {{SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "Adjust"},
-                 {SDL_GAMEPAD_BUTTON_SOUTH, kNone, "Done"}};
-    } else if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
-        hints = {{SDL_GAMEPAD_BUTTON_SOUTH, kNone, "Choose"}, {SDL_GAMEPAD_BUTTON_EAST, kNone, "Close"}};
-    } else if (g.NavLayer == ImGuiNavLayer_Menu) {
-        hints = {{SDL_GAMEPAD_BUTTON_SOUTH, kNone, "Open"}, {SDL_GAMEPAD_BUTTON_EAST, kNone, "Back"}};
-    } else if (inPage) {
-        hints = {{SDL_GAMEPAD_BUTTON_SOUTH, kNone, "Select"}, {SDL_GAMEPAD_BUTTON_EAST, kNone, "Back"}};
-        if (m_page == SettingsPage::Controls)
-            hints.push_back({SDL_GAMEPAD_BUTTON_WEST, kNone, "Clear a binding"});
-        hints.push_back({SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "Page"});
-        hints.push_back({SDL_GAMEPAD_BUTTON_NORTH, kNone, "Top bar"});
-    } else {
-        hints = {{SDL_GAMEPAD_BUTTON_SOUTH, kNone, "Open"},
-                 {SDL_GAMEPAD_BUTTON_EAST, kNone, "Back to the game"},
-                 {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "Page"},
-                 {SDL_GAMEPAD_BUTTON_NORTH, kNone, "Top bar"}};
-    }
-
-    ImDrawList *list = ImGui::GetWindowDrawList();
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float right = at.x + ImGui::GetContentRegionAvail().x;
-    list->AddLine(ImVec2(at.x, at.y), ImVec2(right, at.y), IM_COL32(255, 255, 255, 34), 1.0f);
-    const float chip = std::floor(ImGui::GetFrameHeight() * 0.8f);
-    // A clear gap under the rule; what is left goes below the buttons.
-    const float y = std::floor(at.y + em(0.8f));
-    float x = at.x;
-    for (const Hint &hint : hints) {
-        float width = 0.0f;
-        for (const SDL_GamepadButton button : {hint.first, hint.second})
-            if (button != kNone)
-                width += bindingChipWidth(gfx::PadBinding::button(button), type, chip) + em(0.25f);
-        const ImVec2 text = ImGui::CalcTextSize(hint.text);
-        if (x + width + text.x > right)
-            break;
-        for (const SDL_GamepadButton button : {hint.first, hint.second}) {
-            if (button == kNone)
-                continue;
-            const gfx::PadBinding binding = gfx::PadBinding::button(button);
-            drawBindingChip(list, binding, type, ImVec2(x, y), chip);
-            x += bindingChipWidth(binding, type, chip) + em(0.25f);
-        }
-        list->AddText(ImVec2(x + em(0.15f), std::floor(y + (chip - text.y) * 0.5f)), palette::kTextMuted, hint.text);
-        x += em(0.15f) + text.x + em(1.3f);
-    }
-    ImGui::Dummy(ImVec2(0.0f, height - ImGui::GetStyle().ItemSpacing.y));
-}
-
-void Overlay::drawDisplayPage() {
-    sectionHeader("Window");
-    if (beginSettings("window")) {
-        settingRow("Mode");
-        int mode = m_settings.fullscreen ? 1 : 0;
-        static constexpr const char *kModes[] = {"Windowed", "Fullscreen"};
-        if (segmented("mode", &mode, kModes, 2))
-            setFullscreen(mode == 1);
-
-        settingRow("Vertical sync", "Fast avoids tearing with less delay, where the system offers it.");
-        static constexpr SDL_GPUPresentMode kPresent[] = {SDL_GPU_PRESENTMODE_VSYNC, SDL_GPU_PRESENTMODE_MAILBOX,
-                                                         SDL_GPU_PRESENTMODE_IMMEDIATE};
-        static constexpr const char *kSync[] = {"On", "Fast", "Off"};
-        bool supported[3] = {true, m_backend.supportsPresentMode(kPresent[1]), m_backend.supportsPresentMode(kPresent[2])};
-        int sync = 0;
-        for (int index = 0; index < 3; ++index)
-            if (m_settings.display.presentMode == kPresent[index])
-                sync = index;
-        if (segmented("sync", &sync, kSync, 3, supported)) {
-            m_settings.display.presentMode = kPresent[sync];
-            m_backend.setDisplayOptions(m_settings.display);
-            markDirty();
-        }
-        endSettings();
-    }
-
-    sectionHeader("Picture");
-    if (beginSettings("picture")) {
-        settingRow("Internal resolution",
-                   "Draws the game at a multiple of the PS2's own resolution. Above 1\xC3\x97 is slower for now.",
-                   "Experimental");
-        const uint32_t active = m_backend.activeResolutionScale();
-        const uint32_t shown = m_pendingScale != 0u ? m_pendingScale : active;
-        char preview[96];
-        std::snprintf(preview, sizeof(preview), "%u%s   %u %s %u%s", shown, kTimes, 512u * shown, kTimes, 448u * shown,
-                      m_pendingScale == 0u ? "" : pausing() ? "   when the game resumes" : "   applying...");
-        if (ImGui::BeginCombo("##scale", preview)) {
-            for (uint32_t scale = 1u; scale <= 8u; ++scale) {
-                char item[64];
-                std::snprintf(item, sizeof(item), "%u%s   %u %s %u%s", scale, kTimes, 512u * scale, kTimes,
-                              448u * scale, scale == 1u ? "   (PS2)" : "");
-                if (ImGui::Selectable(item, scale == shown))
-                    requestScale(scale);
-            }
-            ImGui::EndCombo();
-        }
-
-        const char *aspectHelp = "";
-        switch (m_settings.display.aspect) {
-        case gfx::SdlGpuAspect::Auto: {
-            // Rogue Galaxy's is on the Game page.
-            const int wide = m_backend.gameWidescreen();
-            aspectHelp = wide == 1   ? "Follows Game > Widescreen: the window's shape."
-                         : wide == 0 ? "Follows Game > Widescreen: 4:3."
-                                     : "4:3, the shape the game draws for; it has no wide-screen option.";
-            break;
-        }
-        case gfx::SdlGpuAspect::Standard: aspectHelp = "The shape a television gave the game."; break;
-        case gfx::SdlGpuAspect::Wide:
-            aspectHelp = m_backend.gameWidescreen() == 1 ? "16:9 whatever the window; the game draws for it."
-                                                         : "Stretches the 4:3 picture to 16:9; the game draws for 4:3.";
-            break;
-        case gfx::SdlGpuAspect::Native: aspectHelp = "Square pixels, as drawn; narrower than on a television."; break;
-        case gfx::SdlGpuAspect::Stretch: aspectHelp = "Fills the window, whatever its shape."; break;
-        }
-        settingRow("Aspect ratio", aspectHelp, "Experimental");
-        static constexpr const char *kAspects[] = {"Auto", "4:3", "16:9", "Native", "Stretch"};
-        int aspect = static_cast<int>(m_settings.display.aspect);
-        if (segmented("aspect", &aspect, kAspects, 5)) {
-            m_settings.display.aspect = static_cast<gfx::SdlGpuAspect>(aspect);
-            m_backend.setDisplayOptions(m_settings.display);
-            markDirty();
-        }
-
-        // FSR 1 (Rogue Galaxy: added): when it is chosen but cannot act, the
-        // sharpness is greyed out like the menu's other idle options, with
-        // the reason under it.
-        const bool fsrChosen = m_settings.display.filter == gfx::SdlGpuFilter::Fsr;
-        const gfx::SdlGpuFsrState fsrState = m_backend.fsrState();
-        const char *fsrIdle = nullptr;
-        if (fsrState == gfx::SdlGpuFsrState::NotEnlarged)
-            fsrIdle = "FSR 1 is not acting, Smooth draws instead: the picture isn't enlarged in this window. Lower "
-                      "Internal resolution for this.";
-        else if (fsrState == gfx::SdlGpuFsrState::Unsupported)
-            fsrIdle = "FSR 1 is not acting, Smooth draws instead: it isn't available with Metal.";
-        else if (fsrState == gfx::SdlGpuFsrState::Failed)
-            fsrIdle = "FSR 1 failed, Smooth draws instead (the log says why). Pick another filter and FSR 1 again "
-                      "to retry.";
-        static constexpr const char *kFilterHelp[] = {"Crisp pixels with no uneven columns, at any size.",
-                                                      "Soft, smooth scaling.",
-                                                      "Raw pixels; uneven unless the size is a whole multiple.",
-                                                      "AMD FSR 1: edge-aware upscaling with sharpening, when the "
-                                                      "picture is enlarged. Best with a lower internal resolution."};
-        settingRow("Scaling filter", kFilterHelp[static_cast<int>(m_settings.display.filter)]);
-        static constexpr const char *kFilters[] = {"Sharp", "Smooth", "Nearest", "FSR 1"};
-        int filter = static_cast<int>(m_settings.display.filter);
-        if (segmented("filter", &filter, kFilters, 4)) {
-            m_settings.display.filter = static_cast<gfx::SdlGpuFilter>(filter);
-            m_backend.setDisplayOptions(m_settings.display);
-            markDirty();
-        }
-
-        // Rogue Galaxy: added (`fsr_sharpness` in the file).
-        if (fsrChosen) {
-            const Blocked blocked(fsrIdle);
-            settingRow("FSR sharpness", "How much FSR 1 sharpens the enlarged picture; 0% none.");
-            if (ImGui::SliderInt("##fsrsharpness", &m_settings.display.fsrSharpness, 0, 100, "%d%%",
-                                 ImGuiSliderFlags_AlwaysClamp)) {
-                m_backend.setDisplayOptions(m_settings.display);
-                markDirty();
-            }
-        }
-
-        // Rogue Galaxy: added (`sides` in the file).
-        static constexpr const char *kSidesHelp[] = {
-            "What fills the window beside a 4:3 picture: black bars.",
-            "What fills the window beside a 4:3 picture: the picture itself, softly blurred and a little darker.",
-            "What fills the window beside a 4:3 picture: your image, the first PNG or JPG in the game's "
-            "\"borders\" folder (the blurred picture without one)."};
-        settingRow("Borders", kSidesHelp[static_cast<int>(m_settings.display.sides)]);
-        static constexpr const char *kSides[] = {"Black", "Blurred", "Image"};
-        int sides = static_cast<int>(m_settings.display.sides);
-        if (segmented("sides", &sides, kSides, 3)) {
-            m_settings.display.sides = static_cast<gfx::SdlGpuSides>(sides);
-            m_backend.setDisplayOptions(m_settings.display);
-            markDirty();
-        }
-
-        settingRow("Integer scaling", "Whole multiples of the picture's height: even lines, with borders.");
-        if (toggle("integer", &m_settings.display.integerScale)) {
-            m_backend.setDisplayOptions(m_settings.display);
-            markDirty();
-        }
-
-        settingRow("Colour boost", "Brightness, contrast and saturation a touch up, as PCSX2's Shade Boost.");
-        if (toggle("boost", &m_settings.display.colorBoost)) {
-            m_backend.setDisplayOptions(m_settings.display);
-            markDirty();
-        }
-
-        settingRow("Sharper picture", "Drops the PS2's line blending, a deflicker for TVs that only blurs on a monitor.");
-        if (toggle("sharper", &m_settings.display.removeLineBlend)) {
-            m_backend.setDisplayOptions(m_settings.display);
-            markDirty();
-        }
-        endSettings();
-    }
-}
-
-void Overlay::drawSoundPage() {
-    sectionHeader("Volume");
-    if (beginSettings("sound")) {
-        settingRow("Master volume");
-        if (ImGui::SliderInt("##volume", &m_settings.volume, 0, 100, "%d%%")) {
-            applyVolume();
-            markDirty();
-        }
-        settingRow("Mute");
-        if (toggle("mute", &m_settings.muted)) {
-            applyVolume();
-            markDirty();
-        }
-        settingRow("Mute in the background", "Silences the game while its window is not in front.");
-        if (toggle("background", &m_settings.muteInBackground)) {
-            applyVolume();
-            markDirty();
-        }
-        endSettings();
-    }
-    if (!m_host.setVolume)
-        mutedText("Sound is not available in this build.");
-}
-
-void Overlay::drawInterfacePage() {
-    sectionHeader("Menu");
-    if (beginSettings("menu")) {
-        settingRow("Menu size", "Scales this menu and its messages.");
-        // Applied on release: the menu resizing under the cursor mid-drag
-        // would move the slider away from it.
-        if (!ImGui::IsAnyItemActive() || m_uiScaleEdit == 0)
-            m_uiScaleEdit = m_settings.uiScale;
-        ImGui::SliderInt("##uiscale", &m_uiScaleEdit, 75, 200, "%d%%");
-        if (ImGui::IsItemDeactivatedAfterEdit()) {
-            m_settings.uiScale = m_uiScaleEdit;
-            markDirty();
-        }
-        settingRow("Notifications", "Short messages about controllers, screenshots and changes.");
-        if (toggle("notifications", &m_settings.notifications))
-            markDirty();
-        settingRow("Hide the idle mouse cursor");
-        if (toggle("cursor", &m_settings.hideIdleCursor))
-            markDirty();
-        // Not on a Steam Deck: Steam keeps its own button, so View + Menu is
-        // the only way to the menu there.
-        if (!m_host.steamDeck) {
-            settingRow("Back + Start opens the menu", "The Guide button (Xbox, PS, Home) always does.");
-            if (toggle("backstart", &m_settings.backStartOpensMenu))
-                markDirty();
-        }
-        endSettings();
-    }
-
-    if (canPause() || canChangeSpeed()) {
-        sectionHeader("Pause and speed");
-        if (beginSettings("pausing")) {
-            if (canPause()) {
-                settingRow("Pause while the menu is open");
-                if (toggle("pausemenu", &m_settings.pauseInMenu)) {
-                    applyPause();
-                    markDirty();
-                }
-                settingRow("Pause in the background", "Stops the game while its window is not in front.");
-                if (toggle("pausebackground", &m_settings.pauseInBackground)) {
-                    applyPause();
-                    markDirty();
-                }
-            }
-            if (canChangeSpeed()) {
-                settingRow("Fast-forward speed",
-                           "F4, or Game > Fast-forward in the top bar, switches between it and normal speed. "
-                           "Music keeps its tempo.",
-                           "Experimental");
-                static constexpr float kSpeeds[] = {2.0f, 3.0f, 4.0f, 0.0f};
-                static constexpr const char *kSpeedNames[] = {"2\xC3\x97", "3\xC3\x97", "4\xC3\x97", "Unlimited"};
-                int speed = 0;
-                for (int index = 0; index < 4; ++index)
-                    if (m_settings.fastForwardSpeed == kSpeeds[index])
-                        speed = index;
-                if (segmented("speed", &speed, kSpeedNames, 4)) {
-                    m_settings.fastForwardSpeed = kSpeeds[speed];
-                    if (m_fastForward)
-                        m_host.setSpeed(m_settings.fastForwardSpeed);
-                    markDirty();
-                }
-            }
-            endSettings();
-        }
-    }
-
-    sectionHeader("Frame rate");
-    if (beginSettings("framerate")) {
-        settingRow("Show the frame rate", "Frames the game draws each second. F3 toggles it.");
-        if (toggle("fps", &m_settings.showFps))
-            markDirty();
-        settingRow("Position");
-        static constexpr const char *kCorners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
-        int corner = static_cast<int>(m_settings.fpsCorner);
-        if (segmented("corner", &corner, kCorners, 4)) {
-            m_settings.fpsCorner = static_cast<Corner>(corner);
-            markDirty();
-        }
-        endSettings();
-    }
-}
-
-// The game's own switches, in the host's sections (Rogue Galaxy: added).
-void Overlay::drawGamePage() {
-    drawGameOptions(std::string(), "The game has no options of its own.", "Game");
-}
-
-void Overlay::drawLanguagePage() {
-    drawGameOptions("language", "There are no language options.", "Language");
-}
-
-// The host's switches for packs of art (Rogue Galaxy: added).
-void Overlay::drawTexturesPage() {
-    drawGameOptions("textures",
-                    "No texture packs found: put one (a folder or a .zip) in textures\\packs.\n"
-                    "They are drawn above 1x. The game ships none (docs\\TEXTURE_PACKS.md).",
-                    "Texture packs");
-}
-
-void Overlay::drawGameOptions(const std::string &page, const char *emptyText, const char *firstTitle) {
-    if (std::none_of(m_host.gameOptions.begin(), m_host.gameOptions.end(),
-                     [&](const GameOption &option) { return option.page == page; })) {
-        mutedText("%s", emptyText);
-        return;
-    }
-    bool started = false, table = false;
-    for (const GameOption &option : m_host.gameOptions) {
-        if (option.page != page)
-            continue;
-        const auto section = std::find_if(m_host.gameSections.begin(), m_host.gameSections.end(),
-                                          [&](const auto &entry) { return entry.first == option.key; });
-        if (!started || section != m_host.gameSections.end()) {
-            if (table)
-                endSettings();
-            sectionHeader(section != m_host.gameSections.end() ? section->second.c_str() : firstTitle);
-            table = beginSettings(("game." + option.key).c_str());
-            started = true;
-        }
-        if (!table)
-            continue;
-        settingRow(option.label.c_str(), option.help.empty() ? nullptr : option.help.c_str());
-        if (option.number() && !option.choices.empty()) {
-            // Rogue Galaxy: added, a value a button (the text's language).
-            const int value = gameNumber(option);
-            int index = value - option.minimum;
-            std::vector<const char *> labels;
-            for (const std::string &choice : option.choices)
-                labels.push_back(choice.c_str());
-            if (segmented(option.key.c_str(), &index, labels.data(), static_cast<int>(labels.size()))) {
-                const int next = std::clamp(option.minimum + index, option.minimum, option.maximum);
-                if (next != value) {
-                    m_settings.gameNumbers[option.key] = next;
-                    m_settings.gameOptions.erase(option.key);
-                    if (m_host.setGameNumber)
-                        m_host.setGameNumber(option.key, next);
-                    markDirty();
-                }
-            }
-            if (waitsForRestart(option))
-                ImGui::TextColored(color(palette::kBad), "Restart the game for this to take effect.");
-            continue;
-        }
-        if (option.number()) {
-            const int value = gameNumber(option);
-            int next = value;
-            const ImGuiStyle &style = ImGui::GetStyle();
-            const float button = ImGui::GetFrameHeight();
-            const float reset = ImGui::CalcTextSize("Default").x + style.FramePadding.x * 2.0f;
-            ImGui::PushID(option.key.c_str());
-            if (ImGui::Button("-", ImVec2(button, 0.0f)))
-                next = value - option.step;
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(std::max(button * 3.0f, ImGui::GetContentRegionAvail().x - button -
-                                                                reset - style.ItemSpacing.x * 2.0f));
-            // A multiplier's text has its value written in already: the
-            // slider prints it as it is (no % in it), and typing a value in
-            // is off, as what it would read is hundredths.
-            const bool multiplier = option.format == kMultiplierFormat;
-            // On whole steps, the slider runs over their count, so a drag
-            // and a controller's tweak stop on them alone (Rogue Galaxy:
-            // added); its text then has the value written in.
-            const bool stepped = option.wholeSteps && option.step > 1;
-            char text[32];
-            const char *format = option.format.empty() ? "%d" : option.format.c_str();
-            if (multiplier) {
-                multiplierText(value, text, sizeof(text));
-                format = text;
-            } else if (stepped) {
-                // The slider reads it as a format again: a % in it doubled.
-                char shown[sizeof(text) / 2];
-                std::snprintf(shown, sizeof(shown), format, value);
-                char *out = text;
-                for (const char *in = shown; *in; ++in) {
-                    if (*in == '%')
-                        *out++ = '%';
-                    *out++ = *in;
-                }
-                *out = ' ';
-                format = text;
-            }
-            const ImGuiSliderFlags flags = multiplier || stepped ? ImGuiSliderFlags_NoInput : ImGuiSliderFlags_None;
-            if (stepped) {
-                int steps = (value - option.minimum) / option.step;
-                if (ImGui::SliderInt("##value", &steps, 0, (option.maximum - option.minimum) / option.step, format,
-                                     flags))
-                    next = option.minimum + steps * option.step;
-            } else {
-                ImGui::SliderInt("##value", &next, option.minimum, option.maximum, format, flags);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("+", ImVec2(button, 0.0f)))
-                next = value + option.step;
-            ImGui::SameLine();
-            const int byDefault = option.fit(option.defaultNumber);
-            ImGui::BeginDisabled(value == byDefault);
-            if (ImGui::Button("Default"))
-                next = byDefault;
-            ImGui::EndDisabled();
-            ImGui::PopID();
-            next = option.fit(next);
-            if (next != value) {
-                m_settings.gameNumbers[option.key] = next;
-                // A "0" or "1" in the file reads as a switch too.
-                m_settings.gameOptions.erase(option.key);
-                if (m_host.setGameNumber)
-                    m_host.setGameNumber(option.key, next);
-                markDirty();
-            }
-            continue;
-        }
-        bool on = gameOption(option);
-        if (!option.remembered) {
-            if (toggle(option.key.c_str(), &on) && m_host.setGameOption)
-                m_host.setGameOption(option.key, on);
-            continue;
-        }
-        if (toggle(option.key.c_str(), &on)) {
-            m_settings.gameOptions[option.key] = on;
-            m_settings.gameNumbers.erase(option.key);
-            if (m_host.setGameOption)
-                m_host.setGameOption(option.key, on);
-            markDirty();
-        }
-        if (waitsForRestart(option))
-            ImGui::TextColored(color(palette::kBad), "Restart the game for this to take effect.");
-    }
-    if (table)
-        endSettings();
-}
 
 void Overlay::drawControlsPage() {
     const auto controllers = m_backend.padInput().controllers();
@@ -858,30 +185,6 @@ void Overlay::drawControlsPage() {
         ImGui::EndTabBar();
     }
 
-    sectionHeader("Analog sticks");
-    if (beginSettings("analog")) {
-        gfx::PadConfig config = m_settings.pad;
-        bool changed = false;
-        settingRow("Dead zone", "Ignores the small drift of a worn stick.");
-        float deadZone = config.stickDeadZone * 100.0f;
-        if (ImGui::SliderFloat("##deadzone", &deadZone, 0.0f, 40.0f, "%.0f%%")) {
-            config.stickDeadZone = deadZone / 100.0f;
-            changed = true;
-        }
-        settingRow("Trigger threshold", "How far L2 and R2 travel before they count as pressed.");
-        float threshold = config.triggerThreshold * 100.0f;
-        if (ImGui::SliderFloat("##trigger", &threshold, 5.0f, 90.0f, "%.0f%%")) {
-            config.triggerThreshold = threshold / 100.0f;
-            changed = true;
-        }
-        settingRow("Invert camera left and right");
-        changed |= toggle("invertx", &config.invertCameraX);
-        settingRow("Invert camera up and down");
-        changed |= toggle("inverty", &config.invertCameraY);
-        endSettings();
-        if (changed)
-            setPadConfig(config);
-    }
 }
 
 void Overlay::drawBindingTable(bool keyboard) {
@@ -960,122 +263,6 @@ void Overlay::drawBindingTable(bool keyboard) {
         setPadConfig(config);
         notify(keyboard ? "Keys restored" : "Buttons restored", Icon::Check);
     }
-}
-
-void Overlay::drawAbout() {
-    centerNextWindow();
-    ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetMainViewport()->WorkSize.x - em(2.0f), em(31.0f)), 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(1.4f), em(1.2f)));
-    if (beginWindow("##about", nullptr, kDialogFlags & ~ImGuiWindowFlags_AlwaysAutoResize)) {
-        icon(Icon::Disc, em(3.0f), palette::kGold);
-        ImGui::SameLine(0.0f, em(0.9f));
-        ImGui::BeginGroup();
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
-        ImGui::TextUnformatted("Rogue Galaxy Recompiled");
-        ImGui::PopFont();
-        if (m_host.revision.empty())
-            mutedText("Version %s", m_host.version.c_str());
-        else
-            mutedText("Version %s (%s)", m_host.version.c_str(), m_host.revision.c_str());
-        const auto newer = m_host.newerRelease ? m_host.newerRelease() : std::pair<std::string, std::string>{};
-        if (!newer.first.empty())
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(palette::kGold), "Version %s is out",
-                               newer.first.c_str());
-        ImGui::EndGroup();
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::GetFrameHeight());
-        if (closeButton("##close"))
-            m_aboutOpen = false;
-        ImGui::Dummy(ImVec2(0.0f, em(0.3f)));
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted("A native PC port of Rogue Galaxy, made by statically recompiling the PlayStation 2 "
-                               "game. It plays from your own copy of the game.");
-        ImGui::PopTextWrapPos();
-        ImGui::Dummy(ImVec2(0.0f, em(0.3f)));
-        if (beginSettings("about")) {
-            settingRow("Renderer");
-            ImGui::Text("SDL GPU (%s)", m_backend.driverName().c_str());
-            settingRow("Internal resolution");
-            ImGui::Text("%u%s", m_backend.activeResolutionScale(), kTimes);
-            const int sdl = SDL_GetVersion();
-            settingRow("Built with");
-            ImGui::Text("SDL %d.%d.%d, Dear ImGui %s", SDL_VERSIONNUM_MAJOR(sdl), SDL_VERSIONNUM_MINOR(sdl),
-                        SDL_VERSIONNUM_MICRO(sdl), IMGUI_VERSION);
-            settingRow("Recompiler");
-            ImGui::TextUnformatted("PS2Recomp");
-            endSettings();
-        }
-        ImGui::Dummy(ImVec2(0.0f, em(0.3f)));
-        if (!newer.first.empty()) {
-            if (iconButton(("Get version " + newer.first).c_str(), Icon::Link, true))
-                SDL_OpenURL(newer.second.c_str());
-            ImGui::SameLine();
-        }
-        if (iconButton("Project page", Icon::Link, newer.first.empty()))
-            SDL_OpenURL(kProjectUrl);
-        ImGui::SameLine();
-        if (iconButton("Report a problem", Icon::Warning))
-            SDL_OpenURL(kIssuesUrl);
-        ImGui::Dummy(ImVec2(0.0f, em(0.2f)));
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.84f);
-        ImGui::PushTextWrapPos(0.0f);
-        mutedText("%s", "Rogue Galaxy is a trademark of Sony Interactive Entertainment. This project is not "
-                        "affiliated with Sony or Level-5, and includes nothing from the game.");
-        ImGui::PopTextWrapPos();
-        ImGui::PopFont();
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-}
-
-void Overlay::drawShortcuts() {
-    centerNextWindow();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(1.4f), em(1.2f)));
-    if (beginWindow("##shortcuts", nullptr, kDialogFlags)) {
-        dialogHeader(Icon::Keyboard, "Shortcuts", &m_shortcutsOpen);
-        sectionHeader("Keyboard");
-        if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_None)) {
-            ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, em(7.5f));
-            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthFixed, em(15.0f));
-            static constexpr const char *kF1[] = {"F1"}, *kF2[] = {"F2"}, *kF3[] = {"F3"}, *kF4[] = {"F4"},
-                                        *kF11[] = {"F11"}, *kAltEnter[] = {"Alt", "Enter"}, *kF12[] = {"F12"},
-                                        *kShiftF12[] = {"Shift", "F12"}, *kEsc[] = {"Esc"};
-            shortcutRow(kF1, 1, "Open or close this menu");
-            if (canPause())
-                shortcutRow(kF2, 1, "Pause or resume");
-            shortcutRow(kF3, 1, "Show the frame rate");
-            if (canChangeSpeed())
-                shortcutRow(kF4, 1, "Fast-forward");
-            shortcutRow(kF11, 1, "Fullscreen");
-            shortcutRow(kAltEnter, 2, "Fullscreen");
-            shortcutRow(kF12, 1, "Screenshot of the game");
-            shortcutRow(kShiftF12, 2, "Screenshot with the menu");
-            shortcutRow(kEsc, 1, "Back, in the menu");
-            ImGui::EndTable();
-        }
-        sectionHeader("Controller");
-        if (ImGui::BeginTable("##pad", 2, ImGuiTableFlags_None)) {
-            ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, em(7.5f));
-            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthFixed, em(15.0f));
-            static constexpr const char *kGuide[] = {"Guide"}, *kBackStart[] = {"Back", "Start"},
-                                        *kViewMenu[] = {"View", "Menu"}, *kShoulders[] = {"L1", "R1"},
-                                        *kBack[] = {"B / Circle"}, *kTop[] = {"Y / Triangle"},
-                                        *kClear[] = {"X / Square"};
-            if (m_host.steamDeck)
-                shortcutRow(kViewMenu, 2, "Open or close the menu");
-            else if (m_settings.backStartOpensMenu)
-                shortcutRow(kBackStart, 2, "Open or close the menu");
-            if (!m_host.steamDeck)
-                shortcutRow(kGuide, 1, "Open or close the menu");
-            shortcutRow(kShoulders, 2, "Previous and next settings page", "/");
-            shortcutRow(kBack, 1, "Back, in the menu");
-            shortcutRow(kTop, 1, "To the top bar and back");
-            shortcutRow(kClear, 1, "Clear a binding (Controls)");
-            ImGui::EndTable();
-        }
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
 }
 
 // The Bestiary page (Rogue Galaxy: added; from the Deck Galaxy fork) and
@@ -1173,9 +360,13 @@ void Overlay::drawAchievementsPage() {
                                      [](const GameOption &candidate) { return candidate.key == "achievements"; });
     if (option == m_host.gameOptions.end())
         return;
-    // The switch in the menu's own settings table (Rogue Galaxy: our table
-    // in place of the Deck fork's lone switch).
-    drawGameOptions("achievements", "", "RetroAchievements");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("RetroAchievements");
+    ImGui::SameLine(0.0f, em(1.0f));
+    if (bool on = gameOption(*option); toggle("achievements", &on))
+        setGameOptionValue(option->key, on);
+    if (!gameOption(*option))
+        mutedText("%s", "Off. Turn it on to sign in and earn achievements as you play.");
     if (!gameOption(*option))
         return;
 
@@ -1963,6 +1154,125 @@ void Overlay::drawBestiaryPage() {
     }
 }
 
+bool Overlay::logoTexture(ImTextureRef &texture) const {
+    ImVec2 size;
+    if (rgbaTexture("logo", 0, 0, nullptr, texture, size))
+        return true;
+    int width = 0, height = 0, channels = 0;
+    unsigned char *pixels = m_host.logo.empty() ? nullptr
+                                                : stbi_load_from_memory(m_host.logo.data(), static_cast<int>(m_host.logo.size()),
+                                                                        &width, &height, &channels, 4);
+    const bool ok = pixels && rgbaTexture("logo", width, height, pixels, texture, size);
+    if (pixels)
+        stbi_image_free(pixels);
+    return ok;
+}
+
+void Overlay::drawAbout() {
+    ImTextureRef logo;
+    if (logoTexture(logo)) {
+        ImGui::Image(logo, ImVec2(em(4.6f), em(4.6f)));
+        ImGui::SameLine(0.0f, em(0.9f));
+    }
+    ImGui::BeginGroup();
+    ImGui::PushFont(nullptr, ImGui::GetFontSize() / ImGui::GetStyle().FontScaleMain * 1.9f);
+    ImGui::TextColored(color(palette::kGold), "%s", m_host.name.c_str());
+    ImGui::PopFont();
+    mutedText("%s", "An unofficial PC port of Rogue Galaxy");
+    const auto newer = m_host.newerRelease ? m_host.newerRelease() : std::pair<std::string, std::string>{};
+    if (!newer.first.empty())
+        ImGui::TextColored(color(palette::kGold), "Version %s is out", newer.first.c_str());
+    ImGui::EndGroup();
+    ImGui::Dummy(ImVec2(0.0f, em(0.3f)));
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted("Rogue Galaxy for PlayStation 2, recompiled to run as a PC program. It plays from your own "
+                           "copy of the game, and this menu's pictures and letters are read from that copy too.");
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0.0f, em(0.3f)));
+    if (beginSettings("about")) {
+        settingRow("Version");
+        if (m_host.revision.empty())
+            ImGui::TextUnformatted(m_host.version.c_str());
+        else
+            ImGui::Text("%s (%s)", m_host.version.c_str(), m_host.revision.c_str());
+        settingRow("Built on");
+        ImGui::TextUnformatted("Rogue Galaxy Recompiled, by victor-takai");
+        settingRow("Also from");
+        ImGui::TextUnformatted("PS2Recomp, DQ8-Recompiled, Deck Galaxy");
+        settingRow("Renderer");
+        ImGui::Text("SDL GPU (%s), %u%s", m_backend.driverName().c_str(), m_backend.activeResolutionScale(), kTimes);
+        const int sdl = SDL_GetVersion();
+        settingRow("Libraries");
+        ImGui::Text("SDL %d.%d.%d, Dear ImGui %s", SDL_VERSIONNUM_MAJOR(sdl), SDL_VERSIONNUM_MINOR(sdl),
+                    SDL_VERSIONNUM_MICRO(sdl), IMGUI_VERSION);
+        endSettings();
+    }
+    ImGui::Dummy(ImVec2(0.0f, em(0.3f)));
+    if (!newer.first.empty()) {
+        if (iconButton(("Get version " + newer.first).c_str(), Icon::Link, true))
+            SDL_OpenURL(newer.second.c_str());
+        ImGui::SameLine();
+    }
+    if (iconButton("Original project", Icon::Link, newer.first.empty()))
+        SDL_OpenURL(kProjectUrl);
+    ImGui::Dummy(ImVec2(0.0f, em(0.2f)));
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.84f);
+    ImGui::PushTextWrapPos(0.0f);
+    mutedText("%s", "Rogue Galaxy is a trademark of Sony Interactive Entertainment. This project is not "
+                    "affiliated with Sony or Level-5, and includes nothing from the game.");
+    ImGui::PopTextWrapPos();
+    ImGui::PopFont();
+}
+
+void Overlay::drawShortcuts() {
+    const auto table = [](const char *id) {
+        if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_None))
+            return false;
+        ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, em(8.5f));
+        ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch);
+        return true;
+    };
+    sectionHeader("Keyboard");
+    if (table("##keys")) {
+        static constexpr const char *kOpen[] = {"F1", "Esc"}, *kPages[] = {"Q", "E"}, *kF2[] = {"F2"}, *kF3[] = {"F3"},
+                                    *kShiftF3[] = {"Shift", "F3"}, *kF4[] = {"F4"}, *kF6[] = {"F6"}, *kF11[] = {"F11"},
+                                    *kF12[] = {"F12"}, *kShiftF12[] = {"Shift", "F12"};
+        shortcutRow(kOpen, 2, "Open or close this menu", "/");
+        shortcutRow(kPages, 2, "Previous or next page", "/");
+        if (canPause())
+            shortcutRow(kF2, 1, "Pause or resume the game");
+        shortcutRow(kF3, 1, "Show the frame rate");
+        if (canChangeSpeed())
+            shortcutRow(kF4, 1, "Fast-forward");
+        shortcutRow(kF6, 1, "Free camera");
+        shortcutRow(kF11, 1, "Full screen");
+        shortcutRow(kF12, 1, "Screenshot of the game");
+        shortcutRow(kShiftF12, 2, "Screenshot with the menu");
+        shortcutRow(kShiftF3, 2, "Renderer statistics");
+        ImGui::EndTable();
+    }
+    sectionHeader("Controller");
+    if (table("##pad")) {
+        const std::string start = padButtonName(SDL_GAMEPAD_BUTTON_START), select = padButtonName(SDL_GAMEPAD_BUTTON_BACK),
+                          left = padButtonName(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER),
+                          right = padButtonName(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER),
+                          back = padButtonName(SDL_GAMEPAD_BUTTON_EAST), clear = padButtonName(SDL_GAMEPAD_BUTTON_WEST);
+        const char *both[] = {start.c_str(), select.c_str()}, *turn[] = {left.c_str(), right.c_str()};
+        const char *out[] = {back.c_str()}, *wipe[] = {clear.c_str()};
+        shortcutRow(both, 2, "Open or close this menu");
+        shortcutRow(turn, 2, "Previous or next page", "/");
+        shortcutRow(out, 1, "Back");
+        shortcutRow(wipe, 1, "Clear a button in Buttons and Keys");
+        ImGui::EndTable();
+    }
+    ImGui::Dummy(ImVec2(0.0f, em(0.4f)));
+    if (iconButton("Open the screenshots folder", Icon::Folder)) {
+        std::error_code error;
+        std::filesystem::create_directories(screenshotFolder(), error);
+        SDL_OpenURL(("file://" + screenshotFolder()).c_str());
+    }
+}
+
 void Overlay::drawStats() {
     const double time = now();
     if (m_statsAt < 0.0 || time - m_statsAt > 0.5) {
@@ -1980,7 +1290,7 @@ void Overlay::drawStats() {
         flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(1.0f), em(0.8f)));
     if (beginWindow("##stats", nullptr, flags)) {
-        dialogHeader(Icon::Chart, "Renderer", m_menuOpen ? &m_statsOpen : nullptr);
+        sectionHeader("Renderer");
         const double span = m_statsSpan > 0.0 ? m_statsSpan : 1.0;
         const auto rate = [&](uint64_t now, uint64_t before) {
             return m_statsSpan > 0.0 && now >= before ? static_cast<double>(now - before) / span : 0.0;

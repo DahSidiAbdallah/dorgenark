@@ -103,9 +103,8 @@ A number looks like this:
  false, 70, 160, 100, kTimes, 5},
 ```
 
-**Where it shows.** The Game page lists the options in the table's order.
-`host.gameSections` starts a section at a key (`{"skip_opening",
-"Convenience"}`), so an option belongs to the section above it in the table.
+**Where it shows.** Nowhere until it has a row in `src/settings_list.cpp`
+(section 3), the one list the launcher and the game's Settings both show.
 
 **What it calls.** One line in `applyGameOption` (switches) or
 `applyGameNumber` (numbers), above the table:
@@ -115,33 +114,20 @@ else if (key == "instant_text")
     rg::instanttext::setEnabled(on);
 ```
 
-## 3. The game's own Settings screen (optional)
+## 3. The settings list
 
-The game's System > Settings has three extra pages of the menu's options
-(L1 and R1 turn them; `src/settings_pages.h` says how). A row in one of the
-lists in `src/settings_pages.cpp` puts the option there too:
+One row in a page of `src/settings_list.cpp` puts the option in the launcher
+(F1) and in the game's own Settings at once, under the same name and hint:
 
 ```cpp
-{"instant_text", "Instant Text", Kind::Switch},
+toggle("instant_text", "Instant Text", "Text appears a page at a time."),
 ```
 
-- `kSwitches` takes switches, `kNumbers` numbers, `kScenes` the rest
-  (quick scenes, the bag, the borders and the HUD sizes).
-- A page shows ten rows at most (`kRows`), and the build stops when a list
-  holds more. `kNumbers` is full.
-- The label is in Title Case, short, and says "(Next Start)" for a
-  `restart` option.
-- `kLocal` names it in French, German, Spanish and Italian, for the text's
-  language (Language > Text): the European release's words where it has
-  them, its accent tags (`<'e>`), and no longer than "Bag Page 7 (Next
-  Start)" with the value. A row it lacks shows the English label.
-- A number's range, step, default and the way it reads (1.0x for `kTimes`)
-  come from the menu's table; nothing to repeat. Its choices read - and +.
-- Changes made there go back through the F1 menu, which saves and applies
-  them as its own.
-
-An option that is not there is listed in [OPTIONS.md](OPTIONS.md), "In the
-game's own menu", among the ones in F1 alone.
+- `toggle` is a switch, `number` a number with its unit, `choice` a number
+  whose values have names, `open` a page only the launcher has (last in a list).
+- The label is in Title Case and short; the hint is about 43 letters at most.
+- Ranges, steps and defaults come from the table in `src/graphics.cpp`.
+- A longer page goes on to a second one in the game's Settings (nine rows each).
 
 ## 4. The docs
 
@@ -160,8 +146,7 @@ game's own menu", among the ones in F1 alone.
 3. `src/main.cpp`: the `#include` and the `install` call after `loadELF`.
 4. `src/graphics.cpp`: the `#include`, the `GameOption` in
    `host.gameOptions`, the line in `applyGameOption` or `applyGameNumber`.
-5. `src/settings_pages.cpp` (optional): the row in its page, and its names
-   in `kLocal`.
+5. `src/settings_list.cpp`: the row in its page.
 6. `docs/OPTIONS.md`, `docs/DEVELOPMENT.md`, `CHANGELOG.md`.
 7. Try it: flip it in F1 and see the game change; restart and see it kept
    (`%APPDATA%\RogueGalaxy\Recompiled\settings.ini`, `[game]`); run once

@@ -8,11 +8,15 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <string>
+#include <vector>
 
 #include "free_camera.h"
 #include "overlay/overlay_manager.h"
 #include "ps2_runtime.h"
+#include "return_hook.h"
 #include "scene_timing.h"
+#include "settings_list.h"
 
 namespace rg::settingspages
 {
@@ -88,187 +92,59 @@ constexpr auto kRepeatDelay = std::chrono::milliseconds(400);
 constexpr auto kRepeatEvery = std::chrono::milliseconds(70);
 constexpr uint32_t kTextBytes = 48u;
 
-enum class Kind
-{
-    Switch,
-    Number,
-};
+using rg::settingslist::Kind;
+using rg::settingslist::Row;
 
-struct Row
-{
-    const char *key;
-    const char *label;
-    Kind kind;
-    const char *suffix;
-    // A number that names a choice: its value's name in the label.
-    const char *const *names = nullptr;
-};
-
-// The F1 menu's Display > Borders, in its order, and its named choices.
-constexpr const char *kSidesNames[] = {"Black", "Blurred", "Image"};
-constexpr const char *kWalkNames[] = {"Hold", "Toggle"};
-constexpr const char *kPromptNames[] = {"Automatic", "Xbox", "PlayStation", "Keyboard"};
 // On the two buttons of a row with more names than buttons.
 constexpr const char *kBackWord = "< Back";
 constexpr const char *kNextWord = "Next >";
 
-struct Description
-{
-    const char *key;
-    const char *text;
-};
-// One short line each: the box under the selected row holds about 43 letters.
-constexpr Description kDescriptions[] = {
-    {"widescreen", "Fills a wide screen with the picture."},
-    {"menus_standard", "Menus unstretched, with bars at the sides."},
-    {"sixty_fps", "Smoother motion, from the next start."},
-    {"field_of_view", "How wide the camera sees."},
-    {"draw_distance", "How far away things are drawn."},
-    {"sides", "What fills the bars beside the picture."},
-    {"distance_blur", "Blurs what is far away, as the game did."},
-    {"minimap_size", "The size of the map in the corner."},
-    {"map_relief", "Maps show this floor's rooms raised, in 3D."},
-    {"compass_size", "The size of the compass."},
-    {"camera_distance", "How far the camera sits behind you."},
-    {"free_camera", "Move the camera freely; the party waits."},
-    {"walk_mode", "[l2] walks while held, or tap to toggle."},
-    {"smooth_turning", "Turn smoothly instead of snapping round."},
-    {"auto_relock", "After a kill, lock on to the next enemy."},
-    {"rumble", "The controller vibrates with the game."},
-    {"closer_switch", "Locked on, a clearly nearer enemy takes over."},
-    {"lock_reticle", "A red ring marks the enemy you lock on to."},
-    {"more_combos", "Quicker attacks, plus dash-ins and finishers."},
-    {"roaming", "See battles coming: no random encounters."},
-    {"snappy_moves", "Instant starts and stops, arcing jumps."},
-    {"hit_stop", "Blows freeze the fight for a split second."},
-    {"sword_gun_chain", "Shoot in the middle of a sword swing."},
-    {"input_prompts", "Automatic follows what you used last."},
-    {"mouse_control", "Camera, attacks, and menus by pointer."},
-    {"mouse_speed", "How fast the mouse turns the camera."},
-    {"save_anywhere", "[r1] + (A) opens the Transporter menu."},
-    {"skip_opening", "Goes straight to the title screen."},
-    {"instant_loading_recap", "Story recap appears whole when loading."},
-    {"instant_text", "Text appears a page at a time."},
-    {"skip_ability_scene", "Spell and special move scenes are cut."},
-    {"fast_travel", "Map: d-pad picks a transporter here, (X) travels."},
-    {"fast_transporter", "Transporter warps play up to twice as fast."},
-    {"faster_menus", "Menu fades and slides run twice as fast."},
-    {"quick_equipment", "Allies: shortcuts, strongest gear first."},
-    {"quick_items", "Items: select many, send to storage."},
-    {"seamless_saving", "No memory card screens; faster saves."},
-    {"transporter_autosave", "Stepping on a Transporter saves the game."},
-    {"factory_autobuild", "Builds a Factory plan with one press."},
-    {"insect_care", "Feed Insectors freely; life stays full."},
-    {"dev_tools", "The developers' hidden tools, switched on."},
-    {"action_gauge", "How fast the Action Gauge refills."},
-    {"full_action_gauge", "The Action Gauge never runs out."},
-    {"separate_gun_gauge", "Guns don't use the Action Gauge."},
-    {"gun_auto_reload", "Guns reload faster, with no reload limit."},
-    {"battle_hints", "Tips when your attacks are blocked."},
-    {"allies_keep_distance", "Allies stop further from enemies."},
-    {"bigger_bag", "A seventh bag page, from the next start."},
-    {"full_bag_to_storage", "Finds go to storage when the bag is full."},
-    {"keep_items", "Using an item never uses it up."},
-    {"always_drop", "Enemies leave every item they can."},
-    {"drop_amount", "How many items each drop gives."},
-    {"encounter_rate", "How often you meet enemies."},
-    {"challenge_chance", "How often battles come with a Challenge."},
-    {"challenges_any_level", "Challenges even when you outlevel an area."},
-    {"insects_never_escape", "Every insect at a trap is caught."},
-    {"battle_experience", "How much experience battles give."},
-    {"battle_money", "How much money battles give."},
-    {"item_drops", "How likely enemies are to drop items."},
-    {"weapon_growth", "How fast weapons grow in won battles."},
-    {"shop_prices", "What shops charge you."},
-};
-
-// The pages, by what they're for.
-constexpr Row kDisplay[] = {
-    {"widescreen", "Widescreen", Kind::Switch, ""},
-    {"sixty_fps", "60 FPS (Next Start)", Kind::Switch, ""},
-    {"field_of_view", "Field of View", Kind::Number, ""},
-    {"draw_distance", "Draw Dist.", Kind::Number, "%"},
-    {"sides", "Borders", Kind::Number, "", kSidesNames},
-    {"distance_blur", "Distance Blur", Kind::Switch, ""},
-    {"minimap_size", "Minimap Size", Kind::Number, "%"},
-    {"map_relief", "3D Maps", Kind::Switch, ""},
-    {"compass_size", "Compass Size", Kind::Number, "%"},
-};
-constexpr Row kControls[] = {
-    {"input_prompts", "Prompts", Kind::Number, "", kPromptNames},
-    {"mouse_control", "Mouse Control", Kind::Switch, ""},
-    {"mouse_speed", "Mouse Speed", Kind::Number, "%"},
-    {"camera_distance", "Camera Dist.", Kind::Number, "%"},
-    {"walk_mode", "[l2] Walk", Kind::Number, "", kWalkNames},
-    {"smooth_turning", "Smooth Turning", Kind::Switch, ""},
-    {"auto_relock", "Next Lock-On", Kind::Switch, ""},
-    {"rumble", "Rumble", Kind::Switch, ""},
-    {"sword_gun_chain", "Sword into Gun", Kind::Switch, ""},
-};
-constexpr Row kBattleFeel[] = {
-    {"closer_switch", "Nearer Lock-On", Kind::Switch, ""},
-    {"lock_reticle", "Lock-On Marker", Kind::Switch, ""},
-    {"more_combos", "More Combos", Kind::Switch, ""},
-    {"roaming", "Roaming Battles", Kind::Switch, ""},
-    {"hit_stop", "Hit Impact", Kind::Switch, ""},
-    {"snappy_moves", "Snappy Moves", Kind::Switch, ""},
-};
-constexpr Row kGameplay[] = {
-    {"instant_text", "Instant Text", Kind::Switch, ""},
-    {"skip_ability_scene", "Skip Spell Scenes", Kind::Switch, ""},
-    {"skip_opening", "Skip the Opening", Kind::Switch, ""},
-    {"instant_loading_recap", "Quick Loading Recap", Kind::Switch, ""},
-    {"insect_care", "Easy Insector Care", Kind::Switch, ""},
-    {"insects_never_escape", "Insects Never Escape", Kind::Switch, ""},
-    {"factory_autobuild", "Factory Autobuild", Kind::Switch, ""},
-};
-constexpr Row kExtrasBattle[] = {
-    {"action_gauge", "Action Gauge", Kind::Number, "%"},
-    {"full_action_gauge", "Full Action Gauge", Kind::Switch, ""},
-    {"allies_keep_distance", "Allies Keep Distance", Kind::Switch, ""},
-    {"save_anywhere", "Save Anywhere", Kind::Switch, ""},
-    {"encounter_rate", "Encounters", Kind::Number, "%"},
-    {"challenge_chance", "Challenges", Kind::Number, "%"},
-    {"battle_experience", "Experience", Kind::Number, "%"},
-    {"battle_money", "Money", Kind::Number, "%"},
-    {"weapon_growth", "Weapon Growth", Kind::Number, "%"},
-};
-constexpr Row kExtrasItems[] = {
-    {"item_drops", "Item Drops", Kind::Number, "%"},
-    {"shop_prices", "Shop Prices", Kind::Number, "%"},
-    {"keep_items", "Items Never Run Out", Kind::Switch, ""},
-    {"always_drop", "Always Drop Items", Kind::Switch, ""},
-    {"drop_amount", "Items per Drop", Kind::Number, "x"},
-    {"challenges_any_level", "Any-Level Challenges", Kind::Switch, ""},
-    {"bigger_bag", "Bag Page 7 (Next Start)", Kind::Switch, ""},
-};
-
+// The shared list's pages (settings_list.h), nine rows to a screen: a longer page goes on
+// to a second one. Page 0 is the game's.
 struct Page
 {
-    const Row *rows;
-    int count;
-    const char *name;
+    const Row *rows = nullptr;
+    int count = 0;
+    std::string name;
+    // Where its rows' descriptions begin, of all the pages'.
+    int first = 0;
 };
-template <size_t Count>
-constexpr Page page(const Row (&rows)[Count], const char *name)
+const std::vector<Page> &allPages()
 {
-    return {rows, static_cast<int>(Count), name};
+    static const std::vector<Page> pages = [] {
+        std::vector<Page> out{{nullptr, kRows, "Game", 0}};
+        int count = 0, first = 0;
+        const rg::settingslist::Page *list = rg::settingslist::pages(count);
+        // The last row's two buttons are the description's box and its text.
+        constexpr int kMost = kRows - 1;
+        for (int index = 0; index < count; ++index)
+        {
+            const int parts = (list[index].shared + kMost - 1) / kMost;
+            for (int part = 0; part < parts; ++part)
+            {
+                Page page;
+                page.rows = list[index].rows + part * kMost;
+                page.count = std::min(kMost, list[index].shared - part * kMost);
+                page.name = parts == 1 ? list[index].name : list[index].name + (" " + std::to_string(part + 1));
+                page.first = first;
+                first += page.count;
+                out.push_back(std::move(page));
+            }
+        }
+        return out;
+    }();
+    return pages;
 }
-// Page 0 is the game's.
-constexpr Page kPages[] = {
-    {nullptr, kRows, "Game"},
-    page(kDisplay, "Display"),
-    page(kControls, "Controls"),
-    page(kBattleFeel, "Feel"),
-    page(kGameplay, "Gameplay"),
-    page(kExtrasBattle, "Extras 1"),
-    page(kExtrasItems, "Extras 2"),
-};
-constexpr int kPageCount = static_cast<int>(std::size(kPages));
-// The last row's two buttons are the description's box and its text.
-static_assert(std::size(kDisplay) < kRows && std::size(kControls) < kRows && std::size(kBattleFeel) < kRows && std::size(kGameplay) < kRows &&
-                  std::size(kExtrasBattle) < kRows && std::size(kExtrasItems) < kRows,
-              "a page shows kRows - 1 rows at most");
+int pageCount()
+{
+    return static_cast<int>(allPages().size());
+}
+const Page &pageAt(int index)
+{
+    return allPages()[static_cast<size_t>(index)];
+}
+// Room for the rows' descriptions, taken before the texture packs' rows are known.
+constexpr uint32_t kMostRows = 160u;
 
 struct Range
 {
@@ -355,6 +231,10 @@ struct Saved
 };
 Saved g_saved;
 int g_page = 0;
+// The game's own settings changed under its page.
+std::atomic<bool> g_gameChanged{false};
+// What our page's rows showed when last drawn.
+int g_drawn[kRows] = {};
 
 template <typename T>
 bool readGuest(const uint8_t *rdram, uint32_t address, T &out)
@@ -723,7 +603,7 @@ void clearWord(uint8_t *rdram, const Screen &screen, int choice)
 
 void showPage(uint8_t *rdram, const Screen &screen, int page)
 {
-    const Page &shown = kPages[page];
+    const Page &shown = pageAt(page);
     const uint32_t empty = g_text + kRows * kTextBytes;
     for (int index = 0; index < kRows; ++index)
     {
@@ -763,6 +643,7 @@ void showPage(uint8_t *rdram, const Screen &screen, int page)
         labelButton(rdram, screen, index, index * 2, two ? row.names[0] : named ? kBackWord : nullptr);
         labelButton(rdram, screen, index, index * 2 + 1, two ? row.names[1] : named ? kNextWord : nullptr);
         highlight(rdram, screen, index, row);
+        g_drawn[index] = value(row);
     }
     writeGuest(rdram, screen.grid + 0xEu, static_cast<int16_t>(shown.count - 1));
 }
@@ -789,7 +670,7 @@ void placeCursor(uint8_t *rdram, const Screen &screen, int16_t column, int16_t r
 // switch's setting; elsewhere where it is.
 int16_t settingColumn(int page, int16_t row, int16_t column)
 {
-    const Page &shown = kPages[page];
+    const Page &shown = pageAt(page);
     if (row < 0 || row >= shown.count || shown.rows[row].kind != Kind::Switch)
     {
         return column;
@@ -815,7 +696,7 @@ void turnPage(uint8_t *rdram, int direction)
         g_saved.valid = false;
         return;
     }
-    g_page = (g_page + direction + kPageCount) % kPageCount;
+    g_page = (g_page + direction + pageCount()) % pageCount();
     if (g_page == 0)
     {
         restore(rdram, screen);
@@ -828,7 +709,7 @@ void turnPage(uint8_t *rdram, int direction)
     int16_t column = 0, row = 0;
     readGuest(rdram, screen.grid + 0x14u, column);
     readGuest(rdram, screen.grid + 0x16u, row);
-    row = std::min<int16_t>(row, static_cast<int16_t>(kPages[g_page].count - 1));
+    row = std::min<int16_t>(row, static_cast<int16_t>(pageAt(g_page).count - 1));
     if (g_page != 0)
     {
         column = settingColumn(g_page, row, column);
@@ -873,8 +754,8 @@ void stepRow(uint8_t *rdram, uint32_t buttons, uint32_t fresh)
     Screen screen;
     int16_t row = 0;
     if (g_page == 0 || direction == 0u || !findScreen(rdram, screen) || !readGuest(rdram, screen.grid + 0x16u, row) ||
-        row < 0 || row >= kPages[g_page].count || kPages[g_page].rows[row].kind != Kind::Number ||
-        kPages[g_page].rows[row].names)
+        row < 0 || row >= pageAt(g_page).count || pageAt(g_page).rows[row].kind != Kind::Number ||
+        pageAt(g_page).rows[row].names)
     {
         return;
     }
@@ -888,7 +769,7 @@ void stepRow(uint8_t *rdram, uint32_t buttons, uint32_t fresh)
         return;
     }
     lastStep = now;
-    const Row &shown = kPages[g_page].rows[row];
+    const Row &shown = pageAt(g_page).rows[row];
     Range range;
     {
         std::lock_guard lock(g_valuesMutex);
@@ -910,8 +791,8 @@ void keepCursorOnSlider(uint8_t *rdram)
     Screen screen;
     int16_t row = 0, column = 0;
     if (g_page != 0 && findScreen(rdram, screen) && readGuest(rdram, screen.grid + 0x16u, row) &&
-        readGuest(rdram, screen.grid + 0x14u, column) && column != 0 && row >= 0 && row < kPages[g_page].count &&
-        kPages[g_page].rows[row].kind == Kind::Number && !kPages[g_page].rows[row].names)
+        readGuest(rdram, screen.grid + 0x14u, column) && column != 0 && row >= 0 && row < pageAt(g_page).count &&
+        pageAt(g_page).rows[row].kind == Kind::Number && !pageAt(g_page).rows[row].names)
     {
         placeCursor(rdram, screen, 0, row);
     }
@@ -923,17 +804,10 @@ void keepCursorOnSlider(uint8_t *rdram)
 void showDescription(uint8_t *rdram, const Screen &screen, int row)
 {
     const char *line = nullptr;
-    const Page &shown = kPages[g_page];
+    const Page &shown = pageAt(g_page);
     if (g_page != 0 && g_saved.valid && shown.rows != nullptr && row >= 0 && row < shown.count)
     {
-        for (const Description &description : kDescriptions)
-        {
-            if (std::strcmp(description.key, shown.rows[row].key) == 0)
-            {
-                line = description.text;
-                break;
-            }
-        }
+        line = shown.rows[row].hint;
     }
     if (g_page == 0)
     {
@@ -948,12 +822,7 @@ void showDescription(uint8_t *rdram, const Screen &screen, int row)
     // Each description in a string of its own: the game keeps a string's laid-out letters
     // by its address, so one shared string kept the tail of a longer one shown before
     // (Camera Dist.'s "...behind you" with "...toggle" over it).
-    size_t which = 0u;
-    for (size_t i = 0; i < std::size(kDescriptions); ++i)
-    {
-        if (kDescriptions[i].text == line)
-            which = i;
-    }
+    const int which = std::min(shown.first + row, static_cast<int>(kMostRows) - 1);
     const uint32_t string = g_describeString + static_cast<uint32_t>(which) * kDescribeBytes;
     char text[kDescribeBytes] = {};
     std::snprintf(text, sizeof(text), "%s", line);
@@ -1073,7 +942,7 @@ void showPagesHint(uint8_t *rdram)
     writeGuest(rdram, g_hintEntry + 2u, y);
     // Which page this is, between the buttons that turn them.
     char words[kPagesHintBytes] = {};
-    std::snprintf(words, sizeof(words), "[l1] %s %d/%d [r1]", kPages[g_page].name, g_page + 1, kPageCount);
+    std::snprintf(words, sizeof(words), "[l1] %s %d/%d [r1]", pageAt(g_page).name.c_str(), g_page + 1, pageCount());
     std::memcpy(rdram + (g_hintString & 0x1FFFFFFFu), words, sizeof(words));
     int16_t row = 0;
     readGuest(rdram, screen.grid + 0x16u, row);
@@ -1110,10 +979,51 @@ void readPad(uint8_t *rdram)
     showPagesHint(rdram);
 }
 
+// A value changed from the launcher while this screen is up: drawn again, the cursor on
+// the button picked.
+void followChanges(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t entry,
+                   PS2Runtime::RecompiledFunction refreshGame)
+{
+    Screen screen;
+    if (g_page == 0)
+    {
+        if (g_gameChanged.exchange(false, std::memory_order_relaxed) && refreshGame && findScreen(rdram, screen))
+        {
+            R5900Context local = *ctx;
+            rg::hooks::runToEnd(refreshGame, entry, rdram, local, runtime);
+        }
+        return;
+    }
+    const Page &shown = pageAt(g_page);
+    bool found = false;
+    for (int index = 0; index < shown.count; ++index)
+    {
+        const int now = value(shown.rows[index]);
+        if (now == g_drawn[index])
+        {
+            continue;
+        }
+        if (!found && !(found = findScreen(rdram, screen)))
+        {
+            return;
+        }
+        g_drawn[index] = now;
+        writeLabel(rdram, screen, index, shown.rows[index]);
+        highlight(rdram, screen, index, shown.rows[index]);
+        int16_t row = -1, column = 0;
+        if (readGuest(rdram, screen.grid + 0x16u, row) && row == index &&
+            readGuest(rdram, screen.grid + 0x14u, column) && settingColumn(g_page, row, column) != column)
+        {
+            placeCursor(rdram, screen, settingColumn(g_page, row, column), row);
+        }
+    }
+}
+
 void selectState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_ui = &kMenuUi;
     readPad(rdram);
+    followChanges(rdram, ctx, runtime, kOptionsRefresh, g_refresh);
     g_selectState(rdram, ctx, runtime);
     keepCursorOnSlider(rdram);
 }
@@ -1123,7 +1033,7 @@ void setItemOnPage(uint8_t *rdram, R5900Context *ctx)
 {
     const int column = static_cast<int>(getRegU32(ctx, 4));
     const int index = static_cast<int>(getRegU32(ctx, 5));
-    const Page &shown = kPages[g_page];
+    const Page &shown = pageAt(g_page);
     Screen screen;
     if (index >= 0 && index < shown.count && findScreen(rdram, screen))
     {
@@ -1183,7 +1093,7 @@ void refreshOnPage(uint8_t *rdram, R5900Context *ctx)
     Screen screen;
     if (findScreen(rdram, screen))
     {
-        const Page &shown = kPages[g_page];
+        const Page &shown = pageAt(g_page);
         for (int index = 0; index < shown.count; ++index)
         {
             highlight(rdram, screen, index, shown.rows[index]);
@@ -1225,6 +1135,7 @@ void titleTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_ui = &kTitleUi;
     readPad(rdram);
+    followChanges(rdram, ctx, runtime, kTitleRefreshAll, g_titleRefreshAll);
     g_titleTick(rdram, ctx, runtime);
     keepCursorOnSlider(rdram);
 }
@@ -1304,7 +1215,7 @@ void titleClose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void install(PS2Runtime &runtime)
 {
     g_hintList = runtime.guestCalloc(kRows + 3, kTextStride);
-    g_describeString = runtime.guestCalloc(std::size(kDescriptions), kDescribeBytes);
+    g_describeString = runtime.guestCalloc(kMostRows, kDescribeBytes);
     g_hintString = runtime.guestCalloc(1, kPagesHintBytes);
     g_text = runtime.guestCalloc(kRows + 1, kTextBytes);
     g_choiceText = runtime.guestCalloc(kChoices * 2, kTextStride);
@@ -1354,6 +1265,11 @@ void setRange(const std::string &key, int minimum, int maximum, int step, int de
     std::lock_guard lock(g_valuesMutex);
     g_ranges[key] = Range{minimum, maximum, std::max(step, 1)};
     g_values.emplace(key, defaultValue);
+}
+
+void gameChanged()
+{
+    g_gameChanged.store(true, std::memory_order_relaxed);
 }
 
 bool takeChange(Change &change)

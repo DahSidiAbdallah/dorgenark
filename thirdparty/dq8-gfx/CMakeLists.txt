@@ -128,6 +128,7 @@ add_custom_command(
     VERBATIM)
 
 add_library(dq8_ui STATIC
+    src/ui/ui_game_menu.cpp
     src/ui/ui_glyphs.cpp
     src/ui/ui_overlay.cpp
     src/ui/ui_pages.cpp

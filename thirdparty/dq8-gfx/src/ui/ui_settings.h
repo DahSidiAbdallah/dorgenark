@@ -38,14 +38,12 @@ struct Settings {
 
     // Controls
     gfx::PadConfig pad = gfx::PadConfig::defaults();
-    bool backStartOpensMenu = true;
 
     // Interface
     int uiScale = 100; // percent, on top of the display's own scale
     bool showFps = false;
     Corner fpsCorner = Corner::TopRight;
     bool notifications = true;
-    bool pauseInMenu = true;
     bool pauseInBackground = false;
     bool hideIdleCursor = true;
 

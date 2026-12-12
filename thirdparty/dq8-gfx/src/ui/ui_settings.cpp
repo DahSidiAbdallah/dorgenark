@@ -133,7 +133,6 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         }
         else if (key == "invert_camera_x") parseBool(value, s.pad.invertCameraX);
         else if (key == "invert_camera_y") parseBool(value, s.pad.invertCameraY);
-        else if (key == "back_start_menu") parseBool(value, s.backStartOpensMenu);
     } else if (section == "controller" || section == "keyboard") {
         parseBinding(s.pad, section == "keyboard", key, value);
     } else if (section == "interface") {
@@ -141,7 +140,6 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         else if (key == "show_fps") parseBool(value, s.showFps);
         else if (key == "fps_corner") parseNamed(kCorners, value, s.fpsCorner);
         else if (key == "notifications") parseBool(value, s.notifications);
-        else if (key == "pause_in_menu") parseBool(value, s.pauseInMenu);
         else if (key == "pause_in_background") parseBool(value, s.pauseInBackground);
         else if (key == "hide_idle_cursor") parseBool(value, s.hideIdleCursor);
     } else if (section == "game") {
@@ -167,7 +165,7 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
 std::string serializeSettings(const Settings &s) {
     std::ostringstream out;
     const auto flag = [](bool value) { return value ? "1" : "0"; };
-    out << "; Rogue Galaxy Recompiled settings, written by the in-game menu (F1).\n\n"
+    out << "; Desert Claw settings, written by its menu (F1).\n\n"
         << "[window]\nfullscreen = " << flag(s.fullscreen) << "\nmaximized = " << flag(s.maximized)
         << "\nwidth = " << s.windowWidth << "\nheight = " << s.windowHeight << "\n";
     if (s.windowPlaced)
@@ -189,8 +187,7 @@ std::string serializeSettings(const Settings &s) {
         << "\nstick_dead_zone = " << s.pad.stickDeadZone * 100.0f
         << "\ntrigger_threshold = " << s.pad.triggerThreshold * 100.0f
         << "\ninvert_camera_x = " << flag(s.pad.invertCameraX)
-        << "\ninvert_camera_y = " << flag(s.pad.invertCameraY)
-        << "\nback_start_menu = " << flag(s.backStartOpensMenu) << "\n";
+        << "\ninvert_camera_y = " << flag(s.pad.invertCameraY) << "\n";
     for (const bool keyboard : {false, true}) {
         out << "\n[" << (keyboard ? "keyboard" : "controller") << "]\n";
         for (size_t input = 0; input < gfx::kPadInputCount; ++input) {
@@ -202,7 +199,6 @@ std::string serializeSettings(const Settings &s) {
     }
     out << "\n[interface]\nui_scale = " << s.uiScale << "\nshow_fps = " << flag(s.showFps)
         << "\nfps_corner = " << nameOf(kCorners, s.fpsCorner) << "\nnotifications = " << flag(s.notifications)
-        << "\npause_in_menu = " << flag(s.pauseInMenu)
         << "\npause_in_background = " << flag(s.pauseInBackground)
         << "\nhide_idle_cursor = " << flag(s.hideIdleCursor) << '\n'
         << "\n[game]\nfast_forward_speed = " << s.fastForwardSpeed << '\n';

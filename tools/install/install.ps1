@@ -1,4 +1,4 @@
-# Rogue Galaxy Recompiled: the installer behind Install.bat.
+# Desert Claw: the installer behind Install.bat.
 #
 # Builds the game on this PC from the player's own disc image. It downloads
 # pinned build tools into toolchain\ (nothing is installed in Windows, and
@@ -269,8 +269,8 @@ function Main {
     $version = "?"
     $project = Get-Content -LiteralPath (Join-Path $Root "CMakeLists.txt") -Raw -ErrorAction SilentlyContinue
     if ($project -match "VERSION\s+(\d+\.\d+\.\d+)") { $version = $Matches[1] }
-    $Host.UI.RawUI.WindowTitle = "Rogue Galaxy Recompiled $version installer"
-    Write-Host "Rogue Galaxy Recompiled $version installer" -ForegroundColor Green
+    $Host.UI.RawUI.WindowTitle = "Desert Claw $version installer"
+    Write-Host "Desert Claw $version installer" -ForegroundColor Green
     Write-Host "Builds the game on this PC from your own disc image. Everything goes into this folder:"
     Write-Host "  $Root"
 
@@ -378,7 +378,7 @@ function Main {
         $writer.Close()
     }
     $ErrorActionPreference = "Stop"
-    $game = Join-Path $Root "Rogue Galaxy.exe"
+    $game = Join-Path $Root "Desert Claw.exe"
     if ($code -ne 0 -or -not (Test-Path -LiteralPath $game)) {
         $hint = ""
         $text = Get-Content -LiteralPath $log -Raw

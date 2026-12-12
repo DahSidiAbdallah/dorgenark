@@ -131,7 +131,8 @@ PadConfig PadConfig::defaults() {
     keys(PadInput::Left, SDL_SCANCODE_LEFT);
     keys(PadInput::Right, SDL_SCANCODE_RIGHT);
     keys(PadInput::Cross, SDL_SCANCODE_X, SDL_SCANCODE_SPACE);
-    keys(PadInput::Circle, SDL_SCANCODE_C, SDL_SCANCODE_ESCAPE);
+    // Esc is the launcher's (Rogue Galaxy).
+    keys(PadInput::Circle, SDL_SCANCODE_C, SDL_SCANCODE_BACKSPACE);
     keys(PadInput::Square, SDL_SCANCODE_Z, SDL_SCANCODE_KP_0);
     keys(PadInput::Triangle, SDL_SCANCODE_V, SDL_SCANCODE_KP_1);
     keys(PadInput::L1, SDL_SCANCODE_Q);

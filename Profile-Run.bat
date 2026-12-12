@@ -10,4 +10,4 @@ set RG_PROFILE_ON_MARK=1
 set RG_PROFILE_BEFORE=5
 set RG_PROFILE_SECONDS=10
 set RG_PROFILE_AUTO_MS=25
-start "" "%~dp0Rogue Galaxy.exe"
+start "" "%~dp0Desert Claw.exe"

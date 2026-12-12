@@ -48,6 +48,9 @@ void setEnabled(bool on);
 // What the F1 menu set, for the pages to show (any thread).
 void noteOption(const std::string &key, bool on);
 void noteNumber(const std::string &key, int value);
+
+// The game's own settings changed elsewhere (game_options.cpp): its page is drawn again.
+void gameChanged();
 // A number's range, step and default, from the F1 menu's option.
 void setRange(const std::string &key, int minimum, int maximum, int step, int defaultValue);
 

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <utility>
 
@@ -46,9 +47,13 @@
 #include "dev_tools.h"
 #include "draw_distance.h"
 #include "free_camera.h"
+#include "game_options.h"
 #include "instant_text.h"
 #include "skip_ability_scene.h"
+#include "app_name.h"
 #include "bestiary.h"
+#include "logo_data.h"
+#include "menu_art.h"
 #include "fast_travel.h"
 #include "achievements.h"
 #include "text_language.h"
@@ -59,6 +64,7 @@
 #include "opening.h"
 #include "quick_scenes.h"
 #include "scene_timing.h"
+#include "settings_list.h"
 #include "settings_pages.h"
 #include "sharp_letters.h"
 #include "shop_prices.h"
@@ -585,6 +591,58 @@ bool SDLCALL countMarkKeys(void *, SDL_Event *event)
     return true;
 }
 
+// Start and Select together open the launcher, and a thumb is seldom on both in the same
+// instant: a controller's first of the two waits a moment for the other, so that opening the
+// launcher doesn't open the game's menu or its map as well. Let go sooner, it counts as a tap.
+void holdMenuPair(dq8::gfx::SdlGpuBackend &backend, uint32_t &held, uint32_t &pressed)
+{
+    using Clock = std::chrono::steady_clock;
+    constexpr auto kWait = std::chrono::milliseconds(80);
+    struct Button
+    {
+        uint32_t bit; // the PS2 pad's own
+        bool waiting = false, down = false;
+        Clock::time_point since{};
+    };
+    static Button buttons[] = {{0x0008u}, {0x0001u}}; // Start, Select
+    bool pad = false;
+    for (const auto &controller : backend.padInput().controllers())
+    {
+        SDL_Gamepad *gamepad = SDL_GetGamepadFromID(controller.id);
+        pad = pad || (gamepad && (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_START) ||
+                                  SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_BACK)));
+    }
+    const bool menu = g_menu && g_menu->capturesInput();
+    const auto now = Clock::now();
+    for (Button &button : buttons)
+    {
+        const uint32_t bit = button.bit;
+        const bool down = (held & bit) != 0u, tapped = (pressed & bit) != 0u;
+        if (menu)
+        {
+            button.waiting = false;
+        }
+        else if (!button.waiting && pad && (tapped || (down && !button.down)))
+        {
+            button.waiting = true;
+            button.since = now;
+        }
+        button.down = down;
+        if (!button.waiting)
+        {
+            continue;
+        }
+        held &= ~bit;
+        pressed &= ~bit;
+        if (!down || now - button.since >= kWait)
+        {
+            button.waiting = false;
+            pressed |= bit;
+            held |= down ? bit : 0u;
+        }
+    }
+}
+
 // Called once per frame by the runtime when the backend owns the window:
 // services SDL events (the menu takes its own first) and hands the host pad
 // to the runtime.
@@ -671,21 +729,24 @@ bool pump(void *userData)
     // the menu alone), kept as the menu's own.
     for (rg::settingspages::Change change; g_menu && rg::settingspages::takeChange(change);)
     {
-        if (change.key == "sides")
-            g_menu->setSides(static_cast<dq8::gfx::SdlGpuSides>(change.value));
-        else if (change.number)
-            g_menu->setGameNumberValue(change.key, change.value);
-        else
-            g_menu->setGameOptionValue(change.key, change.value != 0);
+        g_menu->setSettingValue(change.key, change.value);
+        // As it took it: a kind of VSync this PC lacks is passed over.
+        rg::settingspages::noteNumber(change.key, g_menu->settingValue(change.key));
     }
-    // Display > Borders, which the pages show too, as the menu has it.
+    // The overlay's own settings (the window, the picture, the sound), which the pages show
+    // too, as the launcher, a key or the window's frame left them.
     if (g_menu)
     {
-        static int sidesWas = -1;
-        if (const int sides = static_cast<int>(g_menu->settings().display.sides); sides != sidesWas)
+        static std::map<std::string, int> was;
+        for (const auto &[key, setting] : dq8::ui::Overlay::ownSettings())
         {
-            sidesWas = sides;
-            rg::settingspages::noteNumber("sides", sides);
+            const int value = setting.get(*g_menu);
+            const auto [at, fresh] = was.try_emplace(key, value);
+            if (fresh || at->second != value)
+            {
+                at->second = value;
+                rg::settingspages::noteNumber(key, value);
+            }
         }
     }
     followQuickScenes();
@@ -740,12 +801,13 @@ bool pump(void *userData)
         if (const rg::updates::Release newer = rg::updates::newer(); !newer.version.empty())
         {
             releaseTold = true;
-            g_menu->notify("Version " + newer.version + " is out: run Update.bat, or see F1 > Rogue Galaxy > About", dq8::ui::Icon::Info,
+            g_menu->notify("Version " + newer.version + " is out: see System > About in the settings (F1)", dq8::ui::Icon::Info,
                            10.0);
         }
     }
     uint32_t held = 0u, pressed = 0u, sticks = 0u;
     backend->hostPadState(held, pressed, sticks);
+    holdMenuPair(*backend, held, pressed);
     ps2PadPublishHostState(held, pressed, rg::pad::shapeSticks(sticks));
     return true;
 }
@@ -836,6 +898,8 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
                                              dq8::ui::Settings settings, const std::string &settingsPath)
 {
     dq8::ui::HostServices host;
+    host.name = rg::kName;
+    host.logo.assign(std::begin(rg::kLogoPng), std::end(rg::kLogoPng));
     host.version = RG_APP_VERSION;
     host.revision = RG_REVISION;
     // Steam sets SteamDeck=1 on the Deck, natively and under Proton.
@@ -1101,7 +1165,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "Japanese voice and play silent. Takes effect the next time the game starts.",
          false, 0, 0, 0, "", 1, true, true, "language"},
     };
-    // One switch for each pack found, on a page of their own in the menu (F1 > Settings > Textures).
+    // One switch for each pack found, at the end of the View page.
     for (const rg::texturePack::PackInfo &pack : rg::texturePack::packs())
     {
         dq8::ui::GameOption option{"texture_pack_" + pack.key, "Pack: " + pack.name,
@@ -1110,7 +1174,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
                                        "scale. Packs are read by name, a later one over an earlier one, textures\\hd "
                                        "first.",
                                    pack.enabled};
-        option.page = "textures";
+        rg::settingslist::addSwitch("View", option.key, pack.name, "This texture pack's pictures, where it has them.");
         host.gameOptions.push_back(std::move(option));
     }
     host.screenBurst = [] { return rg::skipabilityscene::burstProgress(); };
@@ -1142,12 +1206,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
             if (option.key == key)
                 option.wholeSteps = true;
     }
-    host.gameSections = {
-        {"sixty_fps", "Display"},
-        {"input_prompts", "Controls"},
-        {"instant_text", "Gameplay"},
-        {"action_gauge", "Extras"},
-    };
     // The game's own Settings screen shows them on pages of its own.
     for (const dq8::ui::GameOption &option : host.gameOptions)
     {
@@ -1158,8 +1216,53 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
                                         option.defaultNumber);
         }
     }
-    // And Display > Borders: Black, Blurred, Image.
-    rg::settingspages::setRange("sides", 0, 2, 1, 0);
+    for (const auto &[key, setting] : dq8::ui::Overlay::ownSettings())
+    {
+        rg::settingspages::setRange(key, setting.minimum, setting.maximum, setting.step, setting.minimum);
+    }
+    // The launcher's pages: the one list both show (settings_list.h).
+    int listed = 0;
+    const rg::settingslist::Page *list = rg::settingslist::pages(listed);
+    for (int at = 0; at < listed; ++at)
+    {
+        dq8::ui::MenuPage page{list[at].name, {}};
+        for (int row = 0; row < list[at].count; ++row)
+        {
+            const rg::settingslist::Row &from = list[at].rows[row];
+            dq8::ui::MenuRow to;
+            to.key = from.key;
+            to.label = from.label;
+            to.hint = from.hint;
+            to.number = from.kind == rg::settingslist::Kind::Number;
+            to.opens = from.kind == rg::settingslist::Kind::Open;
+            to.suffix = from.suffix;
+            to.names.assign(from.names, from.names + from.nameCount);
+            if (rg::gameoptions::known(from.key))
+            {
+                host.savedSettings[to.key] = {[key = from.key] { return rg::gameoptions::value(key); },
+                                              [key = from.key](int value) { rg::gameoptions::set(key, value); }};
+            }
+            const bool known = to.opens || host.savedSettings.count(to.key) != 0u || dq8::ui::Overlay::ownSettings().count(to.key) != 0u ||
+                               std::any_of(host.gameOptions.begin(), host.gameOptions.end(),
+                                           [&](const dq8::ui::GameOption &option) { return option.key == to.key; });
+            if (!known)
+            {
+                std::fprintf(stderr, "[rg] settings list: nothing is called %s\n", from.key);
+                continue;
+            }
+            page.rows.push_back(std::move(to));
+        }
+        host.menuPages.push_back(std::move(page));
+    }
+    host.menuFont = [] { return rg::menuart::font(); };
+    host.menuPictures = [](std::vector<dq8::ui::MenuPicture> &out) {
+        std::vector<rg::menuart::Picture> pictures;
+        if (!rg::menuart::pictures(pictures))
+            return false;
+        for (rg::menuart::Picture &from : pictures)
+            out.push_back({std::move(from.name), from.width, from.height, from.scale, std::move(from.rgba)});
+        return true;
+    };
     // Part of the game now, no longer options (the settings cleanup, 2026-11-06).
     // Full-screen menus and the screens before the game shown wide and stretched, as
     // PCSX2's widescreen patch shows them (Dah, 2026-11-19). The narrowed wide menus
@@ -1325,12 +1428,6 @@ Setup::Setup(PS2Runtime &runtime)
         {
             settings.fullscreen = true;
         }
-        // Steam keeps the Deck's Steam button: View + Menu is the only way to
-        // the game's menu there, so it cannot be left off.
-        if (env("SteamDeck", "0") == "1")
-        {
-            settings.backStartOpensMenu = true;
-        }
         uint32_t runScale = settings.resolutionScale;
         if (const std::string scale = env("RG_GS_SCALE", ""); !scale.empty())
         {
@@ -1399,7 +1496,7 @@ Setup::Setup(PS2Runtime &runtime)
         {
             const auto [width, height] = initialWindowSize(settings);
             std::string windowError;
-            if (sdl->openWindow("Rogue Galaxy Recompiled", width, height, windowError,
+            if (sdl->openWindow(rg::kName, width, height, windowError,
                                 initialWindowPlacement(settings)))
             {
                 runtime.setExternalPresenter(&pump, sdl.get());

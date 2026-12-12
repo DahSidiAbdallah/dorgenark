@@ -165,8 +165,46 @@ struct BestiaryAtlas {
 };
 
 
+// The launcher's rows (Rogue Galaxy: added): a setting of the game's (gameOptions) or of the
+// overlay's own (Overlay::ownSettings) by its key, or, `opens`, a page of the launcher's.
+struct MenuRow {
+    std::string key;
+    std::string label;
+    std::string hint;
+    bool number = false;
+    bool opens = false;
+    std::string suffix;             // after a number
+    std::vector<std::string> names; // a number's values by name, from 0
+    bool open() const { return opens; }
+};
+struct MenuPage {
+    std::string name;
+    std::vector<MenuRow> rows;
+};
+// A picture of the game's for the launcher, `scale` times its own size.
+struct MenuPicture {
+    std::string name;
+    int width = 0, height = 0, scale = 1;
+    std::vector<uint8_t> rgba;
+};
+
+// A switch the game keeps itself, in its save (0 or 1): not in the settings file.
+struct SavedSetting {
+    std::function<int()> get;
+    std::function<void(int)> set;
+};
+
 struct HostServices {
+    // What this port is called, and where it lives (Rogue Galaxy: added).
+    std::string name = "Rogue Galaxy";
+    std::vector<uint8_t> logo; // a PNG
     std::string version;
+    // The launcher's pages, its pictures (false until they are ready) and its
+    // letters, a TrueType font (Rogue Galaxy: added).
+    std::vector<MenuPage> menuPages;
+    std::map<std::string, SavedSetting> savedSettings;
+    std::function<bool(std::vector<MenuPicture> &)> menuPictures;
+    std::function<std::vector<uint8_t>()> menuFont;
     // The commit it was built from, beside the version in the About window
     // (Rogue Galaxy: added).
     std::string revision;
@@ -199,8 +237,6 @@ struct HostServices {
     // The game's own switches, and what turns one on or off (Rogue Galaxy:
     // added).
     std::vector<GameOption> gameOptions;
-    // The Game page's sections: a title each, before the option of its key.
-    std::vector<std::pair<std::string, std::string>> gameSections;
     std::function<void(const std::string &key, bool on)> setGameOption;
     std::function<void(const std::string &key, int value)> setGameNumber;
     std::function<bool(const std::string &key)> gameOptionState;
@@ -213,10 +249,9 @@ struct HostServices {
     bool steamDeck = false;
 };
 
-// Game: Rogue Galaxy's own switches (added).
-// Language and Textures: the options a host puts there (GameOption::page),
-// apart from Game's (Rogue Galaxy: added).
-enum class SettingsPage : uint8_t { Display, Sound, Controls, Game, Language, Textures, Interface, Bestiary, Achievements, Count };
+// What the launcher shows: its pages of settings, or one of those a row opens
+// (Rogue Galaxy: added).
+enum class View : uint8_t { Rows, Bindings, Achievements, Bestiary, Shortcuts, About };
 
 class Overlay final : public gfx::SdlGpuOverlay {
 public:
@@ -237,6 +272,8 @@ public:
                 uint32_t height) override;
     bool wantsFrames() override;
     bool capturesInput() const override;
+    SDL_GPUTexture *previewTarget(uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint32_t &w,
+                                  uint32_t &h) override;
 
     const Settings &settings() const { return m_settings; }
     // A game option changed elsewhere, such as the game's own settings
@@ -244,14 +281,20 @@ public:
     // menu's own changes are.
     void setGameOptionValue(const std::string &key, bool on);
     void setGameNumberValue(const std::string &key, int value);
-    // Display > Borders, changed there too (Rogue Galaxy: added).
-    void setSides(gfx::SdlGpuSides sides);
+    // The overlay's own settings by key, beside the game's (Rogue Galaxy: added): what the
+    // launcher and the game's Settings screen both show and change.
+    struct OwnSetting {
+        int minimum = 0, maximum = 1, step = 1;
+        std::function<int(const Overlay &)> get;
+        std::function<void(Overlay &, int)> set;
+    };
+    static const std::map<std::string, OwnSetting> &ownSettings();
+    bool settingRange(const std::string &key, int &minimum, int &maximum, int &step) const;
+    int settingValue(const std::string &key) const;
+    void setSettingValue(const std::string &key, int value);
     void setMenuOpen(bool open);
-    void openSettings(SettingsPage page);
-    // Opens one of the menu bar's menus at the next frame, by its label.
-    void showMenu(const char *label);
-    void openAbout();
-    void openShortcuts();
+    void showPage(int page);
+    void openView(View view);
     // Picks the Controls page's controller or keyboard tab.
     void showBindings(bool keyboard);
     void notify(std::string text, Icon icon = Icon::Info, double seconds = 3.0);
@@ -274,7 +317,14 @@ private:
         Icon icon = Icon::Info;
         double startedAt = 0.0;
         double duration = 3.0;
+        // The buttons that open the launcher, drawn before the text for what is in hand.
+        bool menuKeys = false;
     };
+    struct MenuTexture {
+        ImTextureData *data = nullptr;
+        float width = 0.0f, height = 0.0f, scale = 1.0f;
+    };
+    struct Canvas;
     struct Capture {
         bool active = false;
         gfx::PadInput input = gfx::PadInput::Count;
@@ -290,7 +340,6 @@ private:
     // has already moved things by the time the frame is drawn.
     struct NavBefore {
         ImGuiWindow *window = nullptr;
-        bool menuLayer = false;
         bool itemActive = false;
         bool popupOpen = false;
         bool modalOpen = false;
@@ -313,39 +362,43 @@ private:
     bool hotkey(const SDL_KeyboardEvent &key);
     bool gamepadShortcut(const SDL_GamepadButtonEvent &button);
     bool captureEvent(const SDL_Event &event);
-    // Back, one level at a time; `pad` when it came from the controller's B.
-    void backOut(bool pad);
+    // Back, one level at a time.
+    void backOut();
     void toggleMenu(bool fromController);
-    void toggleBarFocus();
     // The controllers' state for ImGui, read here instead of by its SDL
     // backend: the left stick moves the cursor as the D-pad does, and the
     // right stick scrolls.
     void feedGamepad();
     void rememberNavigation();
-    bool padInUse() const { return m_lastInputPad; }
+    // A controller's buttons in the hints: the last input was one's, or the prompts are set so.
+    bool padInUse() const;
     // A controller button as the controller in use labels it ("B", "Circle").
     std::string padButtonName(SDL_GamepadButton button) const;
-    // The row of button hints along the settings window's bottom edge.
-    void drawPadHints(float height);
     void drawQuitPrompt();
 
     // Frame side.
     void updateScale();
     void updateNavigation();
     void drawFrame();
-    void drawMenuBar();
-    void drawStatus();
-    void drawSettingsWindow();
-    void drawDisplayPage();
-    void drawSoundPage();
+    // The launcher (ui_game_menu.cpp).
+    void loadMenuArt();
+    void drawGameMenu();
+    void drawBackdrop(const Canvas &c, const char *title);
+    void drawPanel(const Canvas &c, float x, float y, float w, float h) const;
+    void drawPageIcon(const Canvas &c, int page, float x, float y, float size, bool lit) const;
+    float drawLine(const Canvas &c, float x, float middle, const std::string &line, ImU32 colour, float size, bool draw);
+    void drawChip(const Canvas &c, const gfx::PadBinding &binding, SDL_GamepadType type, ImVec2 min, float height) const;
+    void drawRows(const Canvas &c, float width);
+    // Its logo as a texture; false without one.
+    bool logoTexture(ImTextureRef &texture) const;
+    void drawHand(const Canvas &c, float x, float y) const;
+    void drawPorthole(const Canvas &c, float left);
+    void drawKeys(const Canvas &c, float left, float right);
+    void activateRow(const MenuRow &row);
+    void changeRow(const MenuRow &row, int way);
+    const GameOption *hostOption(const std::string &key) const;
     void drawControlsPage();
     void drawBindingTable(bool keyboard);
-    void drawGamePage();
-    void drawLanguagePage();
-    void drawTexturesPage();
-    // The host's switches whose page is `page`, in its sections.
-    void drawGameOptions(const std::string &page, const char *emptyText, const char *firstTitle);
-    void drawInterfacePage();
     void drawBestiaryPage();
     void drawAchievementsPage();
     void drawCapturePrompt();
@@ -403,11 +456,26 @@ private:
     float m_appliedScale = 0.0f;
 
     bool m_menuOpen = false;
-    bool m_settingsOpen = false;
-    bool m_focusSettings = false;
-    SettingsPage m_page = SettingsPage::Display;
-    bool m_aboutOpen = false;
-    bool m_shortcutsOpen = false;
+    View m_view = View::Rows;
+    bool m_focusView = false;
+    int m_pageIndex = 0;
+    int m_rowIndex = 0;
+    int m_rowScroll = 0;
+    int m_dragging = -1; // the slider under the held mouse button
+    int m_railName = -1; // the page the mouse is over
+    float m_rowShown = -1.0f; // where the light is, on its way to the row
+    float m_handX = -1.0f, m_handY = -1.0f;
+    bool m_mouseUsed = false;
+    double m_pageTurnedAt = -10.0;
+    bool m_fontTried = false;
+    bool m_artReady = false;
+    std::map<std::string, MenuTexture> m_art;
+    ImFont *m_gameFont = nullptr;
+    ImFont *m_plainFont = nullptr;
+    // The game's picture for the round glass, small (previewTarget()).
+    SDL_GPUTexture *m_preview = nullptr;
+    uint32_t m_previewWidth = 0u, m_previewHeight = 0u;
+    bool m_glass = false;
     bool m_achievementsLockedOnly = false;
     bool m_achievementsSignedIn = false;
     bool m_achievementsSignedInKnown = false;
@@ -436,19 +504,11 @@ private:
     };
     std::map<std::string, MonsterIconCache> m_bestiaryMonsterIcons;
     bool m_statsOpen = false;
-    std::string m_showMenu;
     bool m_windowFocused = true;
     bool m_userPaused = false;
     bool m_hostPaused = false;
     bool m_fastForward = false;
     bool m_gamepadNavHeld = false;
-    // The settings window's two halves, the page list and the page, which
-    // the cursor moves between by Right / A and Left / B (the windows
-    // themselves; ImGui keeps them for the life of the context).
-    ImGuiWindow *m_listPane = nullptr;
-    ImGuiWindow *m_pagePane = nullptr;
-    bool m_focusList = false;
-    bool m_focusPage = false;
     bool m_quitAsk = false;
     bool m_cancelQuit = false;
     NavBefore m_navBefore;
@@ -483,7 +543,6 @@ private:
     double m_statsAt = -1.0;
     double m_statsSpan = 0.0;
     double m_lastMouseMotion = 0.0;
-    int m_uiScaleEdit = 0;
 
     bool m_dirty = false;
     double m_dirtyAt = 0.0;

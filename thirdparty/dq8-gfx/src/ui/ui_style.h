@@ -1,25 +1,27 @@
-// The menu's look, kept from DQ8-Recompiled: near-black navy windows edged
-// in white with rounded corners, a white triangle as the cursor, and gold
-// for what is selected or switched on.
+// The look of the overlay's windows (messages, questions, the pages the launcher opens): the
+// slate, cream and gold of the game's own menus.
 #pragma once
 
 #include <imgui.h>
 
+#include <cstdint>
+#include <vector>
+
 namespace dq8::ui {
 
 namespace palette {
-inline constexpr ImU32 kWindow = IM_COL32(9, 13, 36, 232);
-inline constexpr ImU32 kWindowSolid = IM_COL32(12, 17, 46, 248);
-inline constexpr ImU32 kBorder = IM_COL32(242, 243, 252, 240);
-inline constexpr ImU32 kBorderInner = IM_COL32(255, 255, 255, 46);
-inline constexpr ImU32 kText = IM_COL32(246, 247, 255, 255);
-inline constexpr ImU32 kTextMuted = IM_COL32(158, 168, 204, 255);
-inline constexpr ImU32 kGold = IM_COL32(244, 203, 82, 255);
-inline constexpr ImU32 kGoldSoft = IM_COL32(244, 203, 82, 60);
-inline constexpr ImU32 kSky = IM_COL32(118, 160, 255, 255);
-inline constexpr ImU32 kHover = IM_COL32(110, 140, 255, 52);
-inline constexpr ImU32 kFill = IM_COL32(255, 255, 255, 16);
-inline constexpr ImU32 kFillStrong = IM_COL32(255, 255, 255, 30);
+inline constexpr ImU32 kWindow = IM_COL32(24, 30, 46, 236);
+inline constexpr ImU32 kWindowSolid = IM_COL32(30, 38, 56, 250);
+inline constexpr ImU32 kBorder = IM_COL32(190, 164, 118, 255);
+inline constexpr ImU32 kBorderInner = IM_COL32(230, 214, 180, 40);
+inline constexpr ImU32 kText = IM_COL32(226, 230, 230, 255);
+inline constexpr ImU32 kTextMuted = IM_COL32(164, 174, 188, 255);
+inline constexpr ImU32 kGold = IM_COL32(248, 206, 112, 255);
+inline constexpr ImU32 kGoldSoft = IM_COL32(248, 206, 112, 60);
+inline constexpr ImU32 kSky = IM_COL32(128, 190, 232, 255);
+inline constexpr ImU32 kHover = IM_COL32(70, 132, 200, 110);
+inline constexpr ImU32 kFill = IM_COL32(14, 18, 30, 70);
+inline constexpr ImU32 kFillStrong = IM_COL32(14, 18, 30, 120);
 inline constexpr ImU32 kGood = IM_COL32(112, 222, 142, 255);
 inline constexpr ImU32 kWarn = IM_COL32(246, 182, 64, 255);
 inline constexpr ImU32 kBad = IM_COL32(238, 96, 96, 255);
@@ -32,6 +34,8 @@ inline ImU32 withAlpha(ImU32 color, float alpha) {
 
 // Loads the embedded font into the current context's atlas.
 ImFont *loadFonts();
+// The game's letters as the menu's font, the embedded one for what they lack.
+ImFont *addGameFont(std::vector<uint8_t> font);
 // Rebuilds the style at a scale: the display's own times the player's choice.
 void applyStyle(float scale);
 

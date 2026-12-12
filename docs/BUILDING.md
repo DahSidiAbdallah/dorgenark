@@ -49,7 +49,7 @@ python setup.py recompile
 # 3. Build the game against the framework runtime in build/game
 python setup.py build
 
-# 4. Run it on your extracted disc (on Windows, double-click "Rogue Galaxy.exe")
+# 4. Run it on your extracted disc (on Windows, double-click "Desert Claw.exe")
 build/game/src/roguegalaxy disc/SCUS_974.90
 ```
 
@@ -125,7 +125,7 @@ The steps are the ones above, with these differences:
 - FFmpeg comes from the system, through pkg-config. Install pkg-config and
   the development packages of libavcodec, libavformat, libavutil,
   libswresample and libswscale.
-- There is no `Rogue Galaxy.exe`. Run the game from the repository's folder:
+- There is no `Desert Claw.exe`. Run the game from the repository's folder:
   `build/game/src/roguegalaxy disc/SCUS_974.90`.
 - Some diagnosis tools do nothing there: the profiler (`RG_PROFILE`), the
   hardware watch (`RG_HWWATCH`), the host stacks in the stall report and
@@ -142,7 +142,7 @@ copies the game, its DLLs, `disc/` and the borders into that folder (about
 6.5 GB; `--saves` adds your memory cards, which then go their own way on
 the Deck). Texture packs are not copied: copy `textures\packs` (and
 `textures\hd`) into the new folder's `textures\` by hand. Copy the folder
-to the Deck, add `Rogue Galaxy.exe` to Steam as a non-Steam game, and
+to the Deck, add `Desert Claw.exe` to Steam as a non-Steam game, and
 force a Proton version in its Properties > Compatibility. It starts in
 fullscreen there; Back + Start opens the menu (F1).
 
@@ -156,7 +156,7 @@ fullscreen there; Back + Start opens the menu (F1).
 | `Install-European.bat`, `tools/install/install-european.ps1` | The French, German, Spanish and Italian texts from your own European disc, built into `disc/EU` (`setup.py extract-european`, `tools/disc/european.py`) |
 | `CHANGELOG.md` | What each release brings, and its known issues |
 | `setup.py` | `verify`, `extract`, `extract-japanese`, `extract-european`, `director-cut-balance`, `info`, `overlays`, `check`, `recompile`, `tools`, `build`, `install`, `portable` (and `make-hashes`, `maps`, `vu1-manifest`, `vu-blocks-manifest` for maintainers) |
-| `CMakeLists.txt`, `src/` | The game executable: `main.cpp`, the hooks, one file per feature ([HOOKS.md](HOOKS.md)), the overlay manager (`src/overlay/`), the diagnosis tools (`src/debug/`: traces, watches, profiler, stall watch, GS census, self-test) and the Windows launcher, `Rogue Galaxy.exe` (`src/launcher/`) |
+| `CMakeLists.txt`, `src/` | The game executable: `main.cpp`, the hooks, one file per feature ([HOOKS.md](HOOKS.md)), the overlay manager (`src/overlay/`), the diagnosis tools (`src/debug/`: traces, watches, profiler, stall watch, GS census, self-test) and the Windows launcher, `Desert Claw.exe` (`src/launcher/`) |
 | `cmake/framework_patches.cmake` | Applies `patches/ps2recomp/` to the framework, at configure and from `setup.py tools` |
 | `debug/` | Launchers for diagnosis: `RogueGalaxy.bat` (the game in a terminal), `-profile`, `-hitches`, `-capture` and `-collect` ([DEVELOPMENT.md](DEVELOPMENT.md)) |
 | `borders/` | An image you put here fills the window beside the 4:3 picture (`borders/README.txt`) |
