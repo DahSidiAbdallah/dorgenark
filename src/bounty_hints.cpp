@@ -355,7 +355,7 @@ int widthOf(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const 
 // Where a monster is to be met, the areas with the most rooms of it first, in lines of the box.
 std::string hint(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, int32_t monster,
                  const std::vector<const Encounter *> &encounters,
-                 const std::vector<bool> &known)
+                 const std::vector<bool> &known, const char *lead = "Locations:")
 {
     int rooms[kAreaCount] = {};
     for (const Encounter *one : encounters)
@@ -385,7 +385,7 @@ std::string hint(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, i
         words.push_back(one.name);
     if (hidden != 0)
         words.push_back(hidden == 1 ? "undiscovered place" : std::to_string(hidden) + " undiscovered places");
-    std::string text, line = "Locations:";
+    std::string text, line = lead;
     for (size_t i = 0u; i < words.size(); ++i)
     {
         const std::string word = words[i] + (i + 1u < words.size() ? "," : "");
@@ -431,12 +431,22 @@ void afterFill(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t)
         for (size_t i = 0u; i < kAreaCount; ++i)
             known[i] = found(rdram, ctx, runtime, i);
     }
+    static const std::vector<const Encounter *> whole = [] {
+        std::vector<const Encounter *> out;
+        for (const Encounter &one : world().encounters)
+            out.push_back(&one);
+        return out;
+    }();
     for (uint32_t row = 0u; row < kRows; ++row)
     {
         const uint32_t bounty = g_rowBounty[row];
         g_rowHint[row] = bounty == 0u || (get<uint8_t>(rdram, bounty + kBountyBits) & kBountyDone) != 0u
                              ? ""
                              : hint(rdram, ctx, runtime, get<int16_t>(rdram, bounty + kBountyMonster), encounters, known);
+        // Met nowhere as the story stands: where its records are at other times.
+        if (g_rowHint[row].empty() && bounty != 0u && (get<uint8_t>(rdram, bounty + kBountyBits) & kBountyDone) == 0u)
+            g_rowHint[row] = hint(rdram, ctx, runtime, get<int16_t>(rdram, bounty + kBountyMonster), whole, known,
+                                  "Not around now. Lives in:");
         if (std::getenv("RG_BOUNTY_LOG") && !g_rowHint[row].empty())
             std::fprintf(stderr, "[bounty-hints] %.40s | %d | %s\n",
                          reinterpret_cast<const char *>(rdram + kRowTexts + row * kRowTextBytes),
