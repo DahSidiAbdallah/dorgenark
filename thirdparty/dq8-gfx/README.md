@@ -24,7 +24,7 @@ The menu is DQ8's with its name taken off: the project name, About text,
 links and screenshot prefix are this project's, the crown icon is a disc,
 `RG_SETTINGS_FILE` and `RG_UI_SCRIPT` replace `DQ8_SETTINGS_FILE` and
 `DQ8_UI_SCRIPT`, and the settings file is `settings.ini` under SDL's
-preferences folder for `RogueGalaxy/Recompiled`. Its defaults differ where
+preferences folder for `Dorgenark`. Its defaults differ where
 this game does: internal resolution 2x, mailbox presentation (vsync holds
 SDL's submission lock while the GS worker waits on it) and the line blend
 left as the game draws it. The host side (pause, speed, volume, the frame

@@ -1,8 +1,8 @@
 @echo off
-rem Starts Desert Seeker on the extracted disc in disc\.
+rem Starts Dorgenark on the extracted disc in disc\.
 rem Double-click it, or run it from a terminal; extra arguments go to the game.
 rem The game's log is written to build\last-run.log.
-rem "Desert Seeker.exe" in the repository's folder, which the build makes, does
+rem "Dorgenark.exe" in the repository's folder, which the build makes, does
 rem the same without this terminal (src\launcher\launcher.c): the one to
 rem double-click for playing. This file stays for the other debug\ launchers
 rem and terminal runs; a change to what it sets belongs in the launcher too.

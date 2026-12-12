@@ -20,7 +20,7 @@ namespace
 {
 
 constexpr const wchar_t *kHost = L"api.github.com";
-// Desert Seeker has no releases of its own yet, and another project's would replace it: with no
+// Dorgenark has no releases of its own yet, and another project's would replace it: with no
 // path the check is never made, and the settings have no row for it. With a page, the path is
 // L"/repos/<owner>/<name>/releases?per_page=10", the page below its ".../releases/tag/".
 constexpr const wchar_t *kPath = L"";
@@ -40,12 +40,12 @@ Release g_newer;
 std::string fetch()
 {
     std::string body;
-    HINTERNET session = WinHttpOpen(L"RogueGalaxyRecompiled", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    HINTERNET session = WinHttpOpen(L"Dorgenark", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session)
     {
         // Before Windows 8.1.
-        session = WinHttpOpen(L"RogueGalaxyRecompiled", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+        session = WinHttpOpen(L"Dorgenark", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                               WINHTTP_NO_PROXY_BYPASS, 0);
     }
     if (!session)

@@ -63,7 +63,7 @@ std::string serializeSettings(const Settings &settings);
 void parseSettings(const std::string &text, Settings &settings);
 
 // RG_SETTINGS_FILE, or settings.ini in SDL's per-user preferences folder
-// (on Windows %APPDATA%\RogueGalaxy\Recompiled\).
+// (on Windows %APPDATA%\Dorgenark\).
 std::string defaultSettingsPath();
 // A missing file leaves the defaults; returns false only when it cannot be read.
 bool loadSettings(const std::string &path, Settings &settings);

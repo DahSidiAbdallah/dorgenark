@@ -1,4 +1,4 @@
-# Desert Seeker: the installer behind Install.bat.
+# Dorgenark: the installer behind Install.bat.
 #
 # Builds the game on this PC from the player's own disc image. It downloads
 # pinned build tools into toolchain\ (nothing is installed in Windows, and
@@ -98,7 +98,7 @@ function Get-Drive([string]$Path) {
 function Move-ToShortPath([string]$Problem) {
     $drive = Get-Drive $Root
     if (-not $drive -or $Problem -match "OneDrive|network") { $drive = $env:SystemDrive }
-    $target = "$drive\RogueGalaxy"
+    $target = "$drive\Dorgenark"
     Write-Host ""
     Write-Host "This folder cannot hold the game's build: $Problem." -ForegroundColor Yellow
     Write-Host "  $Root"
@@ -269,8 +269,8 @@ function Main {
     $version = "?"
     $project = Get-Content -LiteralPath (Join-Path $Root "CMakeLists.txt") -Raw -ErrorAction SilentlyContinue
     if ($project -match "VERSION\s+(\d+\.\d+\.\d+)") { $version = $Matches[1] }
-    $Host.UI.RawUI.WindowTitle = "Desert Seeker $version installer"
-    Write-Host "Desert Seeker $version installer" -ForegroundColor Green
+    $Host.UI.RawUI.WindowTitle = "Dorgenark $version installer"
+    Write-Host "Dorgenark $version installer" -ForegroundColor Green
     Write-Host "Builds the game on this PC from your own disc image. Everything goes into this folder:"
     Write-Host "  $Root"
 
@@ -282,7 +282,7 @@ function Main {
     $problem = Get-PathProblem $Root
     if ($problem) {
         Move-ToShortPath $problem
-        Stop-Install "Move this folder to a short path without spaces, such as C:\RogueGalaxy, and run Install.bat there."
+        Stop-Install "Move this folder to a short path without spaces, such as C:\Dorgenark, and run Install.bat there."
     }
 
     $hashes = Get-Content -LiteralPath (Join-Path $Root "config\SCUS_974.90\hashes.json") -Raw | ConvertFrom-Json
@@ -341,7 +341,7 @@ function Main {
         -not (Test-Path -LiteralPath (Join-Path $Root "thirdparty\imgui\imgui.h"))) {
         if (-not (Test-Path -LiteralPath (Join-Path $Root ".git"))) {
             Stop-Install ("thirdparty\PS2Recomp or thirdparty\imgui is empty. GitHub's ""Source code"" download leaves them out: " +
-                "download RogueGalaxy-$version.zip from the release page instead.")
+                "download Dorgenark-$version.zip from the release page instead.")
         }
         Write-Step "The framework's source (git submodules)"
         & git -C $Root submodule update --init --recursive
@@ -378,7 +378,7 @@ function Main {
         $writer.Close()
     }
     $ErrorActionPreference = "Stop"
-    $game = Join-Path $Root "Desert Seeker.exe"
+    $game = Join-Path $Root "Dorgenark.exe"
     if ($code -ne 0 -or -not (Test-Path -LiteralPath $game)) {
         $hint = ""
         $text = Get-Content -LiteralPath $log -Raw

@@ -149,6 +149,6 @@ toggle("instant_text", "Instant Text", "Text appears a page at a time."),
 5. `src/settings_list.cpp`: the row in its page.
 6. `docs/OPTIONS.md`, `docs/DEVELOPMENT.md`, `CHANGELOG.md`.
 7. Try it: flip it in F1 and see the game change; restart and see it kept
-   (`%APPDATA%\RogueGalaxy\Recompiled\settings.ini`, `[game]`); run once
+   (`%APPDATA%\Dorgenark\settings.ini`, `[game]`); run once
    with the `RG_` variable; flip it on the game's Settings screen if it is
    there.

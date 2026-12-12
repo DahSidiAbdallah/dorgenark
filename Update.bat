@@ -1,14 +1,14 @@
 @echo off
-rem Desert Seeker: brings this folder to the newest release and
+rem Dorgenark: brings this folder to the newest release and
 rem rebuilds what changed. Double-click it, or drop a downloaded
-rem RogueGalaxy-<version>.zip onto it. The work is done by
+rem Dorgenark-<version>.zip onto it. The work is done by
 rem tools\install\update.ps1, which says more.
 rem
 rem A copy of this file runs from the temp folder, with the game's folder as
 rem its argument: the update replaces the one in the folder while it runs.
 if /i not "%~1"=="--from-temp" (
-    copy /y "%~f0" "%TEMP%\RogueGalaxyUpdate.bat" >nul
-    "%TEMP%\RogueGalaxyUpdate.bat" --from-temp "%~dp0" %*
+    copy /y "%~f0" "%TEMP%\DorgenarkUpdate.bat" >nul
+    "%TEMP%\DorgenarkUpdate.bat" --from-temp "%~dp0" %*
     exit /b
 )
 set "RG_ROOT=%~2"

@@ -1,4 +1,4 @@
-# Desert Seeker: the installer behind Install-Undub.bat.
+# Dorgenark: the installer behind Install-Undub.bat.
 #
 # Takes the Japanese voices and movies (the "undub") from the player's own
 # Japanese disc image, the Director's Cut (SCPS-17013), into disc\JA, and that
@@ -42,7 +42,7 @@ function Select-DiscImage {
 }
 
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
-Write-Host "Desert Seeker: Japanese voices (undub)" -ForegroundColor Green
+Write-Host "Dorgenark: Japanese voices (undub)" -ForegroundColor Green
 Write-Host "Takes the voices and movies from your own Japanese disc into this folder:"
 Write-Host "  $Root"
 

@@ -1,4 +1,4 @@
-# Desert Seeker: the native executable.
+# Dorgenark: the native executable.
 #
 # Links the C++ that ps2_recomp generated from your own disc (build/generated/,
 # written by `python setup.py recompile`, never committed) against the
@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.24)
 
-project(RogueGalaxyRecomp
+project(Dorgenark
     VERSION 0.2.0
     DESCRIPTION "Rogue Galaxy (PS2) static recompilation"
     LANGUAGES C CXX)

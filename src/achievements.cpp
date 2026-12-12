@@ -142,7 +142,7 @@ bool httpCall(const std::string &url, const std::string *post, const std::string
     {
         return false;
     }
-    const std::wstring agent = wide("RogueGalaxyRecompiled/" RG_APP_VERSION " rcheevos/12");
+    const std::wstring agent = wide("Dorgenark/" RG_APP_VERSION " rcheevos/12");
     HINTERNET session = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                     WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session)
@@ -253,7 +253,7 @@ Response perform(const Request &request)
         response.status = RC_API_SERVER_RESPONSE_CLIENT_ERROR;
         return response;
     }
-    std::string command = "curl --silent --location --max-time 30 --user-agent 'RogueGalaxyRecompiled/" RG_APP_VERSION
+    std::string command = "curl --silent --location --max-time 30 --user-agent 'Dorgenark/" RG_APP_VERSION
                           " rcheevos/12' -w '\\n%{http_code}'";
     std::filesystem::path bodyFile;
     if (!request.post.empty())

@@ -6,7 +6,7 @@
 *.part
 
 # The game's 2D art collected from the screen and its larger versions
-# (debug\RogueGalaxy-collect.bat): made from the disc, they stay local.
+# (debug\Dorgenark-collect.bat): made from the disc, they stay local.
 /textures/*/
 
 # Memory cards the runtime keeps next to the disc: the player's saves.
@@ -21,6 +21,7 @@
 /toolchain/
 # The launcher the build puts in the repository's folder.
 /Desert Seeker.exe
+Dorgenark.exe
 Rogue Galaxy.exe
 CMakeUserPresets.json
 

@@ -495,7 +495,7 @@ ImGui over the SDL GPU window) is in, on F1, the Guide button or Back+Start:
 window and fullscreen, vsync, internal resolution changed live, aspect and
 scaling filter, volume, controller and keyboard remapping, pause,
 fast-forward, a frame-rate counter and screenshots, saved to `settings.ini`
-under `%APPDATA%\RogueGalaxy\Recompiled`. Every hook it needs was already in
+under `%APPDATA%\Dorgenark`. Every hook it needs was already in
 the vendored backend (identical headers), and the runtime had host pause and
 speed, so the port is the copy with the name taken off, defaults for this
 game (2x, mailbox, no line-blend change) and about sixty lines of host glue

@@ -165,7 +165,7 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
 std::string serializeSettings(const Settings &s) {
     std::ostringstream out;
     const auto flag = [](bool value) { return value ? "1" : "0"; };
-    out << "; Desert Seeker settings, written by its menu (F1).\n\n"
+    out << "; Dorgenark settings, written by its menu (F1).\n\n"
         << "[window]\nfullscreen = " << flag(s.fullscreen) << "\nmaximized = " << flag(s.maximized)
         << "\nwidth = " << s.windowWidth << "\nheight = " << s.windowHeight << "\n";
     if (s.windowPlaced)
@@ -231,11 +231,29 @@ void parseSettings(const std::string &text, Settings &settings) {
 std::string defaultSettingsPath() {
     if (const char *path = std::getenv("RG_SETTINGS_FILE"); path && *path)
         return path;
-    char *folder = SDL_GetPrefPath("RogueGalaxy", "Recompiled");
+    char *folder = SDL_GetPrefPath(nullptr, "Dorgenark");
     if (!folder)
-        return "roguegalaxy-settings.ini";
-    std::string path = std::string(folder) + "settings.ini";
+        return "dorgenark-settings.ini";
+    const std::string path = std::string(folder) + "settings.ini";
+    namespace fs = std::filesystem;
+    const fs::path here = fs::u8path(folder);
     SDL_free(folder);
+    // The folder it had under its first name, copied over once; the old one stays as it was.
+    std::error_code error;
+    const fs::path old = here.parent_path().parent_path() / "RogueGalaxy" / "Recompiled";
+    if (!fs::exists(here / "settings.ini", error) && fs::exists(old / "settings.ini", error)) {
+        for (fs::directory_iterator entry(old, error), end; !error && entry != end; entry.increment(error)) {
+            if (entry->path().filename() == "screenshots" || entry->path().filename() == "settings.ini")
+                continue;
+            std::error_code passed;
+            fs::copy(entry->path(), here / entry->path().filename(),
+                     fs::copy_options::recursive | fs::copy_options::skip_existing, passed);
+        }
+        // Last: with it there, the copy is done.
+        std::error_code failed;
+        fs::copy_file(old / "settings.ini", here / "settings.ini", failed);
+        std::fprintf(stderr, "[ui] settings copied from the old folder: %s\n", failed ? failed.message().c_str() : "done");
+    }
     return path;
 }
 

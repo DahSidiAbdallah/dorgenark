@@ -35,7 +35,7 @@ author wants to redraw.
 
 ## Collecting what a pack can replace
 
-`debug\RogueGalaxy-collect.bat` plays the game while writing each region
+`debug\Dorgenark-collect.bat` plays the game while writing each region
 that appears on the screen once into `textures\collected`. A region is the
 rectangle a sprite draws from a texture (a window piece, an icon, a label),
 named by its content: `TEXELS_CLUT_WxH.png`, the texels' hash, the palette's

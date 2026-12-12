@@ -270,16 +270,16 @@ if(WIN32)
         set(rg_game_resources "${CMAKE_CURRENT_BINARY_DIR}/game_resources.res")
         add_custom_command(OUTPUT "${rg_game_resources}"
             COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/launcher/make_resources.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/desert-seeker.ico"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/dorgenark.ico"
                     "${CMAKE_CURRENT_SOURCE_DIR}/roguegalaxy.manifest" "${rg_game_resources}"
-            DEPENDS launcher/make_resources.py launcher/desert-seeker.ico roguegalaxy.manifest
+            DEPENDS launcher/make_resources.py launcher/dorgenark.ico roguegalaxy.manifest
             VERBATIM)
         set_source_files_properties("${rg_game_resources}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
         target_sources(roguegalaxy PRIVATE "${rg_game_resources}")
     endif()
 endif()
 
-# "Desert Seeker.exe", the launcher to double-click: debug\RogueGalaxy.bat's
+# "Dorgenark.exe", the launcher to double-click: debug\Dorgenark.bat's
 # work without its terminal (launcher/launcher.c). It goes to the
 # repository's folder; the batch file keeps the terminal for the other
 # debug\ launchers and for runs from a terminal. Plain C linked statically, so it
@@ -293,16 +293,16 @@ if(WIN32)
         set(rg_launcher_resources "${CMAKE_CURRENT_BINARY_DIR}/launcher_resources.res")
         add_custom_command(OUTPUT "${rg_launcher_resources}"
             COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/launcher/make_resources.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/desert-seeker.ico"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/dorgenark.ico"
                     "${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher.manifest" "${rg_launcher_resources}"
-            DEPENDS launcher/make_resources.py launcher/desert-seeker.ico launcher/launcher.manifest
+            DEPENDS launcher/make_resources.py launcher/dorgenark.ico launcher/launcher.manifest
             VERBATIM)
         set_source_files_properties("${rg_launcher_resources}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
         list(APPEND rg_launcher_sources "${rg_launcher_resources}")
     endif()
     add_executable(rg_launcher WIN32 ${rg_launcher_sources})
     set_target_properties(rg_launcher PROPERTIES
-        OUTPUT_NAME "Desert Seeker"
+        OUTPUT_NAME "Dorgenark"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
     if(MINGW)
         target_link_options(rg_launcher PRIVATE -static)

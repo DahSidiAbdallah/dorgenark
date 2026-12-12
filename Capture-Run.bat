@@ -5,7 +5,7 @@ rem graphics card did for it ("Frame captured (F8)" shows). The files go to
 rem build\captures\ (rd_frame*.rdc, 150-300 MB each). Just play, press F8 at
 rem the slow moment, then close the window as usual. Your own settings and
 rem saves; the log goes to build\last-run.log as always. (RenderDoc can't
-rem follow "Desert Seeker.exe" into the game, so this starts the game itself.)
+rem follow "Dorgenark.exe" into the game, so this starts the game itself.)
 cd /d "%~dp0"
 set DQ8_GFX_GPU_TIMES=1
 rem The once-a-second stats lines the launcher turns on.

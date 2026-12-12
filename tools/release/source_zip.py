@@ -6,7 +6,7 @@
 GitHub's own "Source code" archives leave the submodules out
 (thirdparty/PS2Recomp, thirdparty/imgui), and Install.bat cannot build
 without them, so a release carries this archive instead:
-RogueGalaxy-<version>.zip, one folder RogueGalaxy/ holding the committed
+Dorgenark-<version>.zip, one folder Dorgenark/ holding the committed
 files, each submodule at its recorded commit, and REVISION, the commit the
 About window names (no .git comes along). --ref archives another commit
 than HEAD (a release's tag, to make its archive again). With --worktree it takes the
@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FOLDER = "RogueGalaxy"
+FOLDER = "Dorgenark"
 # Folders that hold game data or builds; .gitignore keeps them out, and this
 # makes sure.
 NEVER = ("disc/", "build/", "mc0/", "mc1/", "textures/", "toolchain/")
@@ -98,7 +98,7 @@ def main() -> int:
         project = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     else:
         project = git("show", f"{args.ref}:CMakeLists.txt").decode()
-    version = re.search(r"project\(RogueGalaxyRecomp\s+VERSION\s+(\d+\.\d+\.\d+)", project).group(1)
+    version = re.search(r"project\(Dorgenark\s+VERSION\s+(\d+\.\d+\.\d+)", project).group(1)
     revision = git("describe", "--tags", "--always", args.ref).decode().strip()
     dirty = git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty").strip()
     if dirty and not args.worktree and args.ref == "HEAD":
@@ -108,7 +108,7 @@ def main() -> int:
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    target = out / f"RogueGalaxy-{version}.zip"
+    target = out / f"Dorgenark-{version}.zip"
     links = gitlinks(args.worktree, args.ref)
     count = 0
     with zipfile.ZipFile(target, "w") as zf:

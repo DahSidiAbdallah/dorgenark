@@ -1,5 +1,5 @@
 @echo off
-rem The larger 2D art made from what debug\RogueGalaxy-collect.bat
+rem The larger 2D art made from what debug\Dorgenark-collect.bat
 rem collected, from scratch each time: the text among the pictures in
 rem textures\collected (the fonts' glyphs, the menus' labels; "all" as an
 rem argument takes every picture) made ready for an upscaler

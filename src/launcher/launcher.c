@@ -1,6 +1,6 @@
-// "Desert Seeker.exe": debug\RogueGalaxy.bat's work without its terminal.
+// "Dorgenark.exe": debug\Dorgenark.bat's work without its terminal.
 //
-// A batch file always opens a terminal, and RogueGalaxy.bat's stays the whole
+// A batch file always opens a terminal, and Dorgenark.bat's stays the whole
 // game: it waits for the game to keep its log and show an error. This does
 // the same as a Windows program with no window of its own. From its folder
 // (the repository's, where the build puts it) it sets the batch file's
@@ -19,7 +19,7 @@
 #include <stdio.h>
 #include <wchar.h>
 
-static const wchar_t kTitle[] = L"Desert Seeker";
+static const wchar_t kTitle[] = L"Dorgenark";
 static const wchar_t kGame[] = L"build\\game\\src\\roguegalaxy.exe";
 static const wchar_t kDisc[] = L"disc\\SCUS_974.90";
 static const wchar_t kLog[] = L"build\\last-run.log";
@@ -147,7 +147,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, in
 
     // A second start while the game is up (nothing shows for a moment after
     // a double-click) would start a second game.
-    CreateMutexW(NULL, FALSE, L"Local\\RogueGalaxyRecompiledLauncher");
+    CreateMutexW(NULL, FALSE, L"Local\\DorgenarkLauncher");
     if (GetLastError() == ERROR_ALREADY_EXISTS)
     {
         MessageBoxW(NULL, L"Rogue Galaxy is already running.", kTitle,
@@ -185,7 +185,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, in
         return 1;
     }
 
-    // RogueGalaxy.bat's variables (it says what they do): the [gfx] line a
+    // Dorgenark.bat's variables (it says what they do): the [gfx] line a
     // second unless one is set already, and other programs' Vulkan layers
     // kept out of the game. Not under Wine or Proton, where the variable
     // reaches the host's Vulkan loader and would keep out the layers the

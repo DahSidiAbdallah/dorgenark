@@ -13,7 +13,7 @@ llvm-mingw 20260616 (LLVM 22.1.8), CMake 3.31.12, Ninja 1.13.2, Python 3.12.
 
 ```bash
 git clone --recurse-submodules <this repo>
-cd rogue-galaxy-recomp
+cd dorgenark
 
 # Read-only check of the dump (add --full to compare the whole image with Redump)
 python setup.py verify --iso "/path/to/Rogue Galaxy (USA).iso"
@@ -49,7 +49,7 @@ python setup.py recompile
 # 3. Build the game against the framework runtime in build/game
 python setup.py build
 
-# 4. Run it on your extracted disc (on Windows, double-click "Desert Seeker.exe")
+# 4. Run it on your extracted disc (on Windows, double-click "Dorgenark.exe")
 build/game/src/roguegalaxy disc/SCUS_974.90
 ```
 
@@ -125,7 +125,7 @@ The steps are the ones above, with these differences:
 - FFmpeg comes from the system, through pkg-config. Install pkg-config and
   the development packages of libavcodec, libavformat, libavutil,
   libswresample and libswscale.
-- There is no `Desert Seeker.exe`. Run the game from the repository's folder:
+- There is no `Dorgenark.exe`. Run the game from the repository's folder:
   `build/game/src/roguegalaxy disc/SCUS_974.90`.
 - Some diagnosis tools do nothing there: the profiler (`RG_PROFILE`), the
   hardware watch (`RG_HWWATCH`), the host stacks in the stall report and
@@ -136,13 +136,13 @@ The steps are the ones above, with these differences:
 The installer needs Windows, but the game it builds can go to a Steam Deck
 and run through Proton. On the Windows PC, after the install:
 
-    python setup.py portable --out D:\RogueGalaxyDeck --saves
+    python setup.py portable --out D:\DorgenarkDeck --saves
 
 copies the game, its DLLs, `disc/` and the borders into that folder (about
 6.5 GB; `--saves` adds your memory cards, which then go their own way on
 the Deck). Texture packs are not copied: copy `textures\packs` (and
 `textures\hd`) into the new folder's `textures\` by hand. Copy the folder
-to the Deck, add `Desert Seeker.exe` to Steam as a non-Steam game, and
+to the Deck, add `Dorgenark.exe` to Steam as a non-Steam game, and
 force a Proton version in its Properties > Compatibility. It starts in
 fullscreen there; Back + Start opens the menu (F1).
 
@@ -156,9 +156,9 @@ fullscreen there; Back + Start opens the menu (F1).
 | `Install-European.bat`, `tools/install/install-european.ps1` | The French, German, Spanish and Italian texts from your own European disc, built into `disc/EU` (`setup.py extract-european`, `tools/disc/european.py`) |
 | `CHANGELOG.md` | What each release brings, and its known issues |
 | `setup.py` | `verify`, `extract`, `extract-japanese`, `extract-european`, `director-cut-balance`, `info`, `overlays`, `check`, `recompile`, `tools`, `build`, `install`, `portable` (and `make-hashes`, `maps`, `vu1-manifest`, `vu-blocks-manifest` for maintainers) |
-| `CMakeLists.txt`, `src/` | The game executable: `main.cpp`, the hooks, one file per feature ([HOOKS.md](HOOKS.md)), the overlay manager (`src/overlay/`), the diagnosis tools (`src/debug/`: traces, watches, profiler, stall watch, GS census, self-test) and the Windows launcher, `Desert Seeker.exe` (`src/launcher/`) |
+| `CMakeLists.txt`, `src/` | The game executable: `main.cpp`, the hooks, one file per feature ([HOOKS.md](HOOKS.md)), the overlay manager (`src/overlay/`), the diagnosis tools (`src/debug/`: traces, watches, profiler, stall watch, GS census, self-test) and the Windows launcher, `Dorgenark.exe` (`src/launcher/`) |
 | `cmake/framework_patches.cmake` | Applies `patches/ps2recomp/` to the framework, at configure and from `setup.py tools` |
-| `debug/` | Launchers for diagnosis: `RogueGalaxy.bat` (the game in a terminal), `-profile`, `-hitches`, `-capture` and `-collect` ([DEVELOPMENT.md](DEVELOPMENT.md)) |
+| `debug/` | Launchers for diagnosis: `Dorgenark.bat` (the game in a terminal), `-profile`, `-hitches`, `-capture` and `-collect` ([DEVELOPMENT.md](DEVELOPMENT.md)) |
 | `borders/` | An image you put here fills the window beside the 4:3 picture (`borders/README.txt`) |
 | `config/SCUS_974.90/` | `hashes.json` (known-good dump), `overlays.toml` (MWo3 table, loader hook), `funcmap.toml` (map sources and corrections), `functions_<image>.csv` (function maps), `recomp/<image>.toml` (ps2_recomp configs, SDK bindings), `vu1-programs.txt` and `vu-blocks.txt` (VU1 and VU0 microcode locations) |
 | `tools/disc/iso9660.py` | Read-only ISO9660 reader for dual-layer PS2 DVDs |
@@ -170,7 +170,7 @@ fullscreen there; Back + Start opens the menu (F1).
 | `tools/hang/` | A frozen game's memory dumped (`dumpmem.ps1`), a thread's call chain read from it (`stackwalk.py`), an AI script decoded (`aiscript.py`) |
 | `tools/profile/report.py` | Reads the profiles `RG_PROFILE` writes ([DEVELOPMENT.md](DEVELOPMENT.md)) |
 | `tools/vu1/` | Study of the VU1 programs: disassembler, census, captures, and the oracle the native ones are checked against ([VU1-NATIVE.md](VU1-NATIVE.md)) |
-| `tools/texture_pack/` | Making the larger 2D art from what `debug\RogueGalaxy-collect.bat` collected (`make-pack.bat`), and checks of the game's zip and DDS readers ([TEXTURE_PACKS.md](TEXTURE_PACKS.md)) |
+| `tools/texture_pack/` | Making the larger 2D art from what `debug\Dorgenark-collect.bat` collected (`make-pack.bat`), and checks of the game's zip and DDS readers ([TEXTURE_PACKS.md](TEXTURE_PACKS.md)) |
 | `tools/release/` | `source_zip.py`: the release's source archive, with the submodules; `release_notes.py VERSION`: the release page's text, from that version's section of the CHANGELOG |
 | `thirdparty/PS2Recomp` | Framework submodule; `patches/ps2recomp/` holds our changes to it, applied on configure ([`patches/README.md`](../patches/README.md)) |
 | `thirdparty/dq8-gfx` | SDL3 GPU GS backend and in-game menu from DQ8-Recompiled (GPL-3.0), see its README |

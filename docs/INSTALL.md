@@ -21,16 +21,16 @@ You need:
 
 Then:
 
-1. Download `RogueGalaxy-<version>.zip` from the
-   [releases](https://github.com/victor-takai/rogue-galaxy-recomp/releases)
+1. Download `Dorgenark-<version>.zip` from the
+   releases
    page (not "Source code").
-2. Extract it to a short path, such as `C:\`. You get `C:\RogueGalaxy`,
+2. Extract it to a short path, such as `C:\`. You get `C:\Dorgenark`,
    your game folder.
 3. Double-click `Install.bat` and choose your disc image.
 4. Wait about 20 minutes on a fast PC, up to an hour on a slower one. It
    downloads the build tools (about 300 MB) into the folder, extracts the
    disc and builds the game. Nothing is installed in Windows.
-5. Play with `Desert Seeker.exe`.
+5. Play with `Dorgenark.exe`.
 
 If it stops, `install.log` says why; run `Install.bat` again to continue
 where it stopped. If an antivirus removes the compiler, restore it and run
@@ -68,7 +68,7 @@ The voices stay as they are (English, or Japanese with the undub).
 It is experimental: played in Spanish and tested in all four languages up to
 the first scenes, but the rest of the story has not been seen in them yet. If
 something looks wrong (text, a menu, the picture), open an
-[issue](https://github.com/victor-takai/rogue-galaxy-recomp/issues) with a
+issue with a
 screenshot and the game's log. Picking English again brings the game back as
 it was.
 
@@ -91,21 +91,21 @@ new version changes how the game's code is translated. The build tools
 stay unless the new version needs newer ones.
 
 What is kept: your disc, saves (`disc\mc0`), settings
-(`%APPDATA%\RogueGalaxy\Recompiled`), textures, the undub's files
+(`%APPDATA%\Dorgenark`), textures, the undub's files
 (`disc\JA`) and the European texts (`disc\EU`). `update.log` and
 `install.log` say what happened.
 
 A zip downloaded by hand from the
-[releases](https://github.com/victor-takai/rogue-galaxy-recomp/releases)
+releases
 page can be dropped onto `Update.bat` instead.
 
 ### From 0.1.0
 
 Version 0.1.0 has no `Update.bat`, so the first update from it is by hand:
 
-1. Download the new `RogueGalaxy-<version>.zip`.
-2. Extract it where your game folder is (for `C:\RogueGalaxy`, into `C:\`),
-   so that the zip's `RogueGalaxy` folder merges into yours. Let Windows
+1. Download the new `Dorgenark-<version>.zip`.
+2. Extract it where your game folder is (for `C:\Dorgenark`, into `C:\`),
+   so that the zip's `Dorgenark` folder merges into yours. Let Windows
    replace the files it asks about.
 3. Double-click `Install.bat` again. It does not ask for the disc image.
 
@@ -136,5 +136,5 @@ Only saves from the USA release work (their folders start with
 ## Uninstall
 
 Delete the game folder (your saves are in `disc\mc0`) and
-`%APPDATA%\RogueGalaxy\Recompiled`, which holds the settings and
+`%APPDATA%\Dorgenark`, which holds the settings and
 screenshots.

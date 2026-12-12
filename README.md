@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/logo.png" width="180" alt="Desert Seeker"></p>
+<p align="center"><img src="docs/logo.png" width="180" alt="Dorgenark"></p>
 
-# Desert Seeker
+# Dorgenark
 
 Built on [Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp), by victor-takai.
 
@@ -49,12 +49,12 @@ You need Windows 10 or 11 (64-bit), about 16 GB free, an internet
 connection and your own uncompressed `.iso` of Rogue Galaxy USA
 (SCUS-97490).
 
-1. Download `RogueGalaxy-<version>.zip` from the [releases](../../releases)
+1. Download `Dorgenark-<version>.zip` from the [releases](../../releases)
    page (not "Source code").
 2. Extract it to a short path, such as `C:\`.
 3. Double-click `Install.bat` and choose your disc image.
 4. Wait about 20 minutes on a fast PC, up to an hour on a slower one.
-5. Play with `Desert Seeker.exe`.
+5. Play with `Dorgenark.exe`.
 
 To update later, double-click `Update.bat`.
 

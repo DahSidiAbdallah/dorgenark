@@ -145,8 +145,8 @@ the text's language, the undub and the texture packs are in F1 alone.
 ## Good to know
 
 - The window opens as you left it. Settings are saved in
-  `%APPDATA%\RogueGalaxy\Recompiled\settings.ini`, screenshots in
-  `%APPDATA%\RogueGalaxy\Recompiled\screenshots` (F1 > Game > Open
+  `%APPDATA%\Dorgenark\settings.ini`, screenshots in
+  `%APPDATA%\Dorgenark\screenshots` (F1 > Game > Open
   screenshots folder).
 - On a 144 Hz monitor 60 fps judders a little; 120 Hz or variable refresh
   looks smoother.

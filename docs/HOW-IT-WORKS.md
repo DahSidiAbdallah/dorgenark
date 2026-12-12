@@ -73,7 +73,7 @@ guide to writing a hook.
 
 ## What happens when you press play
 
-1. `Desert Seeker.exe` starts `roguegalaxy.exe` and writes its log to
+1. `Dorgenark.exe` starts `roguegalaxy.exe` and writes its log to
    `build/last-run.log`.
 2. The runtime loads the game's program from `disc/`, sets up the PS2's
    memory and installs the hooks.
@@ -82,7 +82,7 @@ guide to writing a hook.
    Whenever it draws, the graphics chip's work goes to your graphics card
    and then to the window.
 5. Your settings from the F1 menu are kept in
-   `%APPDATA%\RogueGalaxy\Recompiled\settings.ini`.
+   `%APPDATA%\Dorgenark\settings.ini`.
 
 ## Words you will run into
 

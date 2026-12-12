@@ -12,4 +12,4 @@ rem The repository's folder, above this one.
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 if not exist "%ROOT%\textures\collected" mkdir "%ROOT%\textures\collected"
 set "RG_TEXTURE_DUMP=%ROOT%\textures\collected"
-call "%ROOT%\debug\RogueGalaxy.bat" %*
+call "%ROOT%\debug\Dorgenark.bat" %*

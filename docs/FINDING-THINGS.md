@@ -52,7 +52,7 @@ The C++ our build runs is in `build/generated/main/`, one file per function
 
 ## Watch it run
 
-These variables go in `debug\RogueGalaxy.bat`, which has examples, and print
+These variables go in `debug\Dorgenark.bat`, which has examples, and print
 to `build/last-run.log`. Their details, defaults and limits are in
 [DEVELOPMENT.md](DEVELOPMENT.md#diagnosis), with the rest of the tools.
 

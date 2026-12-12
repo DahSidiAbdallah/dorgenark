@@ -1132,9 +1132,9 @@ void Overlay::takeScreenshot(bool withMenu) {
         const std::string folder = screenshotFolder();
         std::error_code error;
         std::filesystem::create_directories(folder, error);
-        std::string path = folder + "/RogueGalaxy_" + timestamp() + kImageExtension;
+        std::string path = folder + "/Dorgenark_" + timestamp() + kImageExtension;
         for (int copy = 2; std::filesystem::exists(path, error); ++copy)
-            path = folder + "/RogueGalaxy_" + timestamp() + "_" + std::to_string(copy) + kImageExtension;
+            path = folder + "/Dorgenark_" + timestamp() + "_" + std::to_string(copy) + kImageExtension;
         // Encoding a PNG takes longer than a frame, so it happens off thread.
         auto done = std::make_shared<std::atomic<bool>>(false);
         std::thread saver([this, capture = std::move(capture), path, done]() mutable {

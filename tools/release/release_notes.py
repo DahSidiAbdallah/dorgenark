@@ -3,7 +3,7 @@
 
     python tools/release/release_notes.py VERSION [--out FILE] [--changelog FILE]
 
-Writes build/release/RogueGalaxy-<version>-notes.md, for
+Writes build/release/Dorgenark-<version>-notes.md, for
 `gh release create v<version> ... --notes-file`. The CHANGELOG's lines are
 wrapped by hand, and GitHub's release page keeps every single newline as a
 break, so the lines of a paragraph or list item are joined. Relative links
@@ -21,8 +21,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPO = "https://github.com/victor-takai/rogue-galaxy-recomp"
-RAW = "https://raw.githubusercontent.com/victor-takai/rogue-galaxy-recomp"
+# OWNER: whoever publishes it; there is no release page yet.
+REPO = "https://github.com/OWNER/dorgenark"
+RAW = "https://raw.githubusercontent.com/OWNER/dorgenark"
 PICTURE = "docs/images/menu-game.jpg"
 
 
@@ -63,7 +64,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("version", help="the version, as its CHANGELOG heading has it (0.2.0)")
     parser.add_argument("--changelog", type=Path, default=ROOT / "CHANGELOG.md")
-    parser.add_argument("--out", type=Path, help="default build/release/RogueGalaxy-<version>-notes.md")
+    parser.add_argument("--out", type=Path, help="default build/release/Dorgenark-<version>-notes.md")
     args = parser.parse_args()
 
     tag = "v" + args.version
@@ -71,7 +72,7 @@ def main() -> int:
     body = absolute_links(unwrap(section(text, args.version)), tag)
     picture = (f'<p align="center"><img src="{RAW}/{tag}/{PICTURE}" '
                f'width="70%" alt="The F1 menu\'s Game page"></p>\n\n')
-    out = args.out or ROOT / "build" / "release" / f"RogueGalaxy-{args.version}-notes.md"
+    out = args.out or ROOT / "build" / "release" / f"Dorgenark-{args.version}-notes.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(picture + body, encoding="utf-8", newline="\n")
     print(out)

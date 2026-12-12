@@ -1,8 +1,8 @@
-# Desert Seeker: the updater behind Update.bat.
+# Dorgenark: the updater behind Update.bat.
 #
 # Brings a folder that Install.bat built to the newest release and rebuilds
 # what changed. It asks GitHub for the releases (one request, nothing sent
-# but the request), downloads the newest RogueGalaxy-<version>.zip when it
+# but the request), downloads the newest Dorgenark-<version>.zip when it
 # is newer than this folder's REVISION, writes over this folder only the
 # files whose bytes differ (so the build that follows redoes just what
 # depends on them), deletes from the code folders the files the new version
@@ -10,7 +10,7 @@
 # tools it already has. The player's disc, saves, settings and textures are
 # never touched.
 #
-#   Update.bat                          (or drop a downloaded RogueGalaxy-*.zip onto it)
+#   Update.bat                          (or drop a downloaded Dorgenark-*.zip onto it)
 #   Update.bat -Yes                     (no questions; the game is not started)
 #
 # Update.bat runs a copy of itself from the temp folder and passes the game's
@@ -26,10 +26,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# Desert Seeker has no download page yet, and the releases asked for below are the project's it
+# Dorgenark has no download page yet, and the releases asked for below are the project's it
 # is built on, which would replace it: without a file of its own there is nothing to bring.
 if (-not $Zip) {
-    Write-Host "Desert Seeker has no updates to download yet."
+    Write-Host "Dorgenark has no updates to download yet."
     exit 0
 }
 if (-not $Root) { $Root = Join-Path $PSScriptRoot "..\.." }
@@ -37,10 +37,10 @@ $Root = (Resolve-Path -LiteralPath $Root).Path.TrimEnd("\")
 $System32 = Join-Path $env:SystemRoot "System32"
 # Newest first, pre-releases included, as the game's own check does (0.1.0
 # is one, which /releases/latest leaves out).
-$ReleasesApi = "https://api.github.com/repos/victor-takai/rogue-galaxy-recomp/releases?per_page=10"
-$ReleasePage = "https://github.com/victor-takai/rogue-galaxy-recomp/releases"
+$ReleasesApi = "" # none yet
+$ReleasePage = "the release page"
 # The zip's files sit in this folder (tools/release/source_zip.py).
-$ZipFolder = "RogueGalaxy/"
+$ZipFolder = "Dorgenark/"
 # Folders the build reads whole (src/*.cpp are globbed, every patch is
 # applied): a file of an older version left in them would still be compiled
 # or applied, so files the new version does not have are deleted there, and
@@ -106,34 +106,34 @@ function Compare-Versions([string]$Left, [string]$Right) {
 # developer's worktree) may go on running: it uses none of these files. One
 # whose path cannot be read counts, to be safe.
 function Get-RunningGame {
-    return @(Get-Process -Name "roguegalaxy", "Rogue Galaxy" -ErrorAction SilentlyContinue | Where-Object {
+    return @(Get-Process -Name "roguegalaxy", "Dorgenark", "Rogue Galaxy" -ErrorAction SilentlyContinue | Where-Object {
         $path = $null
         try { $path = $_.Path } catch { }
         (-not $path) -or $path.StartsWith($Root + "\", [StringComparison]::OrdinalIgnoreCase)
     })
 }
 
-# The newest release GitHub lists with a RogueGalaxy-<version>.zip: its tag
+# The newest release GitHub lists with a Dorgenark-<version>.zip: its tag
 # and that asset (GitHub gives the asset's SHA-256 as "sha256:<hex>").
 function Get-NewestRelease {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     try {
         $releases = Invoke-RestMethod -Uri $ReleasesApi -Headers @{ Accept = "application/vnd.github+json" } `
-            -UserAgent "RogueGalaxyRecompiled-Update" -UseBasicParsing
+            -UserAgent "Dorgenark-Update" -UseBasicParsing
     } catch {
         Stop-Update ("Could not ask GitHub for the releases: $($_.Exception.Message) Check the internet connection, " +
             "or download the zip from $ReleasePage and drop it onto Update.bat.")
     }
     foreach ($release in @($releases)) {
         if ($release.draft) { continue }
-        $asset = @($release.assets | Where-Object { $_.name -match "^RogueGalaxy-.*\.zip$" }) | Select-Object -First 1
+        $asset = @($release.assets | Where-Object { $_.name -match "^Dorgenark-.*\.zip$" }) | Select-Object -First 1
         if (-not $asset) { continue }
         $sha = ""
         if ($asset.digest -and ($asset.digest -match "^sha256:([0-9a-fA-F]{64})$")) { $sha = $Matches[1].ToLowerInvariant() }
         return @{ Tag = [string]$release.tag_name; Name = [string]$asset.name; Url = [string]$asset.browser_download_url
                   Size = [long]$asset.size; Sha256 = $sha }
     }
-    Stop-Update "GitHub lists no release with a RogueGalaxy-<version>.zip. See $ReleasePage."
+    Stop-Update "GitHub lists no release with a Dorgenark-<version>.zip. See $ReleasePage."
 }
 
 # Downloads $Url to $File, checking the SHA-256 when one is known.
@@ -165,7 +165,7 @@ function Get-Download([string]$Url, [string]$File, [string]$Sha256, [string]$Lab
     Move-Item -LiteralPath $part -Destination $File -Force
 }
 
-# The first line of RogueGalaxy/REVISION inside the zip, or "".
+# The first line of Dorgenark/REVISION inside the zip, or "".
 function Get-ZipRevision([System.IO.Compression.ZipArchive]$Archive) {
     $entry = $Archive.GetEntry($ZipFolder + "REVISION")
     if (-not $entry) { return "" }
@@ -348,7 +348,7 @@ function Remove-Stale([hashtable]$Delivered) {
 function Main {
     try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
     try { Start-Transcript -LiteralPath (Join-Path $Root "update.log") -Force | Out-Null } catch { }
-    Write-Host "Desert Seeker: update" -ForegroundColor Green
+    Write-Host "Dorgenark: update" -ForegroundColor Green
     Write-Host "Brings this folder to the newest release and rebuilds what changed:"
     Write-Host "  $Root"
 
