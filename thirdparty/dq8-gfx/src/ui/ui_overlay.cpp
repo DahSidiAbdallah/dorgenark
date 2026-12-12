@@ -395,26 +395,63 @@ bool Overlay::gamepadShortcut(const SDL_GamepadButtonEvent &event) {
     }
     if (button != SDL_GAMEPAD_BUTTON_BACK && button != SDL_GAMEPAD_BUTTON_START)
         return false;
-    // Together means one while the other is down, on any controller (Steam shows one pad as
-    // two), or just after it: two thumbs seldom land or lift at once.
-    constexpr Uint64 kTogether = 250u * SDL_NS_PER_MS;
     const bool start = button == SDL_GAMEPAD_BUTTON_START;
-    const Uint64 at = event.timestamp, before = m_pairDown[start ? 1 : 0];
-    m_pairDown[start ? 0 : 1] = at;
-    // Both can land between two frames: each then finds the other down, and the second
-    // would undo the first.
-    if (m_pairToggled != 0u && at - m_pairToggled < kTogether)
-        return true;
-    bool together = before != 0u && at - before < kTogether;
+    const char *name = SDL_GetGamepadNameForID(event.which);
+    std::fprintf(stderr, "[launcher] %s pressed on %s\n", start ? "Start" : "Select (Back)", name ? name : "a controller");
+    // Whether the pair opens or closes the launcher is afterEvents()'s to say, from what
+    // every controller holds once all of this pump's events are in: deciding here, one event
+    // at a time, missed or doubled the pair. Here only: one of the pair pressed while the
+    // other is held, or while the pair is still down from its last toggle, isn't the game's.
+    return m_pairLatched || pairButtonHeld(start ? SDL_GAMEPAD_BUTTON_BACK : SDL_GAMEPAD_BUTTON_START);
+}
+
+// On any controller: Steam can show one pad as two.
+bool Overlay::pairButtonHeld(SDL_GamepadButton button) const {
     for (const auto &controller : m_backend.padInput().controllers())
         if (SDL_Gamepad *gamepad = SDL_GetGamepadFromID(controller.id))
-            together = together || SDL_GetGamepadButton(gamepad, start ? SDL_GAMEPAD_BUTTON_BACK : SDL_GAMEPAD_BUTTON_START);
+            if (SDL_GetGamepadButton(gamepad, button))
+                return true;
+    return false;
+}
+
+// Start and Select together open the launcher, and again close it. Two thumbs seldom land
+// at once, so the pair is both held, or the second pressed within a moment of the first
+// (one tapped and let go before the other lands). Once it has toggled, nothing more until
+// both are let go. Each change is logged ([launcher] in build\last-run.log), to tell a
+// controller whose buttons never arrive from a pair that isn't recognised.
+void Overlay::afterEvents() {
+    if (!m_context)
+        return;
+    constexpr Uint64 kTogether = 250u * SDL_NS_PER_MS;
+    static constexpr SDL_GamepadButton kPair[2] = {SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK};
+    static constexpr const char *kNames[2] = {"Start", "Select (Back)"};
+    const Uint64 at = SDL_GetTicksNS();
+    bool held[2], pressedNow[2];
+    for (int i = 0; i < 2; ++i) {
+        held[i] = pairButtonHeld(kPair[i]);
+        pressedNow[i] = held[i] && !m_pairHeld[i];
+        if (held[i] != m_pairHeld[i])
+            std::fprintf(stderr, "[launcher] %s %s\n", kNames[i], held[i] ? "held" : "let go");
+        if (pressedNow[i])
+            m_pairPressedAt[i] = at;
+        m_pairHeld[i] = held[i];
+    }
+    if (m_pairLatched) {
+        if (!held[0] && !held[1])
+            m_pairLatched = false;
+        return;
+    }
+    if (m_capture.active)
+        return;
+    bool together = held[0] && held[1];
+    for (int i = 0; i < 2 && !together; ++i)
+        together = pressedNow[i] && m_pairPressedAt[1 - i] != 0u && at - m_pairPressedAt[1 - i] < kTogether;
     if (!together)
-        return false;
-    m_pairToggled = at;
-    m_pairDown[0] = m_pairDown[1] = 0u;
+        return;
+    m_pairLatched = true;
+    m_pairPressedAt[0] = m_pairPressedAt[1] = 0u;
     toggleMenu(true);
-    return true;
+    std::fprintf(stderr, "[launcher] Start + Select: %s\n", m_menuOpen ? "opened" : "closed");
 }
 
 bool Overlay::captureEvent(const SDL_Event &event) {
