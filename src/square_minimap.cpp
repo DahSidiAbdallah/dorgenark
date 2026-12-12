@@ -639,39 +639,25 @@ bool saveFlag(const uint8_t *rdram, int32_t id)
     return (rdram[save + 0x28u + (static_cast<uint32_t>(id) >> 3)] >> (id & 7) & 1) != 0;
 }
 
-// The flag each person's own script sets once they have given an orb, by the person's id
-// (+0x00) and the orb's bit. The flag in the record beside each orb (+0x1C for bit 0x2, the
-// Factory's blueprints; +0x1E for 0x4, the Info Edge's memos; +0x20 and +0x22 for the other
-// two) is not it: that one is the orb flag, on while the person can offer the orb (Nico's
-// was on in Dah's save while his memo, flag 0x5A7, was never had). The pairing is in the
-// people's scripts on the disc; until a person has a line here they stay on the maps for as
-// long as their orb flag is on, as the world keeps their orb. The "[orb]" log line gives a
-// person's id and their four orb flags, to fill it in.
-struct GivenFlag
-{
-    int16_t person;
-    int32_t bit;
-    int16_t flag;
-};
-constexpr GivenFlag kGivenFlags[] = {
-    {-1, 0, -1}, // none known yet; never matches (no person's id is -1)
-};
-
-// A person's flags (+0x48) with only the orbs they can give now (Dah, 2026-12-12: hidden on
-// every map until then, and gone once given). The record's own orb bits are the game's own
-// answer: NpcDataRefreshConds (0x3EB930) clears them and sets one only while its orb flag
-// is on. The world keeps drawing the orb after it is given, so an orb whose given flag
-// (kGivenFlags) is on is taken off here.
+// A person's flags (+0x48) with only the orbs they can still give (Dah, 2026-12-12: hidden
+// on every map until the orb is there to be had, and off every map once they are talked
+// to; the orb over their head stays, as the game draws it). The record's own orb bits say
+// the orb is there: NpcDataRefreshConds (0x3EB930) clears them and sets one only while it
+// can be had. The flag in the record beside each orb (+0x1C for bit 0x2, the Factory's
+// blueprints; +0x1E for 0x4, the Info Edge's memos; +0x20 and +0x22 for the other two) is
+// set in the save once that orb is given, so such an orb is taken off here, as commit
+// fb3c9ec did (Dah: the people he had talked to left the maps with it). The "[orb]" log
+// line gives each person's four flags, to check one that stays.
 int32_t orbsLeft(const uint8_t *rdram, const uint8_t *person)
 {
     int32_t flags = 0;
     std::memcpy(&flags, person + kPersonFlags, sizeof(flags));
-    int16_t id = -1;
-    std::memcpy(&id, person, sizeof(id));
-    for (const GivenFlag &given : kGivenFlags)
+    for (int orb = 0; orb < 4; ++orb)
     {
-        if (given.person == id && (flags & given.bit) != 0 && saveFlag(rdram, given.flag))
-            flags &= ~given.bit;
+        int16_t id = -1;
+        std::memcpy(&id, person + 0x1Cu + orb * 2, sizeof(id));
+        if (saveFlag(rdram, id))
+            flags &= ~(2 << orb);
     }
     return flags;
 }
