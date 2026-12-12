@@ -771,19 +771,6 @@ bool pump(void *userData)
                            dq8::ui::Icon::Camera);
         }
     }
-    // While the game's Settings screen is up: how to reach the pages after
-    // its own, named as the buttons in the game's text are.
-    if (g_menu)
-    {
-        static bool hinted = false;
-        const bool up = rg::settingspages::screenUp();
-        if (up != hinted)
-        {
-            // The game's screen says it now, at its top.
-            hinted = up;
-            g_menu->setHint(std::string());
-        }
-    }
     // Items the bag had no room for, sent to the storage.
     if (const unsigned sent = rg::inventory::takeSentToStorage(); sent != 0u && g_menu)
     {
@@ -900,7 +887,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     dq8::ui::HostServices host;
     host.name = rg::kName;
     host.logo.assign(std::begin(rg::kLogoPng), std::end(rg::kLogoPng));
-    host.version = RG_APP_VERSION;
+    host.version = RG_APP_VERSION " Beta";
     host.revision = RG_REVISION;
     // Steam sets SteamDeck=1 on the Deck, natively and under Proton.
     host.steamDeck = env("SteamDeck", "0") == "1";

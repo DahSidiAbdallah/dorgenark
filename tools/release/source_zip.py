@@ -99,7 +99,7 @@ def main() -> int:
     else:
         project = git("show", f"{args.ref}:CMakeLists.txt").decode()
     version = re.search(r"project\(Dorgenark\s+VERSION\s+(\d+\.\d+\.\d+)", project).group(1)
-    revision = git("describe", "--tags", "--always", args.ref).decode().strip()
+    revision = git("rev-parse", "--short", args.ref).decode().strip()
     dirty = git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty").strip()
     if dirty and not args.worktree and args.ref == "HEAD":
         print("note: the working tree has changes this archive leaves out (HEAD only; --worktree takes them)")

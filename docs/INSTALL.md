@@ -7,6 +7,7 @@ short version is on the [README](../README.md#install-windows).
 - [Undub (optional)](#undub-optional)
 - [European texts (optional)](#european-texts-optional)
 - [Update](#update)
+- [A portable copy](#a-portable-copy)
 - [Saves from PCSX2](#saves-from-pcsx2)
 - [Uninstall](#uninstall)
 
@@ -22,7 +23,7 @@ You need:
 Then:
 
 1. Download `Dorgenark-<version>.zip` from the
-   releases
+   [releases](https://github.com/DahSidiAbdallah/dorgenark/releases)
    page (not "Source code").
 2. Extract it to a short path, such as `C:\`. You get `C:\Dorgenark`,
    your game folder.
@@ -96,20 +97,8 @@ What is kept: your disc, saves (`disc\mc0`), settings
 `install.log` say what happened.
 
 A zip downloaded by hand from the
-releases
+[releases](https://github.com/DahSidiAbdallah/dorgenark/releases)
 page can be dropped onto `Update.bat` instead.
-
-### From 0.1.0
-
-Version 0.1.0 has no `Update.bat`, so the first update from it is by hand:
-
-1. Download the new `Dorgenark-<version>.zip`.
-2. Extract it where your game folder is (for `C:\Dorgenark`, into `C:\`),
-   so that the zip's `Dorgenark` folder merges into yours. Let Windows
-   replace the files it asks about.
-3. Double-click `Install.bat` again. It does not ask for the disc image.
-
-From then on, `Update.bat` is in the folder.
 
 ### Into a new folder
 
@@ -117,6 +106,13 @@ This works too, but the tools are downloaded, the disc extracted and
 everything built again, as the first time. Copy `disc\mc0` (and `disc\mc1`)
 from the old folder to keep your saves, `disc\JA` to keep the undub and
 `disc\EU` to keep the European texts.
+
+## A portable copy
+
+`Make-Portable.bat` copies the built game, with your disc's files, into a new
+folder (`Dorgenark-Portable`, beside the game folder) that plays on another PC
+without installing. It needs about 7 GB. It holds the game's own files, so it
+is for you alone: do not share it.
 
 ## Saves from PCSX2
 

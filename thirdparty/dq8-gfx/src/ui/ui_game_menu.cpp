@@ -53,6 +53,8 @@ float approach(float value, float target, float rate) {
     return std::fabs(target - next) < 0.05f ? target : next;
 }
 
+float easeOut(float t) { return 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t); }
+
 ImU32 faded(ImU32 colour, float alpha) { return withAlpha(colour, std::clamp(alpha, 0.0f, 1.0f)); }
 } // namespace
 
@@ -902,6 +904,20 @@ void Overlay::drawPorthole(const Canvas &c, float left) {
         fitted(py + 60.0f, note, kLetter, 15.0f);
 }
 
+Overlay::Canvas Overlay::screenCanvas() const {
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    Canvas c;
+    c.list = ImGui::GetForegroundDrawList();
+    c.art = &m_art;
+    // A 4:3 picture's 512 units over the height; narrower windows go by their width.
+    c.sy = std::min(viewport->Size.y / 448.0f, viewport->Size.x * 0.75f / 448.0f);
+    c.sx = c.sy * (4.0f / 3.0f) / (512.0f / 448.0f);
+    c.ox = 0.0f;
+    c.oy = std::floor((viewport->Size.y - 448.0f * c.sy) * 0.5f);
+    c.wide = viewport->Size.x / c.sx;
+    return c;
+}
+
 // What the buttons do, along the foot, for what the player holds.
 void Overlay::drawKeys(const Canvas &c, float left, float right) {
     const bool pad = padInUse();
@@ -962,15 +978,8 @@ void Overlay::drawGameMenu() {
     ImGui::Begin("##launcher", nullptr, flags);
     ImGui::PopStyleVar(4);
 
-    Canvas c;
+    Canvas c = screenCanvas();
     c.list = ImGui::GetWindowDrawList();
-    c.art = &m_art;
-    // A 4:3 picture's 512 units over the height; narrower windows go by their width.
-    c.sy = std::min(viewport->Size.y / 448.0f, viewport->Size.x * 0.75f / 448.0f);
-    c.sx = c.sy * (4.0f / 3.0f) / (512.0f / 448.0f);
-    c.ox = 0.0f;
-    c.oy = std::floor((viewport->Size.y - 448.0f * c.sy) * 0.5f);
-    c.wide = viewport->Size.x / c.sx;
 
     m_railName = -1;
     const int pages = static_cast<int>(m_host.menuPages.size());
@@ -1058,4 +1067,151 @@ void Overlay::drawGameMenu() {
     ImGui::End();
 }
 
+
+// --- Over the game: the frame rate, the speed, a pause and the messages, each on the plate
+// the game puts a page's name on.
+
+void Overlay::drawPlate(const Canvas &c, float x, float y, float w, float h, bool left, bool right, float alpha) const {
+    const float k = h / 25.0f, end = 14.0f * k, from = left ? 10.0f * k : 0.0f, to = right ? 10.0f * k : 0.0f;
+    c.box(x + from + 2.0f, y + 3.0f, w - from - to, h, IM_COL32(10, 10, 18, static_cast<int>(70.0f * alpha)), 3.0f);
+    c.box(x + from, y, w - from - to, h, faded(kNavy, alpha * 0.96f), 2.0f);
+    const ImU32 tint = IM_COL32(255, 255, 255, static_cast<int>(255.0f * alpha));
+    if (c.texture("topmenu_01")) {
+        const float top = y - 3.0f * k, tall = 31.0f * k, a = left ? end : 0.0f, b = right ? end : 0.0f;
+        c.piece("topmenu_01", x + a, top, w - a - b, tall, 76.0f, 119.0f, 8.0f, 32.0f, tint);
+        if (left)
+            c.piece("topmenu_01", x, top, end, tall, 99.0f, 119.0f, -15.0f, 32.0f, tint);
+        if (right)
+            c.piece("topmenu_01", x + w - end, top, end, tall, 84.0f, 119.0f, 15.0f, 32.0f, tint);
+        return;
+    }
+    c.box(x + from, y - 1.0f, w - from - to, 1.6f, faded(kGoldEdge, alpha));
+    c.box(x + from, y + h - 0.6f, w - from - to, 1.6f, faded(kGoldEdge, alpha));
+}
+
+float Overlay::drawKeyOn(const Canvas &c, const gfx::PadBinding &binding, float x, float middle, float size, bool draw,
+                         float alpha) const {
+    const SDL_GamepadType type = displayedControllerType();
+    const float height = std::floor(size * c.sy);
+    ImGui::PushFont(m_plainFont, height * 0.62f / std::max(ImGui::GetStyle().FontScaleMain, 0.01f));
+    const float width = bindingChipWidth(binding, type, height);
+    if (draw)
+        drawBindingChip(c.list, binding, type, {c.at(x, 0.0f).x, std::floor(c.at(0.0f, middle).y - height * 0.5f)}, height,
+                        alpha);
+    ImGui::PopFont();
+    return width / c.sx;
+}
+
+void Overlay::drawFps() {
+    m_toastTop = 0.0f;
+    m_fpsLeftBottom = 0.0f;
+    if (!m_settings.showFps || m_menuOpen)
+        return;
+    const Canvas c = screenCanvas();
+    // On the picture's edge rather than over the bars around it.
+    ImVec2 min, max;
+    pictureBounds(min, max);
+    const bool right = m_settings.fpsCorner == Corner::TopRight || m_settings.fpsCorner == Corner::BottomRight;
+    const bool bottom = m_settings.fpsCorner == Corner::BottomLeft || m_settings.fpsCorner == Corner::BottomRight;
+    const bool paused = pausing();
+    char rate[16];
+    std::snprintf(rate, sizeof(rate), paused ? "-" : "%.0f", m_fps);
+    constexpr float kSize = 17.0f, kTall = 19.0f;
+    const float number = c.textWidth("000", kSize), word = c.textWidth("FPS", 14.0f);
+    const float w = 15.0f + number + 4.0f + word + 8.0f;
+    const float edge = ((right ? max.x : min.x) - c.ox) / c.sx;
+    const float top = (min.y - c.oy) / c.sy, foot = (max.y - c.oy) / c.sy;
+    const float x = right ? edge - w : edge, y = bottom ? foot - kTall - 10.0f : top + 10.0f;
+    drawPlate(c, x, y, w, kTall, right, !right, 1.0f);
+    const ImU32 colour = paused ? kLetterDim : m_fps >= 29.0f ? kLetter : m_fps >= 20.0f ? palette::kWarn : palette::kBad;
+    const float from = x + (right ? 15.0f : 8.0f);
+    c.text(from + number - c.textWidth(rate, kSize), y + kTall * 0.5f, rate, colour, kSize);
+    c.text(from + number + 4.0f, y + kTall * 0.5f + 1.0f, "FPS", IM_COL32(248, 206, 112, 255), 14.0f);
+    if (m_settings.fpsCorner == Corner::TopRight)
+        m_toastTop = y + kTall;
+    if (m_settings.fpsCorner == Corner::TopLeft)
+        m_fpsLeftBottom = y + kTall;
+}
+
+void Overlay::drawSpeedBadge() {
+    if (!m_fastForward || m_menuOpen)
+        return;
+    const Canvas c = screenCanvas();
+    ImVec2 min, max;
+    pictureBounds(min, max);
+    const std::string label = speedLabel(m_settings.fastForwardSpeed);
+    const float x = (min.x - c.ox) / c.sx, y = std::max((min.y - c.oy) / c.sy, m_fpsLeftBottom) + 10.0f, tall = 19.0f;
+    const float w = 8.0f + 17.0f + c.textWidth(label.c_str(), 17.0f) + 16.0f;
+    drawPlate(c, x, y, w, tall, false, true, 1.0f);
+    drawIcon(c.list, Icon::Speed, c.at(x + 14.0f, y + tall * 0.5f), 13.0f * c.sy, IM_COL32(248, 206, 112, 255));
+    c.text(x + 25.0f, y + tall * 0.5f, label.c_str(), kLetter, 17.0f);
+}
+
+void Overlay::drawPauseBanner() {
+    if (!canPause() || m_menuOpen)
+        return;
+    const bool background = m_settings.pauseInBackground && !m_windowFocused;
+    if (!m_userPaused && !background)
+        return;
+    const Canvas c = screenCanvas();
+    const bool key = m_userPaused;
+    const gfx::PadBinding resume = gfx::PadBinding::key(SDL_SCANCODE_F2);
+    const char *after = key ? "Resume" : "Goes on when you are back";
+    const float title = c.textWidth("Paused", 24.0f), chip = key ? drawKeyOn(c, resume, 0.0f, 0.0f, 15.0f, false) + 4.0f : 0.0f;
+    const float rest = chip + c.textWidth(after, 16.0f);
+    const float w = title + rest + 18.0f + 40.0f, tall = 30.0f, x = (c.wide - w) * 0.5f, y = 224.0f - tall * 0.5f;
+    drawPlate(c, x, y, w, tall, true, true, 1.0f);
+    c.text(x + 20.0f, 224.0f, "Paused", IM_COL32(248, 206, 112, 255), 24.0f);
+    const float next = x + 20.0f + title + 18.0f;
+    if (key)
+        drawKeyOn(c, resume, next, 224.0f, 15.0f, true);
+    c.text(next + chip, 224.0f, after, kLetter, 16.0f);
+}
+
+void Overlay::drawToasts() {
+    const double time = now();
+    m_toasts.erase(std::remove_if(m_toasts.begin(), m_toasts.end(),
+                                  [&](const Toast &toast) { return time - toast.startedAt > toast.duration; }),
+                   m_toasts.end());
+    if (m_toasts.empty())
+        return;
+    const Canvas c = screenCanvas();
+    constexpr float kTall = 21.0f, kLead = 17.0f;
+    // Under the launcher's own line of page and buttons while it is open.
+    float y = m_menuOpen ? 40.0f : std::max(-c.oy / c.sy, m_toastTop) + 10.0f;
+    for (const Toast &toast : m_toasts) {
+        const float age = static_cast<float>(time - toast.startedAt);
+        const float remaining = static_cast<float>(toast.duration) - age;
+        const float alpha = std::clamp(std::min(age / 0.18f, remaining / 0.4f), 0.0f, 1.0f);
+        const bool pad = padInUse();
+        const gfx::PadBinding keys[2] = {
+            pad ? gfx::PadBinding::button(SDL_GAMEPAD_BUTTON_START) : gfx::PadBinding::key(SDL_SCANCODE_F1),
+            pad ? gfx::PadBinding::button(SDL_GAMEPAD_BUTTON_BACK) : gfx::PadBinding::key(SDL_SCANCODE_ESCAPE)};
+        const char *between = pad ? "+" : "or";
+        // The keys or buttons themselves, as they are on what is in hand; else a small picture.
+        float lead = 17.0f;
+        if (toast.menuKeys)
+            lead = drawKeyOn(c, keys[0], 0.0f, 0.0f, 15.0f, false) + c.textWidth(between, 14.0f) +
+                   drawKeyOn(c, keys[1], 0.0f, 0.0f, 15.0f, false) + 14.0f;
+        const float natural = c.textWidth(toast.text.c_str(), 16.0f);
+        const float room = c.wide - kLead - lead - 30.0f;
+        const float size = natural > room ? 16.0f * room / natural : 16.0f;
+        const float w = kLead + lead + natural * size / 16.0f + 10.0f;
+        // In from the window's edge, which its far end stays on.
+        const float x = c.wide - w * easeOut(std::min(age / 0.3f, 1.0f)), middle = y + kTall * 0.5f;
+        drawPlate(c, x, y, w, kTall, true, false, alpha);
+        float at = x + kLead;
+        if (toast.menuKeys) {
+            at += drawKeyOn(c, keys[0], at, middle, 15.0f, true, alpha) + 4.0f;
+            c.text(at, middle, between, faded(kLetter, alpha), 14.0f);
+            at += c.textWidth(between, 14.0f) + 4.0f;
+            at += drawKeyOn(c, keys[1], at, middle, 15.0f, true, alpha) + 6.0f;
+        } else {
+            drawIcon(c.list, toast.icon, c.at(at + 6.0f, middle), 13.0f * c.sy, faded(IM_COL32(248, 206, 112, 255), alpha));
+            at += lead;
+        }
+        c.text(at, middle, toast.text.c_str(), faded(kLetter, alpha), size);
+        y += kTall + 9.0f;
+    }
+}
 } // namespace dq8::ui

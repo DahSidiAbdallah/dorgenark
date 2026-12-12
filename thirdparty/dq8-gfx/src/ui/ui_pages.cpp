@@ -34,7 +34,8 @@ namespace {
 using gfx::PadInput;
 
 constexpr const char *kTimes = "\xC3\x97"; // U+00D7, spelled out for compilers without /utf-8
-constexpr const char *kProjectUrl = "https://github.com/victor-takai/rogue-galaxy-recomp";
+constexpr const char *kProjectUrl = "https://github.com/DahSidiAbdallah/dorgenark";
+constexpr const char *kOriginalUrl = "https://github.com/victor-takai/rogue-galaxy-recomp";
 
 ImVec4 color(ImU32 packed) { return ImGui::ColorConvertU32ToFloat4(packed); }
 
@@ -1213,8 +1214,11 @@ void Overlay::drawAbout() {
             SDL_OpenURL(newer.second.c_str());
         ImGui::SameLine();
     }
-    if (iconButton("Original project", Icon::Link, newer.first.empty()))
+    if (iconButton("Project page", Icon::Link, newer.first.empty()))
         SDL_OpenURL(kProjectUrl);
+    ImGui::SameLine();
+    if (iconButton("Original project", Icon::Link, false))
+        SDL_OpenURL(kOriginalUrl);
     ImGui::Dummy(ImVec2(0.0f, em(0.2f)));
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.84f);
     ImGui::PushTextWrapPos(0.0f);

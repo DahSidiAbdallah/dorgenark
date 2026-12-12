@@ -26,19 +26,13 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# Dorgenark has no download page yet, and the releases asked for below are the project's it
-# is built on, which would replace it: without a file of its own there is nothing to bring.
-if (-not $Zip) {
-    Write-Host "Dorgenark has no updates to download yet."
-    exit 0
-}
 if (-not $Root) { $Root = Join-Path $PSScriptRoot "..\.." }
 $Root = (Resolve-Path -LiteralPath $Root).Path.TrimEnd("\")
 $System32 = Join-Path $env:SystemRoot "System32"
 # Newest first, pre-releases included, as the game's own check does (0.1.0
 # is one, which /releases/latest leaves out).
-$ReleasesApi = "" # none yet
-$ReleasePage = "the release page"
+$ReleasesApi = "https://api.github.com/repos/DahSidiAbdallah/dorgenark/releases?per_page=10"
+$ReleasePage = "https://github.com/DahSidiAbdallah/dorgenark/releases"
 # The zip's files sit in this folder (tools/release/source_zip.py).
 $ZipFolder = "Dorgenark/"
 # Folders the build reads whole (src/*.cpp are globbed, every patch is

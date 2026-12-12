@@ -218,12 +218,12 @@ target_link_libraries(rg_vu1_oracle PRIVATE ps2_runtime)
 # configure): the REVISION file of a release's source archive, which is no
 # git checkout (tools/release/source_zip.py), or else git. Changed files make
 # it "-dirty", but not the framework's checkout, which configure always
-# changes with patches/ps2recomp (`git describe --dirty` counts that too).
+# changes with patches/ps2recomp.
 if(EXISTS "${CMAKE_SOURCE_DIR}/REVISION")
     file(STRINGS "${CMAKE_SOURCE_DIR}/REVISION" RG_REVISION LIMIT_COUNT 1)
     set(RG_REVISION_RESULT 0)
 else()
-    execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --always
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
                     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
                     OUTPUT_VARIABLE RG_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE
                     ERROR_QUIET RESULT_VARIABLE RG_REVISION_RESULT)

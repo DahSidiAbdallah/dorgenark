@@ -298,9 +298,6 @@ public:
     // Picks the Controls page's controller or keyboard tab.
     void showBindings(bool keyboard);
     void notify(std::string text, Icon icon = Icon::Info, double seconds = 3.0);
-    // A line kept at the screen's foot until set empty, for what a game
-    // screen cannot say itself (Rogue Galaxy: added).
-    void setHint(std::string text);
     void setUserPaused(bool paused);
     void setFastForward(bool on);
     // Waits for the next key or controller input and binds it.
@@ -407,6 +404,13 @@ private:
     void drawShortcuts();
     void drawStats();
     void pictureBounds(ImVec2 &min, ImVec2 &max) const;
+    // The whole window in the game's units, drawn on over everything.
+    Canvas screenCanvas() const;
+    // A plate as the page's name is on, its double bar at either end (the other runs off the
+    // window's edge), and a key's or button's picture on one: how far it went.
+    void drawPlate(const Canvas &c, float x, float y, float w, float h, bool left, bool right, float alpha) const;
+    float drawKeyOn(const Canvas &c, const gfx::PadBinding &binding, float x, float middle, float size, bool draw,
+                    float alpha = 1.0f) const;
     void drawFps();
     void drawSpeedBadge();
     void drawPauseBanner();
@@ -524,8 +528,6 @@ private:
     double m_pendingScaleSince = 0.0;
 
     std::vector<Toast> m_toasts;
-    std::string m_hint;
-    void drawHint();
     std::vector<std::pair<SDL_JoystickID, std::string>> m_controllerNames;
 
     double m_rateStart = 0.0;
@@ -535,8 +537,6 @@ private:
     // Below the counter when they share a corner.
     float m_toastTop = 0.0f;
     float m_fpsLeftBottom = 0.0f;
-    std::array<float, 64> m_fpsHistory{};
-    size_t m_fpsHistoryNext = 0u;
 
     gfx::SdlGpuStats m_stats{};
     gfx::SdlGpuStats m_statsPrevious{};

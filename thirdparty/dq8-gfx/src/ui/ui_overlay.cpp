@@ -35,7 +35,6 @@ std::string timestamp() {
     return text;
 }
 
-float easeOut(float t) { return 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t); }
 } // namespace
 
 Overlay::Overlay(gfx::SdlGpuBackend &backend, Settings settings, std::string settingsPath, HostServices host)
@@ -191,7 +190,7 @@ bool Overlay::wantsFrames() {
     // Queued input has to be consumed by a frame, or it replays later.
     const bool scriptWaiting = std::any_of(m_script.begin(), m_script.end(),
                                            [](const ScriptStep &step) { return !step.done && step.seconds >= 0.0; });
-    return m_menuOpen || m_capture.active || !m_toasts.empty() || !m_hint.empty() || m_settings.showFps || m_statsOpen ||
+    return m_menuOpen || m_capture.active || !m_toasts.empty() || m_settings.showFps || m_statsOpen ||
            pausing() || scriptWaiting || !m_context->InputEventsQueue.empty();
 }
 
@@ -765,7 +764,6 @@ void Overlay::drawFrame() {
     drawSpeedBadge();
     drawPauseBanner();
     drawToasts();
-    drawHint();
     updateCursor();
     saveIfDirty(false);
 }
@@ -904,7 +902,6 @@ void Overlay::sampleFrameRate() {
     if (elapsed < 0.5)
         return;
     m_fps = static_cast<float>(static_cast<double>(renders - m_rateRenders) / elapsed);
-    m_fpsHistory[m_fpsHistoryNext++ % m_fpsHistory.size()] = m_fps;
     m_rateStart = time;
     m_rateRenders = renders;
 }
@@ -921,192 +918,6 @@ void Overlay::pictureBounds(ImVec2 &min, ImVec2 &max) const {
         min = ImVec2(std::max(min.x, rect.x / scale.x), std::max(min.y, rect.y / scale.y));
         max = ImVec2(std::min(max.x, (rect.x + rect.width) / scale.x), std::min(max.y, (rect.y + rect.height) / scale.y));
     }
-}
-
-void Overlay::drawFps() {
-    m_toastTop = 0.0f;
-    m_fpsLeftBottom = 0.0f;
-    // The launcher has the rate on its plate.
-    if (!m_settings.showFps || m_menuOpen)
-        return;
-    // Inside the picture rather than over the bars around it.
-    ImVec2 min, max;
-    pictureBounds(min, max);
-    const float margin = em(0.6f);
-    const bool right = m_settings.fpsCorner == Corner::TopRight || m_settings.fpsCorner == Corner::BottomRight;
-    const bool bottom = m_settings.fpsCorner == Corner::BottomLeft || m_settings.fpsCorner == Corner::BottomRight;
-    ImGui::SetNextWindowPos(ImVec2(right ? max.x - margin : min.x + margin, bottom ? max.y - margin : min.y + margin),
-                            ImGuiCond_Always, ImVec2(right ? 1.0f : 0.0f, bottom ? 1.0f : 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(0.7f), em(0.45f)));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-                                   ImGuiWindowFlags_NoBringToFrontOnFocus;
-    if (beginWindow("##fps", nullptr, flags)) {
-        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-        const bool paused = pausing();
-        const ImU32 color = paused             ? palette::kTextMuted
-                            : m_fps >= 29.0f   ? palette::kGood
-                            : m_fps >= 20.0f   ? palette::kWarn
-                                               : palette::kBad;
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.3f);
-        if (paused)
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s", "-");
-        else
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%.0f", m_fps);
-        ImGui::PopFont();
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        mutedText("FPS");
-        float peak = 30.0f;
-        for (const float value : m_fpsHistory)
-            peak = std::max(peak, value);
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_PlotLines, ImGui::ColorConvertU32ToFloat4(withAlpha(color, 0.85f)));
-        ImGui::PlotLines("##history", m_fpsHistory.data(), static_cast<int>(m_fpsHistory.size()),
-                         static_cast<int>(m_fpsHistoryNext % m_fpsHistory.size()), nullptr, 0.0f, peak * 1.1f,
-                         ImVec2(em(5.5f), em(1.2f)));
-        ImGui::PopStyleColor(2);
-        if (m_settings.fpsCorner == Corner::TopRight)
-            m_toastTop = ImGui::GetWindowPos().y + ImGui::GetWindowHeight();
-        if (m_settings.fpsCorner == Corner::TopLeft)
-            m_fpsLeftBottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight();
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-}
-
-void Overlay::drawSpeedBadge() {
-    if (!m_fastForward)
-        return;
-    ImVec2 min, max;
-    pictureBounds(min, max);
-    const float margin = em(0.6f);
-    ImGui::SetNextWindowPos(ImVec2(min.x + margin, std::max(min.y, m_fpsLeftBottom) + margin), ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(0.7f), em(0.35f)));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
-    if (beginWindow("##speed", nullptr, flags)) {
-        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-        icon(Icon::Speed, em(1.0f), palette::kGold);
-        ImGui::SameLine(0.0f, em(0.45f));
-        ImGui::TextUnformatted(speedLabel(m_settings.fastForwardSpeed).c_str());
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-}
-
-void Overlay::drawPauseBanner() {
-    if (!canPause() || m_menuOpen)
-        return;
-    const bool background = m_settings.pauseInBackground && !m_windowFocused;
-    if (!m_userPaused && !background)
-        return;
-    const ImGuiViewport *viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + viewport->Size.x * 0.5f, viewport->Pos.y + viewport->Size.y * 0.5f),
-                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(1.6f), em(1.0f)));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize |
-                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
-    if (beginWindow("##paused", nullptr, flags)) {
-        icon(Icon::Pause, em(1.6f), palette::kGold);
-        ImGui::SameLine(0.0f, em(0.8f));
-        ImGui::BeginGroup();
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.35f);
-        ImGui::TextUnformatted("Paused");
-        ImGui::PopFont();
-        mutedText("%s", background && !m_userPaused ? "Until the window is focused again"
-                                                    : "Press F2 to resume");
-        ImGui::EndGroup();
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-}
-
-void Overlay::drawToasts() {
-    const double time = now();
-    m_toasts.erase(std::remove_if(m_toasts.begin(), m_toasts.end(),
-                                  [&](const Toast &toast) { return time - toast.startedAt > toast.duration; }),
-                   m_toasts.end());
-    const ImGuiViewport *viewport = ImGui::GetMainViewport();
-    float y = std::max(viewport->WorkPos.y, m_toastTop) + em(0.8f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
-    for (size_t slot = 0; slot < m_toasts.size(); ++slot) {
-        const Toast &toast = m_toasts[slot];
-        const float age = static_cast<float>(time - toast.startedAt);
-        const float remaining = static_cast<float>(toast.duration) - age;
-        const float alpha = std::clamp(std::min(age / 0.18f, remaining / 0.4f), 0.0f, 1.0f);
-        const float slide = (1.0f - easeOut(std::min(age / 0.3f, 1.0f))) * em(2.5f);
-        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - em(0.8f) + slide, y),
-                                ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(1.0f), em(0.6f)));
-        char name[16];
-        std::snprintf(name, sizeof(name), "##toast%zu", slot);
-        if (ImGui::Begin(name, nullptr, flags)) {
-            // Messages stay above the windows they may be talking about.
-            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-            decorateWindow(alpha);
-            if (toast.menuKeys) {
-                // The keys or buttons themselves, as they are on what is in hand.
-                const bool pad = padInUse();
-                const SDL_GamepadType type = displayedControllerType();
-                const gfx::PadBinding keys[2] = {
-                    pad ? gfx::PadBinding::button(SDL_GAMEPAD_BUTTON_START) : gfx::PadBinding::key(SDL_SCANCODE_F1),
-                    pad ? gfx::PadBinding::button(SDL_GAMEPAD_BUTTON_BACK) : gfx::PadBinding::key(SDL_SCANCODE_ESCAPE)};
-                const float height = std::floor(ImGui::GetFrameHeight() * 0.85f);
-                for (int key = 0; key < 2; ++key) {
-                    const ImVec2 at = ImGui::GetCursorScreenPos();
-                    const float width = bindingChipWidth(keys[key], type, height);
-                    ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
-                    drawBindingChip(ImGui::GetWindowDrawList(), keys[key], type,
-                                    ImVec2(at.x, at.y + (ImGui::GetFrameHeight() - height) * 0.5f), height, alpha);
-                    ImGui::SameLine(0.0f, em(0.35f));
-                    if (key == 0) {
-                        ImGui::AlignTextToFramePadding();
-                        mutedText("%s", pad ? "+" : "or");
-                        ImGui::SameLine(0.0f, em(0.35f));
-                    }
-                }
-                ImGui::SameLine(0.0f, em(0.3f));
-            } else {
-                icon(toast.icon, em(1.15f), withAlpha(palette::kGold, alpha));
-                ImGui::SameLine(0.0f, em(0.6f));
-            }
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(toast.text.c_str());
-            y += ImGui::GetWindowHeight() + em(0.5f);
-        }
-        ImGui::End();
-        ImGui::PopStyleVar(2);
-    }
-}
-
-void Overlay::setHint(std::string text) {
-    m_hint = std::move(text);
-}
-
-void Overlay::drawHint() {
-    if (m_hint.empty() || m_menuOpen)
-        return;
-    const ImGuiViewport *viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
-                                   viewport->WorkPos.y + viewport->WorkSize.y - em(1.2f)),
-                            ImGuiCond_Always, ImVec2(0.5f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em(1.0f), em(0.5f)));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
-    if (ImGui::Begin("##hint", nullptr, flags)) {
-        decorateWindow(1.0f);
-        ImGui::TextUnformatted(m_hint.c_str());
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
 }
 
 void Overlay::updateCursor() {

@@ -20,7 +20,6 @@
 # The build tools Install.bat downloads.
 /toolchain/
 # The launcher the build puts in the repository's folder.
-/Desert Seeker.exe
 Dorgenark.exe
 Rogue Galaxy.exe
 CMakeUserPresets.json

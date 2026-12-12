@@ -1,9 +1,43 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (beta)
+
+The first release of Dorgenark, built on
+[Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp)
+0.2.0 by victor-takai. No game data is included.
+
+**Requires:** Windows 10/11 (64-bit), about 16 GB free, and your own image of
+Rogue Galaxy (USA, SCUS-97490).
+
+### Install
+
+1. Download **Dorgenark-0.5.0.zip** (not "Source code").
+2. Extract it to a short folder, such as `C:\`.
+3. Run `Install.bat` and pick your disc image.
+4. Wait about 20 minutes on a fast PC (up to an hour on a slower one), then
+   play with `Dorgenark.exe`.
+
+### Known issues
+
+- Performance is still being worked on. High resolutions (5x and up) need a
+  strong graphics card, and some places slow down.
+- The whole game has not been tested from start to finish.
+- Roaming Battles is experimental and off by default.
+- The European texts are experimental.
 
 ### New
 
+- Maps in 3D, with new icons, stairs and doors drawn clearly, and quarry
+  targets marked.
+- Fast travel between transporters, from the map.
+- Sprinting, smooth turning, instant starts and stops, and arcing jumps.
+- Quicker attacks, with a dash-in and a heavy finisher; a red lock-on ring,
+  and the lock moves on after a kill.
+- Factory Autobuild places a plan's machines and conveyors for you.
+- The Hunting Record lists where the selected bounty is found.
+- New pages in the game's Help menu explain all this.
+- The frame counter, messages and pause sign match the game's menus.
+- `Make-Portable.bat` makes a copy for another PC.
 - The name is Dorgenark, with a logo of its own; the program to start is
   `Dorgenark.exe`.
 - A new launcher in the game's own menu look, its pictures and letters read

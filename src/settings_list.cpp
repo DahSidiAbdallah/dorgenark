@@ -149,6 +149,7 @@ constexpr Row kSystem[] = {
     choice("fast_forward", "Fast-Forward", kSpeed, "How fast F4 plays. Music keeps its pace."),
     toggle("save_anywhere", "Save Anywhere", "[r1] + (A) opens the Transporter menu."),
     toggle("achievements", "RetroAchievements", "Earn RetroAchievements while you play."),
+    toggle("check_updates", "Check for Updates", "Says when a new version is out."),
     open("achievements_list", "Achievements", "Sign in, and see what you have earned."),
     open("bestiary", "Bestiary", "Monsters, what they drop, and weapons."),
     open("shortcuts", "Shortcuts", "Every key and button of this menu."),

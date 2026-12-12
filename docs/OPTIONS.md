@@ -59,7 +59,7 @@ In these groups:
 | Item limit 99 | Every item that stacks can be carried up to 99 in the bag; the game holds some (healing items, boosts) to 20, 30 or 50. |
 | Seventh bag page | The bag holds 280 items instead of 240; the transporter's storage keeps its 320. A save made with it loads without it too, the seventh page's items kept out of sight until it is back on. From the next start. |
 | Fast transporters | Transporter warps play up to twice as fast. |
-| Check for new versions | At each start, asks GitHub for this project's releases and says when a newer one is out (Rogue Galaxy > About links to it). On by default. |
+| Check for Updates | At each start, asks GitHub for this project's releases and says when a newer one is out (System > About links to it). On by default. |
 
 **Battles and rewards**
 

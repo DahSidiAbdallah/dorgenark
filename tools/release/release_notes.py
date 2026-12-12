@@ -21,9 +21,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# OWNER: whoever publishes it; there is no release page yet.
-REPO = "https://github.com/OWNER/dorgenark"
-RAW = "https://raw.githubusercontent.com/OWNER/dorgenark"
+REPO = "https://github.com/DahSidiAbdallah/dorgenark"
+RAW = "https://raw.githubusercontent.com/DahSidiAbdallah/dorgenark"
 PICTURE = "docs/images/menu-game.jpg"
 
 
@@ -71,7 +70,7 @@ def main() -> int:
     text = args.changelog.read_text(encoding="utf-8")
     body = absolute_links(unwrap(section(text, args.version)), tag)
     picture = (f'<p align="center"><img src="{RAW}/{tag}/{PICTURE}" '
-               f'width="70%" alt="The F1 menu\'s Game page"></p>\n\n')
+               f'width="70%" alt="The launcher"></p>\n\n')
     out = args.out or ROOT / "build" / "release" / f"Dorgenark-{args.version}-notes.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(picture + body, encoding="utf-8", newline="\n")

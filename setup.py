@@ -952,6 +952,9 @@ def cmd_portable(args: argparse.Namespace) -> int:
     print(f"== copying disc/ (about 6.3 GiB){' with the memory cards' if args.saves else ''}", flush=True)
     shutil.copytree(disc, out / "disc", ignore=lambda folder, names: [n for n in names
                                                                        if Path(folder) == disc and n in skip])
+    icons = ROOT / "textures" / "map-icons"
+    if icons.is_dir():
+        shutil.copytree(icons, out / "textures" / "map-icons")
     if (ROOT / "borders").is_dir():
         shutil.copytree(ROOT / "borders", out / "borders")
     print(f"done: {out}\n"
