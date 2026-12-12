@@ -626,6 +626,28 @@ bool orbColour(int32_t flags, uint32_t (&rgb)[3])
     return any;
 }
 
+// A person's flags (+0x48) without the orbs already had from them, so that they leave every
+// map once talked to (Dah, 2026-12-12; the world keeps the orb over their head). Each orb's
+// id is beside it (+0x1C for bit 0x2, the Factory's blueprints; +0x1E for 0x4, the Info
+// Edge's memos; +0x20 and +0x22 for the other two), one of the save's own flags, set when it
+// is given: StateFlagTest (0x3CCD70), the bits from the save's +0x28, below 0x800.
+int32_t orbsLeft(const uint8_t *rdram, const uint8_t *person)
+{
+    int32_t flags = 0;
+    std::memcpy(&flags, person + kPersonFlags, sizeof(flags));
+    uint32_t save = 0u;
+    std::memcpy(&save, rdram + 0x004B8B30u + 0x10u, sizeof(save));
+    save &= 0x1FFFFFFFu;
+    for (int orb = 0; orb < 4 && save != 0u && save + 0x128u <= PS2_RAM_SIZE; ++orb)
+    {
+        int16_t id = -1;
+        std::memcpy(&id, person + 0x1Cu + orb * 2, sizeof(id));
+        if (id >= 0 && id < 0x800 && (rdram[save + 0x28u + (id >> 3)] >> (id & 7) & 1) != 0)
+            flags &= ~(2 << orb);
+    }
+    return flags;
+}
+
 // The people with an orb the world draws (NpcObjDrawIcons looks each one's record up
 // with NpcInfoGet, 0x41C2A0, returning to 0x2FBB8C), kept a few seconds after the last
 // sighting: many are not in the minimap's own list of people (Silma, a blue orb in the
@@ -679,8 +701,7 @@ uint32_t nextOrbPerson(const uint8_t *rdram)
     const auto now = std::chrono::steady_clock::now();
     for (const OrbPerson &orb : g_orbPeople)
     {
-        int32_t flags = 0;
-        std::memcpy(&flags, rdram + orb.record + kPersonFlags, sizeof(flags));
+        const int32_t flags = orbsLeft(rdram, rdram + orb.record);
         if ((g_inField && now - orb.seen > kOrbKeep) || (flags & 0x1E) == 0 ||
             std::find(g_passPeople.begin(), g_passPeople.end(), orb.record) != g_passPeople.end())
         {
@@ -711,8 +732,6 @@ struct Mark
     bool chest = false;
     int32_t area = -1, blockId = -1;
     uint32_t source = 0u;                     // the live record, this session
-    bool absent = false;                      // stood beside, and never there (takeMarks)
-    int near = 0;
     std::string map;
     uint8_t bytes[kPersonBytes] = {};
 };
@@ -770,7 +789,6 @@ void loadMarks()
     while (g_marks.size() < kMarksMax && in >> kind >> mark.area >> mark.blockId >> map >> bytes)
     {
         mark.chest = kind == 'C';
-        mark.absent = kind == 'X';
         mark.map.assign(map.size() / 2u, '\0');
         if (!map.empty() && map.size() / 2u < kMapNameBytes &&
             bytesOf(map, reinterpret_cast<uint8_t *>(mark.map.data()), mark.map.size()) &&
@@ -784,7 +802,7 @@ void saveMarks()
     g_marksDirty = false;
     std::ofstream out(marksFile(), std::ios::trunc);
     for (const Mark &mark : g_marks)
-        out << (mark.chest ? 'C' : mark.absent ? 'X' : 'P') << ' ' << mark.area << ' ' << mark.blockId << ' '
+        out << (mark.chest ? 'C' : 'P') << ' ' << mark.area << ' ' << mark.blockId << ' '
             << hexOf(reinterpret_cast<const uint8_t *>(mark.map.data()), mark.map.size()) << ' '
             << hexOf(mark.bytes, sizeof(mark.bytes)) << '\n';
 }
@@ -901,42 +919,9 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         before.push_back(std::move(*it));
         it = g_marks.erase(it);
     }
-    // Some people with an orb are in the list but not in the world (one by the Factory's north
-    // hall, at the map's very edge): one the party has stood near for a while, never drawn,
-    // is left out until it is seen.
-    float at[3] = {};
-    const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
-    const bool placed = leader != 0u && leader + 0x7Cu <= PS2_RAM_SIZE;
-    if (placed)
-        std::memcpy(at, rdram + leader + 0x70u, sizeof(at));
-    for (Mark &mark : taken)
-    {
-        int32_t flags = 0;
-        std::memcpy(&flags, mark.bytes + kPersonFlags, sizeof(flags));
-        if (mark.chest || (flags & 0x1E) == 0)
-            continue;
-        const auto known = std::find_if(before.begin(), before.end(), [&](const Mark &old) {
-            return !old.chest && std::memcmp(old.bytes, mark.bytes, 2u) == 0 && std::memcmp(old.bytes + 0x38, mark.bytes + 0x38, 12u) == 0;
-        });
-        if (known != before.end())
-        {
-            mark.absent = known->absent;
-            mark.near = known->near;
-        }
-        float place[3];
-        std::memcpy(place, mark.bytes + 0x38, sizeof(place));
-        if (std::any_of(g_orbPeople.begin(), g_orbPeople.end(), [&](const OrbPerson &orb) { return orb.record == mark.source; }))
-        {
-            mark.absent = false;
-            mark.near = -1; // seen: never left out this session
-        }
-        else if (placed && mark.near >= 0 && std::hypot(place[0] - at[0], place[2] - at[2]) < 500.0f &&
-                 std::abs(place[1] - at[1]) < 250.0f && ++mark.near >= 3)
-            mark.absent = true;
-    }
     const bool same = before.size() == taken.size() &&
                       std::equal(before.begin(), before.end(), taken.begin(), [](const Mark &a, const Mark &b) {
-                          return a.chest == b.chest && a.absent == b.absent && a.blockId == b.blockId && a.map == b.map &&
+                          return a.chest == b.chest && a.blockId == b.blockId && a.map == b.map &&
                                  std::memcmp(a.bytes, b.bytes, sizeof(a.bytes)) == 0;
                       });
     if (!same)
@@ -979,8 +964,13 @@ uint32_t nextMark(uint8_t *rdram, const R5900Context *ctx, bool chest)
         {
             const Mark &mark = g_marks[next++];
             // The chests of the party's district are all in the game's own list.
-            if (mark.chest != chest || mark.absent || mark.map.size() != length || std::memcmp(mark.map.data(), text, length) != 0 ||
+            if (mark.chest != chest || mark.map.size() != length || std::memcmp(mark.map.data(), text, length) != 0 ||
                 (mark.area == area && (chest || std::find(g_passLive.begin(), g_passLive.end(), mark.source) != g_passLive.end())))
+                continue;
+            const int32_t flags = chest ? 0 : orbsLeft(rdram, mark.bytes);
+            int16_t kind = 0;
+            std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
+            if (!chest && (flags & 0x1E) == 0 && !((kind & 6) && (flags & 1)))
                 continue;
             const uint32_t record = g_markPool + static_cast<uint32_t>((chest ? kMarkPool : 0u) + slot++) * kSnapStride;
             std::memset(rdram + record, 0, kSnapStride);
@@ -1046,9 +1036,8 @@ uint32_t nextRevealed(uint8_t *rdram)
                 continue;
             g_revealNext = index + 1u;
             int16_t kind = 0;
-            int32_t flags = 0;
+            const int32_t flags = orbsLeft(rdram, rdram + record);
             std::memcpy(&kind, rdram + record + kPersonKind, 2);
-            std::memcpy(&flags, rdram + record + kPersonFlags, 4);
             const bool onMap = (kind & 6) && (flags & 1);
             if (!onMap && (flags & 0x1E) == 0)
                 continue;
@@ -1282,7 +1271,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             std::fprintf(stderr, "[orb] person %08X kind %d flags %X shown %u\n", person, kind, flags, shown);
         }
     }
-    if (orbColour(flags, g_dot) && (!(kind & 6) || !(flags & 1) || !(shown & 1)))
+    if (orbColour(orbsLeft(rdram, rdram + person), g_dot) && (!(kind & 6) || !(flags & 1) || !(shown & 1)))
     {
         g_lent = person;
         g_lentKind = kind;

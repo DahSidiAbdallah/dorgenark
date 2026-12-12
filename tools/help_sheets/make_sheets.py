@@ -85,7 +85,7 @@ SHEETS = [
          'Talk to the people with orbs,|and hunt the quarry at the red ?.',
          ['orange orb', 'Has Factory blueprints', 'blue orb', 'Updates your Info Edge',
           'red ?', 'A quarry to hunt']),
-        ('People with an orb above them|always show on your maps!',
+        ('People with an orb show on your|maps until you talk to them!',
          'Blue orbs tell you something new;|orange orbs hold Factory blueprints.',
          ('hb0560', (72, 165, 440, 290))),  # Those with Important Info
         ('Chests you have not opened|show on your maps too!',
