@@ -86,7 +86,7 @@ SHEETS = [
          '50,000 Zehn, no more random battles,|and every orb and person on its maps.',
          ('hb0001', (111, 268, 266, 365))),  # Transporter Functions (2): the warp
         ('Red targets on the full map show|where your bounties are!',
-         "With a Hunter's License, for monsters you|have met. The line below counts them.",
+         "You need a Hunter's License. Gold targets|are the special ones that wait for you.",
          ('hb0510', (72, 240, 440, 374))),  # Player Bonus (1): a fight
     ]),
 ]

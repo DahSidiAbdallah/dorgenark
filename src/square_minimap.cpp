@@ -81,6 +81,7 @@ constexpr uint32_t kOrbPersonU = 0x10u;
 // A room with an unfinished bounty: a target (prompt_regions.cpp), its red.
 constexpr uint32_t kBountyU = 0x20u;
 constexpr uint32_t kBountyRed[3] = {0xFFu, 0x30u, 0x28u};
+constexpr uint32_t kBountyGold[3] = {0xFFu, 0xC8u, 0x20u}; // a special target's circle
 // The insect cages (0x20, 0x12) a little larger too, and the objective's star larger still,
 // its size steady. The star is drawn from 0x32799C
 // (returning to kStarReturn), at v 0x12 on the objective's floor (yellow), 0x22 off it (blue).
@@ -160,6 +161,7 @@ uint32_t g_revealPerson = 0u;       // the record the reward reveals that the pa
 bool g_passReveal = false;
 bool g_passBounty = false;          // the pass is on a bounty's room
 int32_t g_bountyBlock = -1;         // its block
+bool g_bountySpecial = false;       // a special target's circle
 bool g_bountyOtherFloor = false;    // on the floor the picker has turned to
 // Where the map is turned to (the minimap's +0x10): the leader, the picked transporter,
 // or the Teleport page's choice.
@@ -917,7 +919,8 @@ uint32_t nextBounty(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime
         const float place[3] = {spot.place[0], g_pageCentre[1], spot.place[2]};
         std::memcpy(rdram + record + 0x38u, place, sizeof(place));
         g_bountyBlock = spot.block;
-        g_bountyOtherFloor = viewed >= 0;
+        g_bountySpecial = spot.special;
+        g_bountyOtherFloor = viewed >= 0 || spot.block < 0;
         return record;
     }
     g_bountyNext = 0u;
@@ -985,7 +988,8 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(room));
             g_passBounty = true;
-            std::copy(std::begin(kBountyRed), std::end(kBountyRed), g_dot);
+            const uint32_t(&colour)[3] = g_bountySpecial ? kBountyGold : kBountyRed;
+            std::copy(std::begin(colour), std::end(colour), g_dot);
             return;
         }
     }

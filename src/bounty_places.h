@@ -32,7 +32,8 @@ struct Bounty
 struct Spot
 {
     std::array<float, 3> place{};
-    int32_t block = 0;
+    int32_t block = 0; // -1 not known
+    bool special = false; // a special target's own circle, not a room
     std::vector<Bounty> bounties;
 };
 // Those of the area the party is in, every floor of it. The game thread's. Only reads.

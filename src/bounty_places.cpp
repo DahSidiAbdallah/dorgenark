@@ -123,7 +123,7 @@ uint32_t encounterIn(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtim
                  : 0u;
 }
 
-// The ordinary bounties (the game has them in memory only while its Hunter menu is open,
+// The bounties (the game has them in memory only while its Hunter menu is open,
 // so from the same file on the disc): hunter_point_param's rows of kind 4, whose values
 // are id, text, monster, special target, kills to be named, kills wanted, points, flag,
 // index. The file's: a count of rows, the texts' offset, size and count, then each row:
@@ -131,7 +131,8 @@ uint32_t encounterIn(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtim
 // 4 bytes a value.
 struct Wanted
 {
-    int32_t monster = 0, named = 0, kills = 0;
+    int32_t id = 0, monster = 0, named = 0, kills = 0;
+    bool special = false;
 };
 
 const std::vector<Wanted> &wantedList()
@@ -158,8 +159,8 @@ const std::vector<Wanted> &wantedList()
             const int kind = file[at] | file[at + 1u] << 8;
             const size_t values = file[at + 2u];
             const size_t first = (at + 3u + (values + 3u) / 4u + 3u) & ~size_t{3};
-            if (kind == 4 && values >= 6u && word(first + 12u) == 0)
-                out.push_back({word(first + 8u), word(first + 16u), word(first + 20u)});
+            if (kind == 4 && values >= 6u)
+                out.push_back({word(first), word(first + 8u), word(first + 16u), word(first + 20u), word(first + 12u) != 0});
             at = first + values * 4u;
         }
         return out;
@@ -175,6 +176,8 @@ std::vector<Bounty> unfinished(uint8_t *rdram, const R5900Context *ctx, PS2Runti
     int notMet = 0, done = 0;
     for (const Wanted &wanted : wantedList())
     {
+        if (wanted.special)
+            continue;
         Bounty bounty;
         bounty.monster = wanted.monster;
         bounty.need = wanted.kills;
@@ -262,6 +265,117 @@ uint32_t blockAt(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
     return best;
 }
 
+// Whether a place is on a floor of any area.
+bool onAnyFloor(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t area,
+                const std::array<float, 3> &place)
+{
+    const float point[4] = {place[0], place[1], place[2], 1.0f};
+    std::memcpy(rdram + (g_scratch & 0x1FFFFFFFu) + 0xB0u, point, sizeof(point));
+    const uint32_t blocks = get<uint32_t>(rdram, area + kAreaBlocks);
+    const int32_t count = blocks ? get<int16_t>(rdram, area + kAreaBlockCount) : 0;
+    for (int32_t i = 0; i < count; ++i)
+        if (call(rdram, ctx, runtime, kBoxListHit, blocks + static_cast<uint32_t>(i) * kBlockSize + kBlockBoxList,
+                 g_scratch + 0xB0u) & 0xFFu)
+            return true;
+    return false;
+}
+
+// The middle of the numbered room nearest a place, of those on a floor.
+std::array<float, 3> nearestRoom(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t area,
+                                 const std::array<float, 3> &place)
+{
+    const uint32_t boxes = get<uint32_t>(rdram, area + kAreaBoxes);
+    const int32_t count = boxes ? get<int16_t>(rdram, area + kAreaBoxCount) : 0;
+    std::array<float, 3> best = place;
+    float bestDistance = -1.0f;
+    for (int32_t i = 0; i < count; ++i)
+    {
+        const uint32_t box = boxes + static_cast<uint32_t>(i) * kBoxSize;
+        if (get<int16_t>(rdram, box + kBoxRoom) < 0)
+            continue;
+        const std::array<float, 3> middle = middleOf(rdram, box);
+        float distance = 0.0f;
+        for (size_t axis = 0; axis < 3u; ++axis)
+            distance += (middle[axis] - place[axis]) * (middle[axis] - place[axis]);
+        if ((bestDistance < 0.0f || distance < bestDistance) && onAnyFloor(rdram, ctx, runtime, area, middle))
+        {
+            best = middle;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
+// The special targets wait at the red circles with a "?" (the game's hatena marks): each
+// of the two loaded maps' objects (WorldDataMgr +0xC, 28 bytes a map: +8 its list's
+// index; the lists at +0x34) has them as kind 3, id 18000 + the target's own number, the
+// name of a node of the map at +4, and bit 1 of +0x1C while the circle is there, which
+// the game keeps (MapObjParamRefreshConds, from its conditions).
+constexpr uint32_t kGetWorldData = 0x001FEDF0u, kMapObjLists = 0x34u, kMapObjListSize = 180u;
+constexpr uint32_t kMapOfFirst = 0x001E5750u, kMapOfSecond = 0x001E5760u, kFindNode = 0x001E7190u;
+constexpr uint32_t kNodePlace = 0x00186650u, kIterInit = 0x00370170u, kIterNext = 0x00370040u;
+constexpr int32_t kCircleIds = 17000; // less a bounty's id, 1001 on
+
+void addSpecial(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t mapMgr, int32_t here,
+                std::vector<Spot> &out)
+{
+    const uint32_t world = call(rdram, ctx, runtime, kGetWorldData);
+    const uint32_t state = get<uint32_t>(rdram, kGameData + 0x18u);
+    const uint32_t lists = get<uint32_t>(rdram, get<uint32_t>(rdram, world + kMapObjLists) + 0x4Cu);
+    for (uint32_t slot = 0u; lists != 0u && slot < 2u; ++slot)
+    {
+        const uint32_t entry = get<uint32_t>(rdram, world + 0xCu) + slot * 28u;
+        const int32_t index = get<int16_t>(rdram, entry + 8u);
+        const uint32_t map = call(rdram, ctx, runtime, slot == 0u ? kMapOfFirst : kMapOfSecond, mapMgr);
+        if (get<uint32_t>(rdram, entry) == 0u || index < 0 || index > 1 || map == 0u)
+            continue;
+        const uint32_t iter = g_scratch + 0xC0u;
+        call(rdram, ctx, runtime, kIterInit, iter, lists + static_cast<uint32_t>(index) * kMapObjListSize + 0x88u);
+        for (int guard = 0; guard < 2000; ++guard)
+        {
+            const uint32_t object = call(rdram, ctx, runtime, kIterNext, iter);
+            if (object == 0u)
+                break;
+            if (get<int16_t>(rdram, object + 8u) != 3 || (get<uint32_t>(rdram, object + 0x1Cu) & 2u) == 0u)
+                continue;
+            const int32_t id = get<int32_t>(rdram, object) - kCircleIds;
+            const auto wanted = std::find_if(wantedList().begin(), wantedList().end(),
+                                             [&](const Wanted &w) { return w.special && w.id == id; });
+            if (wanted == wantedList().end())
+                continue;
+            const uint32_t defeated =
+                call(rdram, ctx, runtime, kDefeatedCount, state, static_cast<uint32_t>(wanted->monster));
+            Bounty bounty;
+            bounty.monster = wanted->monster;
+            bounty.have = defeated ? get<int16_t>(rdram, defeated + 2u) : 0;
+            bounty.need = wanted->kills;
+            bounty.name = monsterName(rdram, ctx, runtime, bounty.monster);
+            const uint32_t node = call(rdram, ctx, runtime, kFindNode, map, get<uint32_t>(rdram, object + 4u));
+            if (bounty.have >= bounty.need || bounty.name.empty() || node == 0u)
+                continue;
+            call(rdram, ctx, runtime, kNodePlace, node, g_scratch + 0xD0u);
+            Spot spot;
+            spot.special = true;
+            for (uint32_t i = 0u; i < 3u; ++i)
+                spot.place[i] = get<float>(rdram, g_scratch + 0xD0u + i * 4u);
+            // A circle can lie outside every floor's box (the one in the factory does):
+            // then it is on the floor of the room nearest to it.
+            uint32_t block = blockAt(rdram, ctx, runtime, map, spot.place, here);
+            const bool onFloor = block != 0u;
+            if (!onFloor && !onAnyFloor(rdram, ctx, runtime, map, spot.place))
+                block = blockAt(rdram, ctx, runtime, map, nearestRoom(rdram, ctx, runtime, map, spot.place), here);
+            if (block == 0u)
+                continue;
+            spot.block = onFloor ? static_cast<int32_t>(call(rdram, ctx, runtime, kBlockId, block)) : -1;
+            spot.bounties.push_back(bounty);
+            if (std::getenv("RG_BOUNTY_LOG"))
+                std::fprintf(stderr, "[bounty] special %d (block %d) at %.0f %.0f %.0f\n", id, spot.block, spot.place[0],
+                             spot.place[1], spot.place[2]);
+            out.push_back(spot);
+        }
+    }
+}
+
 } // namespace
 
 std::vector<Spot> spots(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
@@ -281,6 +395,7 @@ std::vector<Spot> spots(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *run
     if (group == 0u || mapMgr == 0u)
         return out;
     const std::vector<Bounty> open = unfinished(rdram, ctx, runtime);
+    addSpecial(rdram, ctx, runtime, mapMgr, here, out);
     if (open.empty())
         return out;
 
@@ -351,7 +466,7 @@ std::vector<Spot> spots(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *run
                          monsters.size(), line(spot.bounties, 200).c_str());
         // Rooms one inside the other share their middle: one marker for both.
         const auto same = std::find_if(out.begin(), out.end(), [&](const Spot &other) {
-            return other.block == spot.block && std::abs(other.place[0] - spot.place[0]) < 400.0f &&
+            return !other.special && other.block == spot.block && std::abs(other.place[0] - spot.place[0]) < 400.0f &&
                    std::abs(other.place[1] - spot.place[1]) < 300.0f &&
                    std::abs(other.place[2] - spot.place[2]) < 400.0f;
         });
