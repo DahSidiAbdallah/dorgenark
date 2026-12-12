@@ -26,6 +26,7 @@ struct Bounty
     int have = 0;
     int need = 0;
     std::string name;
+    int where = 0; // told with the way to it: 1 on a floor above, -1 below
 };
 
 // A room with unfinished bounties, nearest done first: its middle, and its map block.
@@ -38,6 +39,9 @@ struct Spot
 };
 // Those of the area the party is in, every floor of it. The game thread's. Only reads.
 std::vector<Spot> spots(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
+
+// Which area the party is in and its map, to know when to ask again.
+uint32_t place(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
 
 // Several rooms' bounties as one list, each once.
 void merge(std::vector<Bounty> &into, const std::vector<Bounty> &from);

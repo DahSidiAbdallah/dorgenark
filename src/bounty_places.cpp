@@ -378,6 +378,17 @@ void addSpecial(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, ui
 
 } // namespace
 
+uint32_t place(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t state = get<uint32_t>(rdram, kGameData + 0x18u);
+    const uint32_t row = state ? get<uint32_t>(rdram, state + kAreaRow) : 0u;
+    const uint32_t mapMgr = call(rdram, ctx, runtime, kGetMapMgr);
+    uint32_t sum = row;
+    for (uint32_t slot = 0u; mapMgr != 0u && slot < kMapSlots; ++slot)
+        sum = sum * 31u + get<uint32_t>(rdram, mapMgr + kMapSlotsAt + slot * kMapSlotSize + kAreaBoxes);
+    return sum;
+}
+
 std::vector<Spot> spots(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
 {
     std::vector<Spot> out;
@@ -495,7 +506,8 @@ std::string line(const std::vector<Bounty> &bounties, size_t letters)
     for (size_t i = 0; i < bounties.size(); ++i)
     {
         const Bounty &b = bounties[i];
-        const std::string one = (i ? ", " : "") + b.name + " " + std::to_string(b.have) + "/" + std::to_string(b.need);
+        const std::string one = (i ? ", " : "") + b.name + " " + std::to_string(b.have) + "/" + std::to_string(b.need) +
+                                (b.where > 0 ? " (above)" : b.where < 0 ? " (below)" : "");
         const size_t left = bounties.size() - i - 1u;
         if (i > 0 && out.size() + one.size() + (left ? 4u : 0u) > letters)
             return out + ", +" + std::to_string(left + 1u);

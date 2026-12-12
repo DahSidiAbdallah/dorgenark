@@ -450,12 +450,7 @@ void travelWindow(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
     }
     if (list.mapOpen && read(rdram, kGameMode, mode) && mode == kModeField)
     {
-        const int count = static_cast<int>(list.bounties.size());
-        rg::travelwindow::drawBounties(rdram, ctx, runtime,
-                                       list.open && list.selected >= 0 && list.selected < count
-                                           ? list.bounties[static_cast<size_t>(list.selected)]
-                                           : list.bountiesHere,
-                                       list.open);
+        rg::travelwindow::drawBounties(rdram, ctx, runtime, list.bounties, list.open);
     }
 }
 

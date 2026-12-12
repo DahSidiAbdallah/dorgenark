@@ -85,7 +85,7 @@ SHEETS = [
         ('Find every transporter on a|planet for a big reward!',
          '50,000 Zehn, no more random battles,|and every orb and person on its maps.',
          ('hb0001', (111, 268, 266, 365))),  # Transporter Functions (2): the warp
-        ('Red targets on the full map show|where your bounties are!',
+        ('Red targets on your maps show|where your bounties are!',
          "You need a Hunter's License. Gold targets|are the special ones that wait for you.",
          ('hb0510', (72, 240, 440, 374))),  # Player Bonus (1): a fight
     ]),

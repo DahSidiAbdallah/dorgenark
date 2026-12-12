@@ -163,6 +163,7 @@ bool g_passBounty = false;          // the pass is on a bounty's room
 int32_t g_bountyBlock = -1;         // its block
 bool g_bountySpecial = false;       // a special target's circle
 bool g_bountyOtherFloor = false;    // on the floor the picker has turned to
+bool *g_bountyDrawnNow = nullptr;   // to be set as its target is drawn
 // Where the map is turned to (the minimap's +0x10): the leader, the picked transporter,
 // or the Teleport page's choice.
 float g_pageCentre[3] = {};         // the people pass is on a record the reward reveals
@@ -392,6 +393,11 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     // prompt_regions.cpp draws as a person (in the orb's colour), the shop's as a shop.
     if (u == 0u && v == 0x32u && g_passBounty)
     {
+        // In the part of the map on the screen (the full map fades out about it): a room
+        // further off is not told of in the line.
+        const int32_t x = static_cast<int32_t>(getRegU32(ctx, 8)), y = static_cast<int32_t>(getRegU32(ctx, 9));
+        if (g_bountyDrawnNow != nullptr && x > 100 && x < 392 && y > 28 && y < 290)
+            *g_bountyDrawnNow = true;
         u = kBountyU;
         ctx->r[10] = _mm_set_epi64x(0, u);
     }
@@ -469,8 +475,8 @@ void setRGBAQ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (g_active)
     {
         const uint32_t ra = getRegU32(ctx, 31);
-        // The orb's colour for those with one; a shopkeeper keeps the game's own.
-        if (ra == kPeopleColourReturn && g_lent != 0u)
+        // The orb's colour for those with one, a bounty's target its own; a shopkeeper keeps the game's own.
+        if (ra == kPeopleColourReturn && (g_lent != 0u || g_passBounty))
         {
             ctx->r[5] = _mm_set_epi64x(0, g_dot[0]);
             ctx->r[6] = _mm_set_epi64x(0, g_dot[1]);
@@ -873,33 +879,100 @@ uint32_t nextRevealed(uint8_t *rdram)
     return 0u;
 }
 
-// The rooms with unfinished bounties (bounty_places.h), a target in each on the full map:
-// handed to the people's pass last, as records of ours it would show (+0x38 the place).
-// One a room, in its middle, which can be a hollow the party never walks: so not asked
-// whether it is explored (its monsters are all ones already met). On the party's own
-// floor the game checks the room is of the map shown; the floor the picker has turned to
-// shows those nearest its transporter.
+// The rooms with unfinished bounties (bounty_places.h), a target in each on the corner map
+// and the full one: handed to the people's pass last, as records of ours it would show
+// (+0x38 the place). One a room, in its middle, which can be a hollow the party never
+// walks: so not asked whether it is explored (its monsters are all ones already met). On
+// the party's own floor the game checks the room is of the map shown; the floor the picker
+// has turned to shows those nearest its transporter.
 uint32_t g_bountyPool = 0u;
 constexpr size_t kBountyMax = 64u;
 size_t g_bountyNext = 0u;
+bool g_bountyDrawn[kBountyMax] = {};       // those this pass drew
+int g_bountyFloor[kBountyMax] = {};        // the others' floor: 1 above, -1 below
 
-constexpr float kBountyFloorHeight = 1500.0f;
+// A block's floors are the minimap's entries of one name, each with its range of heights
+// (MinimapDrawEntry: s4 the minimap, s2 the entry; the list at +0x12C: entries at +8, 0x78
+// bytes each, +0x18 how many; an entry's range at +0x10 and +0x14, its name at +0x54). A
+// place is on the floor whose range holds it, or comes nearest to: a room's box can end
+// just under its floor's range. The factory's ship deck is one floor and the hall under it
+// another, of one block. 0 on the floor drawn, 1 above it, -1 below.
+int floorFromDrawn(const uint8_t *rdram, const R5900Context *ctx, float height)
+{
+    const uint32_t minimap = getRegU32(ctx, 20) & 0x1FFFFFFFu, drawn = getRegU32(ctx, 18) & 0x1FFFFFFFu;
+    if (minimap == 0u || minimap + 0x148u > PS2_RAM_SIZE || drawn == 0u || drawn + 0x78u > PS2_RAM_SIZE)
+        return 0;
+    const auto range = [&](uint32_t entry, float &low, float &high) {
+        std::memcpy(&low, rdram + entry + 0x10u, sizeof(low));
+        std::memcpy(&high, rdram + entry + 0x14u, sizeof(high));
+        return height <= low ? low - height : height > high ? height - high : 0.0f;
+    };
+    float low = 0.0f, high = 0.0f, otherLow = 0.0f, otherHigh = 0.0f;
+    const float distance = range(drawn, low, high);
+    uint32_t entries = 0u;
+    int16_t count = 0;
+    std::memcpy(&entries, rdram + minimap + 0x12Cu + 8u, sizeof(entries));
+    std::memcpy(&count, rdram + minimap + 0x12Cu + 0x18u, sizeof(count));
+    entries &= 0x1FFFFFFFu;
+    for (int32_t i = 0; entries != 0u && distance > 0.0f && i < count; ++i)
+    {
+        const uint32_t entry = entries + static_cast<uint32_t>(i) * 0x78u;
+        if (entry + 0x78u > PS2_RAM_SIZE)
+            break;
+        if (entry != drawn && std::memcmp(rdram + entry + 0x54u, rdram + drawn + 0x54u, 0x22u) == 0 &&
+            range(entry, otherLow, otherHigh) < distance)
+            return height > high ? 1 : -1;
+    }
+    // Far from every floor there is: another block's.
+    constexpr float kFar = 1500.0f;
+    return distance <= kFar ? 0 : height > high ? 1 : -1;
+}
+
+// The line under the full map: the bounties whose targets it shows, and a special one on
+// another floor. A special one well above or below the party is told with the way to it,
+// shown or not: the factory's map from its corridors is one for every height in its halls.
+void tellBounties(const uint8_t *rdram, const std::vector<rg::bountyplaces::Spot> &spots, bool away)
+{
+    constexpr uint32_t kHeight = 0x74u; // of a character, its y
+    constexpr float kApart = 300.0f;    // about 15 m
+    const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
+    float height = 0.0f;
+    const bool known = !away && leader != 0u && leader + kHeight + 4u <= PS2_RAM_SIZE;
+    if (known)
+        std::memcpy(&height, rdram + leader + kHeight, sizeof(height));
+    std::vector<rg::bountyplaces::Bounty> shown;
+    for (size_t i = 0; i < std::min(spots.size(), kBountyMax); ++i)
+    {
+        if (!g_bountyDrawn[i] && !(spots[i].special && g_bountyFloor[i] != 0))
+            continue;
+        std::vector<rg::bountyplaces::Bounty> bounties = spots[i].bounties;
+        const float up = spots[i].place[1] - height;
+        if (spots[i].special)
+            for (rg::bountyplaces::Bounty &bounty : bounties)
+                bounty.where = g_bountyFloor[i] != 0              ? g_bountyFloor[i]
+                               : known && std::abs(up) > kApart ? (up > 0.0f ? 1 : -1)
+                                                                : 0;
+        rg::bountyplaces::merge(shown, bounties);
+    }
+    rg::fasttravel::setBountyLine(shown);
+}
 
 uint32_t nextBounty(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
 {
     const std::vector<rg::bountyplaces::Spot> &spots = rg::fasttravel::bountySpots();
-    if (spots.empty())
-        return 0u;
-    if (g_bountyPool == 0u && runtime != nullptr)
+    if (g_bountyPool == 0u && !spots.empty() && runtime != nullptr)
         g_bountyPool = runtime->guestMalloc(static_cast<uint32_t>(kBountyMax * kSnapStride), 16u) & 0x1FFFFFFFu;
-    const int viewed = rg::fasttravel::viewedBlock();
+    const int viewed = g_active ? -1 : rg::fasttravel::viewedBlock();
+    // The pass is made once for each loaded map (s3 of s0).
+    if (g_bountyNext == 0u && getRegU32(ctx, 19) == 0u)
+    {
+        std::fill(std::begin(g_bountyDrawn), std::end(g_bountyDrawn), false);
+        std::fill(std::begin(g_bountyFloor), std::end(g_bountyFloor), 0);
+    }
     while (g_bountyPool != 0u && g_bountyNext < std::min(spots.size(), kBountyMax))
     {
         const size_t index = g_bountyNext++;
         const rg::bountyplaces::Spot &spot = spots[index];
-        // The floor shown: the map's middle is on it. Another's target would lie over it.
-        if (std::abs(spot.place[1] - g_pageCentre[1]) > kBountyFloorHeight)
-            continue;
         if (viewed >= 0)
         {
             bool known = false;
@@ -907,6 +980,9 @@ uint32_t nextBounty(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime
                 viewed)
                 continue;
         }
+        g_bountyFloor[index] = floorFromDrawn(rdram, ctx, spot.place[1]);
+        if (g_bountyFloor[index] != 0)
+            continue;
         const uint32_t record = g_bountyPool + static_cast<uint32_t>(index) * kSnapStride;
         std::memset(rdram + record, 0, kPersonBytes);
         const int16_t kind = 2;
@@ -914,16 +990,21 @@ uint32_t nextBounty(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime
         std::memcpy(rdram + record + kPersonKind, &kind, sizeof(kind));
         std::memcpy(rdram + record + kPersonFlags, &flags, sizeof(flags));
         rdram[record + kPersonShown] = 1u;
-        // At the map's own height: the pass draws only a thin slice of heights about it,
-        // and a room's floor can lie just under that.
-        const float place[3] = {spot.place[0], g_pageCentre[1], spot.place[2]};
+        // Inside the floor's range, the only heights the pass draws.
+        float low = 0.0f, high = 0.0f;
+        std::memcpy(&low, rdram + (getRegU32(ctx, 18) & 0x1FFFFFFFu) + 0x10u, sizeof(low));
+        std::memcpy(&high, rdram + (getRegU32(ctx, 18) & 0x1FFFFFFFu) + 0x14u, sizeof(high));
+        const float place[3] = {spot.place[0], 0.5f * (low + high), spot.place[2]};
         std::memcpy(rdram + record + 0x38u, place, sizeof(place));
+        g_bountyDrawnNow = &g_bountyDrawn[index];
         g_bountyBlock = spot.block;
         g_bountySpecial = spot.special;
         g_bountyOtherFloor = viewed >= 0 || spot.block < 0;
         return record;
     }
     g_bountyNext = 0u;
+    if (!g_active && getRegU32(ctx, 19) + 1u >= getRegU32(ctx, 16))
+        tellBounties(rdram, spots, viewed >= 0);
     return 0u;
 }
 
@@ -982,7 +1063,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(copy));
         }
     }
-    if (getRegU32(ctx, 2) == 0u && !g_active && g_inField)
+    if (getRegU32(ctx, 2) == 0u && g_inField)
     {
         if (const uint32_t room = nextBounty(rdram, ctx, runtime))
         {
@@ -1080,7 +1161,7 @@ PS2Runtime::RecompiledFunction g_setXYZPixel = nullptr;
 void setXYZPixel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (getRegU32(ctx, 31) == kBackdropCornerReturn && !g_active &&
-        (rg::fasttravel::pickerOpen() || !rg::fasttravel::bountySpots().empty()))
+        (rg::fasttravel::pickerOpen() || rg::fasttravel::bountyLineShown()))
     {
         const int32_t bottom = static_cast<int32_t>(getRegU32(ctx, 6));
         static int logged = 0;

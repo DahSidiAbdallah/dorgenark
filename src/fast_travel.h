@@ -41,10 +41,8 @@ struct List
     int selected = 0;
     std::string area;
     std::vector<std::string> names;
-    // The unfinished bounties (bounty_places.h) of the rooms nearest each one, a line
-    // each, empty for none; and those of the whole area, for none chosen.
-    std::vector<std::string> bounties;
-    std::string bountiesHere;
+    // The unfinished bounties (bounty_places.h) whose targets the full map shows, a line.
+    std::string bounties;
     // The full map is open, with the picker or (away from a transporter) without it.
     bool mapOpen = false;
 };
@@ -52,7 +50,10 @@ List list();
 
 // Whether the full map is open with the picker (the game thread's; the minimap asks).
 bool pickerOpen();
-// The rooms with unfinished bounties, while the full map is open (the game thread's),
+// The line under the full map (square_minimap.cpp tells which targets it drew).
+void setBountyLine(const std::vector<rg::bountyplaces::Bounty> &shown);
+bool bountyLineShown();
+// The rooms with unfinished bounties of the area the party is in (the game thread's),
 // and the block the map is turned to: the chosen transporter's, -1 the party's own.
 const std::vector<rg::bountyplaces::Spot> &bountySpots();
 int viewedBlock();
