@@ -469,7 +469,9 @@ bool mapLavender(vec4 c) {
 }
 
 bool mapIcon(vec4 c) {
-    return c.r > 0.15 && c.a > 0.02 && !(c.r > 0.4 && c.g < 0.12 && c.b < 0.12) && !mapLavender(c);
+    // A shore's wall is a cyan with a little red: a wall all the same. Darker, a blue
+    // orb's outline (the corner's panel has 0.078 of red).
+    return (c.r > 0.15 || (c.r > 0.088 && c.b < 0.7)) && c.a > 0.02 && !(c.r < 0.28 && c.g > 0.75 && c.b > 0.7) && !(c.r > 0.4 && c.g < 0.12 && c.b < 0.12) && !mapLavender(c);
 }
 
 // The map art's own red: the small squares it marks doors with.
@@ -700,6 +702,30 @@ void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
     mapLayer(rgb, a, MAP_INK * 0.8, (1.0 - smoothstep(-pixel, pixel, split)) * (1.0 - smoothstep(-pixel, pixel, slab)));
 }
 
+// The icons drawn into the picture, at the detail the picture is kept in (several texels
+// to each of the GS's) and their edges smoothed here: each of these texels is icon or
+// map, whole. rgb the icons' own colour about the pixel, a how much of it they cover.
+vec4 mapIconsAt(vec2 t) {
+    const float detail = float(max(int(params.misc.y), 1));
+    // About a pixel, or one of the picture's texels when that is the larger.
+    const vec2 reach = max(vec2(length(dFdx(t)), length(dFdy(t))), vec2(1.0 / detail)) * 0.6;
+    vec3 sum = vec3(0.0);
+    float covered = 0.0, total = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const vec2 at = (floor((t + vec2(float(x), float(y)) * reach) * detail) + 0.5) / detail;
+            const vec4 c = sampleTextureAt(at);
+            const float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+            total += w;
+            if (mapIcon(c)) {
+                sum += c.rgb * w;
+                covered += w;
+            }
+        }
+    }
+    return covered > 0.0 ? vec4(sum / covered, covered / total) : vec4(0.0);
+}
+
 vec4 mapRelief(vec2 t, bool panel) {
     // Rooms the way modern dungeon maps draw them (tuned offline on the game's own map
     // art against the original, scratchpad maprender2.py): this floor's ground only, its
@@ -708,6 +734,7 @@ vec4 mapRelief(vec2 t, bool panel) {
     // fringes and specks); the tent over them (1.3 texels) rounds the art's steps.
     const float grain = mapGrain(t);
     const vec4 exact = sampleTextureAt(floor(t) + 0.5);
+    const vec4 icons = mapIconsAt(t);
     float room = 0.0, red = 0.0, total = 0.0, other = 0.0, lavender = 0.0, wallNear = 0.0, wall = 0.0;
     const vec2 base = floor(t - 0.5) + 0.5;
     for (int y = -1; y <= 2; ++y) {
@@ -716,8 +743,12 @@ vec4 mapRelief(vec2 t, bool panel) {
             const vec2 k = max(vec2(0.0), 1.0 - abs(c - t) / 1.3);
             const float w = k.x * k.y;
             const vec4 r = sampleTextureAt(c);
+            // Under an icon the map is not known: left out, or an icon reaching past a
+            // room's wall got a piece of room and its outline about it.
+            if (mapIcon(r))
+                continue;
             total += w;
-            room += (mapFloor(r) || mapIcon(r)) ? w : 0.0;
+            room += mapFloor(r) ? w : 0.0;
             lavender += mapLavender(r) ? w : 0.0;
             red += mapMarker(r) ? w : 0.0;
             other += mapOther(r) ? w : 0.0;
@@ -726,6 +757,8 @@ vec4 mapRelief(vec2 t, bool panel) {
             wallNear += mapWall(r) ? k2.x * k2.y : 0.0;
         }
     }
+    if (total < 1.0e-3)
+        return vec4(icons.rgb, icons.a * MAP_OPAQUE);
     room /= total;
     red /= total;
     lavender /= total;
@@ -736,7 +769,7 @@ vec4 mapRelief(vec2 t, bool panel) {
 
     vec3 rgb = vec3(0.66, 0.53, 0.34) * grain;
     float a = MAP_OPAQUE;
-    if (!panel && exact.a <= 0.1 && room <= 0.0 && other <= 0.0 && lavender <= 0.0 && red <= 0.0)
+    if (!panel && icons.a <= 0.0 && exact.a <= 0.1 && room <= 0.0 && other <= 0.0 && lavender <= 0.0 && red <= 0.0)
         return vec4(0.0);
     // On the see-through maps only what is drawn below shows: the art's wall texels
     // around the rooms, filled with parchment, made a blocky rim outside the ink once
@@ -773,9 +806,8 @@ vec4 mapRelief(vec2 t, bool panel) {
     }
     if (room > 0.02 || red > 0.0 || wallNear > 0.0)
         mapDoor(t, red, rgb, a);
-    // An icon drawn into the picture on top, as it was drawn (its exact texel).
-    if (mapIcon(exact))
-        mapLayer(rgb, a, exact.rgb, 1.0);
+    if (icons.a > 0.0)
+        mapLayer(rgb, a, icons.rgb, icons.a);
     if (panel)
         mapBadge(t, rgb, a);
     return vec4(rgb, a);

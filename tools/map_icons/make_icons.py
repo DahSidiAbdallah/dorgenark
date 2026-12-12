@@ -8,8 +8,9 @@ Sheets, known by the hash of their palette (as the port's texture cache makes it
 their size, with the places of the markers on them:
   - the map's icon sheet, 64x64: rings, the diamond, the chest, the objective's stars
     (yellow on this floor, blue on another), the red arrowhead, the insect cage, the S,
-    and in its empty cells the port's stairs (16..52, 36, one per way up); the person
-    cell (16, 50) is left out, prompt_regions.cpp draws the orb people there;
+    and in its empty cells the port's own: stairs (16..52, 36, one per way up), the orb
+    people (16, 50) and the bounties' target (32, 50), both light, for the colour the
+    game side draws them in;
   - the HUD sheet, 128x64: the leader's arrow, the view cone, the orange pointer, the
     glow and the four cream triangles (its battle lock-on arrows are left as they are);
   - the transporter map's sheet, 128x64: its red triangles and round grate (not its pin,
@@ -25,12 +26,16 @@ import math
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 SCALE = 8  # the sheets' size against the game's
 SS = 4  # drawn this much larger again, then brought down: smooth edges
 
-OUTLINE = (58, 30, 14, 255)  # dark brown, red enough for the map shader
+# Of the icons drawn in a colour of the game side's, which doubles it.
+# Green enough that a red or orange tint, and its blends into the light, stay clear of
+# the map art's own pure red (gs_draw.frag, mapMarker), which is drawn as a door.
+TINTED_INK = (50, 84, 60, 255)
+OUTLINE = (104, 50, 20, 255)  # brown ink, red enough for the map shader even half covered
 WHITE = (255, 255, 255, 255)
 CREAM = ((250, 226, 165, 255), (255, 246, 215, 255))
 RED = ((215, 50, 40, 255), (255, 135, 115, 255))
@@ -109,47 +114,168 @@ def soft(width, height, colour, alpha_at):
     return image
 
 
+def hard(image):
+    """Icons with whole edges: each texel solid or clear. They are drawn into the map's
+    picture, where a half-clear edge over the map's blue is neither icon nor map; the map
+    shader (mapRelief) smooths the edge as it puts the picture on the screen."""
+    r, g, b, a = image.split()
+    solid = a.point(lambda v: 255 if v >= 128 else 0)
+    # The colours of the edge texels as if whole: the resampling mixed clear black in.
+    return Image.merge("RGBA", (r, g, b, solid))
+
+
+def flat(width, height, paint, ink=OUTLINE):
+    """An icon painted over its own ink, so no edge texel mixes with the clear."""
+    image = Image.new("RGBA", (width * SCALE * SS, height * SCALE * SS), ink[:3] + (0,))
+    paint(ImageDraw.Draw(image), image)
+    return hard(image.resize((width * SCALE, height * SCALE), Image.LANCZOS))
+
+
+def disc(draw, cx, cy, r, fill):
+    draw.ellipse([px(cx - r), px(cy - r), px(cx + r), px(cy + r)], fill=fill)
+
+
+def glossy(draw, image, cx, cy, r, base, light):
+    """A round badge lit from above: its colour deepening from light to base."""
+    mask = Image.new("L", image.size, 0)
+    ImageDraw.Draw(mask).ellipse([px(cx - r), px(cy - r), px(cx + r), px(cy + r)], fill=255)
+    shade = Image.new("RGBA", (1, image.height))
+    for y in range(image.height):
+        t = min(1.0, max(0.0, (y / (SCALE * SS) - (cy - r)) / (2 * r)))
+        t = t * t * (3 - 2 * t)
+        shade.putpixel((0, y), tuple(round(light[i] + (base[i] - light[i]) * t) for i in range(3)) + (255,))
+    image.paste(shade.resize(image.size), (0, 0), mask)
+
+
+def transporter(base, light, seam):
+    """18x18: the game's ring of eight parts."""
+
+    def paint(draw, image):
+        disc(draw, 9, 9, 8.9, OUTLINE)
+        disc(draw, 9, 9, 7.9, seam)
+        for k in range(8):
+            a = 45 * k
+            draw.pieslice([px(9 - 7.9), px(9 - 7.9), px(9 + 7.9), px(9 + 7.9)], a + 7, a + 38, fill=base)
+            draw.pieslice([px(9 - 6.9), px(9 - 6.9), px(9 + 6.9), px(9 + 6.9)], a + 9, a + 36, fill=light)
+        disc(draw, 9, 9, 4.5, OUTLINE)
+        # The middle open, as the game's.
+        draw.ellipse([px(9 - 3.5), px(9 - 3.5), px(9 + 3.5), px(9 + 3.5)], fill=OUTLINE[:3] + (0,))
+
+    return flat(18, 18, paint)
+
+
+def chest_icon():
+    """8x8: a treasure chest, its rounded lid, gold bands and lock."""
+    gold, wood, lid = (255, 205, 70, 255), (190, 100, 42, 255), (226, 140, 62, 255)
+
+    def paint(draw, image):
+        draw.rounded_rectangle([px(0.1), px(0.5), px(7.9), px(7.6)], radius=px(1.7), fill=OUTLINE)
+        draw.rectangle([px(0.1), px(4.5), px(7.9), px(7.6)], fill=OUTLINE)
+        draw.rounded_rectangle([px(0.8), px(1.2), px(7.2), px(5.0)], radius=px(1.3), fill=lid)
+        draw.rectangle([px(0.8), px(3.5), px(7.2), px(6.9)], fill=wood)
+        for x in (1.5, 5.6):
+            draw.rectangle([px(x), px(1.2), px(x + 0.9), px(6.9)], fill=gold)
+        draw.rectangle([px(0.8), px(3.3), px(7.2), px(3.9)], fill=OUTLINE)
+        draw.rounded_rectangle([px(2.95), px(2.6), px(5.05), px(5.3)], radius=px(0.5), fill=OUTLINE)
+        draw.rounded_rectangle([px(3.4), px(3.0), px(4.6), px(4.9)], radius=px(0.3), fill=gold)
+
+    return flat(8, 8, paint)
+
+
+def shop_icon():
+    """14x14: the game's orange S in its dark outline."""
+
+    def paint(draw, image):
+        def letter(width, fill):
+            # Two arcs of one stroke, round-ended.
+            path = []
+            for k in range(41):
+                a = math.radians(-32 - 238 * k / 40)
+                path.append((7 + 3.15 * math.cos(a), 4.45 + 2.45 * math.sin(a)))
+            for k in range(1, 41):
+                a = math.radians(-90 + 238 * k / 40)
+                path.append((7 + 3.15 * math.cos(a), 9.35 + 2.45 * math.sin(a)))
+            for x, y in path:
+                disc(draw, x, y, width / 2, fill)
+            for (x0, y0), (x1, y1) in zip(path, path[1:]):
+                draw.line([px(x0), px(y0), px(x1), px(y1)], fill=fill, width=round(px(width)))
+
+        letter(4.3, (74, 32, 10, 255))
+        letter(2.3, (255, 160, 30, 255))
+        letter(1.0, (255, 214, 110, 255))
+
+    return flat(14, 14, paint)
+
+
+def person_icon():
+    """14x14: someone with an orb over them, as that orb: a shining ball. Light, for the
+    orb's own colour, which the game side gives."""
+
+    def paint(draw, image):
+        disc(draw, 7, 7, 6.8, TINTED_INK)
+        glossy(draw, image, 7, 7, 5.8, (128, 128, 128), (205, 205, 205))
+        draw.ellipse([px(3.6), px(2.2), px(8.6), px(6.0)], fill=(255, 255, 255, 255))
+        draw.arc([px(2.6), px(2.6), px(11.4), px(11.4)], 25, 95, fill=(225, 225, 225, 255), width=round(px(0.9)))
+
+    return flat(14, 14, paint, TINTED_INK)
+
+
+def target_icon():
+    """14x14: a bounty, a ring with four ticks and a dot. Light, as the person."""
+    light = (250, 250, 250, 255)
+
+    def shape(draw, grow, fill, hole):
+        disc(draw, 7, 7, 5.0 + grow, fill)
+        disc(draw, 7, 7, 3.3 - grow, hole)
+        for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            a, b = (7 + dx * 2.9, 7 + dy * 2.9), (7 + dx * 5.6, 7 + dy * 5.6)
+            w = 0.65 + grow
+            draw.rectangle([px(min(a[0], b[0]) - w), px(min(a[1], b[1]) - w), px(max(a[0], b[0]) + w),
+                            px(max(a[1], b[1]) + w)], fill=fill)
+        disc(draw, 7, 7, 1.35 + grow, fill)
+
+    def paint(draw, image):
+        disc(draw, 7, 7, 5.0, TINTED_INK)  # the gaps inked: the mark reads on any room
+        shape(draw, 0.75, TINTED_INK, TINTED_INK)
+        shape(draw, 0.0, light, TINTED_INK)
+
+    return flat(14, 14, paint, TINTED_INK)
+
+
 def icon_sheet():
     image, draw = canvas(64, 64)
-    # Rings (0,0) and (18,0), 18x18, the light-blue and the red: glowing, added after
-    # the brush work (glow_ring) with no dark edge, as the game pulses them.
+    # The ink's colour under the clear, as in flat().
+    image.paste(OUTLINE[:3] + (0,), [0, 0, image.width, image.height])
     # The diamond (36,0), 16x16: an orange gem.
-    shaded_polygon(draw, [(44, 1.5), (50.5, 8), (44, 14.5), (37.5, 8)], *ORANGE)
-    # The chest (52,0), 8x8: a little treasure chest.
-    draw.rounded_rectangle([px(52.6), px(1.4), px(59.4), px(6.8)], radius=px(0.8), fill=OUTLINE)
-    draw.rounded_rectangle([px(53.3), px(2.0), px(58.7), px(6.2)], radius=px(0.5), fill=(170, 95, 40, 255))
-    draw.rectangle([px(53.3), px(2.0), px(58.7), px(3.4)], fill=(205, 125, 55, 255))  # lid
-    draw.rectangle([px(53.3), px(3.4), px(58.7), px(3.9)], fill=OUTLINE)  # lid seam
-    draw.rectangle([px(55.5), px(3.0), px(56.5), px(4.6)], fill=(255, 215, 80, 255))  # clasp
+    shaded_polygon(draw, [(44, 0.8), (51.2, 8), (44, 15.2), (36.8, 8)], *ORANGE)
     # The objective's stars: yellow (0,18) on this floor, blue (0,34) on another.
-    shaded_polygon(draw, star(8, 26.5, 7.0, 3.0), (250, 200, 30, 255), (255, 240, 150, 255))
-    shaded_polygon(draw, star(8, 42.5, 7.0, 3.0), (70, 150, 250, 255), (180, 225, 255, 255))
+    shaded_polygon(draw, star(8, 26.5, 7.6, 3.5), (250, 190, 20, 255), (255, 236, 130, 255), 1.1)
+    shaded_polygon(draw, star(8, 42.5, 7.6, 3.5), (85, 205, 235, 255), (130, 245, 255, 255), 1.1)
     # The red arrowhead (17,19), 14x14: pointing up.
-    shaded_polygon(draw, [(24, 19.8), (30.2, 31.5), (24, 28.2), (17.8, 31.5)], *RED, 0.8)
+    shaded_polygon(draw, [(24, 19.2), (30.8, 32.2), (24, 28.8), (17.2, 32.2)], *RED, 1.0)
     # The insect cage (32,18), 18x18: a round cage, its bars and a ring on top.
     cx, cy = 41, 28
-    draw.ellipse([px(cx - 6.5), px(cy - 5.5), px(cx + 6.5), px(cy + 6.5)], fill=OUTLINE)
-    draw.ellipse([px(cx - 5.7), px(cy - 4.7), px(cx + 5.7), px(cy + 5.7)], fill=(150, 215, 230, 255))
-    for bx in (-3.2, 0.0, 3.2):
-        draw.rectangle([px(cx + bx - 0.45), px(cy - 4.6), px(cx + bx + 0.45), px(cy + 5.6)], fill=(60, 110, 125, 255))
-    draw.rectangle([px(cx - 5.6), px(cy + 3.0), px(cx + 5.6), px(cy + 3.8)], fill=(60, 110, 125, 255))
-    draw.ellipse([px(cx - 1.6), px(cy - 8.2), px(cx + 1.6), px(cy - 5.0)], outline=OUTLINE, width=round(px(0.7)))
-    # The S (0,50), 14x14: an orange badge.
-    cx, cy = 7, 57
-    draw.ellipse([px(cx - 6.4), px(cy - 6.4), px(cx + 6.4), px(cy + 6.4)], fill=OUTLINE)
-    draw.ellipse([px(cx - 5.6), px(cy - 5.6), px(cx + 5.6), px(cy + 5.6)], fill=(235, 135, 35, 255))
-    draw.ellipse([px(cx - 4.6), px(cy - 5.2), px(cx + 4.6), px(cy - 0.5)], fill=(250, 175, 80, 255))
-    w = round(px(1.25))
-    draw.arc([px(cx - 2.6), px(cy - 4.4), px(cx + 2.6), px(cy + 0.2)], 80, 360, fill=WHITE, width=w)
-    draw.arc([px(cx - 2.6), px(cy - 0.4), px(cx + 2.6), px(cy + 4.4)], 260, 540, fill=WHITE, width=w)
-    image = finish(image)
+    draw.ellipse([px(cx - 2.3), px(cy - 9.4), px(cx + 2.3), px(cy - 4.8)], fill=OUTLINE)
+    draw.ellipse([px(cx - 1.2), px(cy - 8.3), px(cx + 1.2), px(cy - 5.9)], fill=(150, 225, 130, 255))
+    draw.ellipse([px(cx - 7.4), px(cy - 6.4), px(cx + 7.4), px(cy + 7.4)], fill=OUTLINE)
+    draw.ellipse([px(cx - 6.4), px(cy - 5.4), px(cx + 6.4), px(cy + 6.4)], fill=(150, 225, 130, 255))
+    for bx in (-3.3, 0.0, 3.3):
+        draw.rectangle([px(cx + bx - 0.6), px(cy - 4.9), px(cx + bx + 0.6), px(cy + 6.0)], fill=(70, 110, 50, 255))
+    draw.rectangle([px(cx - 5.9), px(cy + 2.4), px(cx + 5.9), px(cy + 3.6)], fill=(70, 110, 50, 255))
+    image = hard(finish(image))
     # Stairs (16..52, 36), 12x12 each, climbing up, right, down, left on the map: drawn by
     # the port where the map block's collision has a stair (square_minimap.cpp).
     stair = stairs_icon()
     for i, angle in enumerate((0, -90, 180, 90)):
-        image.alpha_composite(stair.rotate(angle, resample=Image.BICUBIC), ((16 + 12 * i) * SCALE, 36 * SCALE))
-    image.alpha_composite(glow_ring(18, 18, 9.0, 9.0, 6.4, (120, 215, 255)), (0, 0))
-    image.alpha_composite(glow_ring(18, 18, 9.0, 9.0, 6.4, (255, 95, 75)), (18 * SCALE, 0))
+        image.paste(hard(stair.rotate(angle)), ((16 + 12 * i) * SCALE, 36 * SCALE))
+    # The transporters (0,0) used and (18,0) not yet; the chest (52,0), the S (0,50), the
+    # person (16,50) and the target (32,50).
+    image.paste(transporter((85, 205, 235, 255), (110, 242, 255, 255), (62, 130, 140, 255)), (0, 0))
+    image.paste(transporter((225, 70, 62, 255), (255, 100, 90, 255), (135, 42, 42, 255)), (18 * SCALE, 0))
+    image.paste(chest_icon(), (52 * SCALE, 0))
+    image.paste(shop_icon(), (0, 50 * SCALE))
+    image.paste(person_icon(), (16 * SCALE, 50 * SCALE))
+    image.paste(target_icon(), (32 * SCALE, 50 * SCALE))
     return image
 
 
@@ -169,21 +295,6 @@ def stairs_icon():
         draw.rectangle([px(6 - half + 0.6), px(top + 0.6), px(6 + half - 0.6), px(bottom - 0.35)],
                        fill=(255, shade, int(shade * 0.72), 255))
     return image.resize((12 * SCALE, 12 * SCALE), Image.LANCZOS)
-
-
-def glow_ring(width, height, cx, cy, radius, colour, core=0.9, glow=2.2):
-    """A ring of light: a bright core fading softly both ways, no hard or dark edge. The
-    game grows, squashes and fades these as they pulse; soft, they stay whole."""
-    white = tuple(min(255, c + 110) for c in colour)
-
-    def alpha(x, y):
-        d = abs(math.hypot(x - cx, y - cy) - radius)
-        return math.exp(-(d / glow) ** 2) * 0.55 + (1.0 if d < core else max(0.0, 1.0 - (d - core) / 0.6)) * 0.45
-
-    image = soft(width, height, colour, alpha)
-    core_image = soft(width, height, white, lambda x, y: max(0.0, 1.0 - abs(math.hypot(x - cx, y - cy) - radius) / core) * 0.8)
-    image.alpha_composite(core_image)
-    return image
 
 
 def arrow(draw, cx, top, bottom, half, notch):
@@ -296,7 +407,7 @@ def main():
     sheets = {
         "sheets": [
             {"clut": "272F0D1D2FD79C88", "width": 64, "height": 64, "scale": SCALE, "file": "icons.png",
-             "rects": [[0, 0, 64, 50], [0, 50, 16, 14], [46, 50, 18, 14]]},
+             "rects": [[0, 0, 64, 64]]},
             {"clut": "E5DC9C02A8899AC7", "width": 128, "height": 64, "scale": SCALE, "file": "hud.png",
              "rects": [[0, 0, 46, 54], [92, 0, 21, 24], [113, 0, 15, 19], [92, 26, 16, 16],
                        [48, 44, 18, 18], [66, 44, 18, 18], [84, 44, 18, 18], [102, 44, 18, 18]]},

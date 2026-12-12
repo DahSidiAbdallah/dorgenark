@@ -76,12 +76,14 @@ constexpr uint32_t kEmitQuadTris = 0x00324E20u;
 // sprite, its two corners about (x, y). The chests' (u 0x34, v 0, 8 texels) and the people's
 // (0, 0x32, 14) are drawn larger: they are the smallest and the ones looked for.
 constexpr uint32_t kEmitSprite = 0x00324D30u;
-constexpr float kChestGrow = 2.2f, kPersonGrow = 1.5f;
+constexpr float kChestGrow = 2.1f, kPersonGrow = 1.45f;
+// All of them a little larger on the corner map, whose picture is brought down.
+constexpr float kCornerGrow = 1.15f;
 constexpr uint32_t kOrbPersonU = 0x10u;
 // A room with an unfinished bounty: a target (prompt_regions.cpp), its red.
 constexpr uint32_t kBountyU = 0x20u;
 constexpr uint32_t kBountyRed[3] = {0xFFu, 0x30u, 0x28u};
-constexpr uint32_t kBountyGold[3] = {0xFFu, 0xC8u, 0x20u}; // a special target's circle
+constexpr uint32_t kBountyGold[3] = {0xFFu, 0x6Eu, 0x14u}; // a special target's circle
 // The insect cages (0x20, 0x12) a little larger too, and the objective's star larger still,
 // its size steady. The star is drawn from 0x32799C
 // (returning to kStarReturn), at v 0x12 on the objective's floor (yellow), 0x22 off it (blue).
@@ -251,7 +253,17 @@ float lowered(float y)
     return bottom - (bottom - y) * kShrink;
 }
 
-void emitQuadTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+// How much wider than tall the frame's pixels are shown: an icon as many pixels wide as
+// high came out stretched by as much (an oval S, a flat arrow). What is drawn into the
+// map's picture on the corner map is narrowed with it already.
+float stretched(bool inCornerPicture)
+{
+    const float shown = rg::widescreen::shownAspect() * 448.0f / 512.0f;
+    return inCornerPicture ? shown / g_widen : shown;
+}
+
+// On the corner map, to the place the narrowed window puts it.
+void placeQuad(R5900Context *ctx)
 {
     if (g_active && getRegU32(ctx, 31) > kCompositeLast + 8u && getRegU32(ctx, 31) < kDrawEntry + 0x4000u)
     {
@@ -260,6 +272,48 @@ void emitQuadTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ctx->r[10] = _mm_set_epi64x(0, int64_t(int32_t(std::lround(x))));
         ctx->r[11] = _mm_set_epi64x(0, int64_t(int32_t(std::lround(y))));
     }
+}
+
+// The leader's arrow, on the frame; and what is turned in the map's picture (transporters).
+constexpr float kArrowGrow = 1.2f, kTurnedGrow = 1.35f;
+// A transporter's ring comes turned and then flattened by the game, 448 to 640.
+constexpr uint32_t kTransporterRing = 0x003263C0u;
+constexpr float kFlattened = 448.0f / 640.0f;
+
+void emitQuadTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_enabled.load(std::memory_order_relaxed) && getRegU32(ctx, 31) > kDrawEntry &&
+        getRegU32(ctx, 31) < kDrawEntry + 0x4000u)
+    {
+        // Its four corners (a2, a3, t0, t1) about its place, already turned.
+        uint32_t at[4];
+        float kept[4][2];
+        bool readable = true;
+        for (int i = 0; i < 4; ++i)
+        {
+            at[i] = getRegU32(ctx, 6 + i) & 0x1FFFFFFFu;
+            readable = readable && at[i] != 0u && at[i] + 8u <= PS2_RAM_SIZE;
+        }
+        if (readable)
+        {
+            const bool into = getRegU32(ctx, 31) < kCompositeLast;
+            const float tall = into ? kTurnedGrow : kArrowGrow, wide = tall * (getRegU32(ctx, 31) == kTransporterRing ? kFlattened : 1.0f) /
+                                                                        stretched(g_active && into);
+            for (int i = 0; i < 4; ++i)
+                std::memcpy(kept[i], rdram + at[i], sizeof(kept[i]));
+            for (int i = 0; i < 4; ++i)
+            {
+                const float corner[2] = {kept[i][0] * wide, kept[i][1] * tall};
+                std::memcpy(rdram + at[i], corner, sizeof(corner));
+            }
+            placeQuad(ctx);
+            g_emitQuadTris(rdram, ctx, runtime);
+            for (int i = 0; i < 4; ++i)
+                std::memcpy(rdram + at[i], kept[i], sizeof(kept[i]));
+            return;
+        }
+    }
+    placeQuad(ctx);
     g_emitQuadTris(rdram, ctx, runtime);
 }
 
@@ -418,7 +472,8 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                        : (u == 0x20u && v == 0x12u)                      ? kCageGrow
                                                                          : 1.0f;
     const uint32_t p = getRegU32(ctx, 6) & 0x1FFFFFFFu, q = getRegU32(ctx, 7) & 0x1FFFFFFFu;
-    if (!g_enabled.load(std::memory_order_relaxed) || grow == 1.0f || p == 0u || q == 0u ||
+    if (!g_enabled.load(std::memory_order_relaxed) || getRegU32(ctx, 31) <= kDrawEntry ||
+        getRegU32(ctx, 31) >= kDrawEntry + 0x4000u || p == 0u || q == 0u ||
         p + 8u > PS2_RAM_SIZE || q + 8u > PS2_RAM_SIZE)
     {
         g_emitSprite(rdram, ctx, runtime);
@@ -426,14 +481,15 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     // The corners grown about their middle for this one sprite, then as they were:
     // the pass uses them for every icon.
+    const float size[2] = {grow * (g_active ? kCornerGrow : 1.0f) / stretched(g_active), grow * (g_active ? kCornerGrow : 1.0f)};
     float a[2], b[2], grownA[2], grownB[2];
     std::memcpy(a, rdram + p, sizeof(a));
     std::memcpy(b, rdram + q, sizeof(b));
     for (int i = 0; i < 2; ++i)
     {
         const float middle = 0.5f * (a[i] + b[i]);
-        grownA[i] = middle + (a[i] - middle) * grow;
-        grownB[i] = middle + (b[i] - middle) * grow;
+        grownA[i] = middle + (a[i] - middle) * size[i];
+        grownB[i] = middle + (b[i] - middle) * size[i];
     }
     std::memcpy(rdram + p, grownA, sizeof(grownA));
     std::memcpy(rdram + q, grownB, sizeof(grownB));
@@ -554,8 +610,10 @@ bool orbColour(int32_t flags, uint32_t (&rgb)[3])
     };
     // Orange (Factory blueprints) the field's orb orange: the colour multiplies the
     // icon's light texels at about twice its value, so 0x58 green came out a yellow
-    // orange and 0x2C a red (Dah, 2026-12-11); the field's orb is about (240, 150, 30).
-    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x4A, 0x08}, {0x4, 0x40, 0xB0, 0xFF}, {0x8, 0x50, 0xF0, 0x60},
+    // orange and 0x2C a red (Dah, 2026-12-11) on the white ball; on the shaded one, whose
+    // texels are about 2/3, 0x60 is the field's orb, about (240, 150, 30). The blue keeps
+    // clear of the map's lavender in every shade (gs_draw.frag, mapLavender).
+    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x60, 0x10}, {0x4, 0x3C, 0x70, 0xFF}, {0x8, 0x60, 0xF0, 0x60},
                              {0x10, 0xF0, 0x50, 0xF0}};
     bool any = false;
     for (const Orb &orb : kOrbs)
