@@ -5733,6 +5733,9 @@ struct SdlGpuBackend::Impl {
             if (hotplug || !overlay || !overlay->capturesInput())
                 pad.handleEvent(event);
         }
+        // Before `captured` is read: Start + Select may have opened or closed the launcher.
+        if (overlay)
+            overlay->afterEvents();
         const bool captured = overlay && overlay->capturesInput();
         if (overlayCaptured && !captured)
             pad.suppressHeld();

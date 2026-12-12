@@ -97,6 +97,9 @@ public:
     virtual ~SdlGpuOverlay() = default;
     // True when the event is the overlay's own; the game does not see it.
     virtual bool handleEvent(const SDL_Event &event) = 0;
+    // Called once a pump, after its events, to read what the controllers hold now
+    // (Rogue Galaxy: added).
+    virtual void afterEvents() {}
     // Records the overlay into `target`, which already holds the game picture.
     virtual void render(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, uint32_t width,
                         uint32_t height) = 0;
