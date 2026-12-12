@@ -13,13 +13,6 @@ by victor-takai.
 **This project does not include any game files.** You need your own copy of
 the USA version (SCUS-97490) to play.
 
-<p align="center">
-  <img src="docs/images/field.jpg" width="49%" alt="Exploring the Starship Factory">
-  <img src="docs/images/map.jpg" width="49%" alt="The redesigned map">
-  <img src="docs/images/factory.jpg" width="49%" alt="A plan built by Factory Autobuild">
-  <img src="docs/images/hunting-record.jpg" width="49%" alt="Bounty locations in the Hunting Record">
-</p>
-
 > **This is a beta.** Performance still needs work and you may run into bugs.
 
 ## Features
