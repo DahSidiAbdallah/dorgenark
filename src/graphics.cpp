@@ -38,7 +38,6 @@
 #include "button_glyphs.h"
 #include "modern_controls.h"
 #include "scene_blur.h"
-#include "transporter_reward.h"
 #include "square_minimap.h"
 #include "prompt_regions.h"
 #include "update_check.h"
@@ -445,8 +444,6 @@ void applyGameOption(const std::string &key, bool on)
         rg::gunreload::setEnabled(on);
     else if (key == "separate_gun_gauge")
         rg::gunreload::setSeparateGauge(on);
-    else if (key == "calm_completed")
-        rg::transporterreward::setCalm(on);
     else if (key == "distance_blur")
         rg::sceneblur::setDepthBlur(on);
     else if (key == "mouse_control")
@@ -881,9 +878,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "How far away the scenery and the objects are still drawn, against the game's (1.0x), the fog thinned "
          "in step. Most of Salgin has no limit to raise; the open areas gain more. From the next map loaded.",
          false, 100, 400, 100, kTimes, 25},
-        {"calm_completed", "Calm completed planets",
-         "A planet whose transporters have all been found has no random battles.",
-         true},
         {"distance_blur", "Distance blur",
          "The game's depth of field: what is far from the camera is drawn from a half-size copy of the frame, "
          "so distant scenery and people look soft, as on the PS2. Off keeps them as sharp as the rest.",

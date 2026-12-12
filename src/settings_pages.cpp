@@ -126,7 +126,6 @@ constexpr Description kDescriptions[] = {
     {"draw_distance", "How far away things are drawn."},
     {"sides", "What fills the bars beside the picture."},
     {"distance_blur", "Blurs what is far away, as the game did."},
-    {"calm_completed", "No random battles once all Transporters are found."},
     {"minimap_size", "The size of the map in the corner."},
     {"map_relief", "Maps show this floor's rooms raised, in 3D."},
     {"compass_size", "The size of the compass."},
@@ -222,7 +221,6 @@ constexpr Row kGameplay[] = {
     {"insect_care", "Easy Insector Care", Kind::Switch, ""},
     {"insects_never_escape", "Insects Never Escape", Kind::Switch, ""},
     {"factory_autobuild", "Factory Autobuild", Kind::Switch, ""},
-    {"calm_completed", "Calm Completed Planets", Kind::Switch, ""},
 };
 constexpr Row kExtrasBattle[] = {
     {"action_gauge", "Action Gauge", Kind::Number, "%"},

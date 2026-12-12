@@ -1,7 +1,6 @@
 #include "battle_rates.h"
 #include "gun_reload.h"
 
-#include "transporter_reward.h"
 
 #include <algorithm>
 #include <atomic>
@@ -142,11 +141,6 @@ void encounterDistTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (percent != 100)
     {
         ctx->f[12] *= static_cast<float>(percent) / 100.0f;
-    }
-    // A planet with every transporter found: no random battles (transporter_reward.h).
-    if (rg::transporterreward::calmHere(rdram))
-    {
-        ctx->f[12] = 0.0f;
     }
     g_encounterDistTick(rdram, ctx, runtime);
 }

@@ -92,7 +92,7 @@ SHEETS = [
          'In the parts you have explored,|before every save point is found.',
          ('hb0170', (72, 97, 440, 272))),  # The Map Display
         ('Find every transporter on a|planet for a big reward!',
-         '50,000 Zehn, no more random battles,|and every orb and person on its maps.',
+         '50,000 Zehn, and every orb|and person on its maps.',
          ('hb0001', (111, 268, 266, 365))),  # Transporter Functions (2): the warp
         ('A red ? on your maps|is a quarry to hunt!',
          'Buy its sheet at the Galaxy Corporation,|then use the sheet inside the ? circle.',
@@ -127,6 +127,9 @@ SHEETS = [
         ('Cannot travel yet?|A companion tells you why!',
          'Press {X} to close what they say.',
          ('hb0330', (72, 97, 205, 210))),  # Interplanetary Travel
+        ('Hunting for a bounty? Choose|it in the Hunting Record!',
+         'Open it from Battle Recorder in the main|menu: a box says where the monster lives.',
+         ('hb0510', (90, 230, 425, 370))),  # Player Bonus (1): two beasts
     ]),
     ('Items and Equipment', [
         ('In the main menu, {S} on the|equipment slots wears the best!',

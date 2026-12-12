@@ -38,6 +38,7 @@
 #include "gun_reload.h"
 #include "landing_marker.h"
 #include "travel_window.h"
+#include "bounty_hints.h"
 #include "revelation_storage.h"
 #include "alchemax_preview.h"
 #include "alchemax_almanac.h"
@@ -261,6 +262,7 @@ int run(int argc, char **argv)
     rg::gunreload::install(runtime);
     rg::landingmarker::install(runtime);
     rg::travelwindow::install(runtime);
+    rg::bountyhints::install(runtime);
     rg::revelationstorage::install(runtime);
     rg::alchemaxpreview::install(runtime);
     rg::alchemaxalmanac::install(runtime);

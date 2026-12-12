@@ -1,7 +1,6 @@
 ﻿#include "transporter_reward.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,7 +27,6 @@ constexpr int64_t kReward = 50000;
 constexpr float kNoteSeconds = 5.0f;
 
 PS2Runtime::RecompiledFunction g_completeCheck = nullptr;
-std::atomic<bool> g_calm{true};
 
 template <typename T> bool read(const uint8_t *rdram, uint32_t address, T &out)
 {
@@ -115,31 +113,16 @@ void completeCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void install(PS2Runtime &runtime)
 {
-    if (const char *value = std::getenv("RG_CALM_COMPLETED"))
-    {
-        g_calm.store(*value != '0', std::memory_order_relaxed);
-    }
     if (!rg::timing::hookFunction(runtime, kCompleteCheck, &completeCheck, g_completeCheck))
     {
         std::fprintf(stderr, "[rg] transporter reward: the hook is missing, see above\n");
     }
 }
 
-void setCalm(bool on)
-{
-    g_calm.store(on, std::memory_order_relaxed);
-}
-
 bool planetComplete(const uint8_t *rdram)
 {
     static const bool force = std::getenv("RG_PLANET_COMPLETE_FORCE") != nullptr;
     return force || complete(rdram);
-}
-
-bool calmHere(const uint8_t *rdram)
-{
-    static const bool force = std::getenv("RG_CALM_FORCE") != nullptr;
-    return g_calm.load(std::memory_order_relaxed) && (force || complete(rdram));
 }
 
 } // namespace rg::transporterreward
