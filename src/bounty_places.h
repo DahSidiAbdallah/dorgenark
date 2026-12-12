@@ -8,15 +8,14 @@
 class PS2Runtime;
 struct R5900Context;
 
-// The hunter bounties ("defeat 20 of these") and the rooms they are to be had in, for
-// the full map: which of the monsters met in each room the player still has kills to
-// make of.
+// The quarries still to be hunted, for the maps: each waits at a red circle with a "?"
+// (one of the game's Thinking Circles), which is there once the party holds its sheet,
+// bought at the Galaxy Corporation, and comes out when that sheet is used in the circle.
 //
-// The way there is the game's own. A room (a numbered box of the map) belongs to rows of the planet's named areas; an encounter record goes with one of those rows and
-// a story condition (PartyFindEncounterForKeyMaybe picks it); its groups name the
-// monsters; and the bounties (Hunter menu) name a monster and a count. A bounty is told
-// as the Hunter menu tells it: only once one of the monster has been defeated (until
-// then the menu shows "?"), and nothing without the Hunter's License.
+// Only these have a place. The Hunter menu's other bounties (defeat 25 of a monster) are
+// counted over random battles and are to be found nowhere in particular: they were marked
+// too at first, in the middle of each room they can turn up in, and Dah went to the marks
+// and found nothing there (2026-12-12). He wants no marks for random battles.
 namespace rg::bountyplaces
 {
 
@@ -26,15 +25,15 @@ struct Bounty
     int have = 0;
     int need = 0;
     std::string name;
-    int where = 0; // told with the way to it: 1 on a floor above, -1 below
+    std::string area; // where, in its sheet's words: "Factory/3A Hall"
+    int where = 0;    // told once near it: 1 well above the party, -1 well below
 };
 
-// A room with unfinished bounties, nearest done first: its middle, and its map block.
+// A quarry's circle, and its map block.
 struct Spot
 {
     std::array<float, 3> place{};
     int32_t block = 0; // -1 not known
-    bool special = false; // a special target's own circle, not a room
     std::vector<Bounty> bounties;
 };
 // Those of the area the party is in, every floor of it. The game thread's. Only reads.
@@ -43,10 +42,10 @@ std::vector<Spot> spots(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *run
 // Which area the party is in and its map, to know when to ask again.
 uint32_t place(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
 
-// Several rooms' bounties as one list, each once.
+// Several places' quarries as one list, each once.
 void merge(std::vector<Bounty> &into, const std::vector<Bounty> &from);
 
-// One line of them no longer than `letters`: "Viper 12/20, Skull 3/25, +2".
+// One line of them no longer than `letters`: "Strike Ogre: Factory/3A Hall, +1".
 std::string line(const std::vector<Bounty> &bounties, size_t letters);
 
 } // namespace rg::bountyplaces

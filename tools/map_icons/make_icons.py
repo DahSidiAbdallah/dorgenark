@@ -9,7 +9,7 @@ their size, with the places of the markers on them:
   - the map's icon sheet, 64x64: rings, the diamond, the chest, the objective's stars
     (yellow on this floor, blue on another), the red arrowhead, the insect cage, the S,
     and in its empty cells the port's own: stairs (16..52, 36, one per way up), the orb
-    people (16, 50) and the bounties' target (32, 50), both light, for the colour the
+    people (16, 50) and the quarries' question mark (32, 50), both light, for the colour the
     game side draws them in;
   - the HUD sheet, 128x64: the leader's arrow, the view cone, the orange pointer, the
     glow and the four cream triangles (its battle lock-on arrows are left as they are);
@@ -220,24 +220,21 @@ def person_icon():
     return flat(14, 14, paint, TINTED_INK)
 
 
-def target_icon():
-    """14x14: a bounty, a ring with four ticks and a dot. Light, as the person."""
-    light = (250, 250, 250, 255)
+def question_icon():
+    """14x14: a quarry's circle, as the red "?" that stands over it. Light, as the person."""
+    path = [(7 + 2.95 * math.cos(math.radians(a)), 4.7 + 2.75 * math.sin(math.radians(a))) for a in range(190, 411, 5)]
+    path += [(7.35, 7.85), (7.0, 8.7), (7.0, 9.1)]
 
-    def shape(draw, grow, fill, hole):
-        disc(draw, 7, 7, 5.0 + grow, fill)
-        disc(draw, 7, 7, 3.3 - grow, hole)
-        for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-            a, b = (7 + dx * 2.9, 7 + dy * 2.9), (7 + dx * 5.6, 7 + dy * 5.6)
-            w = 0.65 + grow
-            draw.rectangle([px(min(a[0], b[0]) - w), px(min(a[1], b[1]) - w), px(max(a[0], b[0]) + w),
-                            px(max(a[1], b[1]) + w)], fill=fill)
-        disc(draw, 7, 7, 1.35 + grow, fill)
+    def shape(draw, radius, dot, fill):
+        for x, y in path:
+            disc(draw, x, y, radius, fill)
+        for (x0, y0), (x1, y1) in zip(path, path[1:]):
+            draw.line([px(x0), px(y0), px(x1), px(y1)], fill=fill, width=round(px(radius * 2)))
+        disc(draw, 7, 12.1, dot, fill)
 
     def paint(draw, image):
-        disc(draw, 7, 7, 5.0, TINTED_INK)  # the gaps inked: the mark reads on any room
-        shape(draw, 0.75, TINTED_INK, TINTED_INK)
-        shape(draw, 0.0, light, TINTED_INK)
+        shape(draw, 1.9, 1.85, TINTED_INK)
+        shape(draw, 1.05, 1.15, (250, 250, 250, 255))
 
     return flat(14, 14, paint, TINTED_INK)
 
@@ -269,13 +266,13 @@ def icon_sheet():
     for i, angle in enumerate((0, -90, 180, 90)):
         image.paste(hard(stair.rotate(angle)), ((16 + 12 * i) * SCALE, 36 * SCALE))
     # The transporters (0,0) used and (18,0) not yet; the chest (52,0), the S (0,50), the
-    # person (16,50) and the target (32,50).
+    # person (16,50) and the question mark (32,50).
     image.paste(transporter((85, 205, 235, 255), (110, 242, 255, 255), (62, 130, 140, 255)), (0, 0))
     image.paste(transporter((225, 70, 62, 255), (255, 100, 90, 255), (135, 42, 42, 255)), (18 * SCALE, 0))
     image.paste(chest_icon(), (52 * SCALE, 0))
     image.paste(shop_icon(), (0, 50 * SCALE))
     image.paste(person_icon(), (16 * SCALE, 50 * SCALE))
-    image.paste(target_icon(), (32 * SCALE, 50 * SCALE))
+    image.paste(question_icon(), (32 * SCALE, 50 * SCALE))
     return image
 
 

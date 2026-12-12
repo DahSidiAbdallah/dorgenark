@@ -244,16 +244,17 @@ Paint personAt(float x, float y)
     return kNone;
 }
 
-// A bounty: a target, a ring with four ticks and a dot, light so the marker's own colour shows.
-Paint targetAt(float x, float y)
+// A quarry's circle: the "?" that stands over it, light so the marker's own colour shows.
+Paint questionAt(float x, float y)
 {
-    const auto shape = [](float px, float py, float grow) {
-        const float dx = std::fabs(px - 0.5f), dy = std::fabs(py - 0.5f), d = std::hypot(dx, dy);
-        const bool tick = (dx <= 0.05f + grow && dy >= 0.17f - grow && dy <= 0.45f + grow) ||
-                          (dy <= 0.05f + grow && dx >= 0.17f - grow && dx <= 0.45f + grow);
-        return d <= 0.09f + grow || (d >= 0.25f - grow && d <= 0.35f + grow) || tick;
+    const auto shape = [](float px, float py, float half) {
+        const float dx = px - 0.5f, dy = py - 0.34f;
+        // The hook: a ring but for its lower left, then down to the stem.
+        const bool hook = std::fabs(std::hypot(dx, dy) - 0.2f) <= half && (dy <= 0.0f || dx >= 0.0f);
+        const bool stem = std::fabs(dx) <= half && py >= 0.54f - half && py <= 0.64f + half;
+        return hook || stem || std::hypot(dx, py - 0.86f) <= half + 0.01f;
     };
-    return shape(x, y, 0.0f) ? Paint{0xF8, 0xF8, 0xF8, 0x80} : shape(x, y, 0.05f) ? kInk : kNone;
+    return shape(x, y, 0.075f) ? Paint{0xF8, 0xF8, 0xF8, 0x80} : shape(x, y, 0.135f) ? kInk : kNone;
 }
 
 // A shop: a coin bag, light so the marker's own colour (the game's yellow) shows.
@@ -481,7 +482,7 @@ bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
         Paint (*at)(float, float);
     };
     static const Icon kIcons[] = {
-        {0x34, 0, 8, 8, &chestAt},      {0x10, 0x32, 14, 14, &personAt}, {0x20, 0x32, 14, 14, &targetAt}, {0, 0, 18, 18, &ringLitAt},
+        {0x34, 0, 8, 8, &chestAt},      {0x10, 0x32, 14, 14, &personAt}, {0x20, 0x32, 14, 14, &questionAt}, {0, 0, 18, 18, &ringLitAt},
         {0x12, 0, 18, 18, &ringUnlitAt}, {0x24, 0, 16, 16, &doorAt},    {0, 0x22, 16, 16, &starAt},     {0, 0x12, 16, 16, &starAt},
         {0x20, 0x12, 18, 18, &cageAt},   {0x10, 0x12, 16, 16, &arrowAt},
     };

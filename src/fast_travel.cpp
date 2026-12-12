@@ -548,7 +548,7 @@ void travel(uint8_t *rdram, const R5900Context *caller, const Point &p)
     std::fprintf(stderr, "[fast-travel] warp to transporter %d (block %d)\n", p.id, p.block);
 }
 
-// The rooms with unfinished bounties: looked up as the field comes back (from a battle, a
+// The quarries still to be hunted: looked up as the field comes back (from a battle, a
 // menu, an event, the full map) and as another place loads, the only times they change, and
 // every ten seconds besides (about a millisecond).
 void findBounties(uint8_t *rdram, const R5900Context *ctx)
@@ -558,7 +558,7 @@ void findBounties(uint8_t *rdram, const R5900Context *ctx)
     g_spotsFound = started;
     static int logged = 0;
     if (logged++ < 20)
-        std::fprintf(stderr, "[bounty] %zu places with a bounty under way, found in %.1f ms\n", g_spots.size(),
+        std::fprintf(stderr, "[bounty] %zu quarries to hunt here, found in %.1f ms\n", g_spots.size(),
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
 }
 

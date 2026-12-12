@@ -26,7 +26,7 @@ namespace rg::travelwindow
 // window's bottom in the frame's lines (for what is written under it), or -1.
 int draw(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const rg::fasttravel::List &list);
 
-// The unfinished bounties' line in the space under the full map: under the picker when it
+// The quarries' line in the space under the full map: under the picker when it
 // shows. From the same draw task, each frame the map is open.
 void drawBounties(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const std::string &bounties,
                   bool picker);

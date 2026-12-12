@@ -339,7 +339,7 @@ void drawBounties(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, 
 {
     g_runtime = runtime;
     if (!bounties.empty())
-        drawPrompt(rdram, ctx, "Bounties: " + bounties, kListTop + kOneRowHeight + 26,
+        drawPrompt(rdram, ctx, "Quarry: " + bounties, kListTop + kOneRowHeight + 26,
                    kScreenW / 2 + (picker ? g_titleShiftX : 0), 0x80, 0x68, 0x58);
 }
 

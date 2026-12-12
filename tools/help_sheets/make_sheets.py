@@ -82,9 +82,9 @@ SHEETS = [
          ['ring', 'Transporter', 'chest', 'Chest', 'shop', 'Shop', 'star', 'Your goal, on this floor',
           'blue star', 'Your goal, on another floor', 'stairs', 'Stairs']),
         ('What the marks on|your maps mean (2)',
-         'Talk to the people with orbs,|and hunt down the targets.',
+         'Talk to the people with orbs,|and hunt the quarry at the red ?.',
          ['orange orb', 'Has Factory blueprints', 'blue orb', 'Updates your Info Edge',
-          'red target', 'Bounty', 'gold target', 'Special target']),
+          'red ?', 'A quarry to hunt']),
         ('People with an orb above them|always show on your maps!',
          'Blue orbs tell you something new;|orange orbs hold Factory blueprints.',
          ('hb0560', (72, 165, 440, 290))),  # Those with Important Info
@@ -94,9 +94,9 @@ SHEETS = [
         ('Find every transporter on a|planet for a big reward!',
          '50,000 Zehn, no more random battles,|and every orb and person on its maps.',
          ('hb0001', (111, 268, 266, 365))),  # Transporter Functions (2): the warp
-        ('Red targets on your maps show|where your bounties are!',
-         "You need a Hunter's License. Gold targets|are the special ones that wait for you.",
-         ('hb0510', (72, 240, 440, 374))),  # Player Bonus (1): a fight
+        ('A red ? on your maps|is a quarry to hunt!',
+         'Buy its sheet at the Galaxy Corporation,|then use the sheet inside the ? circle.',
+         ('hb0110', (72, 97, 237, 225))),  # Thinking Circles: the ? over its circle
     ]),
     ('Factory Autobuild', [
         ('Pick a plan, and its factory|is built for you!',
@@ -330,7 +330,7 @@ MARKS = {
     'star': ((4, 150, 124, 262), None), 'blue star': ((4, 278, 124, 390), None),
     'stairs': ((132, 296, 222, 380), None),
     'orange orb': ((128, 398, 240, 512), (255, 148, 16)), 'blue orb': ((128, 398, 240, 512), (40, 152, 240)),
-    'red target': ((254, 398, 370, 512), (255, 70, 60)), 'gold target': ((254, 398, 370, 512), (255, 200, 40)),
+    'red ?': ((254, 398, 370, 512), (255, 70, 60)),
 }
 
 
@@ -346,7 +346,7 @@ def legend(marks):
         box, tint = MARKS[mark]
         icon = sheet.crop(box)
         if tint:
-            # A ball keeps its white shine; a target takes the colour whole.
+            # A ball keeps its white shine; the ? takes the colour whole.
             shine = 250 if mark.endswith('orb') else 256
             icon.putdata([(r, g, b, a) if r > shine and b > shine else
                           (*(min(255, c * t // (190 if shine == 250 else 255)) for c, t in zip((r, g, b), tint)), a)

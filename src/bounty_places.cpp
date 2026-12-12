@@ -19,19 +19,14 @@ namespace
 {
 
 constexpr uint32_t kGameData = 0x004B8B30u;   // +8 the tables, +0x18 the party's state
-constexpr uint32_t kPartyTables = 0x00483894u; // gp-0x18DC: the tables the party's places use
 constexpr uint32_t kHunterData = 0x00483B28u; // gp-0x1648
 constexpr uint32_t kGetMapMgr = 0x00201A90u;
-constexpr uint32_t kAreaGroupByPlanet = 0x004117D0u;
-constexpr uint32_t kAreaRowsOfUnit = 0x00413CB0u;
-constexpr uint32_t kFindEncounter = 0x003C99E0u;
 constexpr uint32_t kHunterUnlocked = 0x0029AC90u;
 constexpr uint32_t kDefeatedCount = 0x003C3440u;
-// The party's state: its area row, and its (planet, area row) pairs.
-constexpr uint32_t kAreaRow = 0x24u, kPairCount = 0x3Au, kPairs = 0x3Eu;
-constexpr int kMaxPairs = 8;
+// The party's state: its area row.
+constexpr uint32_t kAreaRow = 0x24u;
 
-uint32_t g_scratch = 0u; // a stand-in party state (0x80), then the calls' results
+uint32_t g_scratch = 0u; // the calls' results
 
 template <typename T> T get(const uint8_t *rdram, uint32_t address)
 {
@@ -87,52 +82,15 @@ std::string monsterName(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *run
     return record ? text(rdram, get<uint32_t>(rdram, record + 4u)) : std::string();
 }
 
-// The planet's number, as the tables key it.
-int32_t planetNumber(const uint8_t *rdram)
-{
-    const uint32_t state = get<uint32_t>(rdram, kGameData + 0x18u);
-    const uint32_t row = state ? get<uint32_t>(rdram, get<uint32_t>(rdram, state + kAreaRow) + 0x10u) : 0u;
-    return row ? get<int16_t>(rdram, row) : -1;
-}
-
-// The encounter record of a numbered room, at this point of the story; 0 where there are
-// no random battles. group: the planet's named areas.
-uint32_t encounterIn(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, int32_t planet, uint32_t group,
-                     int32_t room)
-{
-    uint8_t *const scratch = rdram + (g_scratch & 0x1FFFFFFFu);
-    std::memset(scratch, 0, 0x100u);
-    const uint32_t rows =
-        call(rdram, ctx, runtime, kAreaRowsOfUnit, group, static_cast<uint32_t>(room), g_scratch + 0xA0u);
-    const int32_t count = get<int32_t>(rdram, g_scratch + 0xA0u);
-    const int32_t total = get<int16_t>(rdram, group + 0x7Cu);
-    const uint32_t records = get<uint32_t>(rdram, group + 0x8Cu);
-    int16_t pairs = 0;
-    for (int32_t i = 0; rows != 0u && i < count && pairs < kMaxPairs; ++i)
-    {
-        const int32_t index = get<int16_t>(rdram, rows + static_cast<uint32_t>(i) * 4u + 2u);
-        if (index < 0 || index >= total)
-            continue;
-        const int16_t pair[2] = {static_cast<int16_t>(planet),
-                                 get<int16_t>(rdram, records + static_cast<uint32_t>(index) * 24u)};
-        std::memcpy(scratch + kPairs + pairs * 4, pair, sizeof(pair));
-        ++pairs;
-    }
-    std::memcpy(scratch + kPairCount, &pairs, sizeof(pairs));
-    return pairs ? call(rdram, ctx, runtime, kFindEncounter, g_scratch, static_cast<uint32_t>(planet), g_scratch + 0x80u)
-                 : 0u;
-}
-
-// The bounties (the game has them in memory only while its Hunter menu is open,
-// so from the same file on the disc): hunter_point_param's rows of kind 4, whose values
-// are id, text, monster, special target, kills to be named, kills wanted, points, flag,
-// index. The file's: a count of rows, the texts' offset, size and count, then each row:
-// its kind (2 bytes), how many values (1), 2 bits a value for its type, padded to 4, and
-// 4 bytes a value.
+// The quarries (the game has them in memory only while its Hunter menu is open, so from
+// the same file on the disc): hunter_point_param's rows of kind 4, whose values are id,
+// text, monster, quarry or not, kills to be named, kills wanted, points, flag, index. The
+// file's: a count of rows, the texts' offset, size and count, then each row: its kind (2
+// bytes), how many values (1), 2 bits a value for its type, padded to 4, and 4 bytes a
+// value.
 struct Wanted
 {
-    int32_t id = 0, monster = 0, named = 0, kills = 0;
-    bool special = false;
+    int32_t id = 0, monster = 0, kills = 0;
 };
 
 const std::vector<Wanted> &wantedList()
@@ -159,8 +117,8 @@ const std::vector<Wanted> &wantedList()
             const int kind = file[at] | file[at + 1u] << 8;
             const size_t values = file[at + 2u];
             const size_t first = (at + 3u + (values + 3u) / 4u + 3u) & ~size_t{3};
-            if (kind == 4 && values >= 6u)
-                out.push_back({word(first), word(first + 8u), word(first + 16u), word(first + 20u), word(first + 12u) != 0});
+            if (kind == 4 && values >= 6u && word(first + 12u) != 0)
+                out.push_back({word(first), word(first + 8u), word(first + 20u)});
             at = first + values * 4u;
         }
         return out;
@@ -168,55 +126,33 @@ const std::vector<Wanted> &wantedList()
     return list;
 }
 
-// The bounties under way: those the Hunter menu names and not yet done.
-std::vector<Bounty> unfinished(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+// Where a quarry is, in the words of the sheet the Galaxy Corporation sells for it:
+// "Factory/3A Hall" of "Area: Zerard: Factory/3A Hall" and a line about the beast. The
+// sheets' texts follow one another in the items' table. Sheet k (item 16790 + k) is the
+// one of quarry 1001 + k, but for the first two, which are the other way round (each
+// circle's condition names its item).
+std::string sheetPlace(int32_t id)
 {
-    std::vector<Bounty> out;
-    const uint32_t state = get<uint32_t>(rdram, kGameData + 0x18u);
-    int notMet = 0, done = 0;
-    for (const Wanted &wanted : wantedList())
-    {
-        if (wanted.special)
-            continue;
-        Bounty bounty;
-        bounty.monster = wanted.monster;
-        bounty.need = wanted.kills;
-        const uint32_t defeated =
-            call(rdram, ctx, runtime, kDefeatedCount, state, static_cast<uint32_t>(bounty.monster));
-        bounty.have = defeated ? get<int16_t>(rdram, defeated + 2u) : 0;
-        if (bounty.have < std::max(wanted.named, 1))
-            ++notMet;
-        else if (bounty.have >= bounty.need)
-            ++done;
-        else if (bounty.name = monsterName(rdram, ctx, runtime, bounty.monster); !bounty.name.empty())
-            out.push_back(bounty);
-    }
-    std::stable_sort(out.begin(), out.end(),
-                     [](const Bounty &a, const Bounty &b) { return a.need - a.have < b.need - b.have; });
-    if (std::getenv("RG_BOUNTY_LOG"))
-        std::fprintf(stderr, "[bounty] %zu bounties: %zu under way, %d done, %d not met\n", wantedList().size(), out.size(),
-                 done, notMet);
-    return out;
-}
-
-std::vector<int32_t> monstersOf(const uint8_t *rdram, uint32_t encounter)
-{
-    std::vector<int32_t> monsters;
-    const uint32_t groups = get<uint32_t>(rdram, encounter + 0x30u);
-    for (int i = 0; groups != 0u && i < std::min<int>(get<int8_t>(rdram, encounter + 0x2Cu), 10); ++i)
-    {
-        const uint32_t group = get<uint32_t>(rdram, groups + static_cast<uint32_t>(i) * 12u);
-        const uint32_t units = group ? get<uint32_t>(rdram, group + 0x18u) : 0u;
-        const int count = units ? get<uint8_t>(rdram, group + 0x16u) & 0xF : 0;
-        for (int unit = 0; unit < std::min(count, 10); ++unit)
+    static const std::vector<std::string> places = [] {
+        std::vector<std::string> out;
+        const std::vector<uint8_t> file = rg::bestiary::readDiscFile("rc\\param\\param_2_en.pac");
+        static constexpr char kFirst[] = "The Scorching Alchemist", kArea[] = "Area: ";
+        auto at = std::search(file.begin(), file.end(), kFirst, kFirst + sizeof(kFirst) - 1u);
+        while (out.size() < 22u && (at = std::search(at, file.end(), kArea, kArea + sizeof(kArea) - 1u)) != file.end())
         {
-            const uint32_t record = get<uint32_t>(rdram, units + static_cast<uint32_t>(unit) * 12u);
-            const int32_t monster = record ? get<int16_t>(rdram, record) : 0;
-            if (monster > 0 && std::find(monsters.begin(), monsters.end(), monster) == monsters.end())
-                monsters.push_back(monster);
+            at += sizeof(kArea) - 1u;
+            std::string place;
+            // A line ends in the table as a backslash and an n.
+            for (; at != file.end() && *at >= 0x20u && *at <= 0x7Eu && *at != '\\'; ++at)
+                place.push_back(static_cast<char>(*at));
+            const size_t planet = place.find(": ");
+            out.push_back(planet == std::string::npos ? place : place.substr(planet + 2u));
         }
-    }
-    return monsters;
+        return out;
+    }();
+    const int32_t number = id - 1001;
+    const size_t sheet = static_cast<size_t>(number == 0 ? 1 : number == 1 ? 0 : number);
+    return places.size() == 22u && sheet < places.size() ? places[sheet] : std::string();
 }
 
 // A map area's boxes (MapAreaGetBoxCount, MapAreaGetBoxes): its middle, top and bottom,
@@ -306,17 +242,19 @@ std::array<float, 3> nearestRoom(uint8_t *rdram, const R5900Context *ctx, PS2Run
     return best;
 }
 
-// The special targets wait at the red circles with a "?" (the game's hatena marks): each
+// The quarries wait at the red circles with a "?" (the game's hatena marks): each
 // of the two loaded maps' objects (WorldDataMgr +0xC, 28 bytes a map: +8 its list's
-// index; the lists at +0x34) has them as kind 3, id 18000 + the target's own number, the
+// index; the lists at +0x34) has them as kind 3, id 18000 + the quarry's own number, the
 // name of a node of the map at +4, and bit 1 of +0x1C while the circle is there, which
-// the game keeps (MapObjParamRefreshConds, from its conditions).
+// the game keeps (MapObjParamRefreshConds, from its two conditions: the party holds the
+// quarry's sheet, and has not hunted it yet). Using the sheet in the circle brings the
+// beast out.
 constexpr uint32_t kGetWorldData = 0x001FEDF0u, kMapObjLists = 0x34u, kMapObjListSize = 180u;
 constexpr uint32_t kMapOfFirst = 0x001E5750u, kMapOfSecond = 0x001E5760u, kFindNode = 0x001E7190u;
 constexpr uint32_t kNodePlace = 0x00186650u, kIterInit = 0x00370170u, kIterNext = 0x00370040u;
 constexpr int32_t kCircleIds = 17000; // less a bounty's id, 1001 on
 
-void addSpecial(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t mapMgr, int32_t here,
+void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t mapMgr, int32_t here,
                 std::vector<Spot> &out)
 {
     const uint32_t world = call(rdram, ctx, runtime, kGetWorldData);
@@ -340,7 +278,7 @@ void addSpecial(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, ui
                 continue;
             const int32_t id = get<int32_t>(rdram, object) - kCircleIds;
             const auto wanted = std::find_if(wantedList().begin(), wantedList().end(),
-                                             [&](const Wanted &w) { return w.special && w.id == id; });
+                                             [&](const Wanted &w) { return w.id == id; });
             if (wanted == wantedList().end())
                 continue;
             const uint32_t defeated =
@@ -350,12 +288,12 @@ void addSpecial(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, ui
             bounty.have = defeated ? get<int16_t>(rdram, defeated + 2u) : 0;
             bounty.need = wanted->kills;
             bounty.name = monsterName(rdram, ctx, runtime, bounty.monster);
+            bounty.area = sheetPlace(id);
             const uint32_t node = call(rdram, ctx, runtime, kFindNode, map, get<uint32_t>(rdram, object + 4u));
             if (bounty.have >= bounty.need || bounty.name.empty() || node == 0u)
                 continue;
             call(rdram, ctx, runtime, kNodePlace, node, g_scratch + 0xD0u);
             Spot spot;
-            spot.special = true;
             for (uint32_t i = 0u; i < 3u; ++i)
                 spot.place[i] = get<float>(rdram, g_scratch + 0xD0u + i * 4u);
             // A circle can lie outside every floor's box (the one in the factory does):
@@ -369,8 +307,8 @@ void addSpecial(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, ui
             spot.block = onFloor ? static_cast<int32_t>(call(rdram, ctx, runtime, kBlockId, block)) : -1;
             spot.bounties.push_back(bounty);
             if (std::getenv("RG_BOUNTY_LOG"))
-                std::fprintf(stderr, "[bounty] special %d (block %d) at %.0f %.0f %.0f\n", id, spot.block, spot.place[0],
-                             spot.place[1], spot.place[2]);
+                std::fprintf(stderr, "[bounty] quarry %d (block %d) at %.0f %.0f %.0f: %s\n", id, spot.block,
+                             spot.place[0], spot.place[1], spot.place[2], line(spot.bounties, 200).c_str());
             out.push_back(spot);
         }
     }
@@ -398,96 +336,9 @@ std::vector<Spot> spots(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *run
         return out;
     const uint32_t state = get<uint32_t>(rdram, kGameData + 0x18u);
     const int32_t here = get<int16_t>(rdram, get<uint32_t>(rdram, state + kAreaRow));
-    const int32_t planet = planetNumber(rdram);
-    const uint32_t areas = get<uint32_t>(rdram, get<uint32_t>(rdram, kPartyTables) + 0x34u);
-    const uint32_t group =
-        areas && planet >= 0 ? call(rdram, ctx, runtime, kAreaGroupByPlanet, areas, static_cast<uint32_t>(planet)) : 0u;
     const uint32_t mapMgr = call(rdram, ctx, runtime, kGetMapMgr);
-    if (group == 0u || mapMgr == 0u)
-        return out;
-    const std::vector<Bounty> open = unfinished(rdram, ctx, runtime);
-    addSpecial(rdram, ctx, runtime, mapMgr, here, out);
-    if (open.empty())
-        return out;
-
-    // Each room once, by its largest box, in the party's own area.
-    struct Room
-    {
-        int32_t number, block;
-        float volume;
-        uint32_t box;
-    };
-    // They stay as they are while the same map is loaded: found once.
-    static std::vector<Room> rooms;
-    static int32_t roomsArea = -1;
-    static uint32_t roomsBoxes = 0u;
-    const uint32_t firstBoxes = get<uint32_t>(rdram, mapMgr + kMapSlotsAt + kAreaBoxes);
-    const bool known = roomsArea == here && roomsBoxes == firstBoxes;
-    if (!known)
-    {
-        rooms.clear();
-        roomsArea = here;
-        roomsBoxes = firstBoxes;
-    }
-    for (uint32_t slot = 0u; !known && slot < kMapSlots; ++slot)
-    {
-        const uint32_t area = mapMgr + kMapSlotsAt + slot * kMapSlotSize;
-        const uint32_t boxes = get<uint32_t>(rdram, area + kAreaBoxes);
-        const int32_t count = boxes ? get<int16_t>(rdram, area + kAreaBoxCount) : 0;
-        for (int32_t i = 0; i < count; ++i)
-        {
-            const uint32_t box = boxes + static_cast<uint32_t>(i) * kBoxSize;
-            Room room{get<int16_t>(rdram, box + kBoxRoom), -1, get<float>(rdram, box + kBoxVolume), box};
-            if (room.number < 0)
-                continue;
-            const auto same =
-                std::find_if(rooms.begin(), rooms.end(), [&](const Room &r) { return r.number == room.number; });
-            if (same == rooms.end())
-            {
-                const uint32_t block = blockAt(rdram, ctx, runtime, area, middleOf(rdram, box), here);
-                if (block == 0u)
-                    continue;
-                room.block = static_cast<int32_t>(call(rdram, ctx, runtime, kBlockId, block));
-                rooms.push_back(room);
-            }
-            else if (room.volume > same->volume)
-            {
-                room.block = same->block;
-                *same = room;
-            }
-        }
-    }
-    for (const Room &room : rooms)
-    {
-        const uint32_t encounter = encounterIn(rdram, ctx, runtime, planet, group, room.number);
-        if (encounter == 0u)
-            continue;
-        const std::vector<int32_t> monsters = monstersOf(rdram, encounter);
-        Spot spot;
-        for (const Bounty &bounty : open)
-            if (std::find(monsters.begin(), monsters.end(), bounty.monster) != monsters.end())
-                spot.bounties.push_back(bounty);
-        if (spot.bounties.empty())
-            continue;
-        spot.block = room.block;
-        spot.place = middleOf(rdram, room.box);
-        if (std::getenv("RG_BOUNTY_LOG"))
-            std::fprintf(stderr, "[bounty] room %d (block %d) at %.0f %.0f %.0f, encounter %d, %zu monsters: %s\n", room.number,
-                         room.block, spot.place[0], spot.place[1], spot.place[2], get<int16_t>(rdram, encounter),
-                         monsters.size(), line(spot.bounties, 200).c_str());
-        // Rooms one inside the other share their middle: one marker for both.
-        const auto same = std::find_if(out.begin(), out.end(), [&](const Spot &other) {
-            return !other.special && other.block == spot.block && std::abs(other.place[0] - spot.place[0]) < 400.0f &&
-                   std::abs(other.place[1] - spot.place[1]) < 300.0f &&
-                   std::abs(other.place[2] - spot.place[2]) < 400.0f;
-        });
-        if (same != out.end())
-            merge(same->bounties, spot.bounties);
-        else
-            out.push_back(spot);
-    }
-    if (std::getenv("RG_BOUNTY_LOG"))
-        std::fprintf(stderr, "[bounty] area %d: %zu rooms, %zu with a bounty under way\n", here, rooms.size(), out.size());
+    if (mapMgr != 0u)
+        addQuarries(rdram, ctx, runtime, mapMgr, here, out);
     return out;
 }
 
@@ -496,8 +347,6 @@ void merge(std::vector<Bounty> &into, const std::vector<Bounty> &from)
     for (const Bounty &bounty : from)
         if (std::none_of(into.begin(), into.end(), [&](const Bounty &b) { return b.monster == bounty.monster; }))
             into.push_back(bounty);
-    std::stable_sort(into.begin(), into.end(),
-                     [](const Bounty &a, const Bounty &b) { return a.need - a.have < b.need - b.have; });
 }
 
 std::string line(const std::vector<Bounty> &bounties, size_t letters)
@@ -506,7 +355,7 @@ std::string line(const std::vector<Bounty> &bounties, size_t letters)
     for (size_t i = 0; i < bounties.size(); ++i)
     {
         const Bounty &b = bounties[i];
-        const std::string one = (i ? ", " : "") + b.name + " " + std::to_string(b.have) + "/" + std::to_string(b.need) +
+        const std::string one = (i ? ", " : "") + b.name + (b.area.empty() ? "" : ": " + b.area) +
                                 (b.where > 0 ? " (above)" : b.where < 0 ? " (below)" : "");
         const size_t left = bounties.size() - i - 1u;
         if (i > 0 && out.size() + one.size() + (left ? 4u : 0u) > letters)
