@@ -882,8 +882,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         run_step("configure build/game", [
             "cmake", "-S", str(ROOT), "-B", str(GAME_BUILD), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *COMPILERS])
     run_step("build the game", ["cmake", "--build", str(GAME_BUILD)])
+    make_map_icons()  # first: the Help sheets' legend shows them
     make_help_sheets()
-    make_map_icons()
     print(f"built {GAME_BUILD / 'src' / 'roguegalaxy.exe'}; start it with \"Dorgenark.exe\"")
     return 0
 
@@ -928,6 +928,7 @@ def make_help_sheets() -> None:
             return
     print("== the port's Help sheets, from the disc", flush=True)
     if subprocess.run([sys.executable, str(tool), str(disc)]).returncode != 0:
+        first.unlink(missing_ok=True)  # so the next build tries again
         print("   the Help sheets could not be made: the Help menu keeps the game's sheets alone")
 
 
