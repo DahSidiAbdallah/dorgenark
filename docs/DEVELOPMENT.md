@@ -65,6 +65,11 @@ and the first few of those get a `[gfx] depth lost, then tested` line
 `debug\Dorgenark-collect.bat` sets `RG_TEXTURE_DUMP` to
 `textures\collected`, for making a texture pack
 ([TEXTURE_PACKS.md](TEXTURE_PACKS.md)).
+`debug\Dorgenark-prompts.bat` sets `RG_PROMPT_SAMPLES=1` and
+`RG_PROMPT_SAMPLE_MODE=20` (the transporter's menu), for finding a
+PlayStation button drawn from a picture of its own (Exchange Points'
+"Press X button"): the regions it draws go into `build\prompt-samples`,
+named as `src/prompt_regions.cpp`'s table knows them.
 
 ## Variables
 
@@ -158,6 +163,7 @@ the project's fixes off to compare.
 | `RG_MOVIE_AUDIO=game` | The game's own movie PCM callback, which drops packets the runtime's demux delivers too early (noise) |
 | `RG_STICK_SQUARE=0` | Hand the game the host's round analog stick range as it is. By default `src/stick_response.cpp` reshapes both sticks onto the DualShock 2's square range (the direction and the pushed distance stay, the distance counts as the longer axis, so a full diagonal reads full on both), which the game's run threshold was tuned for: with a round stick the party only runs within about 20 degrees of each of the four directions and walks in between |
 | `RG_TEXTURE_DUMP=DIR` | Write each piece of 2D art drawn (font glyphs, icons, window pieces) once into DIR, named by its content; `debug\Dorgenark-collect.bat` sets it to `textures\collected`, for making a pack |
+| `RG_PROMPT_SAMPLES=1` | Above 1x, keep each small region drawn (8x8 to 160x48) once as `build/prompt-samples/TEXELS_PALETTE_WxH.png`, 800 at most, for adding a PlayStation button to `src/prompt_regions.cpp`'s table; `RG_PROMPT_SAMPLE_MODE=N` keeps only game mode N's (7 battle, 17 the main menu, 20 the transporter's menu); `debug\Dorgenark-prompts.bat` sets both for the transporter |
 | `RG_TEXTURE_DUMP_WHOLE=DIR` | Write each texture the game builds, whole, as `TEX0HASH-CLUTHASH-BITS.pam` ([TEXTURE_PACKS.md](TEXTURE_PACKS.md)) |
 | `PS2X_AUDIO_DUMP=file` | Framework: copy of the audio output, raw 48 kHz s16 stereo |
 
