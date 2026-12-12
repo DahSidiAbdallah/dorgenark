@@ -626,27 +626,51 @@ bool orbColour(int32_t flags, uint32_t (&rgb)[3])
     return any;
 }
 
-// A person's flags (+0x48) with the orbs still to be had from them, so that they are on the
-// maps until talked to (Dah, 2026-12-12). Each orb's id is in the record (+0x1C for bit 0x2,
-// the Factory's blueprints; +0x1E for 0x4, the Info Edge's memos; +0x20 and +0x22 for the
-// other two), one of the save's own flags, set when it is given: StateFlagTest (0x3CCD70),
-// the bits from the save's +0x28, below 0x800. The record's own orb bits say the opposite:
-// NpcDataRefreshConds (0x3EB930) clears them and sets one only once its flag is on (the orb
-// over the head of someone already talked to), so they are never read here.
+// Whether one of the save's own flags is on: StateFlagTest (0x3CCD70), the bits from the
+// save's +0x28, below 0x800. Off while there is no save.
+bool saveFlag(const uint8_t *rdram, int32_t id)
+{
+    uint32_t save = 0u;
+    std::memcpy(&save, rdram + 0x004B8B30u + 0x10u, sizeof(save));
+    save &= 0x1FFFFFFFu;
+    if (save == 0u || save + 0x128u > PS2_RAM_SIZE || id <= 0 || id >= 0x800)
+        return false;
+    return (rdram[save + 0x28u + (static_cast<uint32_t>(id) >> 3)] >> (id & 7) & 1) != 0;
+}
+
+// The flag each person's own script sets once they have given an orb, by the person's id
+// (+0x00) and the orb's bit. The flag in the record beside each orb (+0x1C for bit 0x2, the
+// Factory's blueprints; +0x1E for 0x4, the Info Edge's memos; +0x20 and +0x22 for the other
+// two) is not it: that one is the orb flag, on while the person can offer the orb (Nico's
+// was on in Dah's save while his memo, flag 0x5A7, was never had). The pairing is in the
+// people's scripts on the disc; until a person has a line here they stay on the maps for as
+// long as their orb flag is on, as the world keeps their orb. The "[orb]" log line gives a
+// person's id and their four orb flags, to fill it in.
+struct GivenFlag
+{
+    int16_t person;
+    int32_t bit;
+    int16_t flag;
+};
+constexpr GivenFlag kGivenFlags[] = {
+    {-1, 0, -1}, // none known yet; never matches (no person's id is -1)
+};
+
+// A person's flags (+0x48) with only the orbs they can give now (Dah, 2026-12-12: hidden on
+// every map until then, and gone once given). The record's own orb bits are the game's own
+// answer: NpcDataRefreshConds (0x3EB930) clears them and sets one only while its orb flag
+// is on. The world keeps drawing the orb after it is given, so an orb whose given flag
+// (kGivenFlags) is on is taken off here.
 int32_t orbsLeft(const uint8_t *rdram, const uint8_t *person)
 {
     int32_t flags = 0;
     std::memcpy(&flags, person + kPersonFlags, sizeof(flags));
-    flags &= ~0x1E;
-    uint32_t save = 0u;
-    std::memcpy(&save, rdram + 0x004B8B30u + 0x10u, sizeof(save));
-    save &= 0x1FFFFFFFu;
-    for (int orb = 0; orb < 4 && save != 0u && save + 0x128u <= PS2_RAM_SIZE; ++orb)
+    int16_t id = -1;
+    std::memcpy(&id, person, sizeof(id));
+    for (const GivenFlag &given : kGivenFlags)
     {
-        int16_t id = -1;
-        std::memcpy(&id, person + 0x1Cu + orb * 2, sizeof(id));
-        if (id > 0 && id < 0x800 && (rdram[save + 0x28u + (id >> 3)] >> (id & 7) & 1) == 0)
-            flags |= 2 << orb;
+        if (given.person == id && (flags & given.bit) != 0 && saveFlag(rdram, given.flag))
+            flags &= ~given.bit;
     }
     return flags;
 }
@@ -904,7 +928,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
                 break;
             // As it is without the bits a pass may have lent it.
             const bool lent = record == g_lent;
-            const int32_t flags = orbsLeft(rdram, rdram + record);
+            const int32_t flags = lent ? g_lentFlags : orbsLeft(rdram, rdram + record);
             const int32_t kind = lent ? g_lentKind : static_cast<int16_t>(guestWord(rdram, record + kPersonKind) & 0xFFFFu);
             const bool seen = drawnInWorld(rdram, record);
             const bool here = ((lent ? g_lentShown : rdram[record + kPersonShown]) & 1u) != 0u;
@@ -1061,8 +1085,7 @@ uint32_t nextRevealed(uint8_t *rdram)
             const int32_t flags = orbsLeft(rdram, rdram + record);
             std::memcpy(&kind, rdram + record + kPersonKind, 2);
             const bool onMap = (kind & 6) && (flags & 1);
-            // An orb only of someone who is there now (+0x56 bit 0).
-            if (!onMap && ((flags & 0x1E) == 0 || (rdram[record + kPersonShown] & 1u) == 0u))
+            if (!onMap && (flags & 0x1E) == 0)
                 continue;
             if (std::find(g_passLive.begin(), g_passLive.end(), record) != g_passLive.end())
                 continue;
@@ -1292,14 +1315,14 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (!known && count < 32)
         {
             seen[count++] = person;
-            std::fprintf(stderr, "[orb] person %08X id %d kind %d flags %X left %X shown %u\n", person, personId(rdram, person), kind, flags,
-                         left & 0x1E, shown);
+            int16_t ids[4] = {};
+            std::memcpy(ids, rdram + person + 0x1Cu, sizeof(ids));
+            std::fprintf(stderr, "[orb] person %08X id %d kind %d flags %X left %X shown %u ids %X %X %X %X\n", person,
+                         personId(rdram, person), kind, flags, left & 0x1E, shown, ids[0] & 0xFFFF, ids[1] & 0xFFFF,
+                         ids[2] & 0xFFFF, ids[3] & 0xFFFF);
         }
     }
-    // One whose conditions aren't met isn't there, unless the world has drawn them (Silma) or
-    // they were when copied.
-    const bool there = (shown & 1) || g_passCopyShown || drawnInWorld(rdram, person);
-    if (there && orbColour(left, g_dot) && (!(kind & 6) || !(flags & 1) || !(shown & 1)))
+    if (orbColour(left, g_dot) && (!(kind & 6) || !(flags & 1) || !(shown & 1)))
     {
         g_lent = person;
         g_lentKind = kind;
