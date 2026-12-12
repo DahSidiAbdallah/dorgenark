@@ -108,6 +108,7 @@ namespace
 // and boot mode blocks (patch 0045 moved them from 0x01F00000-0x01F31000,
 // inside the game heap, where a CallRpc wrote into a file the game had
 // loaded there; issue #103). So:
+//   0x00020000..0x00070000  the transporters' autosave's heap (transporter_save.cpp)
 //   0x00080000..0x000CF000  runtime heap (EE kernel space, unused here)
 //   0x000CF000..0x00100000  runtime pools (kRpcPacketPoolBase and the rest)
 //   0x00528200..0x01F80000  game heap (EndOfHeap returns the end)

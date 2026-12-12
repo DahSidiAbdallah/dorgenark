@@ -65,6 +65,10 @@ constexpr uint32_t kSound = 2u;
 constexpr uint32_t kManagerBytes = 0x2000u;
 constexpr uint32_t kStackObjectBytes = 0x100u;
 constexpr uint32_t kHeapBytes = 0x50000u;
+// The heap's place: EE kernel space below the runtime's heap (main.cpp's layout), which
+// nothing here uses. The runtime's own heap, 316 KB since its pools moved in beside it
+// (2026-12-11), has no room for this one: transporters silently stopped saving.
+constexpr uint32_t kHeapPlace = 0x00020000u;
 constexpr uint32_t kIconInfoBytes = 0x80u;
 constexpr int kMaxSteps = 200000;
 constexpr float kShowSeconds = 2.5f;
@@ -664,7 +668,7 @@ void install(PS2Runtime &runtime)
     g_toldText = runtime.guestCalloc(1, kToldBytes);
     g_manager = runtime.guestCalloc(1, kManagerBytes, 64u);
     g_stack = runtime.guestCalloc(1, kStackObjectBytes, 64u);
-    g_heap = runtime.guestCalloc(1, kHeapBytes, 64u);
+    g_heap = kHeapPlace;
     if (g_manager == 0u || g_stack == 0u || g_heap == 0u || !loadIcon(runtime))
     {
         g_heap = 0u;
