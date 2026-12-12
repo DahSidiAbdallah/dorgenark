@@ -56,6 +56,8 @@ bool bountyLineShown();
 // The quarries of the area the party is in (the game thread's),
 // and the block the map is turned to: the chosen transporter's, -1 the party's own.
 const std::vector<rg::bountyplaces::Spot> &bountySpots();
+// The area they were found in (the party's location row, +0: the Factory 450), -1 none.
+int bountyArea();
 int viewedBlock();
 // The block of the area's transporter nearest a place (the picker's list, or one built
 // for the Teleport page), -1 if none; known says whether there are any.
