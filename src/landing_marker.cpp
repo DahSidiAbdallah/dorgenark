@@ -324,6 +324,7 @@ bool saving()
 }
 constexpr int kSavingFromRight = 140;
 constexpr int kSavingY = 24;
+constexpr int kNoteLetter = 10; // a letter's width, at most
 constexpr int kSavingShadow = 2;
 
 void plainLandingText(uint8_t *rdram)
@@ -510,8 +511,11 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             Draw &draw = g_draws[g_drawCount];
             const int shadow = layer == 0 ? kSavingShadow : 0;
             const uint8_t shade = layer == 0 ? 0x00u : 0xFFu;
-            // Under the button guide when it shows, lined up with it.
-            draw.x = static_cast<int>(view.sizeX) - (underGuide ? kFieldGuideFromRight : kSavingFromRight) + shadow;
+            // Under the button guide when it shows, lined up with it; further in when the
+            // words would run off the edge.
+            const int wide = (static_cast<int>(std::strlen(g_noteText)) + 3) * kNoteLetter;
+            draw.x = static_cast<int>(view.sizeX) -
+                     std::max(underGuide ? kFieldGuideFromRight : kSavingFromRight, wide) + shadow;
             draw.y = (underGuide ? kFieldGuideY + kFieldGuideLines * kGuideLine + kGuideLine / 2 : kSavingY) + shadow;
             draw.r = shade;
             draw.g = shade;
