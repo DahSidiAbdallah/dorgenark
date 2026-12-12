@@ -157,6 +157,15 @@ void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t motion = rg::companiontalk::motion(getRegU32(ctx, 4), getRegU32(ctx, 6));
     if (motion != getRegU32(ctx, 6))
     {
+        static const bool talkProbe = std::getenv("RG_TALK_AT") != nullptr;
+        if (talkProbe)
+            std::fprintf(stderr, "[talk] play %s from %06X flags %u\n",
+                         reinterpret_cast<const char *>(rdram + (getRegU32(ctx, 6) & 0x1FFFFFFFu)), ra, getRegU32(ctx, 7));
+        if (rg::companiontalk::motionHeld(rdram, getRegU32(ctx, 4)))
+        {
+            ctx->pc = ra;
+            return;
+        }
         ctx->r[6] = _mm_set_epi64x(0, motion);
     }
     if (g_snappy.load(std::memory_order_relaxed) && ra >= kLocoFirst && ra < kLocoLast && ctx->f[12] > 0.0f)

@@ -41,7 +41,7 @@ constexpr uint32_t kScene = 0x001F5BE0u, kSceneCamera = 0x001C3BC0u, kSceneCamer
 constexpr uint32_t kSetDir = 0x00213B30u, kPlayMotion = 0x00212590u;
 constexpr uint32_t kPartyAt = 0x00483820u;
 constexpr uint32_t kPartyCount = 0x18Cu, kPartyLeader = 0x18Eu, kPartyIds = 0x190u;
-constexpr uint32_t kCharaPos = 0x70u, kCharaUnit = 0x424u, kCharaModel = 0x3F4u;
+constexpr uint32_t kCharaPos = 0x70u, kCharaUnit = 0x424u, kCharaMotion = 0xA8Cu, kCharaModel = 0x3F4u;
 // The game's camera for the two (CameraTwoTargetFollow, a0 the camera) stands behind the
 // leader, who then hides a companion standing close, and drifts. While it is ours the view
 // is set here instead: over the leader's shoulder onto the speaker, glided to and back.
@@ -289,6 +289,8 @@ void end(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool here)
     g_closing = false;
     g_speaker = 0u;
     g_seen.store(0, std::memory_order_relaxed);
+    if (!here)
+        callGame(rdram, ctx, runtime, kMesClose, {});
     if (g_posed)
     {
         const uint32_t now = camera(rdram, ctx, runtime);
@@ -449,6 +451,12 @@ void frame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         face(rdram, ctx, runtime, g_leader, g_speaker);
         face(rdram, ctx, runtime, g_speaker, g_leader);
     }
+    static const bool probe = std::getenv("RG_TALK_AT") != nullptr;
+    if (probe && g_speaker != 0u)
+        std::fprintf(stderr, "[talk] %s frame %.2f gait %d a38 %d pos %.1f %.1f\n", gameText(rdram, g_speaker + kCharaMotion).c_str(),
+                     static_cast<double>(read<float>(rdram, g_speaker + 0x3FCu)), read<int16_t>(rdram, g_speaker + 0xA34u),
+                     read<int16_t>(rdram, g_speaker + 0xA38u), static_cast<double>(read<float>(rdram, g_speaker + kCharaPos)),
+                     static_cast<double>(read<float>(rdram, g_speaker + kCharaPos + 8u)));
     const auto on = now - g_since;
     const bool pressed = g_pressed;
     g_pressed = false;
@@ -495,6 +503,14 @@ void holdPad(uint8_t *report)
 uint32_t motion(uint32_t chara, uint32_t name)
 {
     return g_on && g_posed && chara == g_speaker && talking() ? g_block + kTalkAt : name;
+}
+
+bool motionHeld(const uint8_t *rdram, uint32_t chara)
+{
+    static const bool old = std::getenv("RG_TALK_OLD") != nullptr;
+    const uint32_t name = (chara & 0x1FFFFFFFu) + kCharaMotion;
+    return !old && g_on && g_posed && chara == g_speaker && talking() && name + sizeof(kTalkMotion) <= PS2_RAM_SIZE &&
+           std::memcmp(rdram + name, kTalkMotion, sizeof(kTalkMotion)) == 0;
 }
 
 } // namespace rg::companiontalk

@@ -38,4 +38,8 @@ void holdPad(uint8_t *report);
 // The motion a character is about to play (a guest string): the speaker's is their talk.
 uint32_t motion(uint32_t chara, uint32_t name);
 
+// The speaker is in their talk already: the game, which checks every frame that one standing
+// still is in the standing motion and starts it again if not, is not to start the talk over.
+bool motionHeld(const uint8_t *rdram, uint32_t chara);
+
 } // namespace rg::companiontalk
