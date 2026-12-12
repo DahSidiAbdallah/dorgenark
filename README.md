@@ -2,154 +2,119 @@
 
 # Dorgenark
 
-Built on [Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp), by victor-takai.
+Dorgenark is an unofficial PC port of **Rogue Galaxy**, the PlayStation 2 RPG
+by Level-5. It's a static recompilation, so the game runs natively on Windows
+without an emulator.
 
-**Rogue Galaxy** (Level-5 / SCE, PlayStation 2) as a native Windows game, with
-smoother play, 3D maps and a lot of small comforts the original never had.
+It is based on
+[Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp)
+by victor-takai.
 
-It is a static recompilation of the USA release (SCUS-97490)
-([how it works](docs/HOW-IT-WORKS.md)). You build it from your own disc image;
-**nothing of the game is included here**.
+**This project does not include any game files.** You need your own copy of
+the USA version (SCUS-97490) to play.
 
 <p align="center">
-  <img src="docs/images/salgin-plaza.jpg" width="49%" alt="Salgin in widescreen">
-  <img src="docs/images/battle.jpg" width="49%" alt="A battle in Salgin">
-  <img src="docs/images/menu-game.jpg" width="49%" alt="The launcher">
-  <img src="docs/images/map.jpg" width="49%" alt="The 3D map">
+  <img src="docs/images/salgin-plaza.jpg" width="49%" alt="Salgin">
+  <img src="docs/images/battle.jpg" width="49%" alt="A battle">
+  <img src="docs/images/salgin-above.jpg" width="49%" alt="Salgin from above">
+  <img src="docs/images/map.jpg" width="49%" alt="The map">
 </p>
 
-> **0.5.0 is a beta.** The game plays, but it is not finished: performance is
-> still being worked on, and some features are experimental. See
-> [what to expect](#what-to-expect).
+> **This is a beta.** Performance still needs work and you may run into bugs.
 
-## What it adds
+## Features
 
-**Picture and sound**
-- 60 fps, real widescreen, up to 8x resolution
-- [Texture packs](docs/TEXTURE_PACKS.md), PCSX2's included
-- Japanese voices and movies, from your own Japanese disc
-
-**Maps and travel**
-- Maps drawn in 3D, with new icons and clear stairs and doors
-- Fast travel between transporters, from the map
-- Quarry targets marked on the maps, and every hunting bounty's locations in
-  the Hunting Record
-
-**Moving and fighting**
-- Sprinting, smooth turning, instant starts and stops
-- New combo moves: a dash-in and a heavy finisher
-- A red lock-on ring, and the lock moves on after a kill
-- Controller vibration
-
-**Comfort**
-- A launcher in the game's own menu look, over the running game
-- Save anywhere, fast-forward, instant text, skippable long scenes
-- Factory Autobuild, and easier insect catching and care
-- Pages in the game's own Help menu explaining what is new
+- 60 FPS
+- Widescreen
+- Up to 8x internal resolution
+- Xbox, PlayStation and keyboard controls, with matching button prompts
+- Fast travel between transporters
+- 3D maps
+- Sprinting and smoother movement
+- Faster combat with new combo moves
+- Save anywhere
+- Fast-forward
+- Factory Autobuild
+- Adjustable encounter rate, EXP, money and item drops
+- [Texture pack](docs/TEXTURE_PACKS.md) support, including PCSX2 packs
+- Japanese voices (requires the Japanese disc)
 - RetroAchievements
 
-Almost all of it can be turned off, and the numbers (experience, money,
-encounters and so on) can be set to taste: [every option](docs/OPTIONS.md).
+Most of these can be changed or turned off in the settings. See the
+[full list of options](docs/OPTIONS.md).
 
-## What to expect
+## Known issues
 
-This is a beta (0.5.0). Please know before you install:
+- Some areas run slowly, especially at 5x resolution and above. Lowering the
+  resolution helps.
+- The game hasn't been tested from start to finish yet. Save often and use
+  more than one slot.
+- Roaming Battles and the French, German, Spanish and Italian texts are
+  experimental.
 
-- **Performance is not where it should be yet.** High resolutions (5x and up)
-  need a strong graphics card, and some places still slow down. Lower the
-  resolution first if it stutters.
-- **It has not been tested from start to finish.** Most testing covers the
-  early game. Save often, in more than one slot, and back up `disc\mc0` now
-  and then.
-- **Experimental**: Roaming Battles (off by default), the European texts, and
-  the Japanese Director's Cut battle options.
-- **Only the USA disc** (SCUS-97490) works.
-- **Windows only.** Other systems have not been tested.
-
-The full list of known problems is in the [CHANGELOG](CHANGELOG.md#known-issues).
-
-## Found a problem?
-
-Open an [issue](https://github.com/DahSidiAbdallah/dorgenark/issues) and say:
-
-1. where you were and what you were doing,
-2. what happened, with a screenshot if it shows (F12 takes one),
-3. your graphics card and the resolution you play at.
-
-Attach `build\last-run.log` (`build\last-run.prev.log` if you have started the
-game again since), or `install.log` if the install failed. Please never attach
-the disc image or files from the `disc` folder.
+If you find a bug, please
+[open an issue](https://github.com/DahSidiAbdallah/dorgenark/issues). Say where
+it happened and what you were doing, and attach `build\last-run.log` (or
+`install.log` if the install failed).
 
 ## Install (Windows)
 
-You need Windows 10 or 11 (64-bit), about 16 GB free, an internet
-connection and your own uncompressed `.iso` of Rogue Galaxy USA
-(SCUS-97490).
+You need:
 
-1. Download `Dorgenark-<version>.zip` from the [releases](https://github.com/DahSidiAbdallah/dorgenark/releases)
-   page (not "Source code").
+- Windows 10 or 11 (64-bit)
+- About 16 GB of free space
+- An internet connection
+- Your own `.iso` of Rogue Galaxy (USA)
+
+Then:
+
+1. Download `Dorgenark-<version>.zip` from the
+   [releases page](https://github.com/DahSidiAbdallah/dorgenark/releases).
 2. Extract it to a short path, such as `C:\`.
-3. Double-click `Install.bat` and choose your disc image.
-4. Wait about 20 minutes on a fast PC, up to an hour on a slower one.
-5. Play with `Dorgenark.exe`.
+3. Run `Install.bat` and choose your `.iso`.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Run `Dorgenark.exe` to play.
 
-To update later, double-click `Update.bat`. To carry the game to another PC,
-double-click `Make-Portable.bat` once it is installed. The copy holds your
-disc's files, so keep it for yourself.
+To update, run `Update.bat`. To copy the game to another PC, run
+`Make-Portable.bat`.
 
-The full guide, with the undub, the European texts, updating, saves from
-PCSX2 and uninstalling, is in [docs/INSTALL.md](docs/INSTALL.md).
+The [install guide](docs/INSTALL.md) covers everything else, including
+Japanese voices and moving your saves from PCSX2.
 
 ## Controls
 
-Keyboard or gamepad (PlayStation layout).
-
-| Pad | Keyboard |
+| Controller | Keyboard |
 |---|---|
 | Left stick | W A S D |
+| Right stick | I J K L |
 | D-pad | Arrow keys |
 | ✕ / ○ / ▢ / △ | X or Space / C or Backspace / Z / V |
 | L1 / R1 / L2 / R2 | Q / E / Left Shift / Right Shift |
 | L3 / R3 | R / F |
 | Start / Select | Enter / Tab |
-| Right stick | I J K L |
+| Start + Select: settings | F1 or Esc |
 
-F11 or Alt+Enter toggles fullscreen. F12 takes a screenshot.
+F11 switches to full screen and F12 takes a screenshot. All controls can be
+changed in the settings.
 
-### The launcher
+## Documentation
 
-**F1**, **Esc**, or **Start + Select** together on a controller shows and hides
-it, drawn over the game in the game's own menu look; the game keeps running
-behind it. Its pages hold the same settings as the game's own Settings screen
-(System > Settings, or Options on the title): a change in one shows in the
-other. Every option: [docs/OPTIONS.md](docs/OPTIONS.md).
-
-## More
-
-Every page, by who it is for: [docs/README.md](docs/README.md). The main
-ones:
-
-- [docs/INSTALL.md](docs/INSTALL.md): installing, the undub, the European
-  texts, updating
-- [CHANGELOG.md](CHANGELOG.md): each release, and its known issues
-- [docs/OPTIONS.md](docs/OPTIONS.md): every option
-- [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): the project in plain words
-- [docs/STATUS.md](docs/STATUS.md): where things stand, and the work log
-- [docs/BUILDING.md](docs/BUILDING.md): building by hand
-- [docs/HOOKS.md](docs/HOOKS.md): changing the game's behaviour
+- [Install guide](docs/INSTALL.md)
+- [Options](docs/OPTIONS.md)
+- [Changelog](CHANGELOG.md)
+- [How it works](docs/HOW-IT-WORKS.md)
+- [Building from source](docs/BUILDING.md)
 
 ## Legal
 
-This is a fan project, not affiliated with Sony or Level-5. Rogue Galaxy is a
-trademark of Sony Interactive Entertainment. You must own the game. No game data, BIOS or disc-derived files are part of
-this repository: `disc/` and disc images are gitignored and must never be
-committed.
+This is a fan project. It is not affiliated with or endorsed by Sony or
+Level-5, and it contains no game files. Rogue Galaxy is a trademark of Sony
+Interactive Entertainment.
 
 ## Credits
 
 - [Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp)
-  by victor-takai: the port this one is built on. Its whole history is kept
-  here.
+  by victor-takai, the project this one is based on.
 - The Deck Galaxy fork, for several fixes and features.
 - [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j, and the
   [fork](https://github.com/Sinan-Karakaya/PS2Recomp) by Sinan Karakaya.

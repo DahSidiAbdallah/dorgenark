@@ -2,80 +2,44 @@
 
 ## 0.5.0 (beta)
 
-The first release of Dorgenark, built on
+First release of Dorgenark, based on
 [Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp)
-0.2.0 by victor-takai. No game data is included.
+by victor-takai.
 
-**Requires:** Windows 10/11 (64-bit), about 16 GB free, and your own image of
-Rogue Galaxy (USA, SCUS-97490).
+You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
+`.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
 
 ### Install
 
-1. Download **Dorgenark-0.5.0.zip** (not "Source code").
-2. Extract it to a short folder, such as `C:\`.
-3. Run `Install.bat` and pick your disc image.
-4. Wait about 20 minutes on a fast PC (up to an hour on a slower one), then
-   play with `Dorgenark.exe`.
-
-### Known issues
-
-- Performance is still being worked on. High resolutions (5x and up) need a
-  strong graphics card, and some places slow down.
-- The whole game has not been tested from start to finish.
-- Roaming Battles is experimental and off by default.
-- The European texts are experimental.
+1. Download **Dorgenark-0.5.0.zip** below (not "Source code").
+2. Extract it to a short path, such as `C:\`.
+3. Run `Install.bat` and choose your `.iso`.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Run `Dorgenark.exe` to play.
 
 ### New
 
-- Maps in 3D, with new icons, stairs and doors drawn clearly, and quarry
-  targets marked.
-- Fast travel between transporters, from the map.
-- Sprinting, smooth turning, instant starts and stops, and arcing jumps.
-- Quicker attacks, with a dash-in and a heavy finisher; a red lock-on ring,
-  and the lock moves on after a kill.
-- Factory Autobuild places a plan's machines and conveyors for you.
-- The Hunting Record lists where the selected bounty is found.
-- New pages in the game's Help menu explain all this.
-- The frame counter, messages and pause sign match the game's menus.
-- The launcher shows the buttons of the controller you used last, Xbox or
-  PlayStation.
-- `Make-Portable.bat` makes a copy for another PC.
-- The name is Dorgenark, with a logo of its own; the program to start is
-  `Dorgenark.exe`.
-- A new launcher in the game's own menu look, its pictures and letters read
-  from your disc: F1, Esc or Start + Select, over the running game. It and the
-  game's Settings show one list and share their values, the game's own ten
-  settings included. Esc no longer works as Circle; Backspace does.
-- What the Japanese Director's Cut changed in battles, which the US
-  release did not get, as three options (Game, off by default, from the
-  next start):
-  - Director's Cut balance: smaller groups of enemies, more money from
-    many of them, the Rosencaster and Starship Factory enemies weaker, the
-    Area Masters stronger, bosses never knocked down;
-  - Director's Cut enemy behavior: the enemies' attacks and AI;
-  - Director's Cut party AI: allies low on health fall back and guard.
-  All of it comes from your own Japanese Director's Cut disc:
-  `Install-Undub.bat` reads it. With the undub already installed, the
-  update reads it from the image it came from, if that is still where it
-  was; otherwise run `Install-Undub.bat` again (the voices it copied stay).
-- European texts (experimental): the menus, scenes and battles in French,
-  German, Spanish or Italian, from your own European disc (F1 > Settings >
-  Language > Text, from the next start). Run `Install-European.bat` first
-  and pick the disc image. The options on the game's own Settings screen
-  are named in that language too. The voices stay as they are. Played in
-  Spanish and tested in all four up to the first scenes; the rest of the
-  story has not been seen in them yet.
+- Fast travel between transporters
+- 3D maps with new icons
+- Quarry locations on the map, and bounty locations in the Hunting Record
+- Sprinting and smoother movement
+- Faster attacks and two new combo moves
+- Improved lock-on
+- Factory Autobuild
+- Controller vibration
+- Japanese Director's Cut battle changes, as options (requires the Japanese
+  Director's Cut disc)
+- French, German, Spanish and Italian text (experimental, requires the
+  European disc)
+- New settings menu (F1, Esc or Start + Select)
+- New pages in the Help menu for the added features
+- `Make-Portable.bat` to copy the game to another PC
 
-### Changed
+### Known issues
 
-- The options set against the game's own (encounter rate, experience,
-  money, item drops, weapon growth, shop prices, action gauge, camera and
-  draw distance, minimap and compass size) show as multipliers, 1.0x for
-  the game's, instead of percentages. What you set stays as it was.
-- On the game's Settings screen, the numbers' buttons read - and +
-  instead of Low and High.
-- Fast Revelation Flow is gone: the Revelation Flow plays at the
-  console's pace again.
+- Some areas run slowly, especially at 5x resolution and above.
+- The game hasn't been tested from start to finish yet.
+- Roaming Battles is experimental and off by default.
 
 ## 0.2.0 (pre-release)
 

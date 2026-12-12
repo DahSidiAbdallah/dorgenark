@@ -8,8 +8,7 @@ Writes build/release/Dorgenark-<version>-notes.md, for
 wrapped by hand, and GitHub's release page keeps every single newline as a
 break, so the lines of a paragraph or list item are joined. Relative links
 become links into the repository at the version's tag (v<version>), so they
-keep pointing at what that release shipped, and the F1 menu's picture goes
-on top, as on the README. Run it on the tagged CHANGELOG:
+keep pointing at what that release shipped, and a picture goes on top. Run it on the tagged CHANGELOG:
 `git show v<version>:CHANGELOG.md > FILE` and `--changelog FILE`.
 """
 
@@ -23,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "https://github.com/DahSidiAbdallah/dorgenark"
 RAW = "https://raw.githubusercontent.com/DahSidiAbdallah/dorgenark"
-PICTURE = "docs/images/menu-game.jpg"
+PICTURE = "docs/images/battle.jpg"
 
 
 def section(text: str, version: str) -> list[str]:
@@ -70,7 +69,7 @@ def main() -> int:
     text = args.changelog.read_text(encoding="utf-8")
     body = absolute_links(unwrap(section(text, args.version)), tag)
     picture = (f'<p align="center"><img src="{RAW}/{tag}/{PICTURE}" '
-               f'width="70%" alt="The launcher"></p>\n\n')
+               f'width="70%" alt="Dorgenark"></p>\n\n')
     out = args.out or ROOT / "build" / "release" / f"Dorgenark-{args.version}-notes.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(picture + body, encoding="utf-8", newline="\n")
