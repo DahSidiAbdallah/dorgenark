@@ -286,7 +286,9 @@ void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
             Spot spot;
             // The game's own bit says the circle is there (for a quarry's: its sheet held, the
             // beast not hunted yet), so it is marked whatever else; a quarry's also gets its
-            // line under the full map.
+            // line under the full map. But the game keeps a quarry's circle up for a while
+            // after its beast is beaten (Dah, 2026-12-12: the "?" stayed on the maps after the
+            // kill), so one whose kills are counted is taken off here.
             if (wanted != wantedList().end() && hunter)
             {
                 const uint32_t defeated =
@@ -297,7 +299,9 @@ void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
                 bounty.need = wanted->kills;
                 bounty.name = monsterName(rdram, ctx, runtime, bounty.monster);
                 bounty.area = sheetPlace(id);
-                if (!bounty.name.empty() && bounty.have < bounty.need)
+                if (bounty.have >= bounty.need)
+                    continue;
+                if (!bounty.name.empty())
                     spot.bounties.push_back(bounty);
             }
             const uint32_t node = call(rdram, ctx, runtime, kFindNode, map, get<uint32_t>(rdram, object + 4u));
