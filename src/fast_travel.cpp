@@ -683,12 +683,29 @@ void funcPointGetPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
 }
 
+// Once a field frame: the circles looked up again when the place changes, the field comes
+// back, or ten seconds have passed.
+void refreshBounties(uint8_t *rdram, R5900Context *ctx, std::chrono::steady_clock::time_point now)
+{
+    const uint32_t place = rg::bountyplaces::place(rdram, ctx, g_runtime);
+    if (place != g_spotsPlace || now - g_lastFieldFrame > std::chrono::milliseconds(200) ||
+        now - g_spotsFound > std::chrono::seconds(10))
+    {
+        g_spotsPlace = place;
+        findBounties(rdram, ctx);
+    }
+    g_lastFieldFrame = now;
+}
+
 void padIsTriggered(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t returnPc = getRegU32(ctx, 31);
     g_padIsTriggered(rdram, ctx, runtime);
     if (!g_enabled.load(std::memory_order_relaxed))
     {
+        // The maps' "?" circles are looked up all the same: they are not fast travel's.
+        if (returnPc == kFieldSelectReturn)
+            refreshBounties(rdram, ctx, std::chrono::steady_clock::now());
         return;
     }
     if (returnPc == kFieldSelectReturn)
@@ -708,14 +725,7 @@ void padIsTriggered(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             callGuest(rdram, ctx, kScreenFadeIn, static_cast<int32_t>(scene), 15);
             std::fprintf(stderr, "[fast-travel] arrived: fade in\n");
         }
-        const uint32_t place = rg::bountyplaces::place(rdram, ctx, g_runtime);
-        if (place != g_spotsPlace || now - g_lastFieldFrame > std::chrono::milliseconds(200) ||
-            now - g_spotsFound > std::chrono::seconds(10))
-        {
-            g_spotsPlace = place;
-            findBounties(rdram, ctx);
-        }
-        g_lastFieldFrame = now;
+        refreshBounties(rdram, ctx, now);
     }
     else if (returnPc == kFullMapCloseReturn && getRegU32(ctx, 4) == kPad1)
     {
