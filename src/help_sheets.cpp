@@ -1,5 +1,6 @@
 #include "help_sheets.h"
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -51,7 +52,12 @@ constexpr Sheet kSheets[] = {
     {2, "HELPSHEET_DATA\t63, 207, 2, 350, 400, \"Lock-On Upgrades\", \"?/hb902%d_?.img\", \"hb902%d\";\r\n"},
     {3, "HELPSHEET_DATA\t64, 501, 3, 350, 400, \"Saving and Fast Travel\", \"?/hb903%d_?.img\", \"hb903%d\";\r\n"},
     {2, "HELPSHEET_DATA\t65, 208, 2, 350, 400, \"Sprinting and Walking\", \"?/hb904%d_?.img\", \"hb904%d\";\r\n"},
-    {4, "HELPSHEET_DATA\t66, 506, 4, 350, 400, \"Map Upgrades\", \"?/hb905%d_?.img\", \"hb905%d\";\r\n"},
+    {6, "HELPSHEET_DATA\t66, 506, 6, 350, 400, \"Map Upgrades\", \"?/hb905%d_?.img\", \"hb905%d\";\r\n"},
+    {3, "HELPSHEET_DATA\t67, 507, 3, 350, 400, \"Factory Autobuild\", \"?/hb906%d_?.img\", \"hb906%d\";\r\n"},
+    {3, "HELPSHEET_DATA\t68, 209, 3, 350, 400, \"Battle Helpers\", \"?/hb907%d_?.img\", \"hb907%d\";\r\n"},
+    {2, "HELPSHEET_DATA\t69, 508, 2, 350, 400, \"Finding Your Way\", \"?/hb908%d_?.img\", \"hb908%d\";\r\n"},
+    {4, "HELPSHEET_DATA\t70, 509, 4, 350, 400, \"Items and Equipment\", \"?/hb909%d_?.img\", \"hb909%d\";\r\n"},
+    {2, "HELPSHEET_DATA\t71, 510, 2, 350, 400, \"Easier Insectors\", \"?/hb90a%d_?.img\", \"hb90a%d\";\r\n"},
 };
 constexpr int kMaxPages = 10;
 
@@ -75,7 +81,7 @@ bool sheetReady(size_t sheet)
 std::filesystem::path picturePath(size_t sheet, size_t page)
 {
     char name[32];
-    std::snprintf(name, sizeof(name), "hb90%zu%zu_en.img", sheet, page);
+    std::snprintf(name, sizeof(name), "hb90%zx%zu_en.img", sheet, page);
     return PS2Runtime::getIoPaths().cdRoot / "HELP" / name;
 }
 
@@ -150,9 +156,9 @@ void request(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         char *name = reinterpret_cast<char *>(rdram + path);
         g_pending = -1;
         // "hb90" and two digits: the sheet and the page.
-        if (char *at = std::strstr(name, "hb90"); at && at[4] >= '0' && at[4] <= '9' && at[5] >= '0' && at[5] <= '9')
+        if (char *at = std::strstr(name, "hb90"); at && std::isxdigit(static_cast<unsigned char>(at[4])) && at[5] >= '0' && at[5] <= '9')
         {
-            const size_t index = static_cast<size_t>(at[4] - '0') * kMaxPages + static_cast<size_t>(at[5] - '0');
+            const size_t index = static_cast<size_t>(at[4] <= '9' ? at[4] - '0' : (at[4] | 0x20) - 'a' + 10) * kMaxPages + static_cast<size_t>(at[5] - '0');
             if (index < g_pictures.size() && !g_pictures[index].empty())
             {
                 std::memcpy(at, kStandIn, 6);

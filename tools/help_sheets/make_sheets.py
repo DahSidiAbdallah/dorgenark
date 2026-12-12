@@ -29,8 +29,9 @@ TEMPLATE = 'hb0080'
 # Each sheet: its title and pages; each page its caption in the oval, the green lines
 # and its scene: a part of one of the game's own sheets that shows the topic, cropped
 # clear of that sheet's words. Lines are parted by |. Buttons are written {X} (Cross),
-# {O} (Circle), {UP}, {LR} (the d-pad's left and right) and by name ({R2}, {START}), drawn as the game's sheets draw them.
-# Page n of sheet k is the picture hb90kn. Keep in step with src/help_sheets.cpp.
+# {O} (Circle), {S} (Square), {T} (Triangle), {UP}, {LR} (the d-pad's left and right) and by name ({R2}, {START}), drawn as the game's sheets draw them.
+# A page whose scene is a list is the map marks' legend: a mark, then what it means.
+# Page n of sheet k is the picture hb90kn (k 10 and up: a, b, ...). Keep in step with src/help_sheets.cpp.
 SHEETS = [
     ('More Combos', [
         ('After the 2nd hit, push toward|your target and press {X}!',
@@ -76,6 +77,14 @@ SHEETS = [
          ('hb0330', (72, 97, 205, 210))),  # Interplanetary Travel: on the move
     ]),
     ('Map Upgrades', [
+        ('What the marks on|your maps mean (1)',
+         'The small map in the corner|uses the same marks.',
+         ['ring', 'Transporter', 'chest', 'Chest', 'shop', 'Shop', 'star', 'Your goal, on this floor',
+          'blue star', 'Your goal, on another floor', 'stairs', 'Stairs']),
+        ('What the marks on|your maps mean (2)',
+         'Talk to the people with orbs,|and hunt down the targets.',
+         ['orange orb', 'Has Factory blueprints', 'blue orb', 'Updates your Info Edge',
+          'red target', 'Bounty', 'gold target', 'Special target']),
         ('People with an orb above them|always show on your maps!',
          'Blue orbs tell you something new;|orange orbs hold Factory blueprints.',
          ('hb0560', (72, 165, 440, 290))),  # Those with Important Info
@@ -88,6 +97,58 @@ SHEETS = [
         ('Red targets on your maps show|where your bounties are!',
          "You need a Hunter's License. Gold targets|are the special ones that wait for you.",
          ('hb0510', (72, 240, 440, 374))),  # Player Bonus (1): a fight
+    ]),
+    ('Factory Autobuild', [
+        ('Pick a plan, and its factory|is built for you!',
+         'Machines, conveyors, power and materials,|all in place. Then choose Run.',
+         ('hb0522', (72, 160, 440, 284))),  # Let's Use the Factory (3): a machine
+        ('An empty table means a|material is missing!',
+         'The rest still goes up. Find what is|missing, then pick the plan again.',
+         ('hb0521', (72, 160, 440, 308))),  # Let's Use the Factory (2)
+        ('Rather build it yourself?|Press {S} in the Factory menu!',
+         'That turns Autobuild off, and on again.|You can change what it built, too.',
+         ('hb0520', (76, 100, 180, 215))),  # Let's Use the Factory (1)
+    ]),
+    ('Battle Helpers', [
+        ('Your gun now reloads|by itself, and fast!',
+         'It has a gauge of its own: shooting no|longer uses up your Action Gauge.',
+         ('hb0150', (72, 166, 440, 278))),  # Gun Attacks
+        ('No damage? The message|window tells you what to try!',
+         'Some enemies must be hit from a jump,|or with a charged attack.',
+         ('hb0200', (72, 97, 440, 242))),  # Challenge Battles (1): big enemies
+        ('In the air, an arrow shows|where you will land!',
+         'It helps with jumps from ledge to ledge,|and when you attack from above.',
+         ('hb0050', (290, 225, 440, 340))),  # Jumping Slashes
+    ]),
+    ('Finding Your Way', [
+        ('An arrow and a distance|lead you to your goal!',
+         'Off the screen, the arrow sits at|the edge and points the way.',
+         ('hb0100', (72, 97, 202, 198))),  # Next-Episode Markers (1)
+        ('Cannot travel yet?|A companion tells you why!',
+         'Press {X} to close what they say.',
+         ('hb0330', (72, 97, 205, 210))),  # Interplanetary Travel
+    ]),
+    ('Items and Equipment', [
+        ('In the main menu, {S} on the|equipment slots wears the best!',
+         'Choosing a slot goes straight to|its list, the strongest first.',
+         ('hb0131', (72, 97, 440, 250))),  # Changing Equipment (2)
+        ('In Items, mark several|at once with {S}!',
+         '{X} puts them where the cursor is;|{R2} sends them to the Item Storage.',
+         ('hb0131', (72, 97, 440, 250))),
+        ("Press {T} on Toady's screen|to open the Almanac!",
+         'It shows every weapon you can make.|{X} on one picks its two weapons for you.',
+         ('hb0120', (78, 99, 186, 222))),  # Weapon Synthesis (1): Toady
+        ('The Revelation Flow now|uses your Item Storage too!',
+         'You can place an item there|without fetching it first.',
+         ('hb0190', (72, 97, 440, 236))),  # Burning Strike (1): the chart
+    ]),
+    ('Easier Insectors', [
+        ('Feed your Insectors|whenever you like!',
+         'No wait between meals, and feeding or|combining no longer shortens their life.',
+         ('hb0250', (72, 97, 222, 190))),  # Watch Your Insector's Status
+        ('The game tells you when|a trap has caught something!',
+         'And if a spot cannot take a trap,|it tells you why.',
+         ('hb0210', (72, 97, 196, 190))),  # Insector Traps
     ]),
 ]
 
@@ -181,12 +242,17 @@ ICON = 20
 def draw_icon(draw, x, y, token):
     """A button as the game's sheets draw one, its left edge at x, centred on y."""
     box = (x, y - ICON // 2, x + ICON, y + ICON // 2)
-    if token in ('X', 'O'):
+    if token in ('X', 'O', 'S', 'T'):
         draw.ellipse(box, fill=(40, 40, 48, 255), outline=(200, 200, 210, 255), width=2)
         cx, cy, r = x + ICON / 2, y, ICON * 0.26
         if token == 'O':
             draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(235, 70, 70, 255), width=2)
-        elif token == 'X':
+        elif token == 'S':
+            draw.rectangle((cx - r, cy - r, cx + r, cy + r), outline=(240, 130, 200, 255), width=2)
+        elif token == 'T':
+            draw.polygon((cx, cy - r - 1, cx + r + 1, cy + r - 1, cx - r - 1, cy + r - 1),
+                         outline=(90, 220, 160, 255), width=2)
+        else:
             draw.line((cx - r, cy - r, cx + r, cy + r), fill=(110, 160, 255, 255), width=2)
             draw.line((cx - r, cy + r, cx + r, cy - r), fill=(110, 160, 255, 255), width=2)
         return ICON
@@ -215,7 +281,7 @@ def draw_icon(draw, x, y, token):
 
 
 def button_width(token):
-    return ICON if token in ('X', 'O', 'UP', 'LR') else max(ICON + 10, 8 + 7 * len(token))
+    return ICON if token in ('X', 'O', 'S', 'T', 'UP', 'LR') else max(ICON + 10, 8 + 7 * len(token))
 
 
 def pieces(line):
@@ -257,6 +323,43 @@ def sheet_picture(disc, name):
     return decode(im3_pictures(pack)[name.encode()])
 
 
+# The map marks, where they stand on the port's own icon sheet (tools/map_icons, 8 times
+# the game's size) and the colour the game side gives the light ones (square_minimap.cpp).
+MARKS = {
+    'ring': ((0, 0, 144, 144), None), 'chest': ((416, 4, 484, 66), None), 'shop': ((10, 396, 102, 512), None),
+    'star': ((4, 150, 124, 262), None), 'blue star': ((4, 278, 124, 390), None),
+    'stairs': ((132, 296, 222, 380), None),
+    'orange orb': ((128, 398, 240, 512), (255, 148, 16)), 'blue orb': ((128, 398, 240, 512), (40, 152, 240)),
+    'red target': ((254, 398, 370, 512), (255, 70, 60)), 'gold target': ((254, 398, 370, 512), (255, 200, 40)),
+}
+
+
+def legend(marks):
+    """The scene of a legend page: each mark beside its meaning, in two columns or one."""
+    sheet = Image.open(Path(__file__).resolve().parents[2] / 'textures/map-icons/icons.png').convert('RGBA')
+    width, height = SCENE[2] - SCENE[0], SCENE[3] - SCENE[1]
+    img = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    pairs = list(zip(marks[::2], marks[1::2]))
+    step = height // len(pairs)
+    for k, (mark, words) in enumerate(pairs):
+        box, tint = MARKS[mark]
+        icon = sheet.crop(box)
+        if tint:
+            # A ball keeps its white shine; a target takes the colour whole.
+            shine = 250 if mark.endswith('orb') else 256
+            icon.putdata([(r, g, b, a) if r > shine and b > shine else
+                          (*(min(255, c * t // (190 if shine == 250 else 255)) for c, t in zip((r, g, b), tint)), a)
+                          for r, g, b, a in icon.getdata()])
+        size = step - 1
+        icon = icon.resize((round(icon.width * size / icon.height), size), Image.LANCZOS)
+        y = k * step + step // 2
+        img.alpha_composite(icon, (84 - icon.width // 2, y - size // 2))
+        draw.text((112, y), words, font=font(16), fill=(240, 240, 240, 255), anchor='lm',
+                  stroke_width=2, stroke_fill=(20, 20, 30, 255))
+    return img
+
+
 def make(base, title, page, pages, caption, lines, scene):
     img = base.copy()
     # The scene: the old one cleared to the panel's colour, the topic's picture fitted in.
@@ -292,9 +395,9 @@ def main():
     out_dir = folder / 'HELP'
     out_dir.mkdir(exist_ok=True)
     for k, (title, pages) in enumerate(SHEETS):
-        for n, (caption, lines, (source, box)) in enumerate(pages):
-            tex = 'hb90%d%d' % (k, n)
-            scene = sheet_picture(disc, source).crop(box)
+        for n, (caption, lines, source) in enumerate(pages):
+            tex = 'hb90%s%d' % ('0123456789abcdef'[k], n)
+            scene = legend(source) if isinstance(source, list) else sheet_picture(disc, source[0]).crop(source[1])
             page = encode(make(base, title, n, len(pages), caption, lines, scene), tim)
             out = bytearray(pack)
             out[tim_at:tim_at + len(page)] = page
