@@ -555,6 +555,8 @@ std::atomic<unsigned> g_f7Presses{0u};
 std::atomic<unsigned> g_f8Presses{0u};
 // F6 turns the free camera on or off.
 std::atomic<unsigned> g_f6Presses{0u};
+// F5 drops a glitch mark in the watchdog report.
+std::atomic<unsigned> g_f5Presses{0u};
 // The longest gap between two pump() calls since the stats line last printed
 // it. The presenter loop calls pump several times a frame, so this is not the
 // frame time (the backend's "longest frame" is) but the longest the main
@@ -594,6 +596,10 @@ bool SDLCALL countMarkKeys(void *, SDL_Event *event)
             // Not while the menu waits for a key to bind, which F6 is not
             // (ui_overlay.cpp's reservedKey).
             g_f6Presses.fetch_add(1u, std::memory_order_relaxed);
+        }
+        else if (event->key.scancode == SDL_SCANCODE_F5 && !(g_menu && g_menu->capturingBinding()))
+        {
+            g_f5Presses.fetch_add(1u, std::memory_order_relaxed);
         }
     }
     return true;
@@ -728,6 +734,24 @@ bool pump(void *userData)
     {
         std::fprintf(stderr, "[mark] F10: stall report requested\n");
         debug::requestStallReport();
+    }
+    // F5 drops a glitch mark in the watchdog's report (time, place, what is on screen),
+    // with a screenshot as F12 takes, and a line in the log next to the [gfx] lines.
+    for (unsigned n = g_f5Presses.exchange(0u, std::memory_order_relaxed); n > 0u; --n)
+    {
+        if (rg::watchdog::markGlitch(g_menu != nullptr))
+        {
+            std::fprintf(stderr, "[mark] F5: glitch marked\n");
+            if (g_menu)
+            {
+                g_menu->takeScreenshot(false);
+            }
+            rg::landingmarker::showNote("Glitch marked (F5)", 2.0f);
+        }
+        else
+        {
+            rg::landingmarker::showNote("The watchdog is off: F5 marks nothing", 2.0f);
+        }
     }
     if (g_f6Presses.exchange(0u, std::memory_order_relaxed) % 2u != 0u)
     {

@@ -10,6 +10,7 @@
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
+#include "watchdog.h"
 
 namespace rg::skipabilityscene
 {
@@ -144,6 +145,8 @@ void afterAbilityModeRun(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t)
 void abilityModeRun(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_phase100Waiting.store(false, std::memory_order_relaxed);
+    // For the watchdog's frame-rate dips: an ability is on screen (it only reads this).
+    rg::watchdog::noteAbility();
     rg::hooks::callThen(g_originalAbilityModeRun, rdram, ctx, runtime, &afterAbilityModeRun, 0u);
 }
 
