@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <istream>
 #include <ostream>
@@ -107,6 +108,139 @@ inline std::string orbReport(const uint8_t *rdram, const uint8_t *person)
                 "): " + kStates[static_cast<int>(state)];
     }
     return text;
+}
+
+// Orbs Dah has taken (Dah, 2026-12-13: a person leaves our maps once talked to and the
+// Info Edge memo or blueprint received, or once the game no longer offers the orb; the orb
+// over their head is left to the game). Which save flag a person's script turns on when it
+// gives the orb is not in their record, so it is learned: a save flag the game turns on
+// while the party leader stands within kTalkReach of an orb person (the nearest one) is that
+// person's, kept in orbs-taken.txt with the orbs they offered then. Those orbs are off our
+// maps while that flag is on in the save being played, so loading an earlier save brings
+// them back. The person's own orb flags (on while they can offer it) are never learned.
+struct TakenOrb
+{
+    int16_t person;
+    int16_t flag;
+    int32_t orbs; // the orb bits (0x2..0x10) they offered when the flag was turned on
+};
+constexpr float kTalkReach = 400.0f; // about 2 m across (the bounty sheets: 3000 is 15 m)
+constexpr float kTalkRise = 200.0f;  // and 1 m up or down
+constexpr size_t kTakenMost = 1024u, kTakenPerPerson = 4u;
+
+inline int16_t personIdOf(const uint8_t *person)
+{
+    int16_t id = 0;
+    std::memcpy(&id, person, sizeof(id));
+    return id;
+}
+
+// The orbs of this person Dah has taken, in the save being played.
+inline int32_t takenOrbs(const uint8_t *rdram, int16_t person, const std::vector<TakenOrb> &taken)
+{
+    int32_t bits = 0;
+    for (const TakenOrb &orb : taken)
+        if (orb.person == person && saveFlag(rdram, orb.flag))
+            bits |= orb.orbs & kOrbBits;
+    return bits;
+}
+
+// A person's flags for our maps: the orbs the game offers now, less those taken.
+inline int32_t orbsOnMaps(const uint8_t *rdram, const uint8_t *person, const std::vector<TakenOrb> &taken)
+{
+    const int32_t flags = orbsLeft(person);
+    if ((flags & kOrbBits) == 0 || taken.empty())
+        return flags;
+    return flags & ~takenOrbs(rdram, personIdOf(person), taken);
+}
+
+// Someone the leader may be talking to: an orb person and where their record puts them.
+struct Nearby
+{
+    int16_t person;
+    int32_t orbs;
+    float place[3];
+};
+
+// The nearest one within reach of the leader (`at`), or -1.
+inline int nearestTalk(const std::vector<Nearby> &people, const float (&at)[3])
+{
+    int best = -1;
+    float bestApart = kTalkReach * kTalkReach;
+    for (size_t i = 0; i < people.size(); ++i)
+    {
+        const Nearby &one = people[i];
+        if (one.person <= 0 || (one.orbs & kOrbBits) == 0)
+            continue;
+        const float dx = one.place[0] - at[0], dy = one.place[1] - at[1], dz = one.place[2] - at[2];
+        const float apart = dx * dx + dz * dz;
+        if (dy > kTalkRise || dy < -kTalkRise || !(apart <= bestApart))
+            continue;
+        bestApart = apart;
+        best = static_cast<int>(i);
+    }
+    return best;
+}
+
+// Learns that `flag`, just turned on, is `person`'s orb taken (the person's record beside it,
+// for its own orb flags). False when it is not learned: an odd id, one of the person's own
+// orb flags, already known, or no room.
+inline bool learnTaken(std::vector<TakenOrb> &taken, const uint8_t *person, int16_t flag)
+{
+    const int16_t id = personIdOf(person);
+    const int32_t orbs = orbsLeft(person) & kOrbBits;
+    if (id <= 0 || flag <= 0 || flag >= 0x800 || orbs == 0 || taken.size() >= kTakenMost)
+        return false;
+    for (int orb = 0; orb < 4; ++orb)
+        if (orbFlag(person, orb) == flag)
+            return false;
+    size_t mine = 0u;
+    for (TakenOrb &known : taken)
+    {
+        if (known.person != id)
+            continue;
+        if (known.flag == flag)
+        {
+            known.orbs |= orbs;
+            return false;
+        }
+        ++mine;
+    }
+    if (mine >= kTakenPerPerson)
+        return false;
+    taken.push_back({id, flag, orbs});
+    return true;
+}
+
+// orbs-taken.txt: one "person flag orbs" line each, the flag and orbs in hex ("22234 1A3 4").
+inline void readTaken(std::istream &in, std::vector<TakenOrb> &taken)
+{
+    std::string line;
+    while (taken.size() < kTakenMost && std::getline(in, line))
+    {
+        long person = 0;
+        unsigned long flag = 0, orbs = 0;
+        char rest = 0;
+        if (std::sscanf(line.c_str(), "%ld %lx %lx %c", &person, &flag, &orbs, &rest) != 3 || person <= 0 ||
+            person > 0x7FFF || flag == 0 || flag >= 0x800 || (orbs & static_cast<unsigned long>(kOrbBits)) == 0 ||
+            (orbs & ~static_cast<unsigned long>(kOrbBits)) != 0)
+            continue;
+        const TakenOrb orb{static_cast<int16_t>(person), static_cast<int16_t>(flag), static_cast<int32_t>(orbs)};
+        if (std::none_of(taken.begin(), taken.end(),
+                         [&](const TakenOrb &known) { return known.person == orb.person && known.flag == orb.flag; }))
+            taken.push_back(orb);
+    }
+}
+
+inline void writeTaken(std::ostream &out, const std::vector<TakenOrb> &taken)
+{
+    char line[32];
+    for (const TakenOrb &orb : taken)
+    {
+        std::snprintf(line, sizeof(line), "%d %X %X\n", orb.person, static_cast<unsigned>(orb.flag),
+                      static_cast<unsigned>(orb.orbs));
+        out << line;
+    }
 }
 
 // The orb's colour, as NpcObjDrawIcons picks it (the last bit wins).
