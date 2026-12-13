@@ -7,6 +7,7 @@
     python setup.py director-cut-balance --iso "Rogue Galaxy - Director's Cut (Japan).iso" [--disc disc]
     python setup.py extract-european --iso "Rogue Galaxy (Europe).iso" [--disc disc] [--languages fr de es it]
     python setup.py info     [--disc disc]
+    python setup.py story-texts [--disc disc] [--out story-texts.txt]
     python setup.py overlays  [--disc disc] [--out build/overlays]
     python setup.py check     [--disc disc]
     python setup.py recompile [--disc disc] [--recomp path/to/ps2_recomp]
@@ -426,6 +427,20 @@ def cmd_info(args: argparse.Namespace) -> int:
     for p in problems:
         print("PROBLEM:", p)
     return 1 if problems else 0
+
+
+def cmd_story_texts(args: argparse.Namespace) -> int:
+    from disc import story_texts
+
+    tried = [Path(args.disc)] if args.disc else [ROOT / "disc", ROOT.parent / "disc"]
+    disc = story_texts.find_disc(tried)
+    if disc is None:
+        sys.exit("No extracted disc (DATA0_0.HD6) in " + " or ".join(str(t) for t in tried) + "; give its folder with --disc")
+    lines = story_texts.dump(disc, load_hashes(args.version)["elf"])
+    out = Path(args.out)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{len(lines)} lines from {disc} written to {out.resolve()}")
+    return 0
 
 
 def cmd_make_hashes(args: argparse.Namespace) -> int:
@@ -1049,6 +1064,11 @@ def main() -> int:
     p = sub.add_parser("info", help="print SYSTEM.CNF and the MWo3 overlay table")
     p.add_argument("--disc", default=str(ROOT / "disc"))
     p.set_defaults(func=cmd_info)
+
+    p = sub.add_parser("story-texts", help="write the game's loading recaps and story goals to a text file (read-only)")
+    p.add_argument("--disc", help="the extracted disc (default: disc beside setup.py, or one folder up)")
+    p.add_argument("--out", default="story-texts.txt")
+    p.set_defaults(func=cmd_story_texts)
 
     p = sub.add_parser("overlays", help="wrap each code overlay as an ELF for ps2_recomp")
     p.add_argument("--disc", default=str(ROOT / "disc"))
