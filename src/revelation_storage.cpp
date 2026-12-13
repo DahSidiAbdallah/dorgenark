@@ -10,7 +10,6 @@
 #include <smmintrin.h>
 
 #include "game_call.h"
-#include "landing_marker.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -107,91 +106,22 @@ void widen(R5900Context *ctx)
     }
 }
 
-// [revflow] trace, to find what the picker asks: each inventory question asked from the
-// item picker (RevelationItemSelectOpen, RevelationItemSelect), the confirm or the placing,
-// with where it returns to, its arguments as asked, the kind it ran with and its answer.
-// A question asked again from the same place with the same arguments and answer is not
-// logged again, so a question asked every frame shows once.
-constexpr Range kTraced[] = {
-    {0x00346F40u, 0x003472F8u}, // RevelationItemSelectOpen
-    {0x00346AF0u, 0x00346F34u}, // RevelationItemSelect
-    {0x003476A0u, 0x00347B68u}, // MenuRevelationConfirmOpenState
-    {0x003E9B40u, 0x003EAA48u}, // RevelationBoardPlaceItem
-};
-
-bool traced(uint32_t ra)
-{
-    for (const Range &range : kTraced)
-    {
-        if (ra > range.first && ra <= range.last + 8u)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-struct Asked
-{
-    uint32_t ra, a0, a1, a2, a3, ran, answer;
-    const char *what;
-};
-
-// Captured before the call (the hooks change a2, the callee the rest).
-Asked asked(const R5900Context *ctx, const char *what)
-{
-    return {getRegU32(ctx, 31), getRegU32(ctx, 4), getRegU32(ctx, 5), getRegU32(ctx, 6), getRegU32(ctx, 7), 0u, 0u,
-            what};
-}
-
-void trace(Asked call, const R5900Context *ranWith, const R5900Context *after)
-{
-    if (!traced(call.ra))
-    {
-        return;
-    }
-    call.ran = getRegU32(ranWith, 6);
-    call.answer = getRegU32(after, 2);
-    static Asked last[16] = {};
-    static unsigned next = 0u;
-    for (const Asked &seen : last)
-    {
-        if (seen.what == call.what && seen.ra == call.ra && seen.a1 == call.a1 && seen.a2 == call.a2 &&
-            seen.a3 == call.a3 && seen.ran == call.ran && seen.answer == call.answer)
-        {
-            return;
-        }
-    }
-    last[next++ % 16u] = call;
-    std::fprintf(stderr, "[revflow] %s from %08X: item %08X kind %d (ran %d) a3 %08X -> %08X\n", call.what, call.ra,
-                 call.a1, static_cast<int32_t>(call.a2), static_cast<int32_t>(call.ran), call.a3, call.answer);
-}
-
 void hasItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    const Asked call = asked(ctx, "InvHasItemInCategory");
     widen(ctx);
-    const R5900Context ranWith = *ctx;
     g_hasItem(rdram, ctx, runtime);
-    trace(call, &ranWith, ctx);
 }
 
 void countById(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    const Asked call = asked(ctx, "InvCountById");
     widen(ctx);
-    const R5900Context ranWith = *ctx;
     g_countById(rdram, ctx, runtime);
-    trace(call, &ranWith, ctx);
 }
 
 void findByUniqueId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    const Asked call = asked(ctx, "InvFindByUniqueId");
     widen(ctx);
-    const R5900Context ranWith = *ctx;
     g_findByUniqueId(rdram, ctx, runtime);
-    trace(call, &ranWith, ctx);
 }
 
 // A borrow: the item brought from the storage (its stack, the bag place it was brought to
@@ -301,9 +231,6 @@ void restoreBorrow(uint8_t *rdram, R5900Context *, PS2Runtime *)
         const bool borrowedThere = stackPlace(rdram, g_borrowed, at) && at == g_borrowedTo;
         const bool displacedThere =
             g_displaced != 0u && stackPlace(rdram, g_displaced, displacedAt) && displacedAt == g_borrowedFrom;
-        std::fprintf(stderr, "[revflow] putting back stack %08X (%s bag place %d) to storage place %d, bag item %08X (%s)\n",
-                     g_borrowed, borrowedThere ? "at" : "used up or moved from", g_borrowedTo, g_borrowedFrom,
-                     g_displaced, displacedThere ? "waiting in the storage" : "none waiting");
         if (borrowedThere)
         {
             setPlace(rdram, g_borrowed, g_borrowedFrom);
@@ -347,29 +274,26 @@ void borrow(uint8_t *rdram, uint32_t stack, uint32_t item)
     int16_t from = -1;
     if (!stackPlace(rdram, stack, from))
     {
-        std::fprintf(stderr, "[revflow]   stopped: stack %08X is not one of the party's items\n", stack);
         return;
     }
     int32_t bagFirst = 0, bagLast = -1;
-    read(rdram, kBagFirst, bagFirst);
-    read(rdram, kBagLast, bagLast);
-    uint32_t lastStack = 0u;
-    int32_t to = freeBagPlace(rdram, lastStack);
-    std::fprintf(stderr, "[revflow]   stack at place %d; bag places %d-%d, free place %d, last place's stack %08X\n",
-                 from, bagFirst, bagLast, to, lastStack);
-    if (from >= bagFirst && from <= bagLast)
+    if (!read(rdram, kBagFirst, bagFirst) || !read(rdram, kBagLast, bagLast) || (from >= bagFirst && from <= bagLast))
     {
-        std::fprintf(stderr, "[revflow]   stopped: that place is in the bag already\n");
         return;
     }
+    uint32_t lastStack = 0u;
+    int32_t to = freeBagPlace(rdram, lastStack);
     if (to >= 0)
     {
         lastStack = 0u;
     }
-    else if (lastStack == 0u || !read(rdram, kBagLast, to))
+    else if (lastStack == 0u)
     {
-        std::fprintf(stderr, "[revflow]   stopped: no free bag place and no stack at its last place\n");
         return;
+    }
+    else
+    {
+        to = bagLast;
     }
     // The full bag's last item to the stored item's place, the stored item to the bag.
     if (lastStack != 0u)
@@ -377,12 +301,8 @@ void borrow(uint8_t *rdram, uint32_t stack, uint32_t item)
         setPlace(rdram, lastStack, from);
     }
     setPlace(rdram, stack, to);
-    int16_t now = -1, lastNow = -1;
-    const bool still = stackPlace(rdram, stack, now);
-    stackPlace(rdram, lastStack, lastNow);
-    std::fprintf(stderr, "[revflow]   the stack is now at %d%s, the bag's last item at %d\n", now, still ? "" : " (gone)",
-                 lastNow);
-    if (!still || now != to)
+    int16_t now = -1;
+    if (!stackPlace(rdram, stack, now) || now != to)
     {
         std::fprintf(stderr, "[rg] Revelation Flow: item %04X could not be brought from the storage\n",
                      item & 0xFFFFu);
@@ -392,49 +312,45 @@ void borrow(uint8_t *rdram, uint32_t stack, uint32_t item)
     g_borrowedTo = to;
     g_borrowedFrom = from;
     g_displaced = lastStack;
-    rg::landingmarker::showNote("Brought from the Item Storage", 2.5f);
     std::fprintf(stderr, "[rg] Revelation Flow: item %04X brought from the storage to bag place %d%s\n",
                  item & 0xFFFFu, to, lastStack != 0u ? " (the bag's last item waits in the storage)" : "");
 }
 
-// [revflow]: the picker's opening and its first frame, to tie the trace to a pick.
-constexpr uint32_t kItemSelectOpen = 0x00346F40u;
-constexpr uint32_t kItemSelect = 0x00346AF0u;
-PS2Runtime::RecompiledFunction g_itemSelectOpen = nullptr;
-PS2Runtime::RecompiledFunction g_itemSelect = nullptr;
-bool g_selectSeen = true;
+// The picker's item box says where a borrowed item came from. MenuItemInfoPopupShow writes
+// the item's name into 0x4DB390 and shows it with UiSetTextString(list, widget, text, 0),
+// returning to 0x2A3590, its s2 the stack (as items_menu.cpp reads it). This hook is
+// installed before items_menu.cpp's, so that one runs first and its count ("  x1") is
+// already on the line: the note goes after it, short, as the counts are.
+constexpr uint32_t kSetTextString = 0x0028F510u;
+constexpr uint32_t kNameShownReturn = 0x002A3590u;
+constexpr uint32_t kNameBuffer = 0x004DB390u;
+constexpr uint32_t kNameBytes = 96u;
+constexpr char kBorrowedNote[] = "  from storage";
+PS2Runtime::RecompiledFunction g_setTextString = nullptr;
 
-void itemSelectOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    std::fprintf(stderr, "[revflow] RevelationItemSelectOpen(%08X, %08X, %08X, %08X) from %08X\n", getRegU32(ctx, 4),
-                 getRegU32(ctx, 5), getRegU32(ctx, 6), getRegU32(ctx, 7), getRegU32(ctx, 31));
-    g_selectSeen = false;
-    g_itemSelectOpen(rdram, ctx, runtime);
-    std::fprintf(stderr, "[revflow] RevelationItemSelectOpen returned %08X\n", getRegU32(ctx, 2));
-}
-
-void itemSelect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-{
-    if (!g_selectSeen)
+    if (g_borrowed != 0u && getRegU32(ctx, 31) == kNameShownReturn &&
+        (getRegU32(ctx, 6) & 0x1FFFFFFFu) == kNameBuffer && getRegU32(ctx, 18) == g_borrowed)
     {
-        g_selectSeen = true;
-        std::fprintf(stderr, "[revflow] RevelationItemSelect(%08X, %08X, %08X, %08X) first frame\n", getRegU32(ctx, 4),
-                     getRegU32(ctx, 5), getRegU32(ctx, 6), getRegU32(ctx, 7));
+        char *name = reinterpret_cast<char *>(rdram + kNameBuffer);
+        const size_t length = strnlen(name, kNameBytes - 1u);
+        if (length + sizeof(kBorrowedNote) <= kNameBytes)
+        {
+            std::memcpy(name + length, kBorrowedNote, sizeof(kBorrowedNote));
+        }
     }
-    g_itemSelect(rdram, ctx, runtime);
+    g_setTextString(rdram, ctx, runtime);
 }
 
 void findInRange(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t ra = getRegU32(ctx, 31);
-    const Asked call = asked(ctx, "InvFindInCategoryRange");
     if (!g_enabled.load(std::memory_order_relaxed) || ra <= kPickerOpen.first || ra > kPickerOpen.last + 8u ||
         static_cast<int32_t>(getRegU32(ctx, 6)) != kKindBag)
     {
         widen(ctx);
-        const R5900Context ranWith = *ctx;
         g_findInRange(rdram, ctx, runtime);
-        trace(call, &ranWith, ctx);
         return;
     }
     // The picker opening: the spot's item looked for in the bag, or else brought there from
@@ -453,21 +369,14 @@ void findInRange(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         restoreBorrow(rdram, &call, runtime);
         inBag = find(kKindBag);
     }
-    std::fprintf(stderr, "[revflow] picker opening (from %08X): item %08X, in the bag: stack %08X, a borrow out: %08X\n",
-                 ra, item, inBag, g_borrowed);
     if (inBag == 0u)
     {
-        const uint32_t stack = find(kKindBagThenStorage);
-        std::fprintf(stderr, "[revflow]   in the bag or the storage: stack %08X\n", stack);
-        if (stack != 0u)
+        if (const uint32_t stack = find(kKindBagThenStorage))
         {
             borrow(rdram, stack, item);
         }
     }
-    const R5900Context ranWith = *ctx;
     g_findInRange(rdram, ctx, runtime);
-    trace(call, &ranWith, ctx);
-    std::fprintf(stderr, "[revflow]   the picker's own look found stack %08X\n", getRegU32(ctx, 2));
 }
 
 } // namespace
@@ -484,23 +393,16 @@ void install(PS2Runtime &runtime)
         rg::timing::hookFunction(runtime, kInvFindInCategoryRange, &findInRange, g_findInRange) &&
         rg::timing::hookFunction(runtime, kInvFindByUniqueId, &findByUniqueId, g_findByUniqueId) &&
         rg::timing::hookFunction(runtime, kBoardPlaceItem, &boardPlaceItem, g_boardPlaceItem) &&
-        rg::timing::hookFunction(runtime, kBoardClose, &boardClose, g_boardClose);
+        rg::timing::hookFunction(runtime, kBoardClose, &boardClose, g_boardClose) &&
+        rg::timing::hookFunction(runtime, kSetTextString, &setTextString, g_setTextString);
     if (!complete)
     {
         std::fprintf(stderr, "[rg] Revelation Flow from storage: a function is missing, see above\n");
     }
-    const bool tracing = rg::timing::hookFunction(runtime, kItemSelectOpen, &itemSelectOpen, g_itemSelectOpen) &&
-                         rg::timing::hookFunction(runtime, kItemSelect, &itemSelect, g_itemSelect);
-    std::fprintf(stderr, "[revflow] installed: %s, picker trace %s, %s\n", complete ? "complete" : "INCOMPLETE",
-                 tracing ? "on" : "OFF", g_enabled.load(std::memory_order_relaxed) ? "enabled" : "DISABLED");
 }
 
 void setEnabled(bool on)
 {
-    if (on != g_enabled.load(std::memory_order_relaxed))
-    {
-        std::fprintf(stderr, "[revflow] %s\n", on ? "enabled" : "DISABLED by the options");
-    }
     g_enabled.store(on, std::memory_order_relaxed);
 }
 
