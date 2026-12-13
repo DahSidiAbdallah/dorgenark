@@ -16,6 +16,8 @@ class PS2Runtime;
 //   - the party's Zehn below 0 or over the game's limit
 //   - Revelation Flow from storage: an item brought from the storage still out of it once
 //     the party is back in the field or in a battle
+//   - the corner map: one person drawn with two marks or more (a doubled shop letter, a
+//     mark left behind while the person walks)
 //   - stutters: one long frame (100 ms or more) in otherwise calm play, not next to a change
 //     of scene, with where the party was
 //   - the game's log (build\last-run.log, from Dorgenark.exe or debug\Dorgenark.bat): lines
@@ -35,6 +37,12 @@ void setEnabled(bool on);
 
 // After each of the game's frames, on the game's thread (flip_pacing.cpp).
 void onFrame(uint8_t *rdram, PS2Runtime *runtime);
+
+// The corner map's people pass (square_minimap.cpp), on the game's thread: each mark it draws
+// for a person's record (copy: one of map-marks.txt's remembered copies), then the pass's end.
+// Only reads; nothing is kept while the watchdog is off.
+void noteMapPerson(const uint8_t *rdram, uint32_t record, bool copy);
+void endMapPass();
 
 // After PS2Runtime::run() returns: the summary at the end of the report.
 void shutdown();

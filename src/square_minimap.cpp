@@ -27,6 +27,7 @@
 #include "scene_timing.h"
 #include "square_minimap_logic.h"
 #include "transporter_reward.h"
+#include "watchdog.h"
 #include "widescreen.h"
 
 namespace rg::squareminimap
@@ -170,6 +171,10 @@ bool g_bountyOtherFloor = false;    // on the floor the picker has turned to
 // or the Teleport page's choice.
 float g_pageCentre[3] = {};         // the people pass is on a record the reward reveals
 bool g_chestCopy = false;          // the chest pass is on a copy
+// For the watchdog (watchdog.h): the corner map's pass is being watched, and the person's
+// record the people pass is on (0 outside it, and on a quarry's circle).
+bool g_watchPass = false;
+uint32_t g_watchRecord = 0u;
 void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
 constexpr uint32_t kChestBlockCheckReturn = 0x003269CCu, kPeopleBlockCheckReturn = 0x00326EF4u, kPeopleExploredReturn = 0x00327024u;
 // The frame is shown wider than 4:3 by this much: the window narrows by it to stay square
@@ -197,6 +202,9 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         view = rdram[minimap + kView];
     }
     std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
+    // The corner map's pass before this one is done: the watchdog checks its people.
+    if (g_watchPass)
+        rg::watchdog::endMapPass();
     // The field's corner map, and the same map while the in-game menu (mode 17) opens
     // and closes over it: left as the game draws it there, it flashed at its own
     // place, centre right, as the menu closed.
@@ -213,6 +221,8 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         // margin from the frame's edge as wide on screen as at 4:3.
         g_widen = std::clamp(rg::widescreen::shownAspect() / (4.0f / 3.0f), 1.0f, 2.67f);
     }
+    g_watchPass = g_active;
+    g_watchRecord = 0u;
     if (g_people)
         takeMarks(rdram, ctx, runtime);
     g_stairsPending = true;
@@ -446,6 +456,9 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     uint32_t u = getRegU32(ctx, 10);
     const uint32_t v = getRegU32(ctx, 11);
+    // A person's mark (shop letter, pointer, orb) on the corner map, for the watchdog.
+    if (g_watchPass && g_watchRecord != 0u && v == 0x32u && !g_passBounty)
+        rg::watchdog::noteMapPerson(rdram, g_watchRecord, g_passCopyShown);
     // The game's people marker is its shop letter, for the shopkeepers (kind 2|4); the
     // people with an orb, let through with a lent kind, take the region beside it, which
     // prompt_regions.cpp draws as a person (in the orb's colour), the shop's as a shop.
@@ -1202,6 +1215,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_passCopyShown = false;
     g_passReveal = false;
     g_passBounty = false;
+    g_watchRecord = 0u;
     {
         const uint32_t own = getRegU32(ctx, 2) & 0x1FFFFFFFu;
         // Other places' pages: the map's picker on a transporter, and the maps outside the
@@ -1257,6 +1271,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         return;
     }
+    g_watchRecord = person;
     int16_t kind = 0;
     int32_t flags = 0;
     std::memcpy(&kind, rdram + person + kPersonKind, sizeof(kind));
