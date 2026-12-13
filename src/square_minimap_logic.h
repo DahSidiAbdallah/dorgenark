@@ -6,6 +6,7 @@
 // tests/ runs them on fake records and a fake save. square_minimap.cpp is the game's side.
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -114,7 +115,8 @@ inline std::string orbReport(const uint8_t *rdram, const uint8_t *person)
 // Info Edge memo or blueprint received, or once the game no longer offers the orb; the orb
 // over their head is left to the game). Which save flag a person's script turns on when it
 // gives the orb is not in their record, so it is learned: a save flag the game turns on
-// while the party leader stands within kTalkReach of an orb person (the nearest one) is that
+// while the party leader stands within kTalkReach of an orb person (the nearest one), by a
+// script's "set a flag" or across a pause in the field (a talk), by any means, is that
 // person's, kept in orbs-taken.txt with the orbs they offered then. Those orbs are off our
 // maps while that flag is on in the save being played, so loading an earlier save brings
 // them back. The person's own orb flags (on while they can offer it) are never learned.
@@ -124,8 +126,8 @@ struct TakenOrb
     int16_t flag;
     int32_t orbs; // the orb bits (0x2..0x10) they offered when the flag was turned on
 };
-constexpr float kTalkReach = 400.0f; // about 2 m across (the bounty sheets: 3000 is 15 m)
-constexpr float kTalkRise = 200.0f;  // and 1 m up or down
+constexpr float kTalkReach = 600.0f; // about 3 m across (the bounty sheets: 3000 is 15 m)
+constexpr float kTalkRise = 300.0f;  // and 1.5 m up or down
 constexpr size_t kTakenMost = 1024u, kTakenPerPerson = 4u;
 
 inline int16_t personIdOf(const uint8_t *person)
@@ -162,24 +164,55 @@ struct Nearby
     float place[3];
 };
 
-// The nearest one within reach of the leader (`at`), or -1.
-inline int nearestTalk(const std::vector<Nearby> &people, const float (&at)[3])
+// The nearest orb person to the leader (`at`) on the leader's floor (kTalkRise), at any
+// distance, or -1; `apart` is how far, across. Logged when no one is in reach.
+inline int nearestOrb(const std::vector<Nearby> &people, const float (&at)[3], float &apart)
 {
     int best = -1;
-    float bestApart = kTalkReach * kTalkReach;
+    float bestApart = 0.0f;
     for (size_t i = 0; i < people.size(); ++i)
     {
         const Nearby &one = people[i];
         if (one.person <= 0 || (one.orbs & kOrbBits) == 0)
             continue;
         const float dx = one.place[0] - at[0], dy = one.place[1] - at[1], dz = one.place[2] - at[2];
-        const float apart = dx * dx + dz * dz;
-        if (dy > kTalkRise || dy < -kTalkRise || !(apart <= bestApart))
+        const float across = dx * dx + dz * dz;
+        if (dy > kTalkRise || dy < -kTalkRise || !(across >= 0.0f) || (best >= 0 && !(across < bestApart)))
             continue;
-        bestApart = apart;
+        bestApart = across;
         best = static_cast<int>(i);
     }
+    apart = best >= 0 ? std::sqrt(bestApart) : 0.0f;
     return best;
+}
+
+// The nearest one within reach of the leader (`at`), or -1.
+inline int nearestTalk(const std::vector<Nearby> &people, const float (&at)[3])
+{
+    float apart = 0.0f;
+    const int best = nearestOrb(people, at, apart);
+    return best >= 0 && apart <= kTalkReach ? best : -1;
+}
+
+// The save flags turned on between two copies of the flag bits (`before`, `after`, the same
+// length): their ids, or none when more than kTurnedOnMost turned on at once (a save loaded,
+// not a talk).
+constexpr size_t kTurnedOnMost = 16u;
+inline std::vector<int16_t> flagsTurnedOn(const uint8_t *before, const uint8_t *after, size_t bytes)
+{
+    std::vector<int16_t> on;
+    for (size_t i = 0; i < bytes && i < 0x100u; ++i)
+    {
+        const unsigned now = static_cast<unsigned>(after[i] & ~before[i]) & 0xFFu;
+        for (unsigned bit = 0; bit < 8u; ++bit)
+            if ((now >> bit) & 1u)
+            {
+                if (on.size() >= kTurnedOnMost)
+                    return {};
+                on.push_back(static_cast<int16_t>(i * 8u + bit));
+            }
+    }
+    return on;
 }
 
 // Learns that `flag`, just turned on, is `person`'s orb taken (the person's record beside it,
