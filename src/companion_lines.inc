@@ -142,6 +142,65 @@ constexpr Line kNotYet[] = {
     {0, 0, 99, Where::Anywhere, "", "Let's not teleport just yet."},
 };
 
+// The story's goal is on one planet and the party on another (Goal::Elsewhere, Dah,
+// 2026-12-13: on Vedan with the Drigellum on Mariglenn): only the helm gets there. Its
+// chapter lines are for steps whose goal is on a planet (Goal::Here), and name it.
+constexpr Line kElsewhere[] = {
+    // 7,10: the tablet in Rosa's desert ruins.
+    {7, 10, 99, Where::Anywhere, "Kisala", "The Great Tablet is on Rosa.\nLet's set course there from\nthe helm."},
+    {7, 10, 99, Where::Away, "Zegram", "Wrong planet, kid. Back to\nthe ship. Rosa's desert waits."},
+    {7, 10, 99, Where::Away, "Zegram", "Wrong planet. Back to the\nship. Rosa's desert waits."},
+    {7, 10, 99, Where::Anywhere, "Jupis", "The ruins are on Rosa, not\nhere. The helm, then. Hmph."},
+    // 9,30: the puzzle and the labyrinth on Rosa.
+    {9, 30, 39, Where::Anywhere, "Kisala", "The way to Eden is sealed on\nRosa. Let's head there from\nthe helm."},
+    {9, 30, 39, Where::Anywhere, "Jupis", "The puzzle is on Rosa, not\nhere. The helm. Now."},
+    // 10,20: the village in the Kuje Desert, on Rosa.
+    {10, 20, 29, Where::Anywhere, "Kisala", "That village is out in the\nKuje Desert. Let's fly to\nRosa from the helm."},
+    {10, 20, 29, Where::Anywhere, "Deego", "The Kuje village is on Rosa,\npartner. Helm first."},
+    // 11,10: Mother, on Mariglenn.
+    {11, 10, 99, Where::Away, "Kisala", "Mariglenn still needs us,\nJaster. Back to the ship!"},
+    {11, 10, 99, Where::Away, "Kisala", "Mariglenn still needs us!\nBack to the ship, and home."},
+    {11, 10, 99, Where::Anywhere, "Kisala", "Mariglenn still needs us.\nLet's set course from the\nhelm."},
+    {11, 10, 99, Where::Anywhere, "Lilika", "Mother waits on Mariglenn.\nTo the helm, and onward."},
+    {11, 10, 99, Where::Away, "Deego", "Mother's not on this rock,\npartner. Back to the ship."},
+    {11, 10, 99, Where::Anywhere, "Deego", "Mother's not on this rock,\npartner. Let's see the helm."},
+    // 12,10: the Drigellum, in Gulza Sanctuary on Mariglenn.
+    {12, 10, 99, Where::Away, "Deego", "Those Drigellum are on\nMariglenn, partner. Back to\nthe ship."},
+    {12, 10, 99, Where::Anywhere, "Deego", "The Drigellum are waiting on\nMariglenn, partner. Helm\nfirst."},
+    {12, 10, 99, Where::Anywhere, "Kisala", "The Drigellum are in Gulza\nSanctuary. Let's head there\nfrom the helm."},
+    {12, 10, 99, Where::Anywhere, "Lilika", "Our hearts' trial waits in\nGulza Sanctuary. To the helm."},
+    {12, 10, 99, Where::Anywhere, "Jupis", "Drigellum don't grow on this\nplanet. Hmph. The helm."},
+    {12, 10, 99, Where::Away, "Zegram", "Wrong planet for Drigellum,\nkid. Back to the ship."},
+    {12, 10, 99, Where::Away, "Zegram", "Wrong planet for Drigellum.\nBack to the ship."},
+    {12, 10, 99, Where::Away, "Simon", "The Drigellum's on Mariglenn!\nBack to the ship, everyone!"},
+    {12, 10, 99, Where::Anywhere, "Steve", "If I may, the Drigellum are\non Mariglenn. The helm, then?"},
+    // 13,10: Yuvan at the sanctuary's entrance.
+    {13, 10, 19, Where::Anywhere, "Kisala", "Yuvan's waiting at Gulza\nSanctuary. Let's go from the\nhelm!"},
+    {13, 10, 19, Where::Anywhere, "Zegram", "Yuvan's not here. The helm,\nand on to Mariglenn."},
+    // Any time: away from the ship first, then the ones said aboard too.
+    {0, 0, 99, Where::Away, "Kisala", "Jaster, what we need isn't on\nthis planet. Back to the ship!"},
+    {0, 0, 99, Where::Away, "Kisala", "What we need isn't on this\nplanet! Back to the ship."},
+    {0, 0, 99, Where::Anywhere, "Kisala", "Jaster, what we need is on\nanother planet. To the helm!"},
+    {0, 0, 99, Where::Anywhere, "Kisala", "What we need is on another\nplanet. Let's go to the helm!"},
+    {0, 0, 99, Where::Away, "Zegram", "Wrong planet, kid. Back to\nthe ship."},
+    {0, 0, 99, Where::Away, "Zegram", "Wrong planet. Back to the\nship."},
+    {0, 0, 99, Where::Anywhere, "Zegram", "Wrong planet, kid. The helm\nwill get us where we need."},
+    {0, 0, 99, Where::Anywhere, "Zegram", "Wrong planet. The helm will\nget us where we need."},
+    {0, 0, 99, Where::Away, "Jaster", "This isn't where we need to\nbe. Back to the ship."},
+    {0, 0, 99, Where::Anywhere, "Jaster", "This isn't where we need to\nbe. Let's see the helm."},
+    {0, 0, 99, Where::Away, "Lilika", "Our path lies on another\nworld. Let us return to the\nship."},
+    {0, 0, 99, Where::Anywhere, "Lilika", "Our path lies on another\nworld. To the helm."},
+    {0, 0, 99, Where::Away, "Simon", "Wrong planet, folks! Back to\nthe ship!"},
+    {0, 0, 99, Where::Anywhere, "Simon", "Wrong planet, folks! Up to\nthe helm!"},
+    {0, 0, 99, Where::Away, "Steve", "If I may, our business is on\nanother planet. Back to the\nship?"},
+    {0, 0, 99, Where::Anywhere, "Steve", "If I may, our business is on\nanother planet. The helm?"},
+    {0, 0, 99, Where::Away, "Jupis", "Searching the wrong planet?\nIllogical. Back to the ship."},
+    {0, 0, 99, Where::Anywhere, "Jupis", "Searching the wrong planet?\nIllogical. The helm."},
+    {0, 0, 99, Where::Away, "Deego", "Wrong rock, partner. Back to\nthe ship."},
+    {0, 0, 99, Where::Anywhere, "Deego", "Wrong rock, partner. Let's\nsee the helm."},
+    {0, 0, 99, Where::Anywhere, "", "What we need is elsewhere.\nLet's go to the helm."},
+};
+
 // Stay for now: the story wants the party here. The game's transporters may not teleport,
 // or the helm was asked since the story moved and its own story kept the galaxy map closed,
 // or the story moved at a step whose goal is on this planet (Goal::Here in kStoryPlaces,
