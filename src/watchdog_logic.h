@@ -10,6 +10,7 @@
 // checks over some seconds) and by the stutter detector (only a stutter in calm play).
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -326,6 +327,114 @@ inline std::string placeText(const Place &at)
     if (at.area >= 0)
     {
         text += ", area " + std::to_string(at.area);
+    }
+    return text;
+}
+
+// ---- The corner map's people ---------------------------------------------------------------
+//
+// The corner map's people pass (square_minimap.cpp) draws one mark for each person record it
+// is handed: the game's own list, then the people with an orb, then the remembered copies of
+// other visits (map-marks.txt). A record is a person's 0x58 bytes: +0 who it is (an id),
+// +8 its kind (2 or 4 the pointer above the head: a shop's letter; bit 2 can be lent while
+// the pass draws an orb), +0x38 its place (x, y, z). One person drawn from two records shows
+// as two marks: the doubled shop letter, or a mark left behind while the person walks.
+constexpr uint32_t kPersonId = 0x0u;
+constexpr uint32_t kPersonKind = 0x8u;
+constexpr uint32_t kPersonPlace = 0x38u;
+constexpr uint32_t kPersonBytes = 0x58u;
+
+struct MapPerson
+{
+    uint32_t record = 0u;
+    bool copy = false;   // a remembered copy (map-marks.txt), not the game's own record
+    int16_t id = -1;
+    int16_t kind = 0;
+    float x = 0.0f, z = 0.0f;
+};
+
+inline bool mapPerson(const uint8_t *rdram, uint32_t record, bool copy, MapPerson &out)
+{
+    record &= 0x1FFFFFFFu;
+    if (record == 0u || record + kPersonBytes > kRamSize)
+    {
+        return false;
+    }
+    out = MapPerson{};
+    out.record = record;
+    out.copy = copy;
+    read(rdram, record + kPersonId, out.id);
+    read(rdram, record + kPersonKind, out.kind);
+    read(rdram, record + kPersonPlace, out.x);
+    read(rdram, record + kPersonPlace + 8u, out.z);
+    return std::isfinite(out.x) && std::isfinite(out.z);
+}
+
+struct DoubleMark
+{
+    int16_t id = -1;
+    int32_t kind = 0;      // without the lent bit
+    int count = 0;         // marks drawn for this person
+    bool copy = false;     // one of them is a remembered copy
+    float apart = 0.0f;    // the farthest two, in the game's units
+    std::string key() const
+    {
+        return "map:" + std::to_string(id) + ":" + std::to_string(kind);
+    }
+};
+
+// The people one pass drew more than once: two records or more of the same person (id and
+// kind). A record drawn twice in one pass counts once (one person, one record).
+inline std::vector<DoubleMark> doubleMarks(const std::vector<MapPerson> &pass)
+{
+    std::vector<uint32_t> records;
+    std::map<std::pair<int32_t, int32_t>, std::vector<const MapPerson *>> byWho;
+    for (const MapPerson &person : pass)
+    {
+        if (person.id < 0 || std::find(records.begin(), records.end(), person.record) != records.end())
+        {
+            continue;
+        }
+        records.push_back(person.record);
+        byWho[{person.id, person.kind & ~2}].push_back(&person);
+    }
+    std::vector<DoubleMark> out;
+    for (const auto &[who, marks] : byWho)
+    {
+        if (marks.size() < 2u)
+        {
+            continue;
+        }
+        DoubleMark found;
+        found.id = static_cast<int16_t>(who.first);
+        found.kind = who.second;
+        found.count = static_cast<int>(marks.size());
+        for (size_t i = 0; i < marks.size(); ++i)
+        {
+            found.copy = found.copy || marks[i]->copy;
+            for (size_t j = i + 1u; j < marks.size(); ++j)
+            {
+                found.apart = std::max(found.apart, std::hypot(marks[i]->x - marks[j]->x, marks[i]->z - marks[j]->z));
+            }
+        }
+        out.push_back(found);
+    }
+    return out;
+}
+
+// "person 12 (a shop or a pointer above the head) has 2 marks, 35 apart".
+inline std::string doubleMarkText(const DoubleMark &mark)
+{
+    std::string text = "person " + std::to_string(mark.id);
+    if ((mark.kind & 6) != 0)
+    {
+        text += " (a shop or a pointer above the head)";
+    }
+    text += " has " + std::to_string(mark.count) + " marks on the corner map, " +
+            std::to_string(static_cast<long>(mark.apart + 0.5f)) + " apart";
+    if (mark.copy)
+    {
+        text += "; one is the copy remembered from an earlier visit";
     }
     return text;
 }
