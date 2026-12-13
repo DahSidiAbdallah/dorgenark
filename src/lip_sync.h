@@ -10,6 +10,10 @@ class PS2Runtime;
 // on L (loudest P, the mouth moves above 1000), mouth open on M". A speaker NOT IN THE
 // SCENE, a model with NO MOUTH ANIMATION, or a loudest at or below 1000 is why the mouth
 // stayed still; all three are the game's own (nothing here changes what it does).
+// A mouth still for a moment inside a line shows after that: ", longest still while loud
+// F frames" (the loud frames in a row on its first picture), ", ITS CLOCK STOOD STILL on
+// S" (loud frames its animation did not move on at all) and ", ANOTHER MOUTH 'NAME' RAN
+// TOO" (the model ran a second mouth animation, another face's, at the same time).
 // RG_LIP_LOG=0 turns the log off.
 namespace rg::lipsync
 {

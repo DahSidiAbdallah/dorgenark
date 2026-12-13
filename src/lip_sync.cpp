@@ -166,10 +166,7 @@ void noteMouth(const uint8_t *rdram, const R5900Context *ctx)
     channel->line.model = model;
     channel->line.mouth = name;
     channel->line.found = channel->line.found || mouth.found;
-    if (mouth.pastFirst)
-    {
-        ++channel->line.moved;
-    }
+    channel->line.mouthSeen(mouth);
 }
 
 void texAnimStartByName(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
