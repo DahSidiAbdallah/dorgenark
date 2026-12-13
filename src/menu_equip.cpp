@@ -16,6 +16,8 @@
 
 #include <smmintrin.h>
 
+#include "game_call.h"
+#include "menu_equip_logic.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
@@ -122,6 +124,9 @@ constexpr uint8_t kStackAside = 0x2u;
 constexpr uint32_t kStackItem = 0x10u;
 constexpr uint32_t kStackCount = 0x14u;
 constexpr int16_t kStackMost = 99;
+// ItemStackGetMaxCount: a0 a stack, the most it may hold (ItemDefGetStackLimit, held to
+// 99 by the stack_limit_99 option): 20, 30 or 50 for some kinds in the bag.
+constexpr uint32_t kStackGetMaxCount = 0x003D5C90u;
 // The ranges of places, in the game's table (the seventh page moves them).
 constexpr uint32_t kBagFirst = 0x00465A08u;
 constexpr uint32_t kBagLast = 0x00465A10u;
@@ -2075,7 +2080,10 @@ void itemHintCells(bool marked, bool overflow)
 }
 
 // Where the next stack goes: with a stack of its kind with room, or a free place.
-int32_t nextPlace(const uint8_t *rdram, uint32_t moving, int32_t first, int32_t last, int32_t from)
+// `bagLimits`: a stack in the bag is held to its kind's own limit (a full stack of 20
+// potions has no room); the storage holds 99 of anything.
+int32_t nextPlace(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t moving, int32_t first,
+                  int32_t last, int32_t from, bool bagLimits)
 {
     std::vector<bool> taken(static_cast<size_t>(last - first + 1), false);
     uint32_t definition = 0u;
@@ -2091,15 +2099,22 @@ int32_t nextPlace(const uint8_t *rdram, uint32_t moving, int32_t first, int32_t 
         }
         taken[static_cast<size_t>(place - first)] = true;
         uint32_t otherDefinition = 0u;
-        int16_t otherId = -2, count = 0, limit = 0;
+        int16_t otherId = -2, count = 0;
         read(rdram, stack + kStackItem, otherDefinition);
         read(rdram, otherDefinition, otherId);
         read(rdram, stack + kStackCount, count);
-        if (otherId == id && together < 0 && count > 0 && count < kStackMost)
+        if (otherId != id || together >= 0 || count <= 0)
+        {
+            return;
+        }
+        const int16_t limit =
+            bagLimits ? rg::menuequip::logic::stackLimit(static_cast<int32_t>(
+                            rg::callGame(rdram, ctx, runtime, kStackGetMaxCount, {stack})))
+                      : kStackMost;
+        if (rg::menuequip::logic::stackHasRoom(count, limit))
         {
             together = place;
         }
-        (void)limit;
     });
     if (together >= 0)
     {
@@ -2125,15 +2140,16 @@ void itemCall(R5900Context *ctx, ItemStep next, uint32_t function)
 }
 
 // The next stack's move, or on to redraw the page.
-void nextMove(uint8_t *rdram, R5900Context *ctx)
+void nextMove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     while (g_jobIndex < g_job.size())
     {
         const uint32_t stack = g_job[g_jobIndex];
         const int32_t place = g_jobToStorage
-                                  ? nextPlace(rdram, stack, readS32(rdram, kStorageFirst), readS32(rdram, kStorageLast),
-                                              readS32(rdram, kStorageFirst))
-                                  : nextPlace(rdram, stack, readS32(rdram, kBagFirst), readS32(rdram, kBagLast), g_jobFrom);
+                                  ? nextPlace(rdram, ctx, runtime, stack, readS32(rdram, kStorageFirst),
+                                              readS32(rdram, kStorageLast), readS32(rdram, kStorageFirst), false)
+                                  : nextPlace(rdram, ctx, runtime, stack, readS32(rdram, kBagFirst),
+                                              readS32(rdram, kBagLast), g_jobFrom, true);
         if (place < 0)
         {
             ++g_jobFailed;
@@ -2162,7 +2178,8 @@ void nextMove(uint8_t *rdram, R5900Context *ctx)
     itemCall(ctx, ItemStep::Refreshed, kItemPageRefresh);
 }
 
-void startJob(uint8_t *rdram, R5900Context *ctx, std::vector<uint32_t> stacks, bool toStorage, int32_t from)
+void startJob(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, std::vector<uint32_t> stacks, bool toStorage,
+              int32_t from)
 {
     g_job = std::move(stacks);
     g_jobIndex = 0u;
@@ -2171,7 +2188,7 @@ void startJob(uint8_t *rdram, R5900Context *ctx, std::vector<uint32_t> stacks, b
     g_jobToStorage = toStorage;
     g_jobFrom = from;
     g_savedItemRa = getRegU32(ctx, 31);
-    nextMove(rdram, ctx);
+    nextMove(rdram, ctx, runtime);
 }
 
 // a0 the state machine, a1 whether the state has just begun.
@@ -2199,7 +2216,7 @@ void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             ++g_jobMoved;
         }
         ++g_jobIndex;
-        nextMove(rdram, ctx);
+        nextMove(rdram, ctx, runtime);
         return;
     case ItemStep::Refreshed:
     {
@@ -2337,7 +2354,7 @@ void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         }
         if (!stacks.empty())
         {
-            startJob(rdram, ctx, std::move(stacks), true, 0);
+            startJob(rdram, ctx, runtime, std::move(stacks), true, 0);
             return;
         }
     }
@@ -2346,7 +2363,7 @@ void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         stripButtons(rdram, kCross);
         if (!overflow)
         {
-            startJob(rdram, ctx, g_marks, false, cursor);
+            startJob(rdram, ctx, runtime, g_marks, false, cursor);
             return;
         }
     }

@@ -3,27 +3,23 @@
 #include <cstdint>
 
 #include "ps2_runtime.h"
+#include "travel_talk.h"
 
 // Someone walking with the leader has something to say, as talking to a person in the field:
 // the game's own two-people camera (CameraPushTwoTarget, the one its NPC talks use) on the
 // two, each turned to the other, the speaker in their own talking motion, the words in the
 // game's message box with their name, until A or B (or a while). Who speaks and what they
-// say go by the story's chapter and step (the keys of the game's loading recaps), so the
-// one it concerns speaks first; asked again, the other companion has a word.
+// say go by why Travel waits (rg::traveltalk::Hold), the story's chapter and step (the keys
+// of the game's loading recaps) and whether the party is aboard the ship, so the one it
+// concerns speaks first; asked again, the other companion has a word.
 namespace rg::companiontalk
 {
-
-enum class Topic
-{
-    HelmFirst, // Travel waits for the ship's helm
-    NotNow,    // the story allows no Travel here yet
-};
 
 // After loadELF().
 void install(PS2Runtime &runtime);
 
-// From the field's update. False when nobody could say it.
-bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Topic topic);
+// From the field's update. False when nobody could say it (or nothing holds Travel).
+bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, rg::traveltalk::Hold hold, bool aboard);
 
 // Once a field frame: keeps the talk going, and ends it.
 void frame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
