@@ -14,6 +14,7 @@
 #include "return_hook.h"
 #include "runtime/gs/gs_backend.h"
 #include "scene_timing.h"
+#include "watchdog.h"
 
 namespace rg::graphics
 {
@@ -251,13 +252,15 @@ bool presentHook(void *, bool newTick)
     return true;
 }
 
-void afterFlip(uint8_t *, R5900Context *, PS2Runtime *, uint32_t)
+void afterFlip(uint8_t *rdram, R5900Context *, PS2Runtime *runtime, uint32_t)
 {
     g_flips.fetch_add(1u, std::memory_order_relaxed);
     if (g_paced)
     {
         g_paced->onGuestFlip();
     }
+    // Reads the game's data after a whole frame, on the game's thread (watchdog.h).
+    rg::watchdog::onFrame(rdram, runtime);
 }
 
 void flipHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)

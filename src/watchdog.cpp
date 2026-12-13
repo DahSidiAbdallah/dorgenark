@@ -1,0 +1,528 @@
+#include "watchdog.h"
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "loading_screen.h"
+#include "overlay/overlay_manager.h"
+#include "ps2_runtime.h"
+#include "revelation_storage.h"
+#include "runtime/ee_scheduler.h"
+#include "watchdog_logic.h"
+
+namespace rg::watchdog
+{
+namespace
+{
+
+using Clock = std::chrono::steady_clock;
+
+constexpr char kReport[] = "build/watchdog-report.txt";
+constexpr char kPreviousReport[] = "build/watchdog-report.prev.txt";
+constexpr char kLog[] = "build/last-run.log";
+constexpr char kPreviousLog[] = "build/last-run.prev.log";
+// Stutters and log messages told in full; past these, only counted.
+constexpr int kMostStutters = 15;
+constexpr int kMostLogKinds = 40;
+// A log line longer than this is cut in the report.
+constexpr size_t kLongestLine = 240u;
+// A piece of the log with no newline in it for this long is dropped.
+constexpr size_t kLongestPending = 64u * 1024u;
+
+std::atomic<bool> g_enabled{true};
+PS2Runtime *g_runtime = nullptr;
+const Clock::time_point g_start = Clock::now();
+
+double secondsSinceStart()
+{
+    return std::chrono::duration<double>(Clock::now() - g_start).count();
+}
+
+// ---- Shared with the writer thread (g_mutex) ----
+
+struct Counts
+{
+    int items = 0, money = 0, borrows = 0, stutters = 0, logKinds = 0, logLines = 0;
+    double worstStutter = 0.0;
+    std::string worstStutterWhere;
+};
+
+std::mutex g_mutex;
+std::condition_variable g_wake;
+std::vector<std::string> g_queue;
+Counts g_counts;
+bool g_stop = false;
+// Never destroyed: a run that ends without shutdown() (an exception) must not end in
+// std::terminate from a thread still joinable.
+std::thread *g_writer = nullptr;
+std::once_flag g_started;
+std::atomic<bool> g_running{false};
+// Set by the writer thread when it saw the window paused (pause_background, the menu):
+// the next frame's time is the pause's, not a stutter.
+std::atomic<bool> g_pausedSeen{false};
+
+// ---- The writer thread's own ----
+
+uint64_t g_logOffset = 0u;
+std::string g_logPending;
+std::map<std::string, int> g_logShapes;
+
+void append(const std::string &text)
+{
+    if (FILE *file = std::fopen(kReport, "ab"))
+    {
+        std::fwrite(text.data(), 1u, text.size(), file);
+        std::fclose(file);
+    }
+}
+
+// New lines of the game's log that say something failed, each kind told once.
+void scanLog()
+{
+    std::ifstream file(kLog, std::ios::binary);
+    if (!file)
+    {
+        return;
+    }
+    file.seekg(0, std::ios::end);
+    const auto size = static_cast<uint64_t>(file.tellg());
+    if (size < g_logOffset)
+    {
+        g_logOffset = 0u; // a new log
+        g_logPending.clear();
+    }
+    if (size == g_logOffset)
+    {
+        return;
+    }
+    file.seekg(static_cast<std::streamoff>(g_logOffset));
+    std::string piece(static_cast<size_t>(size - g_logOffset), '\0');
+    file.read(piece.data(), static_cast<std::streamsize>(piece.size()));
+    piece.resize(static_cast<size_t>(file.gcount()));
+    g_logOffset += piece.size();
+    g_logPending += piece;
+
+    std::string text;
+    int kinds = 0, lines = 0;
+    for (const std::string &line : logic::takeLines(g_logPending))
+    {
+        if (!logic::problemLine(line))
+        {
+            continue;
+        }
+        ++lines;
+        const std::string shape = logic::lineShape(line);
+        if (++g_logShapes[shape] > 1)
+        {
+            continue;
+        }
+        ++kinds;
+        if (static_cast<int>(g_logShapes.size()) <= kMostLogKinds)
+        {
+            const std::string shown = line.size() > kLongestLine ? line.substr(0u, kLongestLine) + "..." : line;
+            text += logic::entry(secondsSinceStart(), "LOG: the game wrote that something went wrong",
+                                 "the game's log (build\\last-run.log) has no failure messages", shown, "");
+        }
+    }
+    if (g_logPending.size() > kLongestPending)
+    {
+        g_logPending.clear();
+    }
+    if (!text.empty())
+    {
+        append(text);
+    }
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_counts.logKinds += kinds;
+    g_counts.logLines += lines;
+}
+
+void flushQueue()
+{
+    std::vector<std::string> taken;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        taken.swap(g_queue);
+    }
+    std::string text;
+    for (const std::string &entry : taken)
+    {
+        text += entry;
+    }
+    if (!text.empty())
+    {
+        append(text);
+    }
+}
+
+void writerLoop()
+{
+    int ticks = 0;
+    std::unique_lock<std::mutex> lock(g_mutex);
+    while (!g_stop)
+    {
+        g_wake.wait_for(lock, std::chrono::milliseconds(100));
+        if (g_runtime && g_runtime->eeScheduler().hostPaused())
+        {
+            g_pausedSeen.store(true, std::memory_order_relaxed);
+        }
+        if (++ticks % 20 != 0 || g_stop)
+        {
+            continue;
+        }
+        lock.unlock();
+        flushQueue();
+        scanLog();
+        lock.lock();
+    }
+}
+
+// The last lines of the run before when it ended with a crash ([crash] lines).
+std::string crashBefore()
+{
+    std::ifstream file(kPreviousLog, std::ios::binary);
+    if (!file)
+    {
+        return {};
+    }
+    std::string all((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    all += '\n';
+    std::string out;
+    int shown = 0;
+    for (const std::string &line : logic::takeLines(all))
+    {
+        if (line.rfind("[crash]", 0u) == 0u && shown < 8)
+        {
+            out += "  " + line.substr(0u, kLongestLine) + "\n";
+            ++shown;
+        }
+    }
+    return out;
+}
+
+void start()
+{
+    std::error_code error;
+    std::filesystem::create_directories("build", error);
+    if (std::filesystem::exists(kReport, error))
+    {
+        std::filesystem::copy_file(kReport, kPreviousReport, std::filesystem::copy_options::overwrite_existing,
+                                   error);
+    }
+    char started[32] = "?";
+    const std::time_t now = std::time(nullptr);
+    if (const std::tm *local = std::localtime(&now))
+    {
+        std::strftime(started, sizeof(started), "%Y-%m-%d %H:%M", local);
+    }
+    std::string header = "Dorgenark watchdog report\n";
+    header += std::string("Started ") + started + ", Dorgenark " RG_APP_VERSION "\n\n";
+    header += "While you play, this checks the bag and the storage, your Zehn, items Revelation Flow\n"
+              "borrows from the storage, stutters, and the game's log. Each entry says what was checked,\n"
+              "what was wrong and where you were. Times are minutes:seconds since the game started.\n"
+              "It only reads the game: it changes nothing. Send this file to Claude after playing.\n\n";
+    if (const std::string crash = crashBefore(); !crash.empty())
+    {
+        header += "The game crashed the time before. The crash report's first lines:\n" + crash + "\n";
+    }
+    if (!std::filesystem::exists(kLog, error))
+    {
+        header += "The game's log (build\\last-run.log) was not found, so its errors are not checked:\n"
+                  "start the game with Dorgenark.exe or the desktop shortcut for that.\n\n";
+    }
+    if (FILE *file = std::fopen(kReport, "wb"))
+    {
+        std::fwrite(header.data(), 1u, header.size(), file);
+        std::fclose(file);
+    }
+    else
+    {
+        std::fprintf(stderr, "[watch] cannot write %s; the watchdog is off\n", kReport);
+        g_enabled.store(false, std::memory_order_relaxed);
+        return;
+    }
+    std::fprintf(stderr, "[watch] on: problems go to %s\n", kReport);
+    g_running.store(true);
+    g_writer = new std::thread(writerLoop);
+}
+
+// ---- The game's thread ----
+
+void tell(const std::string &title, const std::string &checked, const std::string &wrong,
+          const std::string &where)
+{
+    std::fprintf(stderr, "[watch] %s: %s\n", title.c_str(), wrong.c_str());
+    const std::string text = logic::entry(secondsSinceStart(), title, checked, wrong, where);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_queue.push_back(text);
+}
+
+struct Was
+{
+    logic::Place place;
+    double left = 0.0;
+};
+
+struct Game
+{
+    bool haveFlip = false;
+    Clock::time_point lastFlip{};
+    uint64_t frame = 0u;
+    logic::Place place;
+    std::deque<Was> before;
+    std::array<logic::Place, 64> frames{};
+    uint32_t overlayLoads = 0u;
+    double nextCheck = 0.0;
+    logic::Confirm items{3, 3.0};
+    logic::Confirm money{3, 3.0};
+    logic::Confirm borrow{3, 3.0};
+    logic::StutterDetector stutters;
+};
+Game g_game;
+
+std::string whereText(const logic::Place &at, double now)
+{
+    std::string text = logic::placeText(at);
+    if (!g_game.before.empty())
+    {
+        const Was &last = g_game.before.back();
+        const long ago = static_cast<long>(now - last.left + 0.5);
+        text += "; before that " + logic::placeText(last.place) + ", until " + std::to_string(ago) + " s earlier";
+    }
+    return text;
+}
+
+void checkItems(const uint8_t *rdram, double now)
+{
+    const std::vector<logic::ItemProblem> problems = logic::scanItems(rdram);
+    std::vector<std::string> keys;
+    std::map<std::string, logic::ItemProblem> byKey;
+    for (const logic::ItemProblem &problem : problems)
+    {
+        keys.push_back(problem.key());
+        byKey.emplace(problem.key(), problem);
+    }
+    for (const std::string &key : g_game.items.update(now, keys))
+    {
+        const logic::ItemProblem &problem = byKey.at(key);
+        const std::string at = logic::placeText(problem.inBag, problem.place);
+        if (problem.kind == logic::ItemProblem::Kind::SharedPlace)
+        {
+            tell("ITEMS: two items in one square", "each square of the bag and the storage holds one item",
+                 at + " holds both " + logic::itemName(rdram, problem.item) + " and " +
+                     logic::itemName(rdram, problem.other),
+                 whereText(g_game.place, now));
+        }
+        else
+        {
+            tell("ITEMS: a count out of range", "items that stack hold from 1 up to their limit in the bag",
+                 logic::itemName(rdram, problem.item) + " at " + at + " holds " + std::to_string(problem.count) +
+                     " (the most is " + std::to_string(problem.limit) + ")",
+                 whereText(g_game.place, now));
+        }
+        std::lock_guard<std::mutex> lock(g_mutex);
+        ++g_counts.items;
+    }
+}
+
+void checkMoney(const uint8_t *rdram, double now)
+{
+    int64_t money = 0, limit = 0;
+    std::vector<std::string> keys;
+    if (logic::moneyOutOfRange(rdram, money, limit))
+    {
+        keys.push_back("money");
+    }
+    if (!g_game.money.update(now, keys).empty())
+    {
+        tell("ZEHN: out of range", "the party's Zehn stays from 0 up to the game's limit",
+             "the party has " + std::to_string(money) + " Zehn (the limit is " + std::to_string(limit) + ")",
+             whereText(g_game.place, now));
+        std::lock_guard<std::mutex> lock(g_mutex);
+        ++g_counts.money;
+    }
+}
+
+void checkBorrow(const uint8_t *rdram, double now)
+{
+    const uint32_t stack = rg::revelationstorage::borrowedStack();
+    const bool away = g_game.place.mode == logic::kModeField || g_game.place.mode == logic::kModeBattle;
+    std::vector<std::string> keys;
+    if (stack != 0u && away)
+    {
+        keys.push_back("borrow:" + std::to_string(stack));
+    }
+    if (!g_game.borrow.update(now, keys).empty())
+    {
+        uint32_t item = 0u;
+        logic::read(rdram, stack + logic::kStackItem, item);
+        tell("REVELATION FLOW: a borrowed item was not put back",
+             "an item Revelation Flow brings from the storage goes back once the chart is closed",
+             logic::itemName(rdram, item) + " is still out of the storage after leaving the menu",
+             whereText(g_game.place, now));
+        std::lock_guard<std::mutex> lock(g_mutex);
+        ++g_counts.borrows;
+    }
+}
+
+void checkFrame(uint8_t *rdram, PS2Runtime *runtime, double now)
+{
+    Game &game = g_game;
+    const Clock::time_point flip = Clock::now();
+    const logic::Place here = logic::place(rdram);
+    const uint32_t loads = rg::overlay::loadCount();
+    const bool paused = g_pausedSeen.exchange(false, std::memory_order_relaxed) ||
+                        (runtime && runtime->eeScheduler().hostPaused());
+    const bool calm = game.haveFlip && !paused && here == game.place && loads == game.overlayLoads &&
+                      !rg::loading::active();
+    if (here != game.place)
+    {
+        if (game.haveFlip)
+        {
+            game.before.push_back({game.place, now});
+        }
+        if (game.before.size() > 3u)
+        {
+            game.before.pop_front();
+        }
+        game.place = here;
+    }
+    game.overlayLoads = loads;
+    ++game.frame;
+    game.frames[game.frame % game.frames.size()] = here;
+    if (game.haveFlip)
+    {
+        const double ms = std::chrono::duration<double, std::milli>(flip - game.lastFlip).count();
+        if (const std::optional<logic::Stutter> stutter = game.stutters.push(game.frame, ms, calm))
+        {
+            const std::string where = whereText(game.frames[stutter->frame % game.frames.size()], now);
+            const long ms0 = static_cast<long>(stutter->ms + 0.5), usual = static_cast<long>(stutter->usual + 0.5);
+            int told = 0;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                told = ++g_counts.stutters;
+                if (stutter->ms > g_counts.worstStutter)
+                {
+                    g_counts.worstStutter = stutter->ms;
+                    g_counts.worstStutterWhere = where;
+                }
+            }
+            if (told <= kMostStutters)
+            {
+                tell("STUTTER: one frame took " + std::to_string(ms0) + " ms",
+                     "frames in calm play (no loading, no change of scene) take about the same time",
+                     "one frame took " + std::to_string(ms0) + " ms where the frames around it took about " +
+                         std::to_string(usual) + " ms",
+                     where);
+            }
+        }
+    }
+    game.lastFlip = flip;
+    game.haveFlip = true;
+}
+
+} // namespace
+
+void install(PS2Runtime &runtime)
+{
+    g_runtime = &runtime;
+    if (const char *value = std::getenv("RG_WATCHDOG"); value && *value)
+    {
+        setEnabled(*value != '0');
+    }
+    if (g_enabled.load(std::memory_order_relaxed))
+    {
+        std::call_once(g_started, start);
+    }
+}
+
+void setEnabled(bool on)
+{
+    g_enabled.store(on, std::memory_order_relaxed);
+}
+
+void onFrame(uint8_t *rdram, PS2Runtime *runtime)
+{
+    if (!g_enabled.load(std::memory_order_relaxed))
+    {
+        g_game.haveFlip = false;
+        return;
+    }
+    std::call_once(g_started, start);
+    if (!g_running.load(std::memory_order_relaxed))
+    {
+        return;
+    }
+    const double now = secondsSinceStart();
+    checkFrame(rdram, runtime, now);
+    if (now >= g_game.nextCheck)
+    {
+        g_game.nextCheck = now + 1.0;
+        checkItems(rdram, now);
+        checkMoney(rdram, now);
+        checkBorrow(rdram, now);
+    }
+}
+
+void shutdown()
+{
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (!g_running.load())
+        {
+            return;
+        }
+        g_stop = true;
+    }
+    g_wake.notify_all();
+    if (g_writer && g_writer->joinable())
+    {
+        g_writer->join();
+    }
+    flushQueue();
+    scanLog();
+    Counts counts;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        counts = g_counts;
+    }
+    std::string summary = "---- Summary after " + logic::playTime(secondsSinceStart()) + " of play ----\n";
+    summary += "Items: " + std::to_string(counts.items) + ", Zehn: " + std::to_string(counts.money) +
+               ", Revelation Flow: " + std::to_string(counts.borrows) + "\n";
+    summary += "Stutters: " + std::to_string(counts.stutters);
+    if (counts.stutters > 0)
+    {
+        summary += " (the worst " + std::to_string(static_cast<long>(counts.worstStutter + 0.5)) + " ms, " +
+                   counts.worstStutterWhere + ")";
+        if (counts.stutters > kMostStutters)
+        {
+            summary += "; only the first " + std::to_string(kMostStutters) + " are written above";
+        }
+    }
+    summary += "\nLog problems: " + std::to_string(counts.logKinds) + " kinds in " +
+               std::to_string(counts.logLines) + " lines\n";
+    if (counts.items + counts.money + counts.borrows + counts.stutters + counts.logKinds == 0)
+    {
+        summary += "Nothing odd was found.\n";
+    }
+    summary += "If the game froze or crashed, send build\\last-run.log with this file.\n";
+    append(summary);
+    std::fprintf(stderr, "[watch] report written to %s\n", kReport);
+}
+
+} // namespace rg::watchdog
