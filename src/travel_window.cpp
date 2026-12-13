@@ -9,6 +9,7 @@
 #include <smmintrin.h>
 
 #include "fast_travel.h"
+#include "fast_travel_logic.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 
@@ -354,7 +355,9 @@ void close(uint8_t *rdram)
 
 int fullMapHeight(int gameHeight)
 {
-    return rg::fasttravel::enabled() ? kFullMapHeight : gameHeight;
+    return rg::fasttravel::logic::shortenFullMap(rg::fasttravel::enabled(), !rg::fasttravel::bountySpots().empty())
+               ? kFullMapHeight
+               : gameHeight;
 }
 
 void install(PS2Runtime &runtime)

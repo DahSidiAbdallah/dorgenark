@@ -35,8 +35,9 @@ void drawBounties(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, 
 void close(uint8_t *rdram);
 
 // The full map's window height (MinimapSetFullView gives 384): with fast travel
-// on, shorter, so the map ends above the window (the map goes onto the frame
-// after everything else and would cover it).
+// on, or where the area has quarries for the line under the map, shorter, so the
+// map ends above the window (the map goes onto the frame after everything else
+// and would cover it).
 int fullMapHeight(int gameHeight);
 
 void install(PS2Runtime &runtime);
