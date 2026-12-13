@@ -449,11 +449,14 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 const rg::traveltalk::Moment moment = rg::companiontalk::moment(rdram, ctx, runtime);
                 facts.storyHere = rg::traveltalk::staysHere(moment, g_aboard);
                 hold = rg::traveltalk::holdFor(facts);
-                std::fprintf(stderr, "[story] Travel waits: %s (chapter %d step %d%s%s%s%s)\n",
+                std::fprintf(stderr, "[story] Travel waits: %s (chapter %d step %d%s%s%s%s%s)\n",
                              rg::traveltalk::nameOf(hold), moment.chapter, moment.step,
                              facts.teleportLocked ? ", the game's teleport is locked" : "",
                              facts.helmHeld ? ", the helm kept the map closed" : "",
                              facts.storyHere ? ", a step that stays on this planet" : "",
+                             rg::traveltalk::goalAt(moment) == rg::traveltalk::Goal::Unknown
+                                 ? ", where to next is not known"
+                                 : "",
                              g_aboard ? ", aboard" : "");
                 rg::companiontalk::start(rdram, ctx, runtime, hold, g_aboard);
             }
