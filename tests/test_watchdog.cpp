@@ -464,3 +464,35 @@ TEST(watchdog_map_odd_records_are_left_out)
                                         {0x00230000u, false}}))
               .empty());
 }
+
+TEST(watchdog_map_person_zero_is_no_one)
+{
+    FakeRam ram;
+    // Dah's second report: "person 0" three times at one place, all the game's own records.
+    person(ram, 0x00200000u, 0, 0, 0.0f, 0.0f);
+    person(ram, 0x00200058u, 0, 0, 0.0f, 0.0f);
+    person(ram, 0x002000B0u, 0, 0, 0.0f, 0.0f);
+    CHECK(logic::doubleMarks(pass(ram, {{0x00200000u, false}, {0x00200058u, false}, {0x002000B0u, false}})).empty());
+    // A real person beside them, drawn with a copy, is still told.
+    person(ram, 0x00300000u, 22196, 6, 5.0f, 5.0f);
+    person(ram, 0x00310000u, 22196, 6, 5.0f, 5.0f);
+    const auto found = logic::doubleMarks(
+        pass(ram, {{0x00200000u, false}, {0x00200058u, false}, {0x00300000u, false}, {0x00310000u, true}}));
+    CHECK_EQ(found.size(), size_t(1));
+    CHECK_EQ(found[0].id, int16_t(22196));
+}
+
+TEST(watchdog_stutters_only_on_steady_screens)
+{
+    CHECK(logic::steadyMode(logic::kModeField));
+    CHECK(logic::steadyMode(logic::kModeBattle));
+    CHECK(logic::steadyMode(logic::kModeMainMenu));
+    CHECK(logic::steadyMode(logic::kModeFactory));
+    // Dah's second report: 417 and 684 ms on a transporter's warp (11), after screen 19.
+    CHECK(!logic::steadyMode(logic::kModeWarp));
+    CHECK(!logic::steadyMode(19));
+    CHECK(!logic::steadyMode(13));
+    CHECK(!logic::steadyMode(-1));
+    CHECK_EQ(logic::modeText(logic::kModeWarp), std::string("on a transporter's warp"));
+    CHECK_EQ(logic::modeText(19), std::string("on game screen 19"));
+}
