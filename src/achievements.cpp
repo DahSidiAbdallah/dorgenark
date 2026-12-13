@@ -395,7 +395,10 @@ void badgeThread()
             job = std::move(g_badgeJobs.front());
             g_badgeJobs.pop_front();
         }
-        const std::string partial = job.path.string() + ".part";
+        // Kept as a path, not text: on Windows a folder name with accents stays as it is,
+        // with no deprecated u8path conversion.
+        std::filesystem::path partial = job.path;
+        partial += ".part";
 #if defined(_WIN32)
         {
             std::string body;
@@ -404,16 +407,16 @@ void badgeThread()
             if (httpCall(job.url, nullptr, {}, body, status) && status == 200 && !body.empty())
             {
                 {
-                    std::ofstream out(std::filesystem::u8path(partial), std::ios::binary | std::ios::trunc);
+                    std::ofstream out(partial, std::ios::binary | std::ios::trunc);
                     out.write(body.data(), static_cast<std::streamsize>(body.size()));
                 }
-                std::filesystem::rename(std::filesystem::u8path(partial), job.path, ec);
+                std::filesystem::rename(partial, job.path, ec);
             }
             continue;
         }
 #endif
-        const std::string command = "curl --silent --fail --location --max-time 20 -o '" + partial + "' '" +
-                                    job.url + "' 2>/dev/null";
+        const std::string command = "curl --silent --fail --location --max-time 20 -o '" + partial.string() +
+                                    "' '" + job.url + "' 2>/dev/null";
         std::error_code ec;
         if (std::system(command.c_str()) == 0)
         {
