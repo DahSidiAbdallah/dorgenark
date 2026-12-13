@@ -311,6 +311,31 @@ void install(PS2Runtime &runtime)
     }
 }
 
+rg::traveltalk::Moment moment(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    rg::traveltalk::Moment now;
+    const uint32_t progress = read<uint32_t>(rdram, callGame(rdram, ctx, runtime, kGetDataMgr, {}) + 0x10u);
+    if (progress != 0u)
+    {
+        now.chapter = read<int16_t>(rdram, progress + 8u);
+        now.step = static_cast<int32_t>(callGame(rdram, ctx, runtime, kProgressValueGet,
+                                                 {progress, static_cast<uint32_t>(now.chapter), 0u}));
+    }
+    // Tests: RG_TALK_AT=chapter,step plays another moment's lines.
+    static const char *const at = std::getenv("RG_TALK_AT");
+    if (at != nullptr)
+    {
+        static bool told = false;
+        for (int c = 1; c <= 13 && progress != 0u && !told; ++c)
+            std::fprintf(stderr, "[story] chapter %d stands at %d\n", c,
+                         static_cast<int32_t>(callGame(rdram, ctx, runtime, kProgressValueGet,
+                                                       {progress, static_cast<uint32_t>(c), 0u})));
+        told = true;
+        std::sscanf(at, "%d,%d", &now.chapter, &now.step);
+    }
+    return now;
+}
+
 bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Hold hold, bool aboard)
 {
     const uint32_t party = read<uint32_t>(rdram, kPartyAt);
@@ -318,24 +343,8 @@ bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Hold hold, bo
     if (g_block == 0u || g_on || party == 0u || table.count == 0u)
         return false;
 
-    // The moment: the chapter, and the step in it.
-    const uint32_t progress = read<uint32_t>(rdram, callGame(rdram, ctx, runtime, kGetDataMgr, {}) + 0x10u);
-    int chapter = progress != 0u ? read<int16_t>(rdram, progress + 8u) : 0;
-    int step = progress != 0u
-                         ? static_cast<int32_t>(callGame(rdram, ctx, runtime, kProgressValueGet,
-                                                         {progress, static_cast<uint32_t>(chapter), 0u}))
-                         : 0;
-
-    // Tests: RG_TALK_AT=chapter,step plays another moment's lines.
-    static const char *const moment = std::getenv("RG_TALK_AT");
-    if (moment != nullptr)
-    {
-        for (int c = 1; c <= 13; ++c)
-            std::fprintf(stderr, "[story] chapter %d stands at %d\n", c,
-                         static_cast<int32_t>(callGame(rdram, ctx, runtime, kProgressValueGet,
-                                                       {progress, static_cast<uint32_t>(c), 0u})));
-        std::sscanf(moment, "%d,%d", &chapter, &step);
-    }
+    const rg::traveltalk::Moment now = moment(rdram, ctx, runtime);
+    const int chapter = now.chapter, step = now.step;
 
     const int leaderId = read<int16_t>(rdram, party + kPartyLeader);
     const bool toJaster = gameText(rdram, nameOf(rdram, ctx, runtime, leaderId)) == "Jaster";

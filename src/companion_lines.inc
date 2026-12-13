@@ -43,10 +43,10 @@ constexpr Line kSeeHelm[] = {
     {0, 0, 99, Where::Away, "Zegram", "Not so fast. Back to the\nDorgenark, and see to the\nhelm first."},
     {0, 0, 99, Where::Anywhere, "Zegram", "Not so fast, kid. The helm\nfirst. Then we fly."},
     {0, 0, 99, Where::Anywhere, "Zegram", "Not so fast. The helm first.\nThen we fly."},
-    {0, 0, 99, Where::Away, "Jaster", "Hold on. Let's head back to\nthe Dorgenark and check in at\nthe helm first."},
-    {0, 0, 99, Where::Anywhere, "Jaster", "Hold on. Let's check in at\nthe helm before we go."},
-    {0, 0, 99, Where::Away, "Lilika", "Hold. We should return to the\nDorgenark and stop by the\nhelm first."},
-    {0, 0, 99, Where::Anywhere, "Lilika", "Hold. We should stop by the\nhelm before we leave."},
+    {0, 0, 99, Where::Away, "Jaster", "Hang on. I want to head back\nto the Dorgenark and check\nthe helm first."},
+    {0, 0, 99, Where::Anywhere, "Jaster", "Hang on. I want to check in\nat the helm before we go."},
+    {0, 0, 99, Where::Away, "Lilika", "Wait. It is wiser to return\nto the Dorgenark and visit\nthe helm first."},
+    {0, 0, 99, Where::Anywhere, "Lilika", "Wait. It is wiser to stop\nby the helm before we leave."},
     {0, 0, 99, Where::Away, "Simon", "Whoa there! Back to the\nDorgenark first. They'll be\nwaiting at the helm!"},
     {0, 0, 99, Where::Anywhere, "Simon", "Whoa there! Helm first, then\nwe can fly off!"},
     {0, 0, 99, Where::Away, "Steve", "If I may, we really ought to\nstop by the Dorgenark's helm\nbefore we depart."},
@@ -58,8 +58,10 @@ constexpr Line kSeeHelm[] = {
     {0, 0, 99, Where::Anywhere, "", "Let's stop by the helm first."},
 };
 
-// Stay for now: the helm was asked since the story moved, and the game's own story kept the
-// galaxy map closed there, with no story step since. The story wants the party here.
+// Stay for now: the story wants the party here. The game's transporters may not teleport,
+// or the helm was asked since the story moved and its own story kept the galaxy map closed,
+// or the story moved at a step known to keep the party on its planet (kStoryHere in
+// travel_talk.h). Every chapter line here is for one of those steps or an earlier recap's.
 constexpr Line kStayHere[] = {
     {2, 30, 40, Where::Anywhere, "Simon", "The ship's in no shape to fly!\nNo booster oil till we find\nsome Fire Fruit."}, // 2,20
     {2, 30, 40, Where::Anywhere, "Steve", "I regret to say the ship can't\nfly. We need Fire Fruit for\nthe booster oil."}, // 2,20
@@ -73,6 +75,16 @@ constexpr Line kStayHere[] = {
     {5, 10, 20, Where::Anywhere, "Kisala", "We still don't have our visa.\nWe can't go anywhere without\nit!"}, // 4,10
     {6, 40, 40, Where::Anywhere, "Kisala", "We came for the Great Tablet!\nPapa's counting on us."}, // 6,30
     {7, 0, 99, Where::Anywhere, "Kisala", "Somebody has the Great Tablet.\nWe can't turn back now!"}, // 6,50
+    // Eden's forest, gathering the Drigellum (Dah, 2026-12-13: chapter 11 step 10 in the
+    // game's log, after the fight with Kisala's father; the story keeps the party there).
+    {11, 10, 10, Where::Anywhere, "Kisala", "We can't leave Eden yet!\nWe still have to gather\nthe Drigellum."},
+    {11, 10, 10, Where::Anywhere, "Zegram", "Not yet, kid. This forest\nstill owes us some\nDrigellum."},
+    {11, 10, 10, Where::Anywhere, "Zegram", "Not yet. This forest still\nowes us some Drigellum."},
+    {11, 10, 10, Where::Anywhere, "Lilika", "We cannot leave Eden while\nthe Drigellum are still\nout there."},
+    {11, 10, 10, Where::Anywhere, "Simon", "No leaving yet! We've still\ngot Drigellum to find!"},
+    {11, 10, 10, Where::Anywhere, "Steve", "I'm afraid the Drigellum\nmust be gathered first."},
+    {11, 10, 10, Where::Anywhere, "Jupis", "Leave before the Drigellum\nare gathered? Illogical."},
+    {11, 10, 10, Where::Anywhere, "Deego", "Easy, partner. Those\nDrigellum won't gather\nthemselves."},
     {12, 20, 30, Where::Anywhere, "Kisala", "Not before we have every\nDrigellum. Everyone's\ncounting on us."}, // 12,10
     {13, 0, 99, Where::Anywhere, "Kisala", "We've come this far. Let's see\nit through, together."},
     // Any time
@@ -80,11 +92,11 @@ constexpr Line kStayHere[] = {
     {0, 0, 99, Where::Anywhere, "Kisala", "We can't leave yet! There's\nstill something we have to do\nhere."},
     {0, 0, 99, Where::Anywhere, "Zegram", "Nobody's leaving yet, kid.\nFinish what you started."},
     {0, 0, 99, Where::Anywhere, "Zegram", "Nobody's leaving yet. Let's\nfinish what we started."},
-    {0, 0, 99, Where::Anywhere, "Jaster", "Not yet. There's still\nsomething we have to do here."},
-    {0, 0, 99, Where::Anywhere, "Lilika", "We cannot leave now. Our work\nhere is not finished."},
+    {0, 0, 99, Where::Anywhere, "Jaster", "Not yet. We came here for a\nreason, and we're not done."},
+    {0, 0, 99, Where::Anywhere, "Lilika", "A warrior does not leave a\ntask half done. We stay."},
     {0, 0, 99, Where::Anywhere, "Simon", "Leave now? Not a chance! We've\nstill got a job to do here."},
     {0, 0, 99, Where::Anywhere, "Steve", "I'm afraid we cannot leave\njust yet. There is work left\nto do here."},
-    {0, 0, 99, Where::Anywhere, "Jupis", "Leaving with the job half\ndone? I think not."},
+    {0, 0, 99, Where::Anywhere, "Jupis", "Abandon unfinished work?\nHmph. Not on my watch."},
     {0, 0, 99, Where::Anywhere, "Deego", "Not yet, partner. We've still\ngot things to do here."},
     {0, 0, 99, Where::Anywhere, "", "We can't leave right now.\nThere's still something to do."},
 };
