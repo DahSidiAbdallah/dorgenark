@@ -218,6 +218,10 @@ TEST(minimap_same_person_is_id_and_kind)
     b = a;
     b.bytes[logic::kPersonKindAt + 1] ^= 1;
     CHECK(!logic::samePerson(a.bytes, b.bytes));
+    // The bit iterNext lends (kind bit 2): the same person.
+    b = a;
+    b.bytes[logic::kPersonKindAt] ^= 2;
+    CHECK(logic::samePerson(a.bytes, b.bytes));
 }
 
 TEST(minimap_person_kept_twice_dropped)
@@ -268,14 +272,18 @@ TEST(minimap_copy_of_a_person_drawn_live_is_not_drawn)
     logic::Mark copy = live;
     copy.bytes[0x38] ^= 0x5A;
     const logic::Mark other = mark('P', 240, 10, "Forest", 0x30);
-    CHECK(logic::copyOfLive(copy.bytes, {other.bytes, live.bytes}));
+    CHECK(logic::copyOfLive(copy.bytes, {logic::whoOf(other.bytes), logic::whoOf(live.bytes)}));
     // Someone else drawn, or no one: the copy is drawn.
-    CHECK(!logic::copyOfLive(copy.bytes, {other.bytes}));
+    CHECK(!logic::copyOfLive(copy.bytes, {logic::whoOf(other.bytes)}));
     CHECK(!logic::copyOfLive(copy.bytes, {}));
     // Same id, another kind: not the same person.
     logic::Mark shop = live;
     shop.bytes[logic::kPersonKindAt] ^= 4;
-    CHECK(!logic::copyOfLive(copy.bytes, {shop.bytes}));
+    CHECK(!logic::copyOfLive(copy.bytes, {logic::whoOf(shop.bytes)}));
+    // The lent bit (kind bit 2) on the live one: still them.
+    logic::Mark lent = live;
+    lent.bytes[logic::kPersonKindAt] ^= 2;
+    CHECK(logic::copyOfLive(copy.bytes, {logic::whoOf(lent.bytes)}));
 }
 
 TEST(minimap_id_0_is_not_a_persons_own)
@@ -285,10 +293,10 @@ TEST(minimap_id_0_is_not_a_persons_own)
     const int16_t zero = 0, below = -1;
     std::memcpy(live.bytes + logic::kPersonIdAt, &zero, sizeof(zero));
     logic::Mark copy = live;
-    CHECK(!logic::copyOfLive(copy.bytes, {live.bytes}));
+    CHECK(!logic::copyOfLive(copy.bytes, {logic::whoOf(live.bytes)}));
     std::memcpy(live.bytes + logic::kPersonIdAt, &below, sizeof(below));
     std::memcpy(copy.bytes + logic::kPersonIdAt, &below, sizeof(below));
-    CHECK(!logic::copyOfLive(copy.bytes, {live.bytes}));
+    CHECK(!logic::copyOfLive(copy.bytes, {logic::whoOf(live.bytes)}));
 }
 
 TEST(minimap_marks_added_make_room)
