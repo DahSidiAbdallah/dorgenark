@@ -187,26 +187,40 @@ size_t dropLoadedQuarries(std::vector<Mark> &marks, Loaded loaded)
     return dropped;
 }
 
-// The same person in two records (a kept copy's and a live one's): the same id (+0) and the
-// same kind (+0x08). A person's place and orb bits change as they walk and give; these do not.
+// Who a person's record is: its id (+0) and its kind (+0x08) without bit 2, the bit
+// iterNext lends to show an orb person (and the watchdog leaves out too). A person's place
+// and orb bits change as they walk and give; these do not.
 constexpr uint32_t kPersonIdAt = 0x00u, kPersonKindAt = 0x08u;
+struct Who
+{
+    int16_t id = -1;
+    int16_t kind = 0;
+    bool operator==(const Who &other) const { return id == other.id && kind == other.kind; }
+};
+inline Who whoOf(const uint8_t *bytes)
+{
+    Who who;
+    std::memcpy(&who.id, bytes + kPersonIdAt, sizeof(who.id));
+    std::memcpy(&who.kind, bytes + kPersonKindAt, sizeof(who.kind));
+    who.kind = static_cast<int16_t>(who.kind & ~2);
+    return who;
+}
 inline bool samePerson(const uint8_t *a, const uint8_t *b)
 {
-    return std::memcmp(a + kPersonIdAt, b + kPersonIdAt, 2) == 0 && std::memcmp(a + kPersonKindAt, b + kPersonKindAt, 2) == 0;
+    return whoOf(a) == whoOf(b);
 }
 
-// Whether a remembered copy is of someone the game's own list drew in this pass (`live`,
-// each one's record bytes): the same person (samePerson) with a real id. A person's id is
-// their own (22196 in Dah's watchdog report, 2026-12-13), so the copy is a second mark of
-// them wherever it was kept and whichever record it came from: before the district is
-// copied afresh (the first seconds back in it) a copy's record is the one of the earlier
-// visit, and the check on records alone let it through beside them. Id 0 and below are not
-// a person's own (several records can hold 0), so those are left to the record check.
-inline bool copyOfLive(const uint8_t *copy, const std::vector<const uint8_t *> &live)
+// Whether a remembered copy is of someone the game's own lists drew (`live`: who they
+// are): the same person with a real id. A person's id is their own (22196 in Dah's watchdog
+// report, 2026-12-13), so the copy would be a second mark of them wherever it was kept and
+// whichever record it came from. `live` holds this map's passes so far and the frame
+// before's: the corner map draws a pass for each map entry, and the live person and their
+// copy can fall in two of them, in either order. Id 0 and below are not a person's own
+// (several records hold 0), so those are left to the record check.
+inline bool copyOfLive(const uint8_t *copy, const std::vector<Who> &live)
 {
-    int16_t id = 0;
-    std::memcpy(&id, copy + kPersonIdAt, sizeof(id));
-    return id > 0 && std::any_of(live.begin(), live.end(), [&](const uint8_t *bytes) { return samePerson(bytes, copy); });
+    const Who who = whoOf(copy);
+    return who.id > 0 && std::find(live.begin(), live.end(), who) != live.end();
 }
 
 // The people kept under another area whose block is loaded now and who are the same person
