@@ -57,7 +57,7 @@ double secondsSinceStart()
 
 struct Counts
 {
-    int items = 0, money = 0, borrows = 0, stutters = 0, logKinds = 0, logLines = 0;
+    int items = 0, money = 0, borrows = 0, mapMarks = 0, stutters = 0, logKinds = 0, logLines = 0;
     double worstStutter = 0.0;
     std::string worstStutterWhere;
 };
@@ -233,8 +233,9 @@ void start()
     std::string header = "Dorgenark watchdog report\n";
     header += std::string("Started ") + started + ", Dorgenark " RG_APP_VERSION "\n\n";
     header += "While you play, this checks the bag and the storage, your Zehn, items Revelation Flow\n"
-              "borrows from the storage, stutters, and the game's log. Each entry says what was checked,\n"
-              "what was wrong and where you were. Times are minutes:seconds since the game started.\n"
+              "borrows from the storage, people shown twice on the corner map, stutters, and the game's\n"
+              "log. Each entry says what was checked, what was wrong and where you were. Times are\n"
+              "minutes:seconds since the game started.\n"
               "It only reads the game: it changes nothing. Send this file to Claude after playing.\n\n";
     if (const std::string crash = crashBefore(); !crash.empty())
     {
@@ -291,7 +292,12 @@ struct Game
     logic::Confirm items{3, 3.0};
     logic::Confirm money{3, 3.0};
     logic::Confirm borrow{3, 3.0};
+    logic::Confirm mapMarks{3, 3.0};
     logic::StutterDetector stutters;
+    // The corner map's people: the pass being drawn, the last one done and when.
+    std::vector<logic::MapPerson> mapPass;
+    std::vector<logic::MapPerson> mapDone;
+    double mapDoneAt = -1.0;
 };
 Game g_game;
 
@@ -377,6 +383,28 @@ void checkBorrow(const uint8_t *rdram, double now)
              whereText(g_game.place, now));
         std::lock_guard<std::mutex> lock(g_mutex);
         ++g_counts.borrows;
+    }
+}
+
+void checkMapMarks(double now)
+{
+    std::vector<std::string> keys;
+    std::map<std::string, logic::DoubleMark> byKey;
+    // Only a corner map drawn in the last half second, in the field (its people are live).
+    if (g_game.place.mode == logic::kModeField && g_game.mapDoneAt >= 0.0 && now - g_game.mapDoneAt < 0.5)
+    {
+        for (const logic::DoubleMark &mark : logic::doubleMarks(g_game.mapDone))
+        {
+            keys.push_back(mark.key());
+            byKey.emplace(mark.key(), mark);
+        }
+    }
+    for (const std::string &key : g_game.mapMarks.update(now, keys))
+    {
+        tell("MAP: one person shown twice", "each person on the corner map has one mark",
+             logic::doubleMarkText(byKey.at(key)), whereText(g_game.place, now));
+        std::lock_guard<std::mutex> lock(g_mutex);
+        ++g_counts.mapMarks;
     }
 }
 
@@ -476,7 +504,34 @@ void onFrame(uint8_t *rdram, PS2Runtime *runtime)
         checkItems(rdram, now);
         checkMoney(rdram, now);
         checkBorrow(rdram, now);
+        checkMapMarks(now);
     }
+}
+
+void noteMapPerson(const uint8_t *rdram, uint32_t record, bool copy)
+{
+    if (!g_enabled.load(std::memory_order_relaxed) || !g_running.load(std::memory_order_relaxed) ||
+        g_game.mapPass.size() >= 512u)
+    {
+        return;
+    }
+    logic::MapPerson person;
+    if (logic::mapPerson(rdram, record, copy, person))
+    {
+        g_game.mapPass.push_back(person);
+    }
+}
+
+void endMapPass()
+{
+    if (!g_enabled.load(std::memory_order_relaxed) || !g_running.load(std::memory_order_relaxed))
+    {
+        g_game.mapPass.clear();
+        return;
+    }
+    g_game.mapDone.swap(g_game.mapPass);
+    g_game.mapPass.clear();
+    g_game.mapDoneAt = secondsSinceStart();
 }
 
 void shutdown()
@@ -503,7 +558,7 @@ void shutdown()
     }
     std::string summary = "---- Summary after " + logic::playTime(secondsSinceStart()) + " of play ----\n";
     summary += "Items: " + std::to_string(counts.items) + ", Zehn: " + std::to_string(counts.money) +
-               ", Revelation Flow: " + std::to_string(counts.borrows) + "\n";
+               ", Revelation Flow: " + std::to_string(counts.borrows) + ", Map: " + std::to_string(counts.mapMarks) + "\n";
     summary += "Stutters: " + std::to_string(counts.stutters);
     if (counts.stutters > 0)
     {
@@ -516,7 +571,7 @@ void shutdown()
     }
     summary += "\nLog problems: " + std::to_string(counts.logKinds) + " kinds in " +
                std::to_string(counts.logLines) + " lines\n";
-    if (counts.items + counts.money + counts.borrows + counts.stutters + counts.logKinds == 0)
+    if (counts.items + counts.money + counts.borrows + counts.mapMarks + counts.stutters + counts.logKinds == 0)
     {
         summary += "Nothing odd was found.\n";
     }

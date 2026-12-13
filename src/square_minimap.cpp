@@ -27,6 +27,7 @@
 #include "scene_timing.h"
 #include "square_minimap_logic.h"
 #include "transporter_reward.h"
+#include "watchdog.h"
 #include "widescreen.h"
 
 namespace rg::squareminimap
@@ -170,6 +171,10 @@ bool g_bountyOtherFloor = false;    // on the floor the picker has turned to
 // or the Teleport page's choice.
 float g_pageCentre[3] = {};         // the people pass is on a record the reward reveals
 bool g_chestCopy = false;          // the chest pass is on a copy
+// For the watchdog (watchdog.h): the corner map's pass is being watched, and the person's
+// record the people pass is on (0 outside it, and on a quarry's circle).
+bool g_watchPass = false;
+uint32_t g_watchRecord = 0u;
 void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
 constexpr uint32_t kChestBlockCheckReturn = 0x003269CCu, kPeopleBlockCheckReturn = 0x00326EF4u, kPeopleExploredReturn = 0x00327024u;
 // The frame is shown wider than 4:3 by this much: the window narrows by it to stay square
@@ -197,6 +202,9 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         view = rdram[minimap + kView];
     }
     std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
+    // The corner map's pass before this one is done: the watchdog checks its people.
+    if (g_watchPass)
+        rg::watchdog::endMapPass();
     // The field's corner map, and the same map while the in-game menu (mode 17) opens
     // and closes over it: left as the game draws it there, it flashed at its own
     // place, centre right, as the menu closed.
@@ -213,6 +221,8 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         // margin from the frame's edge as wide on screen as at 4:3.
         g_widen = std::clamp(rg::widescreen::shownAspect() / (4.0f / 3.0f), 1.0f, 2.67f);
     }
+    g_watchPass = g_active;
+    g_watchRecord = 0u;
     if (g_people)
         takeMarks(rdram, ctx, runtime);
     g_stairsPending = true;
@@ -446,6 +456,9 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     uint32_t u = getRegU32(ctx, 10);
     const uint32_t v = getRegU32(ctx, 11);
+    // A person's mark (shop letter, pointer, orb) on the corner map, for the watchdog.
+    if (g_watchPass && g_watchRecord != 0u && v == 0x32u && !g_passBounty)
+        rg::watchdog::noteMapPerson(rdram, g_watchRecord, g_passCopyShown);
     // The game's people marker is its shop letter, for the shopkeepers (kind 2|4); the
     // people with an orb, let through with a lent kind, take the region beside it, which
     // prompt_regions.cpp draws as a person (in the orb's colour), the shop's as a shop.
@@ -709,6 +722,7 @@ constexpr size_t kMarksMax = 4096u, kMarkPool = 256u;
 // A kept mark and its line in map-marks.txt: square_minimap_logic.h.
 using logic::Mark;
 static_assert(logic::kMarkBytes == kPersonBytes && logic::kMapNameBytes == kMapNameBytes, "a mark's sizes");
+static_assert(logic::kPersonKindAt == kPersonKind, "a person's kind");
 std::vector<Mark> g_marks;                    // the game thread's
 bool g_marksLoaded = false, g_marksDirty = false;
 std::chrono::steady_clock::time_point g_marksTaken{}, g_marksWritten{};
@@ -863,6 +877,24 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         before.push_back(std::move(*it));
         it = g_marks.erase(it);
     }
+    // The same people kept under the area next door, on blocks loaded now: the live list
+    // shows them, so that older copy is not drawn behind them (one shopkeeper, two "$").
+    {
+        std::vector<std::pair<int32_t, bool>> known;
+        const size_t twice = logic::dropKeptTwice(g_marks, taken, area, [&](int32_t block) {
+            for (const auto &seen : known)
+                if (seen.first == block)
+                    return seen.second;
+            const bool loaded = !mapOfBlock(rdram, ctx, runtime, block).empty();
+            known.emplace_back(block, loaded);
+            return loaded;
+        });
+        if (twice != 0u)
+        {
+            g_marksDirty = true;
+            std::fprintf(stderr, "[minimap] area %d: %zu doubled people kept under another area dropped\n", area, twice);
+        }
+    }
     // The district's quarries (nextBounty), for the other maps: those found here, or, while
     // the ones found are still another area's, those kept before. A circle off every floor
     // (block -1) is not kept: its map is not known.
@@ -921,6 +953,27 @@ void findBlockId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(g_passMarkBlock));
 }
 
+// A copy about to be drawn of someone the game's own list drew this pass: the same person
+// twice on the map. Logged once each (at most 16), to find why if it still happens.
+void tellDoubled(const uint8_t *rdram, const Mark &mark, int32_t area)
+{
+    static std::vector<uint32_t> told;
+    for (const uint32_t live : g_passLive)
+    {
+        if (live == 0u || live + kPersonBytes > PS2_RAM_SIZE || !logic::samePerson(rdram + live, mark.bytes))
+            continue;
+        if (told.size() >= 16u || std::find(told.begin(), told.end(), live) != told.end())
+            return;
+        told.push_back(live);
+        int16_t id = 0, kind = 0;
+        std::memcpy(&id, mark.bytes, sizeof(id));
+        std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
+        std::fprintf(stderr, "[minimap] doubled person id %d kind %d: live record %08X, copy of %08X kept under area %d, party in area %d\n",
+                     id, kind, live, mark.source, mark.area, area);
+        return;
+    }
+}
+
 // The next copy of the map being drawn (its entry in s2), written into a guest record, or
 // 0 (and the pass is done with them).
 uint32_t nextMark(uint8_t *rdram, const R5900Context *ctx, bool chest)
@@ -944,6 +997,8 @@ uint32_t nextMark(uint8_t *rdram, const R5900Context *ctx, bool chest)
             std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
             if (!chest && (flags & 0x1E) == 0 && !((kind & 6) && (flags & 1)))
                 continue;
+            if (!chest)
+                tellDoubled(rdram, mark, area);
             const uint32_t record = g_markPool + static_cast<uint32_t>((chest ? kMarkPool : 0u) + slot++) * kSnapStride;
             std::memset(rdram + record, 0, kSnapStride);
             std::memcpy(rdram + record, mark.bytes, chest ? kMarkChestBytes : kPersonBytes);
@@ -1202,6 +1257,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_passCopyShown = false;
     g_passReveal = false;
     g_passBounty = false;
+    g_watchRecord = 0u;
     {
         const uint32_t own = getRegU32(ctx, 2) & 0x1FFFFFFFu;
         // Other places' pages: the map's picker on a transporter, and the maps outside the
@@ -1257,6 +1313,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         return;
     }
+    g_watchRecord = person;
     int16_t kind = 0;
     int32_t flags = 0;
     std::memcpy(&kind, rdram + person + kPersonKind, sizeof(kind));
