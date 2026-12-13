@@ -614,6 +614,16 @@ void beforeFlip(uint8_t *rdram, R5900Context *ctx)
     writeGuest(rdram, env + kVsyncInterval, g_interval);
 }
 
+uint32_t flipVblanks()
+{
+    return g_sixty ? g_interval : 2u;
+}
+
+bool moviePlaying()
+{
+    return g_moviePlaying || g_inMovieModal;
+}
+
 void requestStateReport()
 {
     g_reportRequested.store(true, std::memory_order_relaxed);
