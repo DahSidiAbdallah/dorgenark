@@ -416,8 +416,8 @@ void checkFrame(uint8_t *rdram, PS2Runtime *runtime, double now)
     const uint32_t loads = rg::overlay::loadCount();
     const bool paused = g_pausedSeen.exchange(false, std::memory_order_relaxed) ||
                         (runtime && runtime->eeScheduler().hostPaused());
-    const bool calm = game.haveFlip && !paused && here == game.place && loads == game.overlayLoads &&
-                      !rg::loading::active();
+    const bool calm = game.haveFlip && !paused && here == game.place && logic::steadyMode(here.mode) &&
+                      loads == game.overlayLoads && !rg::loading::active();
     if (here != game.place)
     {
         if (game.haveFlip)
@@ -453,7 +453,7 @@ void checkFrame(uint8_t *rdram, PS2Runtime *runtime, double now)
             if (told <= kMostStutters)
             {
                 tell("STUTTER: one frame took " + std::to_string(ms0) + " ms",
-                     "frames in calm play (no loading, no change of scene) take about the same time",
+                     "frames in calm play (field, battle or menu; no loading, no change of scene) take about the same time",
                      "one frame took " + std::to_string(ms0) + " ms where the frames around it took about " +
                          std::to_string(usual) + " ms",
                      where);

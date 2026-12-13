@@ -264,6 +264,19 @@ constexpr uint32_t kGameMode = 0x004B51A0u;
 constexpr int32_t kModeField = 6;
 constexpr int32_t kModeBattle = 7;
 constexpr int32_t kModeMainMenu = 17;
+constexpr int32_t kModeFactory = 16;
+// A transporter's warp (quick_scenes.cpp): it loads the place it goes to, so its long frames
+// are a load, not a stutter.
+constexpr int32_t kModeWarp = 11;
+
+// The screens where frames should stay even: the field, a battle, the main menu, the
+// Factory. On the others (a warp, a chest opening, the transporter's menu, a story scene)
+// the game loads or changes what it shows, and a long frame there is no stutter (Dah's
+// second report: 417 and 684 ms frames on a warp, screen 11, after screen 19).
+inline bool steadyMode(int32_t mode)
+{
+    return mode == kModeField || mode == kModeBattle || mode == kModeMainMenu || mode == kModeFactory;
+}
 
 inline std::string modeText(int32_t mode)
 {
@@ -275,8 +288,10 @@ inline std::string modeText(int32_t mode)
         return "in a battle";
     case kModeMainMenu:
         return "in the main menu";
-    case 16:
+    case kModeFactory:
         return "in the Factory";
+    case kModeWarp:
+        return "on a transporter's warp";
     default:
         return "on game screen " + std::to_string(mode);
     }
@@ -384,14 +399,16 @@ struct DoubleMark
 };
 
 // The people one pass drew more than once: two records or more of the same person (id and
-// kind). A record drawn twice in one pass counts once (one person, one record).
+// kind). A record drawn twice in one pass counts once (one person, one record). Id 0 is left
+// out: records with it are not one person (Dah's second report: "person 0" with 3 marks, all
+// the game's own, at one place).
 inline std::vector<DoubleMark> doubleMarks(const std::vector<MapPerson> &pass)
 {
     std::vector<uint32_t> records;
     std::map<std::pair<int32_t, int32_t>, std::vector<const MapPerson *>> byWho;
     for (const MapPerson &person : pass)
     {
-        if (person.id < 0 || std::find(records.begin(), records.end(), person.record) != records.end())
+        if (person.id <= 0 || std::find(records.begin(), records.end(), person.record) != records.end())
         {
             continue;
         }
