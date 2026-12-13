@@ -19,19 +19,20 @@ namespace rg::updates
 namespace
 {
 
-constexpr const wchar_t *kHost = L"api.github.com";
-constexpr const wchar_t *kPath = L"/repos/DahSidiAbdallah/dorgenark/releases?per_page=10";
 constexpr const char *kReleasePage = "https://github.com/DahSidiAbdallah/dorgenark/releases/tag/";
 // Long enough for the menu to have applied its settings, and for the game's
 // first loading to be under way.
 constexpr auto kDelay = std::chrono::seconds(4);
-constexpr size_t kMostBytes = 1u << 20;
 
 std::atomic<bool> g_enabled{true};
 std::mutex g_mutex;
 Release g_newer;
 
 #if defined(_WIN32)
+constexpr const wchar_t *kHost = L"api.github.com";
+constexpr const wchar_t *kPath = L"/repos/DahSidiAbdallah/dorgenark/releases?per_page=10";
+constexpr size_t kMostBytes = 1u << 20;
+
 // The releases' JSON, or empty: GitHub lists them newest first, pre-releases
 // included (0.1.0 is one, which /releases/latest leaves out).
 std::string fetch()

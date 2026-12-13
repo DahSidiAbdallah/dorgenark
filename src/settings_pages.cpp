@@ -345,7 +345,7 @@ bool sameScreen(const Screen &a, const Screen &b)
     return a.texts == b.texts && a.grid == b.grid && std::equal(std::begin(a.choices), std::end(a.choices), b.choices);
 }
 
-int storedValue(const char *key)
+[[maybe_unused]] int storedValue(const char *key)
 {
     std::lock_guard lock(g_valuesMutex);
     const auto found = g_values.find(key);
@@ -837,8 +837,8 @@ void showDescription(uint8_t *rdram, const Screen &screen, int row)
     // The row names are drawn over the buttons: the one under the box steps aside.
     for (int index = 0; index < shown.count; ++index)
     {
-        const uint32_t string = g_text + static_cast<uint32_t>(index == boxRow ? kRows : index) * kTextBytes;
-        writeGuest(rdram, screen.texts + static_cast<uint32_t>(index) * kTextStride + kTextString, string);
+        const uint32_t rowString = g_text + static_cast<uint32_t>(index == boxRow ? kRows : index) * kTextBytes;
+        writeGuest(rdram, screen.texts + static_cast<uint32_t>(index) * kTextStride + kTextString, rowString);
     }
     box[0] = static_cast<int16_t>(first[0] - kBoxLeft);
     box[1] = static_cast<int16_t>(first[1] + (boxRow - (kRows - 1)) * kRowHeight);

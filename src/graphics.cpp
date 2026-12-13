@@ -152,7 +152,7 @@ std::atomic<bool> g_xboxPrompts{false};
 // What a controller calls the button a PlayStation button is bound to, as a
 // picture the game's text can show: an Xbox pad's (or a pad SDL does not
 // know, taken as one); a PlayStation or Nintendo pad keeps the game's.
-rg::buttons::Glyph glyphFor(const dq8::gfx::PadBinding &binding, SDL_GamepadType type)
+rg::buttons::Glyph glyphFor(const dq8::gfx::PadBinding &binding, [[maybe_unused]] SDL_GamepadType type)
 {
     using rg::buttons::Glyph;
     if (binding.kind == dq8::gfx::PadBinding::Kind::Axis)

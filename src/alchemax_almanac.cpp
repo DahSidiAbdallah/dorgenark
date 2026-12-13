@@ -69,7 +69,8 @@ constexpr uint32_t kFlagsAll = 0x238u, kFlagDim = 0x200u, kFlagCountDim = 0x20u;
 constexpr int kCells = 40, kColumns = 8;
 
 // The game's buttons (+4 this frame, +0x5C the frame before, +0x24C a lock), as menu_equip.cpp.
-constexpr uint32_t kPad = 0x004B2570u, kPadButtons = 0x4u, kPadPrevious = 0x5Cu, kPadLock = 0x24Cu;
+constexpr uint32_t kPad = 0x004B2570u, kPadButtons = 0x4u, kPadLock = 0x24Cu;
+[[maybe_unused]] constexpr uint32_t kPadPrevious = 0x5Cu;
 constexpr uint32_t kTriangle = 0x10u, kCircle = 0x20u, kCross = 0x40u, kSquare = 0x80u, kL1 = 0x4u, kR1 = 0x8u;
 
 // Every item's definition: the item table ([[[gp-0x1884] + 0x40] + 8], as InsectApplyItem
@@ -162,10 +163,10 @@ int16_t readHalf(const uint8_t *rdram, uint32_t address)
 
 // A widget of the menu's layout by its id (the list from [0x482360], as menu_equip.cpp walks it).
 constexpr uint32_t kMenuLayout = 0x00482360u;
-constexpr uint32_t kWidgetSubItems = 0x24u;
+[[maybe_unused]] constexpr uint32_t kWidgetSubItems = 0x24u;
 constexpr uint32_t kWidgetNext = 0x8u, kWidgetRed = 0x30u;
 uint32_t readWordFree(const uint8_t *rdram, uint32_t address);
-uint32_t findWidget(const uint8_t *rdram, uint16_t id)
+[[maybe_unused]] uint32_t findWidget(const uint8_t *rdram, uint16_t id)
 {
     uint32_t node = readWordFree(rdram, readWordFree(rdram, kMenuLayout));
     for (int guard = 0; node != 0u && guard < 4096; ++guard)

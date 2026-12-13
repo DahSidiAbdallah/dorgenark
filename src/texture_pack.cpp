@@ -582,7 +582,7 @@ bool sheetPiece(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_
         }
         if (!inside)
         {
-            return false;
+            continue; // another sheet of the same palette and size may have it
         }
         if (!sheet.tried)
         {
@@ -1040,8 +1040,9 @@ void looker()
         if (job.generation == g_generation)
         {
             g_looked[job.key] = found ? std::optional<Entry>(*found) : std::nullopt;
+            // Only this pack's: an older pack's job must not drop the new one's marker.
+            g_looking.erase(job.key);
         }
-        g_looking.erase(job.key);
     }
 }
 

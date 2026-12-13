@@ -104,7 +104,7 @@ constexpr uint16_t kAutosaveTitleX = 0x10u;
 constexpr uint16_t kAutosaveTitleY = 8u;
 constexpr uint32_t kTitleColour = 0xFF303030u;
 constexpr const char *kAutosaveName = "Autosave";
-constexpr const char *kAutosavePrefix = "Autosave: ";
+[[maybe_unused]] constexpr const char *kAutosavePrefix = "Autosave: ";
 constexpr const char *kAutosaveEmpty = "No autosave yet.";
 constexpr uint32_t kSecondLineText = 0x80u;
 constexpr uint32_t kTextEntryBytes = 0x10u;
@@ -209,9 +209,13 @@ uint32_t g_autosaveLabel = 0u;
 // The Save list's first look: it starts on File 1, not the Autosave.
 bool g_saveListNew = false;
 
+// The PC saves' hooks all in place (install): without the one that maps the Autosave row to
+// its own folder, the row's save would go to File 1's folder.
+bool g_hooked = false;
+
 bool enabled()
 {
-    return g_enabled.load(std::memory_order_relaxed);
+    return g_hooked && g_enabled.load(std::memory_order_relaxed);
 }
 
 void setReg(R5900Context *ctx, int reg, uint32_t value)
@@ -415,7 +419,7 @@ void normalProgress(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_normalProgress(rdram, ctx, runtime);
 }
 
-uint32_t findWidget(const uint8_t *rdram, uint32_t layout, uint32_t id)
+[[maybe_unused]] uint32_t findWidget(const uint8_t *rdram, uint32_t layout, uint32_t id)
 {
     uint32_t node = readU32(rdram, layout);
     for (int guard = 0; node != 0u && guard < 4096; ++guard)
@@ -781,6 +785,7 @@ void install(PS2Runtime &runtime)
         std::fprintf(stderr, "[rg] saving keeps the console's screens\n");
         return;
     }
+    g_hooked = true;
     using rg::overlay::hookFunction;
     if (!hookFunction(kTitle.overlay, kTitleRefresh, &titleRefresh, g_titleRefresh) ||
         !hookFunction(kNormal.overlay, kNormalRefresh, &normalRefresh, g_normalRefresh) ||

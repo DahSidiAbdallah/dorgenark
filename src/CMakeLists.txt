@@ -106,6 +106,7 @@ add_executable(roguegalaxy
     fast_travel.cpp
     game_options.cpp
     bounty_places.cpp
+    bounty_text.cpp
     bounty_hints.cpp
     skip_ability_scene.cpp
     keep_items.cpp
@@ -181,6 +182,25 @@ add_executable(roguegalaxy
     debug/vu1_replay.cpp
 )
 target_include_directories(roguegalaxy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Stricter compiler checks for Dorgenark's own code: this target's files only
+# (the generated code, the framework and SDL are other targets and are built as
+# before). They are warnings, never errors, so a newer compiler's new warning
+# never stops the game's build (the GitHub check of each pull request turns
+# them into errors there). The list is in cmake/warnings.cmake, which tests/
+# shares.
+option(RG_STRICT_WARNINGS "Stricter compiler warnings for Dorgenark's own source files" ON)
+if(RG_STRICT_WARNINGS)
+    include("${CMAKE_SOURCE_DIR}/cmake/warnings.cmake")
+    rg_strict_warnings(roguegalaxy)
+    # The framework's headers are its own: their warnings are not ours to fix,
+    # so they are read as system headers (needs CMake 3.25; older ones show
+    # them, which is harmless).
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
+        set_property(TARGET ps2_runtime PROPERTY SYSTEM ON)
+    endif()
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # GNU ld reads each archive once, in order: the function table defined in
     # rg_generated_main is first needed by ps2_runtime, listed after it, so the
