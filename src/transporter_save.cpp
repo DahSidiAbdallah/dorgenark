@@ -445,18 +445,25 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             facts.helmHeld = g_helmHeld.load(std::memory_order_relaxed);
             facts.teleportLocked = g_teleportLocked;
             rg::traveltalk::Hold hold = rg::traveltalk::holdFor(facts);
+            // The moment only on a press at a transporter: it asks the game. It says which
+            // words, and holds Travel by itself only on the very planet of the story's goal.
+            rg::traveltalk::Moment moment;
+            if (here && pressed)
+            {
+                moment = rg::companiontalk::moment(rdram, ctx, runtime);
+                facts.storyHere = rg::traveltalk::staysHere(moment, g_aboard, g_planet);
+                facts.goalPlanet = rg::traveltalk::onGoalPlanet(moment, g_aboard, g_planet);
+                hold = rg::traveltalk::holdFor(facts);
+            }
             if (here && pressed && hold != rg::traveltalk::Hold::None)
             {
-                // The moment only now: it asks the game, and only says which words.
-                const rg::traveltalk::Moment moment = rg::companiontalk::moment(rdram, ctx, runtime);
-                facts.storyHere = rg::traveltalk::staysHere(moment, g_aboard, g_planet);
-                hold = rg::traveltalk::holdFor(facts);
                 const rg::traveltalk::Goal goal = rg::traveltalk::goalFrom(moment, g_planet);
-                std::fprintf(stderr, "[story] Travel waits: %s (chapter %d step %d, planet %d%s%s%s%s%s%s)\n",
+                std::fprintf(stderr, "[story] Travel waits: %s (chapter %d step %d, planet %d%s%s%s%s%s%s%s)\n",
                              rg::traveltalk::nameOf(hold), moment.chapter, moment.step, g_planet,
                              facts.teleportLocked ? ", the game's teleport is locked" : "",
                              facts.helmHeld ? ", the helm kept the map closed" : "",
                              facts.storyHere ? ", a step that stays on this planet" : "",
+                             facts.goalPlanet && !facts.storyMoved ? ", the story's goal is on this planet" : "",
                              goal == rg::traveltalk::Goal::Unknown ? ", where to next is not known" : "",
                              goal == rg::traveltalk::Goal::Elsewhere ? ", the story's goal is on another planet"
                                                                        : "",

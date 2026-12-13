@@ -50,11 +50,14 @@ struct Facts
     bool helmHeld = false;       // the helm was asked since then and did not open the map
     bool teleportLocked = false; // the game's transporters may not teleport now
     bool storyHere = false;      // this step keeps the party on its planet (staysHere)
+    bool goalPlanet = false;     // and the party is on that very planet, read (onGoalPlanet)
 };
 
 // The first that applies, in this order. Travel goes ahead only when nothing holds: the
-// guard as before, and now the game's own teleport lock too. A reason never lets Travel
-// through; storyHere only says which words, never whether.
+// guard as before, the game's own teleport lock, and the story's goal on this very planet
+// (Dah, 2026-12-13: on the planet where the quest takes place, Travel should say so, the
+// helm visited or not; the ship still leaves). A reason never lets Travel through;
+// storyHere alone only says which words, never whether.
 constexpr Hold holdFor(const Facts &facts)
 {
     if (facts.teleportLocked)
@@ -63,6 +66,8 @@ constexpr Hold holdFor(const Facts &facts)
         return Hold::CourseSet;
     if (facts.storyMoved)
         return facts.helmHeld || facts.storyHere ? Hold::StayHere : Hold::SeeHelm;
+    if (facts.goalPlanet)
+        return Hold::StayHere;
     return Hold::None;
 }
 
@@ -163,6 +168,14 @@ constexpr Goal goalFrom(const Moment &moment, int on)
 constexpr bool staysHere(const Moment &moment, bool aboard, int on = planet::kUnknown)
 {
     return !aboard && goalFrom(moment, on) == Goal::Here;
+}
+// The same, known for sure: the party's planet read and the very one of the step's goal.
+// Only this holds Travel by itself, so a planet not read never holds more than before.
+constexpr bool onGoalPlanet(const Moment &moment, bool aboard, int on)
+{
+    const Place *place = placeAt(moment);
+    return staysHere(moment, aboard, on) && on != planet::kUnknown && place != nullptr &&
+           place->planet == on;
 }
 
 constexpr const char *nameOf(Hold hold)
