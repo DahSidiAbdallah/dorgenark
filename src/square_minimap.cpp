@@ -614,9 +614,9 @@ void giveBack(uint8_t *rdram)
     }
 }
 
-// The orbs: which a person can still give (the save's flags), in which colour, in
+// The orbs: which a person can give now (the game's own orb bits), in which colour, in
 // square_minimap_logic.h, where tests/ runs them. The "[orb]" log line gives each person's
-// four given-flags, to check one that stays.
+// four orb flags.
 static_assert(logic::kRamSize == PS2_RAM_SIZE, "square_minimap_logic.h's memory size is the framework's");
 static_assert(logic::kPersonFlags == kPersonFlags, "the person's orb bits");
 using logic::orbColour;
@@ -664,7 +664,7 @@ void npcInfoGet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         return;
     }
-    if ((orbsLeft(rdram, rdram + record) & 0x1E) == 0)
+    if ((orbsLeft(rdram + record) & 0x1E) == 0)
     {
         return;
     }
@@ -695,7 +695,7 @@ uint32_t nextOrbPerson(const uint8_t *rdram)
     const auto now = std::chrono::steady_clock::now();
     for (const OrbPerson &orb : g_orbPeople)
     {
-        const int32_t flags = orbsLeft(rdram, rdram + orb.record);
+        const int32_t flags = orbsLeft(rdram + orb.record);
         if ((g_inField && now - orb.seen > kOrbKeep) || (flags & 0x1E) == 0 || orb.id != personId(rdram, orb.record) ||
             std::find(g_passPeople.begin(), g_passPeople.end(), orb.record) != g_passPeople.end())
         {
@@ -788,7 +788,7 @@ std::string mapOfBlock(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runt
 }
 
 // Each orb person of the people table, logged once and again when their orbs change (Dah,
-// 2026-12-13: which orb people were done, can be done now, or wait). Read only. The table
+// 2026-12-13: which orb people can be done now). Read only. The table
 // holds the planet's districts, not only the party's; "offered now" is surest for the
 // district the party stands in, where the game has just refreshed it.
 std::unordered_map<int32_t, std::string> g_orbsTold;
@@ -861,7 +861,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
             const bool lent = record == g_lent;
             if (!lent)
                 tellOrbs(rdram, area, g, record);
-            const int32_t flags = lent ? g_lentFlags : orbsLeft(rdram, rdram + record);
+            const int32_t flags = lent ? g_lentFlags : orbsLeft(rdram + record);
             const int32_t kind = lent ? g_lentKind : static_cast<int16_t>(guestWord(rdram, record + kPersonKind) & 0xFFFFu);
             const bool seen = drawnInWorld(rdram, record);
             const bool here = ((lent ? g_lentShown : rdram[record + kPersonShown]) & 1u) != 0u;
@@ -1033,7 +1033,7 @@ uint32_t nextMark(uint8_t *rdram, const R5900Context *ctx, bool chest)
             if (mark.quarry || mark.chest != chest || mark.map.size() != length || std::memcmp(mark.map.data(), text, length) != 0 ||
                 (mark.area == area && (chest || std::find(g_passLive.begin(), g_passLive.end(), mark.source) != g_passLive.end())))
                 continue;
-            const int32_t flags = chest ? 0 : orbsLeft(rdram, mark.bytes);
+            const int32_t flags = chest ? 0 : orbsLeft(mark.bytes);
             int16_t kind = 0;
             std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
             if (!chest && (flags & 0x1E) == 0 && !((kind & 6) && (flags & 1)))
@@ -1104,7 +1104,7 @@ uint32_t nextRevealed(uint8_t *rdram)
                 continue;
             g_revealNext = index + 1u;
             int16_t kind = 0;
-            const int32_t flags = orbsLeft(rdram, rdram + record);
+            const int32_t flags = orbsLeft(rdram + record);
             std::memcpy(&kind, rdram + record + kPersonKind, 2);
             const bool onMap = (kind & 6) && (flags & 1);
             if (!onMap && (flags & 0x1E) == 0)
@@ -1368,7 +1368,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint8_t shown = rdram[person + kPersonShown];
     // Each person with an orb left the pass meets, logged once (at most 32): who it lets
     // through and what their record says ("[orb] ...", for Silma's case).
-    const int32_t left = orbsLeft(rdram, rdram + person);
+    const int32_t left = orbsLeft(rdram + person);
     if (left & 0x1E)
     {
         static uint32_t seen[32] = {};
