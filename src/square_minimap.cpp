@@ -964,6 +964,23 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
     // (block -1) is not kept: its map is not known.
     if (rg::fasttravel::bountyArea() == area)
     {
+        // A circle kept while the party stood in another part of a map loaded now is the
+        // live list's to tell: dropped, or a beaten quarry's "?" stayed there for good (Dah,
+        // 2026-12-12: two stayed after their beasts were beaten, walked away from).
+        size_t dropped = 0u;
+        for (auto it = g_marks.begin(); it != g_marks.end();)
+        {
+            if (it->quarry && !mapOfBlock(rdram, ctx, runtime, it->blockId).empty())
+            {
+                it = g_marks.erase(it);
+                ++dropped;
+                g_marksDirty = true;
+            }
+            else
+                ++it;
+        }
+        if (dropped != 0u)
+            std::fprintf(stderr, "[minimap] area %d: %zu kept \"?\" circles of the maps here dropped\n", area, dropped);
         for (const rg::bountyplaces::Spot &spot : rg::fasttravel::bountySpots())
         {
             Mark mark;
