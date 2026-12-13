@@ -246,6 +246,17 @@ TEST(travel_talk_eden_drigellum_stays)
     CHECK_EQ(talk::holdFor(facts), Hold::StayHere);
     facts.storyHere = talk::staysHere(eden, true);
     CHECK_EQ(talk::holdFor(facts), Hold::SeeHelm);
+    // Dah's spot in that log: the story moved at 12,10, off the ship. Stay, not the helm,
+    // with or without the helm asked since.
+    const talk::Moment drigellum{12, 10};
+    for (const bool helmHeld : {false, true})
+    {
+        talk::Facts there;
+        there.storyMoved = true;
+        there.helmHeld = helmHeld;
+        there.storyHere = talk::staysHere(drigellum, false);
+        CHECK_EQ(talk::holdFor(there), Hold::StayHere);
+    }
 
     const talk::Table stay = talk::tableFor(Hold::StayHere);
     for (const char *who : {"Kisala", "Zegram", "Lilika", "Simon", "Steve", "Jupis", "Deego"})
@@ -259,8 +270,12 @@ TEST(travel_talk_eden_drigellum_stays)
                                       std::strstr(line->text, "Mariglenn") != nullptr ||
                                       std::strstr(line->text, "Eden") != nullptr));
             CHECK(line != nullptr && std::strstr(line->text, "helm") == nullptr && !saysGoBack(line->text));
+            // Dah, 2026-12-13 (PR 25's log): chapter 12 step 10 in Eden's forest, gathering the
+            // Drigellum; Kisala and Deego said to check in at the helm. Now everyone says to
+            // stay and gather them, never the helm, aboard the words or not.
             const talk::Line *gather = talk::lineFor(stay, who, 12, 10, toJaster, false);
             CHECK(gather != nullptr && gather->chapter == 12 && std::strstr(gather->text, "Drigellum") != nullptr);
+            CHECK(gather != nullptr && std::strstr(gather->text, "helm") == nullptr && !saysGoBack(gather->text));
         }
     // The two who spoke in Dah's log, to him.
     const talk::Line *kisala = talk::lineFor(stay, "Kisala", 11, 10, true, false);
