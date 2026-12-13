@@ -252,7 +252,13 @@ TEST(travel_talk_eden_drigellum_stays)
         for (const bool toJaster : {false, true})
         {
             const talk::Line *line = talk::lineFor(stay, who, eden.chapter, eden.step, toJaster, false);
+            // Dah's own spot (11,10, after the fight, gathering): words true there and before
+            // the fight alike, about the goal that holds both times.
             CHECK(line != nullptr && line->chapter == 11 && std::strstr(line->text, "Drigellum") == nullptr);
+            CHECK(line != nullptr && (std::strstr(line->text, "Mother") != nullptr ||
+                                      std::strstr(line->text, "Mariglenn") != nullptr ||
+                                      std::strstr(line->text, "Eden") != nullptr));
+            CHECK(line != nullptr && std::strstr(line->text, "helm") == nullptr && !saysGoBack(line->text));
             const talk::Line *gather = talk::lineFor(stay, who, 12, 10, toJaster, false);
             CHECK(gather != nullptr && gather->chapter == 12 && std::strstr(gather->text, "Drigellum") != nullptr);
         }
