@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -264,6 +265,19 @@ constexpr uint32_t kGameMode = 0x004B51A0u;
 constexpr int32_t kModeField = 6;
 constexpr int32_t kModeBattle = 7;
 constexpr int32_t kModeMainMenu = 17;
+constexpr int32_t kModeFactory = 16;
+// A transporter's warp (quick_scenes.cpp): it loads the place it goes to, so its long frames
+// are a load, not a stutter.
+constexpr int32_t kModeWarp = 11;
+
+// The screens where frames should stay even: the field, a battle, the main menu, the
+// Factory. On the others (a warp, a chest opening, the transporter's menu, a story scene)
+// the game loads or changes what it shows, and a long frame there is no stutter (Dah's
+// second report: 417 and 684 ms frames on a warp, screen 11, after screen 19).
+inline bool steadyMode(int32_t mode)
+{
+    return mode == kModeField || mode == kModeBattle || mode == kModeMainMenu || mode == kModeFactory;
+}
 
 inline std::string modeText(int32_t mode)
 {
@@ -275,8 +289,10 @@ inline std::string modeText(int32_t mode)
         return "in a battle";
     case kModeMainMenu:
         return "in the main menu";
-    case 16:
+    case kModeFactory:
         return "in the Factory";
+    case kModeWarp:
+        return "on a transporter's warp";
     default:
         return "on game screen " + std::to_string(mode);
     }
@@ -384,14 +400,16 @@ struct DoubleMark
 };
 
 // The people one pass drew more than once: two records or more of the same person (id and
-// kind). A record drawn twice in one pass counts once (one person, one record).
+// kind). A record drawn twice in one pass counts once (one person, one record). Id 0 is left
+// out: records with it are not one person (Dah's second report: "person 0" with 3 marks, all
+// the game's own, at one place).
 inline std::vector<DoubleMark> doubleMarks(const std::vector<MapPerson> &pass)
 {
     std::vector<uint32_t> records;
     std::map<std::pair<int32_t, int32_t>, std::vector<const MapPerson *>> byWho;
     for (const MapPerson &person : pass)
     {
-        if (person.id < 0 || std::find(records.begin(), records.end(), person.record) != records.end())
+        if (person.id <= 0 || std::find(records.begin(), records.end(), person.record) != records.end())
         {
             continue;
         }
@@ -580,6 +598,293 @@ private:
     std::vector<double> m_after;
     std::optional<Stutter> m_pending;
 };
+
+// ---- Frame-rate dips ------------------------------------------------------------------------
+//
+// What was on screen, for the performance entries: one of the scenes below, or the game's
+// mode (kModeField and the others above) when none of them is on.
+constexpr int kSceneMovie = 1001;   // a movie (scene_timing.cpp: between MovieStart and its end)
+constexpr int kSceneAbility = 1002; // an ability or a special attack in battle (AbilityModeRun ran)
+constexpr int kSceneStory = 1003;   // a story scene: a voice line of the event player was playing
+
+// The scene of a frame: a movie first, then an ability, then a voice line, then the mode.
+inline int sceneOf(int32_t mode, bool movie, bool ability, bool voice)
+{
+    if (movie)
+    {
+        return kSceneMovie;
+    }
+    if (ability)
+    {
+        return kSceneAbility;
+    }
+    if (voice)
+    {
+        return kSceneStory;
+    }
+    return mode;
+}
+
+inline std::string sceneText(int scene)
+{
+    switch (scene)
+    {
+    case kSceneMovie:
+        return "a movie";
+    case kSceneAbility:
+        return "an ability or special attack in battle";
+    case kSceneStory:
+        return "a story scene (a voice line was playing)";
+    case kModeField:
+        return "the field";
+    case kModeBattle:
+        return "a battle";
+    case kModeMainMenu:
+        return "the main menu";
+    case kModeFactory:
+        return "the Factory";
+    case kModeWarp:
+        return "a transporter's warp";
+    default:
+        return "game screen " + std::to_string(scene);
+    }
+}
+
+// One vblank of the console (NTSC), the unit the game's frames are paced in.
+constexpr double kVblankMs = 1000.0 / 59.94;
+
+// "41 fps" for 24.4 ms.
+inline std::string fpsText(double ms)
+{
+    return std::to_string(ms > 0.0 ? static_cast<long>(1000.0 / ms + 0.5) : 0L) + " fps";
+}
+
+struct Dip
+{
+    uint64_t firstFrame = 0u; // as given to push
+    size_t frames = 0u;
+    double seconds = 0.0;   // the frames' time added up
+    double averageMs = 0.0; // a frame's time on average
+    double worstMs = 0.0;   // the longest frame
+    double aimMs = 0.0;     // what the game aims at (one or two vblanks), on average
+    int scene = -1;         // the scene most of its frames were in
+    std::vector<int> others; // other scenes it took in, in the order seen
+};
+
+// A frame rate that stays low for a while, not one long frame: the frames of the last
+// kWindow, their longest kTrim left out, take on average kStart times what the game aims at
+// (one vblank a frame in the 60 fps mode, two in a movie, the Factory or the 30 fps mode),
+// that is below 80% of the frame rate it aims at; it ends once they are back under kEnd
+// times (above about 90%). Told when it lasted kLeast seconds. Frames the caller cannot
+// measure (paused, loading) are left out and change nothing.
+class DipDetector
+{
+public:
+    static constexpr size_t kWindow = 30u;
+    static constexpr size_t kTrim = 3u;
+    static constexpr double kStart = 1.25;
+    static constexpr double kEnd = 1.10;
+    static constexpr double kLeast = 2.0;
+
+    std::optional<Dip> push(uint64_t frame, double ms, double aimMs, int scene)
+    {
+        if (!(ms > 0.0) || !(aimMs > 0.0) || !std::isfinite(ms))
+        {
+            return std::nullopt;
+        }
+        m_window.push_back({frame, ms, aimMs, scene});
+        if (m_window.size() > kWindow)
+        {
+            m_window.erase(m_window.begin());
+        }
+        if (m_open)
+        {
+            take(m_window.back());
+            if (trimmedRatio() < kEnd)
+            {
+                return close();
+            }
+            return std::nullopt;
+        }
+        if (m_window.size() >= kWindow && trimmedRatio() >= kStart)
+        {
+            m_open = true;
+            m_dip = Dip{};
+            m_scenes.clear();
+            m_tail.clear();
+            m_aimSum = 0.0;
+            // From the first slow frame of the window on.
+            bool slow = false;
+            for (const Frame &each : m_window)
+            {
+                slow = slow || each.ms >= each.aimMs * kEnd;
+                if (slow)
+                {
+                    if (m_dip.frames == 0u)
+                    {
+                        m_dip.firstFrame = each.frame;
+                    }
+                    take(each);
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
+    // At the end of the play: the dip still going on, when it is long enough.
+    std::optional<Dip> finish()
+    {
+        return m_open ? close() : std::nullopt;
+    }
+
+    bool open() const
+    {
+        return m_open;
+    }
+
+    // The last frames' time on average (0 before any).
+    double recentMs() const
+    {
+        if (m_window.empty())
+        {
+            return 0.0;
+        }
+        double sum = 0.0;
+        for (const Frame &each : m_window)
+        {
+            sum += each.ms;
+        }
+        return sum / static_cast<double>(m_window.size());
+    }
+
+    double recentAimMs() const
+    {
+        return m_window.empty() ? 0.0 : m_window.back().aimMs;
+    }
+
+private:
+    struct Frame
+    {
+        uint64_t frame;
+        double ms;
+        double aimMs;
+        int scene;
+    };
+
+    double trimmedRatio() const
+    {
+        std::vector<double> ratios;
+        ratios.reserve(m_window.size());
+        for (const Frame &each : m_window)
+        {
+            ratios.push_back(each.ms / each.aimMs);
+        }
+        std::sort(ratios.begin(), ratios.end());
+        const size_t kept = ratios.size() > kTrim ? ratios.size() - kTrim : ratios.size();
+        double sum = 0.0;
+        for (size_t i = 0u; i < kept; ++i)
+        {
+            sum += ratios[i];
+        }
+        return kept == 0u ? 0.0 : sum / static_cast<double>(kept);
+    }
+
+    // A slow frame goes into the dip with the frames since the last one; a frame back at the
+    // game's pace waits, and is left out if the dip ends before the next slow frame.
+    void take(const Frame &each)
+    {
+        m_tail.push_back(each);
+        if (each.ms < each.aimMs * kEnd)
+        {
+            return;
+        }
+        for (const Frame &held : m_tail)
+        {
+            add(held);
+        }
+        m_tail.clear();
+    }
+
+    void add(const Frame &each)
+    {
+        ++m_dip.frames;
+        m_dip.seconds += each.ms / 1000.0;
+        m_dip.worstMs = std::max(m_dip.worstMs, each.ms);
+        m_aimSum += each.aimMs;
+        auto found = std::find_if(m_scenes.begin(), m_scenes.end(),
+                                  [&](const std::pair<int, size_t> &seen) { return seen.first == each.scene; });
+        if (found == m_scenes.end())
+        {
+            m_scenes.emplace_back(each.scene, 1u);
+        }
+        else
+        {
+            ++found->second;
+        }
+    }
+
+    std::optional<Dip> close()
+    {
+        m_open = false;
+        m_window.clear();
+        m_tail.clear();
+        if (m_dip.frames == 0u || m_dip.seconds < kLeast)
+        {
+            return std::nullopt;
+        }
+        m_dip.averageMs = m_dip.seconds * 1000.0 / static_cast<double>(m_dip.frames);
+        m_dip.aimMs = m_aimSum / static_cast<double>(m_dip.frames);
+        size_t most = 0u;
+        for (const auto &[scene, count] : m_scenes)
+        {
+            if (count > most)
+            {
+                most = count;
+                m_dip.scene = scene;
+            }
+        }
+        for (const auto &[scene, count] : m_scenes)
+        {
+            if (scene != m_dip.scene)
+            {
+                m_dip.others.push_back(scene);
+            }
+        }
+        return m_dip;
+    }
+
+    std::vector<Frame> m_window;
+    std::vector<Frame> m_tail;
+    bool m_open = false;
+    Dip m_dip;
+    double m_aimSum = 0.0;
+    std::vector<std::pair<int, size_t>> m_scenes;
+};
+
+// "the frames took 24 ms on average (about 41 fps) for 6.2 s, the slowest 58 ms; the game
+// aims at 17 ms (60 fps)".
+inline std::string dipText(const Dip &dip)
+{
+    char seconds[16];
+    std::snprintf(seconds, sizeof(seconds), "%.1f", dip.seconds);
+    const long average = static_cast<long>(dip.averageMs + 0.5), worst = static_cast<long>(dip.worstMs + 0.5),
+               aim = static_cast<long>(dip.aimMs + 0.5);
+    return "for " + std::string(seconds) + " s the frames took " + std::to_string(average) +
+           " ms on average (about " + fpsText(dip.averageMs) + "), the slowest " + std::to_string(worst) +
+           " ms; the game aims at " + std::to_string(aim) + " ms a frame (" + fpsText(dip.aimMs) + ")";
+}
+
+// The scene and the others it took in: "a story scene (...), then also a battle".
+inline std::string dipScenes(const Dip &dip)
+{
+    std::string text = sceneText(dip.scene);
+    for (size_t i = 0u; i < dip.others.size() && i < 3u; ++i)
+    {
+        text += i == 0u ? "; it also took in " : ", ";
+        text += sceneText(dip.others[i]);
+    }
+    return text;
+}
 
 // ---- The game's log ------------------------------------------------------------------------
 //

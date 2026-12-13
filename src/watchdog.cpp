@@ -23,6 +23,7 @@
 #include "ps2_runtime.h"
 #include "revelation_storage.h"
 #include "runtime/ee_scheduler.h"
+#include "scene_timing.h"
 #include "watchdog_logic.h"
 
 namespace rg::watchdog
@@ -39,6 +40,11 @@ constexpr char kPreviousLog[] = "build/last-run.prev.log";
 // Stutters and log messages told in full; past these, only counted.
 constexpr int kMostStutters = 15;
 constexpr int kMostLogKinds = 40;
+// Frame-rate dips and F5 marks told in full; past these, only counted. The performance
+// section at the end lists up to kMostPerfLines of them, one line each.
+constexpr int kMostDips = 12;
+constexpr int kMostGlitches = 30;
+constexpr size_t kMostPerfLines = 40u;
 // A log line longer than this is cut in the report.
 constexpr size_t kLongestLine = 240u;
 // A piece of the log with no newline in it for this long is dropped.
@@ -60,6 +66,18 @@ struct Counts
     int items = 0, money = 0, borrows = 0, mapMarks = 0, stutters = 0, logKinds = 0, logLines = 0;
     double worstStutter = 0.0;
     std::string worstStutterWhere;
+    int dips = 0, glitches = 0;
+    double dipSeconds = 0.0;
+    double slowestDip = 0.0; // the longest average frame of a dip, in ms
+    std::string slowestDipText;
+    std::vector<std::string> perfLines; // the performance section's lines
+};
+
+// A glitch mark (F5) waiting for the game's thread: the clock time, and a screenshot or not.
+struct GlitchMark
+{
+    std::string clock;
+    bool screenshot = false;
 };
 
 std::mutex g_mutex;
@@ -75,6 +93,12 @@ std::atomic<bool> g_running{false};
 // Set by the writer thread when it saw the window paused (pause_background, the menu):
 // the next frame's time is the pause's, not a stutter.
 std::atomic<bool> g_pausedSeen{false};
+// When an ability last ran and a voice line last played (seconds since the start).
+std::atomic<double> g_abilityAt{-100.0};
+std::atomic<double> g_voiceAt{-100.0};
+// F5 presses waiting for the next frame (g_mutex).
+std::vector<GlitchMark> g_glitchMarks;
+std::atomic<bool> g_glitchWaiting{false};
 
 // ---- The writer thread's own ----
 
@@ -233,9 +257,11 @@ void start()
     std::string header = "Dorgenark watchdog report\n";
     header += std::string("Started ") + started + ", Dorgenark " RG_APP_VERSION "\n\n";
     header += "While you play, this checks the bag and the storage, your Zehn, items Revelation Flow\n"
-              "borrows from the storage, people shown twice on the corner map, stutters, and the game's\n"
-              "log. Each entry says what was checked, what was wrong and where you were. Times are\n"
-              "minutes:seconds since the game started.\n"
+              "borrows from the storage, people shown twice on the corner map, stutters, frame-rate dips\n"
+              "(PERFORMANCE) and the game's log. Each entry says what was checked, what was wrong and\n"
+              "where you were. Times are minutes:seconds since the game started.\n"
+              "Saw a graphics glitch? Press F5: it writes a GLITCH MARK here with the time, the place and\n"
+              "what was on screen, and saves a screenshot like F12 does.\n"
               "It only reads the game: it changes nothing. Send this file to Claude after playing.\n\n";
     if (const std::string crash = crashBefore(); !crash.empty())
     {
@@ -294,6 +320,9 @@ struct Game
     logic::Confirm borrow{3, 3.0};
     logic::Confirm mapMarks{3, 3.0};
     logic::StutterDetector stutters;
+    logic::DipDetector dips;
+    std::string dipWhere; // where the party was when the dip now going on began
+    int scene = -1;       // what was on screen at the last frame
     // The corner map's people: the pass being drawn, the last one done and when.
     std::vector<logic::MapPerson> mapPass;
     std::vector<logic::MapPerson> mapDone;
@@ -408,6 +437,86 @@ void checkMapMarks(double now)
     }
 }
 
+// Adds a line to the performance section at the end (g_mutex held).
+void perfLine(const std::string &line)
+{
+    if (g_counts.perfLines.size() < kMostPerfLines)
+    {
+        g_counts.perfLines.push_back(line);
+    }
+}
+
+void tellDip(const logic::Dip &dip, double now)
+{
+    const std::string scenes = logic::dipScenes(dip);
+    const std::string where = "on screen: " + scenes + "; " + g_game.dipWhere;
+    char seconds[16];
+    std::snprintf(seconds, sizeof(seconds), "%.1f", dip.seconds);
+    const std::string fps = "about " + logic::fpsText(dip.averageMs) + " for " + seconds + " s";
+    int told = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        told = ++g_counts.dips;
+        g_counts.dipSeconds += dip.seconds;
+        if (dip.averageMs > g_counts.slowestDip)
+        {
+            g_counts.slowestDip = dip.averageMs;
+            g_counts.slowestDipText = fps + ", " + logic::sceneText(dip.scene);
+        }
+        const long worst = static_cast<long>(dip.worstMs + 0.5);
+        perfLine("[" + logic::playTime(now - dip.seconds) + "] " + fps + " (the game aims at " +
+                 logic::fpsText(dip.aimMs) + ", slowest frame " + std::to_string(worst) + " ms); " + where);
+    }
+    if (told <= kMostDips)
+    {
+        tell("PERFORMANCE: " + fps + "; on screen: " + logic::sceneText(dip.scene),
+             "the frame rate stays above 80% of what the game aims at; loading, warps and pauses are left out",
+             logic::dipText(dip), where);
+    }
+}
+
+void tellGlitches(uint8_t *rdram, double now)
+{
+    if (!g_glitchWaiting.exchange(false, std::memory_order_relaxed))
+    {
+        return;
+    }
+    std::vector<GlitchMark> marks;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        marks.swap(g_glitchMarks);
+    }
+    const logic::Place here = logic::place(rdram);
+    const double recent = g_game.dips.recentMs(), aim = g_game.dips.recentAimMs();
+    for (const GlitchMark &mark : marks)
+    {
+        std::string wrong = "you marked a graphics glitch at " + mark.clock;
+        if (recent > 0.0 && aim > 0.0)
+        {
+            wrong += "; the frame rate just before was about " + logic::fpsText(recent) + " (the game aims at " +
+                     logic::fpsText(aim) + ")";
+        }
+        if (mark.screenshot)
+        {
+            wrong += "; a screenshot was saved in the screenshots folder, like F12's, named by that time "
+                     "(or a second later)";
+        }
+        const std::string where =
+            "on screen: " + logic::sceneText(g_game.scene >= 0 ? g_game.scene : here.mode) + "; " + whereText(here, now);
+        int told = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            told = ++g_counts.glitches;
+            perfLine("[" + logic::playTime(now) + "] F5 glitch mark at " + mark.clock + "; " + where);
+        }
+        if (told <= kMostGlitches)
+        {
+            tell("GLITCH MARK (F5): you saw something wrong on screen", "nothing by itself: you pressed F5", wrong,
+                 where);
+        }
+    }
+}
+
 void checkFrame(uint8_t *rdram, PS2Runtime *runtime, double now)
 {
     Game &game = g_game;
@@ -416,8 +525,14 @@ void checkFrame(uint8_t *rdram, PS2Runtime *runtime, double now)
     const uint32_t loads = rg::overlay::loadCount();
     const bool paused = g_pausedSeen.exchange(false, std::memory_order_relaxed) ||
                         (runtime && runtime->eeScheduler().hostPaused());
-    const bool calm = game.haveFlip && !paused && here == game.place && loads == game.overlayLoads &&
-                      !rg::loading::active();
+    const bool calm = game.haveFlip && !paused && here == game.place && logic::steadyMode(here.mode) &&
+                      loads == game.overlayLoads && !rg::loading::active();
+    // For the dips: every frame but a pause, a load and a warp (which loads the place it goes to).
+    const bool measurable = game.haveFlip && !paused && loads == game.overlayLoads && !rg::loading::active() &&
+                            here.mode != logic::kModeWarp;
+    game.scene = logic::sceneOf(here.mode, rg::timing::moviePlaying(),
+                                now - g_abilityAt.load(std::memory_order_relaxed) < 0.5,
+                                now - g_voiceAt.load(std::memory_order_relaxed) < 3.0);
     if (here != game.place)
     {
         if (game.haveFlip)
@@ -453,10 +568,24 @@ void checkFrame(uint8_t *rdram, PS2Runtime *runtime, double now)
             if (told <= kMostStutters)
             {
                 tell("STUTTER: one frame took " + std::to_string(ms0) + " ms",
-                     "frames in calm play (no loading, no change of scene) take about the same time",
+                     "frames in calm play (field, battle or menu; no loading, no change of scene) take about the same time",
                      "one frame took " + std::to_string(ms0) + " ms where the frames around it took about " +
                          std::to_string(usual) + " ms",
                      where);
+            }
+        }
+        if (measurable)
+        {
+            const bool wasOpen = game.dips.open();
+            const double aim = static_cast<double>(rg::timing::flipVblanks()) * logic::kVblankMs;
+            const std::optional<logic::Dip> dip = game.dips.push(game.frame, ms, aim, game.scene);
+            if (!wasOpen && game.dips.open())
+            {
+                game.dipWhere = whereText(here, now);
+            }
+            if (dip)
+            {
+                tellDip(*dip, now);
             }
         }
     }
@@ -498,6 +627,7 @@ void onFrame(uint8_t *rdram, PS2Runtime *runtime)
     }
     const double now = secondsSinceStart();
     checkFrame(rdram, runtime, now);
+    tellGlitches(rdram, now);
     if (now >= g_game.nextCheck)
     {
         g_game.nextCheck = now + 1.0;
@@ -520,6 +650,45 @@ void noteMapPerson(const uint8_t *rdram, uint32_t record, bool copy)
     {
         g_game.mapPass.push_back(person);
     }
+}
+
+void noteAbility()
+{
+    if (g_enabled.load(std::memory_order_relaxed))
+    {
+        g_abilityAt.store(secondsSinceStart(), std::memory_order_relaxed);
+    }
+}
+
+void noteVoiceLine()
+{
+    if (g_enabled.load(std::memory_order_relaxed))
+    {
+        g_voiceAt.store(secondsSinceStart(), std::memory_order_relaxed);
+    }
+}
+
+bool markGlitch(bool screenshot)
+{
+    if (!g_enabled.load(std::memory_order_relaxed) || !g_running.load(std::memory_order_relaxed))
+    {
+        return false;
+    }
+    char clock[16] = "?";
+    const std::time_t now = std::time(nullptr);
+    if (const std::tm *local = std::localtime(&now))
+    {
+        std::strftime(clock, sizeof(clock), "%H:%M:%S", local);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (g_glitchMarks.size() < 64u)
+        {
+            g_glitchMarks.push_back({clock, screenshot});
+        }
+    }
+    g_glitchWaiting.store(true, std::memory_order_relaxed);
+    return true;
 }
 
 void endMapPass()
@@ -549,6 +718,11 @@ void shutdown()
     {
         g_writer->join();
     }
+    // A dip still going on when the game was closed.
+    if (const std::optional<logic::Dip> dip = g_game.dips.finish())
+    {
+        tellDip(*dip, secondsSinceStart());
+    }
     flushQueue();
     scanLog();
     Counts counts;
@@ -571,11 +745,38 @@ void shutdown()
     }
     summary += "\nLog problems: " + std::to_string(counts.logKinds) + " kinds in " +
                std::to_string(counts.logLines) + " lines\n";
-    if (counts.items + counts.money + counts.borrows + counts.mapMarks + counts.stutters + counts.logKinds == 0)
+    summary += "Frame-rate dips: " + std::to_string(counts.dips);
+    if (counts.dips > 0)
+    {
+        char seconds[16];
+        std::snprintf(seconds, sizeof(seconds), "%.0f", counts.dipSeconds);
+        summary += " (" + std::string(seconds) + " s in all; the slowest " + counts.slowestDipText + ")";
+        if (counts.dips > kMostDips)
+        {
+            summary += "; only the first " + std::to_string(kMostDips) + " are written above";
+        }
+    }
+    summary += "\nGlitch marks (F5): " + std::to_string(counts.glitches) + "\n";
+    if (counts.items + counts.money + counts.borrows + counts.mapMarks + counts.stutters + counts.logKinds +
+            counts.dips ==
+        0)
     {
         summary += "Nothing odd was found.\n";
     }
     summary += "If the game froze or crashed, send build\\last-run.log with this file.\n";
+    if (!counts.perfLines.empty())
+    {
+        summary += "\n---- Performance: frame-rate dips and glitch marks ----\n";
+        for (const std::string &line : counts.perfLines)
+        {
+            summary += line + "\n";
+        }
+        if (static_cast<int>(counts.perfLines.size()) < counts.dips + counts.glitches)
+        {
+            summary += "(and " + std::to_string(counts.dips + counts.glitches - static_cast<int>(counts.perfLines.size())) +
+                       " more)\n";
+        }
+    }
     append(summary);
     std::fprintf(stderr, "[watch] report written to %s\n", kReport);
 }
