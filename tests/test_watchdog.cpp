@@ -4,6 +4,7 @@
 #include "fake_ram.h"
 #include "watchdog_logic.h"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -375,4 +376,91 @@ TEST(watchdog_report_entry)
                                "  Wrong:   bag page 1, square 3 holds both\n"
                                "  Where:   in the field\n\n"));
     CHECK(logic::entry(1.0, "t", "c", "w", "").find("Where") == std::string::npos);
+}
+
+namespace
+{
+// A person's record at `at`: who, kind and place, as the corner map's pass reads it.
+void person(FakeRam &ram, uint32_t at, int16_t id, int16_t kind, float x, float z)
+{
+    ram.put<int16_t>(at + logic::kPersonId, id);
+    ram.put<int16_t>(at + logic::kPersonKind, kind);
+    ram.put<float>(at + logic::kPersonPlace, x);
+    ram.put<float>(at + logic::kPersonPlace + 4u, 0.0f);
+    ram.put<float>(at + logic::kPersonPlace + 8u, z);
+}
+
+std::vector<logic::MapPerson> pass(FakeRam &ram, const std::vector<std::pair<uint32_t, bool>> &drawn)
+{
+    std::vector<logic::MapPerson> out;
+    for (const auto &[record, copy] : drawn)
+    {
+        logic::MapPerson read;
+        if (logic::mapPerson(ram.data(), record, copy, read))
+        {
+            out.push_back(read);
+        }
+    }
+    return out;
+}
+} // namespace
+
+TEST(watchdog_map_people_each_once)
+{
+    FakeRam ram;
+    person(ram, 0x00200000u, 12, 6, 10.0f, 20.0f);   // a shopkeeper
+    person(ram, 0x00200058u, 13, 0, 40.0f, 20.0f);   // someone else
+    person(ram, 0x00200100u, 14, 6, 10.5f, 20.0f);   // a second shop beside the first
+    CHECK(logic::doubleMarks(pass(ram, {{0x00200000u, false}, {0x00200058u, false}, {0x00200100u, true}})).empty());
+    // One record drawn twice in a pass (two sprites for one person) is one mark.
+    CHECK(logic::doubleMarks(pass(ram, {{0x00200000u, false}, {0x00200000u, false}})).empty());
+    CHECK(logic::doubleMarks({}).empty());
+}
+
+TEST(watchdog_map_shopkeeper_with_a_copy_left_behind)
+{
+    FakeRam ram;
+    person(ram, 0x00200000u, 12, 6, 13.0f, 24.0f);   // the shopkeeper as he walks
+    person(ram, 0x00300000u, 12, 6, 10.0f, 20.0f);   // the copy remembered where he stood
+    const auto found = logic::doubleMarks(pass(ram, {{0x00200000u, false}, {0x00300000u, true}}));
+    CHECK_EQ(found.size(), size_t(1));
+    CHECK_EQ(found[0].id, int16_t(12));
+    CHECK_EQ(found[0].count, 2);
+    CHECK(found[0].copy);
+    CHECK(found[0].apart > 4.99f && found[0].apart < 5.01f);
+    CHECK_EQ(found[0].key(), std::string("map:12:4"));
+    CHECK_EQ(logic::doubleMarkText(found[0]),
+             std::string("person 12 (a shop or a pointer above the head) has 2 marks on the corner map, 5 apart; "
+                         "one is the copy remembered from an earlier visit"));
+}
+
+TEST(watchdog_map_lent_kind_is_the_same_person)
+{
+    FakeRam ram;
+    // The pass lends a person with an orb the pointer's bit (kind | 2) while it draws them.
+    person(ram, 0x00200000u, 30, 2, 1.0f, 1.0f);
+    person(ram, 0x00210000u, 30, 0, 1.0f, 1.0f);
+    const auto found = logic::doubleMarks(pass(ram, {{0x00200000u, false}, {0x00210000u, false}}));
+    CHECK_EQ(found.size(), size_t(1));
+    CHECK(!found[0].copy);
+    CHECK_EQ(logic::doubleMarkText(found[0]), std::string("person 30 has 2 marks on the corner map, 0 apart"));
+    // Another kind under the same id is someone else.
+    person(ram, 0x00210000u, 30, 4, 1.0f, 1.0f);
+    CHECK(logic::doubleMarks(pass(ram, {{0x00200000u, false}, {0x00210000u, false}})).empty());
+}
+
+TEST(watchdog_map_odd_records_are_left_out)
+{
+    FakeRam ram;
+    person(ram, 0x00200000u, -1, 6, 1.0f, 1.0f);     // no id
+    person(ram, 0x00210000u, -1, 6, 1.0f, 1.0f);
+    person(ram, 0x00220000u, 5, 6, std::nanf(""), 1.0f);
+    person(ram, 0x00230000u, 5, 6, 1.0f, 1.0f);
+    logic::MapPerson read;
+    CHECK(!logic::mapPerson(ram.data(), 0u, false, read));
+    CHECK(!logic::mapPerson(ram.data(), logic::kRamSize - 0x10u, false, read));
+    CHECK(!logic::mapPerson(ram.data(), 0x00220000u, false, read));
+    CHECK(logic::doubleMarks(pass(ram, {{0x00200000u, false}, {0x00210000u, false}, {0x00220000u, false},
+                                        {0x00230000u, false}}))
+              .empty());
 }
