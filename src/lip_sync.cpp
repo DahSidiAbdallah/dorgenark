@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -51,6 +52,35 @@ std::array<Channel, kChannels> g_channels;
 std::array<std::string, kChannels> g_files;
 std::array<unsigned, kChannels> g_voices{}; // voices started on each channel
 int g_current = -1; // the channel EventVoiceTick is on
+logic::Talks g_talks; // the mouths moved outside EventVoiceTick
+const std::chrono::steady_clock::time_point g_start_time = std::chrono::steady_clock::now();
+
+double secondsNow()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start_time).count();
+}
+
+// The talks that ended, to the log; under g_mutex.
+void tellTalks(double now)
+{
+    std::string ended;
+    g_talks.due(now, ended);
+    if (!ended.empty())
+    {
+        std::fputs(ended.c_str(), stderr);
+    }
+}
+
+// At exit, the talks still open. A guest thread holding the lock then is left alone.
+void tellAllTalks()
+{
+    std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+    if (lock.owns_lock())
+    {
+        tellTalks(-1.0);
+        std::fflush(stderr);
+    }
+}
 
 bool fromTick(const R5900Context *ctx)
 {
@@ -79,6 +109,7 @@ void eventVoiceTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             channel.seen = false;
         }
         g_current = -1;
+        tellTalks(secondsNow());
     }
     g_tick(rdram, ctx, runtime);
 }
@@ -172,11 +203,36 @@ void noteMouth(const uint8_t *rdram, const R5900Context *ctx)
     }
 }
 
+// A mouth started or reset by anyone else (the party's talk on the field and in
+// dungeons): noted per caller, model and name, told after a second of quiet.
+void noteTalk(const uint8_t *rdram, const R5900Context *ctx, bool start)
+{
+    const uint32_t name = getRegU32(ctx, 5);
+    if (!logic::isMouthName(rdram, name))
+    {
+        return;
+    }
+    const uint32_t model = getRegU32(ctx, 4);
+    const std::string text = logic::readText(rdram, name, 63u);
+    const logic::Mouth mouth = logic::mouthOf(rdram, model, text);
+    std::string ended;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_talks.note(getRegU32(ctx, 31), model, text, mouth, start, secondsNow(), ended);
+    if (!ended.empty())
+    {
+        std::fputs(ended.c_str(), stderr);
+    }
+}
+
 void texAnimStartByName(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (fromTick(ctx))
     {
         noteMouth(rdram, ctx);
+    }
+    else
+    {
+        noteTalk(rdram, ctx, true);
     }
     g_start(rdram, ctx, runtime);
 }
@@ -186,6 +242,10 @@ void texAnimResetByName(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (fromTick(ctx))
     {
         noteMouth(rdram, ctx);
+    }
+    else
+    {
+        noteTalk(rdram, ctx, false);
     }
     g_reset(rdram, ctx, runtime);
 }
@@ -199,8 +259,10 @@ void noteVoiceFile(int channel, const char *path)
         return;
     }
     std::lock_guard<std::mutex> lock(g_mutex);
+    tellTalks(secondsNow());
     g_files[static_cast<size_t>(channel)].assign(path, std::min<size_t>(std::strlen(path), 96u));
     ++g_voices[static_cast<size_t>(channel)];
+    std::fprintf(stderr, "[lips] voice on channel %d: %s\n", channel, g_files[static_cast<size_t>(channel)].c_str());
 }
 
 void install(PS2Runtime &runtime)
@@ -219,7 +281,9 @@ void install(PS2Runtime &runtime)
         std::fprintf(stderr, "[lips] the voice lines' mouths are not logged\n");
         return;
     }
-    std::fprintf(stderr, "[lips] each voice line's mouth is logged when the line ends\n");
+    std::atexit(&tellAllTalks);
+    std::fprintf(stderr, "[lips] each voice line's mouth is logged when the line ends, other talk's mouths "
+                         "after a second of quiet\n");
 }
 
 } // namespace rg::lipsync

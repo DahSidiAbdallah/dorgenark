@@ -16,8 +16,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace rg::lipsync::logic
 {
@@ -179,5 +181,137 @@ inline std::string summary(int channel, const Line &line)
                   line.loudest, kLoud, line.moved, missing.c_str());
     return text;
 }
+
+// --- Mouths moved outside the event voices --------------------------------------------
+// The party's talk on the field and in dungeons (LiveTalkStep, 0x321240, among others)
+// starts and resets mouths by name too, outside EventVoiceTick. Every mouth animation's
+// name ends in "pak" (Shift-JIS "\x83\x70\x83\x4E", the sound of a moving mouth); the
+// eyes' and the rest don't, and are left out.
+inline bool isMouthName(const uint8_t *rdram, uint32_t address)
+{
+    static const uint8_t kPak[4] = {0x83u, 0x70u, 0x83u, 0x4Eu};
+    address &= 0x1FFFFFFFu;
+    if (address == 0u || address >= kRamSize)
+    {
+        return false;
+    }
+    size_t length = 0u;
+    while (length < 64u && address + length < kRamSize && rdram[address + length] != 0u)
+    {
+        ++length;
+    }
+    return length >= 4u && address + length < kRamSize && rdram[address + length] == 0u &&
+           std::memcmp(rdram + address + length - 4u, kPak, 4u) == 0;
+}
+
+// One mouth moved by one caller, from its first start or reset to a second of quiet.
+struct Talk
+{
+    uint32_t from = 0u;   // the caller's return address
+    uint32_t model = 0u;  // the model
+    std::string mouth;    // the animation's name, as readText gives it
+    bool found = false;   // that animation on the model
+    int starts = 0;       // calls that start it (the voice loud)
+    int resets = 0;       // calls that reset it (the voice quiet)
+    int moved = 0;        // calls with the mouth past its first picture
+    double last = 0.0;    // when it was last called, in seconds
+};
+
+// After this long with no call, a talk has ended.
+constexpr double kTalkQuiet = 1.0;
+// More talks at once than this are not kept (the oldest is told first).
+constexpr size_t kMaxTalks = 8u;
+
+inline std::string talkSummary(const Talk &talk)
+{
+    char text[400];
+    if (!talk.found)
+    {
+        std::snprintf(text, sizeof text,
+                      "[lips] talk mouth (from %08X): model %08X has NO MOUTH ANIMATION '%s'; started %d times, "
+                      "reset %d times",
+                      talk.from, talk.model, talk.mouth.c_str(), talk.starts, talk.resets);
+    }
+    else
+    {
+        std::snprintf(text, sizeof text,
+                      "[lips] talk mouth (from %08X): model %08X, mouth '%s'; started %d times, reset %d times, "
+                      "mouth open on %d",
+                      talk.from, talk.model, talk.mouth.c_str(), talk.starts, talk.resets, talk.moved);
+    }
+    return text;
+}
+
+// The talks going on; each call is noted, and the ones that went quiet are told.
+class Talks
+{
+  public:
+    // A start (or reset) of `mouth` on `model` by `from` at `now` seconds; the talks that
+    // ended (quiet for kTalkQuiet, or pushed out) come back in `ended`.
+    void note(uint32_t from, uint32_t model, const std::string &name, const Mouth &mouth, bool start, double now,
+              std::string &ended)
+    {
+        due(now, ended);
+        Talk *talk = nullptr;
+        for (Talk &t : talks_)
+        {
+            if (t.from == from && t.model == model && t.mouth == name)
+            {
+                talk = &t;
+                break;
+            }
+        }
+        if (!talk)
+        {
+            if (talks_.size() >= kMaxTalks)
+            {
+                ended += talkSummary(talks_.front()) + "\n";
+                talks_.erase(talks_.begin());
+            }
+            talks_.push_back(Talk{});
+            talk = &talks_.back();
+            talk->from = from;
+            talk->model = model;
+            talk->mouth = name;
+        }
+        talk->found = talk->found || mouth.found;
+        if (start)
+        {
+            ++talk->starts;
+        }
+        else
+        {
+            ++talk->resets;
+        }
+        if (mouth.pastFirst)
+        {
+            ++talk->moved;
+        }
+        talk->last = now;
+    }
+
+    // The talks quiet since kTalkQuiet before `now` (all of them when `now` is negative,
+    // at the end), one log line each.
+    void due(double now, std::string &ended)
+    {
+        for (size_t i = 0u; i < talks_.size();)
+        {
+            if (now < 0.0 || now - talks_[i].last >= kTalkQuiet)
+            {
+                ended += talkSummary(talks_[i]) + "\n";
+                talks_.erase(talks_.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+            else
+            {
+                ++i;
+            }
+        }
+    }
+
+    size_t size() const { return talks_.size(); }
+
+  private:
+    std::vector<Talk> talks_;
+};
 
 } // namespace rg::lipsync::logic

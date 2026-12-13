@@ -10,6 +10,10 @@ class PS2Runtime;
 // on L (loudest P, the mouth moves above 1000), mouth open on M". A speaker NOT IN THE
 // SCENE, a model with NO MOUTH ANIMATION, or a loudest at or below 1000 is why the mouth
 // stayed still; all three are the game's own (nothing here changes what it does).
+// The party's talk on the field and in dungeons moves mouths outside the event voices:
+// each mouth moved there gets "[lips] talk mouth (from CALLER): model ADDRESS, mouth
+// 'NAME'; started S times, reset R times, mouth open on M" after a second of quiet, and
+// each voice that starts, "[lips] voice on channel N: FILE".
 // RG_LIP_LOG=0 turns the log off.
 namespace rg::lipsync
 {

@@ -101,3 +101,74 @@ TEST(lip_sync_summary)
     CHECK(text.find("mouth open on 3") != std::string::npos);
     CHECK(text.find("missing") == std::string::npos);
 }
+
+TEST(lip_sync_mouth_names)
+{
+    FakeRam ram;
+    // "kuchi pak" in Shift-JIS, and an expression's in front of it.
+    const uint8_t pak[] = {0x8Cu, 0xFBu, 0x83u, 0x70u, 0x83u, 0x4Eu, 0x00u};
+    const uint8_t smile[] = {0x8Fu, 0xCEu, 0x8Cu, 0xFBu, 0x83u, 0x70u, 0x83u, 0x4Eu, 0x00u};
+    std::memcpy(ram.data() + 0x1000u, pak, sizeof pak);
+    std::memcpy(ram.data() + 0x1100u, smile, sizeof smile);
+    putText(ram, 0x1200u, "eye");
+    // Only the pak bytes, and "pak" in the middle.
+    std::memcpy(ram.data() + 0x1300u, pak + 2, 5u);
+    const uint8_t middle[] = {0x83u, 0x70u, 0x83u, 0x4Eu, 0x41u, 0x00u};
+    std::memcpy(ram.data() + 0x1400u, middle, sizeof middle);
+    CHECK(logic::isMouthName(ram.data(), 0x1000u));
+    CHECK(logic::isMouthName(ram.data(), 0x1100u));
+    CHECK(logic::isMouthName(ram.data(), 0x1300u));
+    CHECK(!logic::isMouthName(ram.data(), 0x1200u));
+    CHECK(!logic::isMouthName(ram.data(), 0x1400u));
+    CHECK(!logic::isMouthName(ram.data(), 0u));
+    CHECK(!logic::isMouthName(ram.data(), 0x1FFFFFFCu));
+    // Seen through the kernel segment, as a guest pointer.
+    CHECK(logic::isMouthName(ram.data(), 0x80001000u));
+}
+
+TEST(lip_sync_talks_end_after_quiet)
+{
+    logic::Talks talks;
+    logic::Mouth open;
+    open.found = true;
+    open.pastFirst = true;
+    logic::Mouth closed;
+    closed.found = true;
+    std::string ended;
+    talks.note(0x00321300u, 0x01313540u, "mouth", closed, true, 10.0, ended);
+    talks.note(0x00321300u, 0x01313540u, "mouth", open, true, 10.1, ended);
+    talks.note(0x00321300u, 0x01313540u, "mouth", closed, false, 10.2, ended);
+    CHECK(ended.empty());
+    CHECK_EQ(talks.size(), size_t(1));
+    // Another speaker in the same talk.
+    talks.note(0x00321300u, 0x01200540u, "mouth", open, true, 10.5, ended);
+    CHECK_EQ(talks.size(), size_t(2));
+    talks.due(11.1, ended);
+    CHECK(ended.empty());
+    talks.due(11.2, ended);
+    CHECK_EQ(ended, std::string("[lips] talk mouth (from 00321300): model 01313540, mouth 'mouth'; started 2 times, "
+                                "reset 1 times, mouth open on 1\n"));
+    CHECK_EQ(talks.size(), size_t(1));
+    ended.clear();
+    talks.due(-1.0, ended);
+    CHECK_EQ(ended, std::string("[lips] talk mouth (from 00321300): model 01200540, mouth 'mouth'; started 1 times, "
+                                "reset 0 times, mouth open on 1\n"));
+    CHECK_EQ(talks.size(), size_t(0));
+}
+
+TEST(lip_sync_talks_no_mouth_and_room)
+{
+    logic::Talks talks;
+    logic::Mouth none;
+    std::string ended;
+    for (uint32_t i = 0u; i < logic::kMaxTalks; ++i)
+    {
+        talks.note(0x00321300u, 0x01000000u + i, "lips", none, i % 2u == 0u, 1.0, ended);
+    }
+    CHECK(ended.empty());
+    // One more pushes the oldest out, told at once.
+    talks.note(0x00321300u, 0x02000000u, "lips", none, true, 1.1, ended);
+    CHECK_EQ(ended, std::string("[lips] talk mouth (from 00321300): model 01000000 has NO MOUTH ANIMATION 'lips'; "
+                                "started 1 times, reset 0 times\n"));
+    CHECK_EQ(talks.size(), logic::kMaxTalks);
+}
