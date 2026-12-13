@@ -4,6 +4,7 @@
 #include "companion_talk.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -620,7 +621,31 @@ void giveBack(uint8_t *rdram)
 static_assert(logic::kRamSize == PS2_RAM_SIZE, "square_minimap_logic.h's memory size is the framework's");
 static_assert(logic::kPersonFlags == kPersonFlags, "the person's orb bits");
 using logic::orbColour;
-using logic::orbsLeft;
+
+
+// The orbs Dah has taken (logic::TakenOrb: learned when a save flag turns on beside an orb
+// person, kept in orbs-taken.txt beside the memory card). The game thread's.
+std::vector<logic::TakenOrb> g_taken;
+bool g_takenLoaded = false;
+std::filesystem::path takenFile()
+{
+    return PS2Runtime::getIoPaths().mcRoot / "orbs-taken.txt";
+}
+void loadTaken()
+{
+    if (g_takenLoaded)
+        return;
+    g_takenLoaded = true;
+    std::ifstream in(takenFile());
+    logic::readTaken(in, g_taken);
+}
+// A person's flags for our maps (every map's orbs go by this): the orbs the game offers now,
+// less the ones Dah has taken.
+int32_t mapOrbs(const uint8_t *rdram, const uint8_t *person)
+{
+    loadTaken();
+    return logic::orbsOnMaps(rdram, person, g_taken);
+}
 
 // The people with an orb left the world draws (NpcObjDrawIcons looks each one's record up
 // with NpcInfoGet, 0x41C2A0, returning to 0x2FBB8C, orb or not), kept a few seconds after the last
@@ -664,7 +689,7 @@ void npcInfoGet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         return;
     }
-    if ((orbsLeft(rdram + record) & 0x1E) == 0)
+    if ((mapOrbs(rdram, rdram + record) & 0x1E) == 0)
     {
         return;
     }
@@ -695,7 +720,7 @@ uint32_t nextOrbPerson(const uint8_t *rdram)
     const auto now = std::chrono::steady_clock::now();
     for (const OrbPerson &orb : g_orbPeople)
     {
-        const int32_t flags = orbsLeft(rdram + orb.record);
+        const int32_t flags = mapOrbs(rdram, rdram + orb.record);
         if ((g_inField && now - orb.seen > kOrbKeep) || (flags & 0x1E) == 0 || orb.id != personId(rdram, orb.record) ||
             std::find(g_passPeople.begin(), g_passPeople.end(), orb.record) != g_passPeople.end())
         {
@@ -802,12 +827,104 @@ void tellOrbs(const uint8_t *rdram, int32_t area, int32_t group, uint32_t record
     if (report.empty())
         return;
     const int32_t id = personId(rdram, record);
+    loadTaken();
+    if (const int32_t taken = logic::takenOrbs(rdram, static_cast<int16_t>(id), g_taken))
+    {
+        char note[48];
+        std::snprintf(note, sizeof(note), "; taken (orbs %X), off our maps", static_cast<unsigned>(taken));
+        report += note;
+    }
     std::string &told = g_orbsTold[id];
     if (told == report)
         return;
     told = report;
     ++g_orbsLines;
     std::fprintf(stderr, "[orbs] person %d (group %d, party in area %d): %s\n", id, group, area, report.c_str());
+}
+
+// A save flag the game's scripts turned on while the leader stood beside an orb person:
+// learned as that person's orb taken (logic::learnTaken), and their orb off our maps from
+// then on. Read only, but for orbs-taken.txt.
+constexpr uint32_t kEvFlagSet = 0x0026A370u; // EvCmdStateFlagSet, the scripts' "set a flag"
+constexpr uint32_t kFlagBytes = 0x800u / 8u;
+PS2Runtime::RecompiledFunction g_evFlagSet = nullptr;
+std::array<uint8_t, kFlagBytes> g_flagsBefore{};
+uint32_t saveFlagsAt(const uint8_t *rdram)
+{
+    const uint32_t save = guestWord(rdram, kGameDataAt + 0x10u) & 0x1FFFFFFFu;
+    return save != 0u && save + 0x28u + kFlagBytes <= PS2_RAM_SIZE ? save + 0x28u : 0u;
+}
+void flagSetDone(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t at)
+{
+    if (at == 0u || at != saveFlagsAt(rdram) || !g_inField)
+        return;
+    std::vector<int16_t> turnedOn;
+    for (uint32_t i = 0u; i < kFlagBytes; ++i)
+    {
+        const uint8_t on = static_cast<uint8_t>(rdram[at + i] & ~g_flagsBefore[i]);
+        for (int bit = 0; bit < 8; ++bit)
+            if ((on >> bit) & 1u)
+                turnedOn.push_back(static_cast<int16_t>(i * 8u + static_cast<uint32_t>(bit)));
+    }
+    const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
+    if (turnedOn.empty() || leader == 0u || leader + 0x7Cu > PS2_RAM_SIZE)
+        return;
+    float place[3] = {};
+    std::memcpy(place, rdram + leader + 0x70u, sizeof(place));
+    std::vector<logic::Nearby> people;
+    std::vector<uint32_t> records;
+    const uint32_t data = guestWord(rdram, kGameDataAt + 8u);
+    const uint32_t groups = guestWord(rdram, guestWord(rdram, data + 0x6Cu) + 0xCu) & 0x1FFFFFFFu;
+    const int32_t count = static_cast<int32_t>(guestWord(rdram, 0x004644A8u));
+    for (int32_t g = 0; groups != 0u && g < count && g < 64; ++g)
+    {
+        const uint32_t group = groups + static_cast<uint32_t>(g) * 0x98u;
+        const uint32_t list = guestWord(rdram, group + 0x8Cu) & 0x1FFFFFFFu;
+        const int32_t many = static_cast<int16_t>(guestWord(rdram, group + 0x7Cu) & 0xFFFFu);
+        for (int32_t i = 0; list != 0u && i < many; ++i)
+        {
+            const uint32_t record = list + static_cast<uint32_t>(i) * kPersonBytes;
+            if (record + kPersonBytes > PS2_RAM_SIZE)
+                break;
+            logic::Nearby one{personId(rdram, record), mapOrbs(rdram, rdram + record), {}};
+            if (record == g_lent)
+                one.orbs = g_lentFlags & ~logic::takenOrbs(rdram, one.person, g_taken);
+            std::memcpy(one.place, rdram + record + 0x38u, sizeof(one.place));
+            people.push_back(one);
+            records.push_back(record);
+        }
+    }
+    const int nearest = logic::nearestTalk(people, place);
+    if (nearest < 0)
+        return;
+    const logic::Nearby &who = people[static_cast<size_t>(nearest)];
+    // The record as the game has it (a lent record's own bits).
+    uint8_t record[kPersonBytes];
+    std::memcpy(record, rdram + records[static_cast<size_t>(nearest)], sizeof(record));
+    if (records[static_cast<size_t>(nearest)] == g_lent)
+        std::memcpy(record + kPersonFlags, &g_lentFlags, sizeof(g_lentFlags));
+    const float apart = std::hypot(who.place[0] - place[0], who.place[2] - place[2]);
+    bool learned = false;
+    for (const int16_t flag : turnedOn)
+    {
+        if (!logic::learnTaken(g_taken, record, flag))
+            continue;
+        learned = true;
+        std::fprintf(stderr, "[orbs] person %d: flag %X turned on %.0f away, as you talked to them: orbs %X off our maps\n",
+                     who.person, static_cast<unsigned>(flag), static_cast<double>(apart), static_cast<unsigned>(who.orbs & 0x1E));
+    }
+    if (learned)
+    {
+        std::ofstream out(takenFile(), std::ios::trunc);
+        logic::writeTaken(out, g_taken);
+    }
+}
+void evFlagSet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t at = saveFlagsAt(rdram);
+    if (at != 0u)
+        std::memcpy(g_flagsBefore.data(), rdram + at, kFlagBytes);
+    rg::hooks::callThen(g_evFlagSet, rdram, ctx, runtime, &flagSetDone, at);
 }
 
 // The party's district copied afresh: what was kept of it goes, so an orb taken or a
@@ -861,7 +978,8 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
             const bool lent = record == g_lent;
             if (!lent)
                 tellOrbs(rdram, area, g, record);
-            const int32_t flags = lent ? g_lentFlags : orbsLeft(rdram + record);
+            const int32_t flags = lent ? g_lentFlags & ~logic::takenOrbs(rdram, personId(rdram, record), g_taken)
+                                       : mapOrbs(rdram, rdram + record);
             const int32_t kind = lent ? g_lentKind : static_cast<int16_t>(guestWord(rdram, record + kPersonKind) & 0xFFFFu);
             const bool seen = drawnInWorld(rdram, record);
             const bool here = ((lent ? g_lentShown : rdram[record + kPersonShown]) & 1u) != 0u;
@@ -1033,7 +1151,7 @@ uint32_t nextMark(uint8_t *rdram, const R5900Context *ctx, bool chest)
             if (mark.quarry || mark.chest != chest || mark.map.size() != length || std::memcmp(mark.map.data(), text, length) != 0 ||
                 (mark.area == area && (chest || std::find(g_passLive.begin(), g_passLive.end(), mark.source) != g_passLive.end())))
                 continue;
-            const int32_t flags = chest ? 0 : orbsLeft(mark.bytes);
+            const int32_t flags = chest ? 0 : mapOrbs(rdram, mark.bytes);
             int16_t kind = 0;
             std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
             if (!chest && (flags & 0x1E) == 0 && !((kind & 6) && (flags & 1)))
@@ -1104,7 +1222,7 @@ uint32_t nextRevealed(uint8_t *rdram)
                 continue;
             g_revealNext = index + 1u;
             int16_t kind = 0;
-            const int32_t flags = orbsLeft(rdram + record);
+            const int32_t flags = mapOrbs(rdram, rdram + record);
             std::memcpy(&kind, rdram + record + kPersonKind, 2);
             const bool onMap = (kind & 6) && (flags & 1);
             if (!onMap && (flags & 0x1E) == 0)
@@ -1368,7 +1486,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint8_t shown = rdram[person + kPersonShown];
     // Each person with an orb left the pass meets, logged once (at most 32): who it lets
     // through and what their record says ("[orb] ...", for Silma's case).
-    const int32_t left = orbsLeft(rdram + person);
+    const int32_t left = mapOrbs(rdram, rdram + person);
     if (left & 0x1E)
     {
         static uint32_t seen[32] = {};
@@ -2162,6 +2280,7 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kIterNext, &iterNext, g_iterNext) &&
                           rg::timing::hookFunction(runtime, kFindBlockId, &findBlockId, g_findBlockId) &&
                           rg::timing::hookFunction(runtime, kNpcInfoGet, &npcInfoGet, g_npcInfoGet) &&
+                          rg::timing::hookFunction(runtime, kEvFlagSet, &evFlagSet, g_evFlagSet) &&
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
                           rg::timing::hookFunction(runtime, kSlotUpdate, &slotUpdate, g_slotUpdate) &&
                           rg::timing::hookFunction(runtime, kSetColor, &setColor, g_setColor) &&
