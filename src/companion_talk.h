@@ -18,6 +18,9 @@ namespace rg::companiontalk
 // After loadELF().
 void install(PS2Runtime &runtime);
 
+// The story's chapter and step now (RG_TALK_AT=chapter,step plays another moment's).
+rg::traveltalk::Moment moment(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
 // From the field's update. False when nobody could say it (or nothing holds Travel).
 bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, rg::traveltalk::Hold hold, bool aboard);
 
