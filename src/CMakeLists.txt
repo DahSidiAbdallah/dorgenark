@@ -165,6 +165,7 @@ add_executable(roguegalaxy
     gif_events.cpp
     vu0_flags.cpp
     vu0_native.cpp
+    watchdog.cpp
     overlay/overlay_manager.cpp
     debug/call_trace.cpp
     debug/crash_report.cpp

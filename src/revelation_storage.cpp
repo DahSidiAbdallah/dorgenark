@@ -249,6 +249,11 @@ void install(PS2Runtime &runtime)
     }
 }
 
+uint32_t borrowedStack()
+{
+    return g_borrow.stack;
+}
+
 void setEnabled(bool on)
 {
     g_enabled.store(on, std::memory_order_relaxed);

@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <cstdint>
+
 class PS2Runtime;
 
 // Revelation Flow items from the Item Storage: the Revelation Flow's screens look for a
@@ -17,5 +19,9 @@ namespace rg::revelationstorage
 void install(PS2Runtime &runtime);
 
 void setEnabled(bool on);
+
+// The storage stack a borrow has in the bag now, or 0: the play-time watchdog's check that
+// it goes back. On the game's thread.
+uint32_t borrowedStack();
 
 } // namespace rg::revelationstorage
