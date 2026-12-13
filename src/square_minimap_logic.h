@@ -187,6 +187,43 @@ size_t dropLoadedQuarries(std::vector<Mark> &marks, Loaded loaded)
     return dropped;
 }
 
+// The same person in two records (a kept copy's and a live one's): the same id (+0) and the
+// same kind (+0x08). A person's place and orb bits change as they walk and give; these do not.
+constexpr uint32_t kPersonIdAt = 0x00u, kPersonKindAt = 0x08u;
+inline bool samePerson(const uint8_t *a, const uint8_t *b)
+{
+    return std::memcmp(a + kPersonIdAt, b + kPersonIdAt, 2) == 0 && std::memcmp(a + kPersonKindAt, b + kPersonKindAt, 2) == 0;
+}
+
+// The people kept under another area whose block is loaded now and who are the same person
+// as one just copied from the party's own district: dropped. The party's area can change
+// before its district's people do (or after), so a district's people can be kept under the
+// area next door too, and that copy, never taken afresh while the party is here, was drawn
+// beside the live person at its old place (Dah, 2026-12-13: one walking shopkeeper drawn as
+// two "$", the old one behind him). The loaded blocks' people are the live list's to show.
+// `loaded(block)` says whether a block's map is loaded now. The number dropped.
+template <typename Loaded>
+size_t dropKeptTwice(std::vector<Mark> &marks, const std::vector<Mark> &taken, int32_t area, Loaded loaded)
+{
+    size_t dropped = 0u;
+    for (auto it = marks.begin(); it != marks.end();)
+    {
+        const bool twice = !it->chest && !it->quarry && it->area != area &&
+                           std::any_of(taken.begin(), taken.end(), [&](const Mark &now) {
+                               return !now.chest && !now.quarry && samePerson(now.bytes, it->bytes);
+                           }) &&
+                           loaded(it->blockId);
+        if (twice)
+        {
+            it = marks.erase(it);
+            ++dropped;
+        }
+        else
+            ++it;
+    }
+    return dropped;
+}
+
 // A district's marks, copied afresh, added to those kept (its old ones already taken out).
 // At most `most` in all: the districts copied longest ago (the first) make room, so the
 // district the party stands in never loses all it had for want of room.
