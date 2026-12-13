@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -50,11 +51,14 @@ void sample(const dq8::gfx::RegionRequest &request)
                         request.width, request.height);
         }
     }
-    if (off || !g_rdram || request.width > 160u || request.height > 48u || request.width < 8u ||
+    // Up to 512x128: a whole line drawn as one picture ("Press X button" on Exchange
+    // Points, about 180 texels wide) goes into wide/, apart from the small ones.
+    if (off || !g_rdram || request.width > 512u || request.height > 128u || request.width < 8u ||
         request.height < 8u)
     {
         return;
     }
+    const bool wide = request.width > 160u || request.height > 48u;
     uint32_t mode = 0u;
     std::memcpy(&mode, g_rdram + kGameMode, sizeof(mode));
     const uint8_t *pixels = request.full ? request.full : request.rgba;
@@ -87,7 +91,7 @@ void sample(const dq8::gfx::RegionRequest &request)
         if (g_sampled.size() == 1u)
         {
             std::error_code error;
-            std::filesystem::create_directories(kSampleDirectory, error);
+            std::filesystem::create_directories(std::string(kSampleDirectory) + "/wide", error);
         }
     }
     std::vector<uint8_t> copy(pixels, pixels + size_t(request.width) * request.height * 4u);
@@ -95,7 +99,11 @@ void sample(const dq8::gfx::RegionRequest &request)
     {
         copy[index] = static_cast<uint8_t>(std::min(255u, copy[index] * 2u));
     }
-    const std::string path = std::string(kSampleDirectory) + "/" + name;
+    const std::string path = std::string(kSampleDirectory) + (wide ? "/wide/" : "/") + name;
+    if (wide)
+    {
+        std::printf("[prompts] wide sample %s\n", name);
+    }
     stbi_write_png(path.c_str(), int(request.width), int(request.height), 4, copy.data(), int(request.width * 4u));
 }
 
