@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "bounty_places.h"
+#include "fast_travel_logic.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "runtime/ps2_memory.h"
@@ -573,9 +574,10 @@ bool onFullMapFrame(uint8_t *rdram, R5900Context *ctx, bool selectPressed)
     {
         g_open = true;
         // Only on a transporter (Dah, 2026-12-11: not from anywhere while exploring): the
-        // one the party stands on is at 0x481B2C, -1 when none. Elsewhere the map is the
-        // game's own.
-        g_onTransporter = static_cast<int32_t>(read32(rdram, kActiveFuncPoint)) >= 0;
+        // one the party stands on is at 0x481B2C, -1 when none. Elsewhere, and with fast
+        // travel off, the map is the game's own, with the quarries' line under it.
+        g_onTransporter = logic::pickerOpens(g_enabled.load(std::memory_order_relaxed),
+                                             static_cast<int32_t>(read32(rdram, kActiveFuncPoint)));
         if (!g_onTransporter)
         {
             g_points.clear();
@@ -701,13 +703,9 @@ void padIsTriggered(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t returnPc = getRegU32(ctx, 31);
     g_padIsTriggered(rdram, ctx, runtime);
-    if (!g_enabled.load(std::memory_order_relaxed))
-    {
-        // The maps' "?" circles are looked up all the same: they are not fast travel's.
-        if (returnPc == kFieldSelectReturn)
-            refreshBounties(rdram, ctx, std::chrono::steady_clock::now());
-        return;
-    }
+    // With fast travel off too: the full map's opening and closing are followed all the same,
+    // for the quarries' line under it and the guide kept off it, and the maps' "?" circles
+    // are looked up; only the picker is fast travel's (onFullMapFrame).
     if (returnPc == kFieldSelectReturn)
     {
         if (g_open)

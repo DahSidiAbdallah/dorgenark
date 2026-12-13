@@ -757,7 +757,7 @@ bool pump(void *userData)
     followQuickScenes();
     // RetroAchievements: the achievements checked against the game's memory,
     // and what they have to say as toasts.
-    rg::achievements::frame(g_runtime->memory().getRDRAM());
+    rg::achievements::frame(g_runtime->memory().getRDRAM(), g_runtime->eeScheduler().currentVSyncTick());
     for (rg::achievements::Toast toast; g_menu && rg::achievements::takeToast(toast);)
     {
         std::string text = toast.text;
