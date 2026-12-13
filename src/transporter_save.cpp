@@ -15,6 +15,8 @@
 #include <smmintrin.h>
 
 #include "companion_talk.h"
+#include "loading_screen.h"
+#include "return_hook.h"
 #include "landing_marker.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
@@ -131,6 +133,8 @@ uint32_t g_galaxyScene = 0u;
 std::atomic<bool> g_galaxyHere{false};
 // The story's own flight is pending: the button is there, and says so.
 bool g_galaxyBlocked = false;
+// Standing aboard the ship (location group 1): nobody says "back to the ship".
+bool g_aboard = false;
 // Travel from a transporter must not skip the story (Dah 2026-11-21: with the three Key
 // Pieces he flew straight to Rosa and the bridge scene where Zegram takes them never
 // played). The story moves through the progress setters (ProgressSetByCode, ProgressValueSet,
@@ -142,9 +146,23 @@ PS2Runtime::RecompiledFunction g_progressSetters[std::size(kProgressSetters)] = 
 PS2Runtime::RecompiledFunction g_pushBackHook = nullptr;
 std::atomic<bool> g_storyMoved{true};
 bool g_ourGalaxy = false;
+// Why Travel waits, to be told apart (rg::traveltalk): the helm asked since the story moved
+// and its own story kept the map closed. Asked: ActionPacketInitSpaceMenu with (1, 1), the
+// helm's (FieldExploreModeUpdate's case 9; ours uses g_packet), then EventFireTriggers on that
+// packet; more than 0 rows run means the story took the ask (none: the map, request 0x13).
+// Every story step clears it, and is counted, so a step set while the helm's scene starts
+// never leaves it set. A game started or loaded (its loading screen) starts over: the helm
+// first, as when the program starts.
+PS2Runtime::RecompiledFunction g_initSpaceMenu = nullptr, g_fireTriggers = nullptr;
+std::atomic<bool> g_helmHeld{false};
+std::atomic<uint32_t> g_storySteps{0};
+uint32_t g_helmPacket = 0u;
+unsigned g_sessionsSeen = 0u;
 template <size_t Index>
 void progressSet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    g_storySteps.fetch_add(1u, std::memory_order_relaxed);
+    g_helmHeld.store(false, std::memory_order_relaxed);
     if (!g_storyMoved.exchange(true, std::memory_order_relaxed))
     {
         std::fprintf(stderr, "[story] progress set (%zu: %d, %d): Travel waits for the helm\n", Index,
@@ -154,12 +172,47 @@ void progressSet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 }
 void pushBack(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (getRegU32(ctx, 4) == 0x13u && !g_ourGalaxy && g_storyMoved.exchange(false, std::memory_order_relaxed))
+    if (getRegU32(ctx, 4) == 0x13u && !g_ourGalaxy)
     {
-        std::fprintf(stderr, "[story] the helm's space menu: Travel allowed again\n");
+        g_helmHeld.store(false, std::memory_order_relaxed);
+        if (g_storyMoved.exchange(false, std::memory_order_relaxed))
+            std::fprintf(stderr, "[story] the helm's space menu: Travel allowed again\n");
     }
     g_ourGalaxy = false;
     g_pushBackHook(rdram, ctx, runtime);
+}
+void initSpaceMenu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t packet = getRegU32(ctx, 4);
+    if (getRegU32(ctx, 6) == 1u && getRegU32(ctx, 7) == 1u && packet != g_packet)
+        g_helmPacket = packet;
+    g_initSpaceMenu(rdram, ctx, runtime);
+}
+void helmAnswered(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t steps)
+{
+    const int32_t taken = static_cast<int32_t>(getRegU32(ctx, 2));
+    const bool sameStep = steps == g_storySteps.load(std::memory_order_relaxed);
+    if (taken > 0 && sameStep && g_storyMoved.load(std::memory_order_relaxed) &&
+        !g_helmHeld.exchange(true, std::memory_order_relaxed))
+    {
+        std::fprintf(stderr, "[story] the helm's own story kept the map closed: Travel says to stay\n");
+    }
+    else if (taken > 0)
+    {
+        std::fprintf(stderr, "[story] the helm's own story took the ask (%s)\n",
+                     sameStep ? "nothing waits" : "a story step came with it");
+    }
+}
+void fireTriggers(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (g_helmPacket != 0u && getRegU32(ctx, 4) == g_helmPacket)
+    {
+        g_helmPacket = 0u;
+        rg::hooks::callThen(g_fireTriggers, rdram, ctx, runtime, &helmAnswered,
+                            g_storySteps.load(std::memory_order_relaxed));
+        return;
+    }
+    g_fireTriggers(rdram, ctx, runtime);
 }
 uint32_t g_lastPad = 0u;
 
@@ -183,6 +236,7 @@ bool galaxyAllowed(const uint8_t *rdram, int point)
     {
         std::memcpy(&group, rdram + (record & 0x1FFFFFFFu), sizeof(group));
     }
+    g_aboard = group == kShipGroup;
     if (log)
     {
         static int lastPoint = -2;
@@ -319,6 +373,13 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             return;
         }
         rg::companiontalk::frame(rdram, ctx, runtime);
+        if (const unsigned sessions = rg::loading::sessions(); sessions != g_sessionsSeen)
+        {
+            g_sessionsSeen = sessions;
+            g_helmHeld.store(false, std::memory_order_relaxed);
+            if (!g_storyMoved.exchange(true, std::memory_order_relaxed))
+                std::fprintf(stderr, "[story] a game was loaded: Travel waits for the helm\n");
+        }
         const bool on = static_cast<int32_t>(readU32(rdram, kFuncPointActive)) >= 0;
         const auto now = std::chrono::steady_clock::now();
         {
@@ -327,13 +388,14 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             const uint32_t pad = readU32(rdram, kPadButtons);
             const bool pressed = (pad & kPadR1) != 0u && (g_lastPad & kPadR1) == 0u && (pad & kPadTriangle) == 0u;
             g_lastPad = pad;
-            if (here && pressed && g_galaxyBlocked)
+            const rg::traveltalk::Hold hold = rg::traveltalk::holdFor(
+                {g_galaxyBlocked, g_storyMoved.load(std::memory_order_relaxed),
+                 g_helmHeld.load(std::memory_order_relaxed)});
+            if (here && pressed && hold != rg::traveltalk::Hold::None)
             {
-                rg::companiontalk::start(rdram, ctx, runtime, rg::companiontalk::Topic::NotNow);
-            }
-            else if (here && pressed && g_storyMoved.load(std::memory_order_relaxed))
-            {
-                rg::companiontalk::start(rdram, ctx, runtime, rg::companiontalk::Topic::HelmFirst);
+                std::fprintf(stderr, "[story] Travel waits: %s%s\n", rg::traveltalk::nameOf(hold),
+                             g_aboard ? " (aboard)" : "");
+                rg::companiontalk::start(rdram, ctx, runtime, hold, g_aboard);
             }
             else if (here && pressed && now - g_fieldSince > kFieldSettle)
             {
@@ -616,6 +678,13 @@ void install(PS2Runtime &runtime)
         {
             std::fprintf(stderr, "[rg] Travel can't follow the story: it stays as it was\n");
             g_storyMoved.store(false);
+        }
+        // Without these the helm's answer isn't seen: Travel still waits as before, and the
+        // line says the helm first (never "stay").
+        else if (!rg::timing::hookFunction(runtime, kPacketInitSpaceMenu, &initSpaceMenu, g_initSpaceMenu) ||
+                 !rg::timing::hookFunction(runtime, kFireTriggers, &fireTriggers, g_fireTriggers))
+        {
+            std::fprintf(stderr, "[rg] Travel can't hear the helm's answer: its line says the helm first\n");
         }
     }
     if (!rg::timing::hookFunction(runtime, kPushWarp, &pushWarp, g_pushWarp))
