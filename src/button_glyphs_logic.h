@@ -42,9 +42,14 @@ inline uint32_t swizzled(int x, int y, int width = 256)
     return static_cast<uint32_t>(block + column + byte);
 }
 
-// CSM1 keeps a CLUT's entries 8-15 and 16-23 of every 32 swapped.
-inline int clutEntry(int index)
+// The CLUT position of colour `index`. CSM1 keeps a CLUT's entries 8-15 and 16-23 of every 32
+// swapped; CSM2 (the TIM2's CLUT type bit 0x80) keeps them in order.
+inline int clutEntry(int index, bool csm1 = true)
 {
+    if (!csm1)
+    {
+        return index;
+    }
     const int row = index & 31;
     if (row >= 8 && row < 16)
     {
@@ -57,6 +62,15 @@ inline int clutEntry(int index)
     return index;
 }
 
+// The TIM2 CLUT type's bit for CSM2 (entries in order); clear for CSM1.
+constexpr uint8_t kClutCsm2 = 0x80u;
+
+// Whether a TIM2 picture header's CLUT type (+0x12) says CSM1.
+inline bool clutIsCsm1(uint8_t clutType)
+{
+    return (clutType & kClutCsm2) == 0u;
+}
+
 // Drawn in a circle cell (A, B, X, Y, a key's label, Menu) or a plate cell (LB, RB, LT, RT).
 inline bool faceGlyph(Glyph glyph)
 {
@@ -67,6 +81,56 @@ inline bool faceGlyph(Glyph glyph)
 inline bool plateGlyph(Glyph glyph)
 {
     return glyph == Glyph::LB || glyph == Glyph::RB || glyph == Glyph::LT || glyph == Glyph::RT;
+}
+
+// The button's name as a key's label (A, LB...), for a cell of the other shape: a shoulder
+// button bound to a face button's prompt, or the other way round, is drawn as a key with its
+// name rather than left as the PlayStation's. Empty for any other glyph.
+inline KeyLabel glyphName(Glyph glyph)
+{
+    switch (glyph)
+    {
+    case Glyph::A:
+        return {'A', 0, 0, 0};
+    case Glyph::B:
+        return {'B', 0, 0, 0};
+    case Glyph::X:
+        return {'X', 0, 0, 0};
+    case Glyph::Y:
+        return {'Y', 0, 0, 0};
+    case Glyph::LB:
+        return {'L', 'B', 0, 0};
+    case Glyph::RB:
+        return {'R', 'B', 0, 0};
+    case Glyph::LT:
+        return {'L', 'T', 0, 0};
+    case Glyph::RT:
+        return {'R', 'T', 0, 0};
+    default:
+        return {};
+    }
+}
+
+// How a button's cell is drawn: as the glyph itself (its shape fits the cell), as a key with
+// a label (a key, or a button of the other shape), or left as the PlayStation's.
+enum class CellLook : uint8_t
+{
+    Leave,
+    Glyph,
+    Key,
+};
+
+inline CellLook cellLook(Glyph glyph, bool faceCell)
+{
+    if (glyph == Glyph::Key)
+    {
+        return CellLook::Key;
+    }
+    if (faceCell ? faceGlyph(glyph) : plateGlyph(glyph))
+    {
+        return CellLook::Glyph;
+    }
+    return glyphName(glyph)[0] != 0 ? CellLook::Key : CellLook::Leave;
 }
 
 } // namespace rg::buttons::logic

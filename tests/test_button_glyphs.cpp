@@ -4,6 +4,7 @@
 #include "button_glyphs_logic.h"
 
 #include <set>
+#include <string>
 
 namespace
 {
@@ -91,6 +92,42 @@ TEST(buttons_clut_order_swaps_back)
     CHECK_EQ(logic::clutEntry(16), 8);
     CHECK_EQ(logic::clutEntry(24), 24);
     CHECK_EQ(logic::clutEntry(40), 48);
+}
+
+// CSM2 pictures keep their CLUT in order; the TIM2 header's CLUT type says which.
+TEST(buttons_clut_order_csm2_is_in_order)
+{
+    for (int i = 0; i < 256; ++i)
+        CHECK_EQ(logic::clutEntry(i, false), i);
+    CHECK_EQ(logic::clutEntry(8, true), 16);
+    CHECK(logic::clutIsCsm1(0x00));
+    CHECK(logic::clutIsCsm1(0x03));
+    CHECK(!logic::clutIsCsm1(0x80));
+    CHECK(!logic::clutIsCsm1(0x83));
+}
+
+// A button of the other shape (LB bound to Cross's circle, A to L1's plate) shows as a key
+// with its name, not as the PlayStation's.
+TEST(buttons_other_shape_drawn_as_named_key)
+{
+    CHECK(logic::cellLook(Glyph::A, true) == logic::CellLook::Glyph);
+    CHECK(logic::cellLook(Glyph::LB, false) == logic::CellLook::Glyph);
+    CHECK(logic::cellLook(Glyph::LB, true) == logic::CellLook::Key);
+    CHECK(logic::cellLook(Glyph::RT, true) == logic::CellLook::Key);
+    CHECK(logic::cellLook(Glyph::A, false) == logic::CellLook::Key);
+    CHECK(logic::cellLook(Glyph::Y, false) == logic::CellLook::Key);
+    CHECK(logic::cellLook(Glyph::Key, true) == logic::CellLook::Key);
+    CHECK(logic::cellLook(Glyph::Key, false) == logic::CellLook::Key);
+    CHECK(logic::cellLook(Glyph::PlayStation, true) == logic::CellLook::Leave);
+    CHECK(logic::cellLook(Glyph::PlayStation, false) == logic::CellLook::Leave);
+    CHECK(logic::cellLook(Glyph::Menu, true) == logic::CellLook::Glyph);
+    CHECK(logic::cellLook(Glyph::Menu, false) == logic::CellLook::Leave);
+    CHECK(std::string(logic::glyphName(Glyph::LB).data()) == "LB");
+    CHECK(std::string(logic::glyphName(Glyph::A).data()) == "A");
+    CHECK(logic::glyphName(Glyph::Menu)[0] == 0);
+    // Every label fits a key's three letters and ends in a zero.
+    for (Glyph g : kAll)
+        CHECK(logic::glyphName(g)[3] == 0);
 }
 
 TEST(buttons_circle_or_plate)

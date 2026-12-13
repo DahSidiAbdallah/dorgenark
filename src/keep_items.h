@@ -10,7 +10,9 @@ class PS2Runtime;
 // item's limit): ItemStackAddCount (0x3D3830) passes the count plus what is
 // added, or minus what is used. `keep_items` lets a count rise but never
 // fall, wherever it is spent: in battle, in the menus, on the Revelation
-// Flow and in the Factory. Selling an item keeps it as well.
+// Flow and in the Factory. Selling an item keeps it as well. Throwing one
+// away, moving a stack to another place and the story taking one are not
+// spending it: there the count falls as the game asks (keep_items_logic.h).
 namespace rg::keepitems
 {
 
