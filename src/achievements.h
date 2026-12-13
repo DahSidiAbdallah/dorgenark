@@ -39,8 +39,10 @@ bool signedIn();
 // frame().
 void setExecutable(const std::string &path);
 
-// Once per presented frame, on the frame thread; `rdram` is the guest's RAM.
-void frame(const uint8_t *rdram);
+// On the frame thread, each time the window is redrawn; `rdram` is the guest's
+// RAM, `vsync` the game's vsync count. The achievements are checked once per
+// new vsync (not per redraw, and not while the game is paused).
+void frame(const uint8_t *rdram, uint64_t vsync);
 
 struct Toast
 {
