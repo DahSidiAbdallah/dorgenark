@@ -46,9 +46,10 @@ constexpr Range kRevelation[] = {
     {0x003E97C0u, 0x003E9A9Cu}, // SkillFlowCountByItem
     {0x003E9580u, 0x003E97B0u}, // SkillFlowHasLearnable (the menu's and the characters' glow)
 };
-// RevelationItemSelectOpen's look for the spot's item (InvFindInCategoryRange): the picker
-// shows the bag's pages, so an item only in the storage is brought into the bag first.
-constexpr uint32_t kPickerFindReturn = 0x003471F0u;
+// RevelationItemSelectOpen: its look for the spot's item (InvFindInCategoryRange, kind 0)
+// places the picker's cursor. The picker shows the bag's pages, so an item only in the
+// storage is brought into the bag first. Any of its calls counts (not one return address).
+constexpr Range kPickerOpen{0x00346F40u, 0x003472F8u};
 
 // The pool, as factory_autobuild.cpp reads it.
 constexpr uint32_t kGameData = 0x004B8B30u;
@@ -126,30 +127,27 @@ void findByUniqueId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_findByUniqueId(rdram, ctx, runtime);
 }
 
-// The storage's first and last places, in the same range table as the bag's.
-constexpr uint32_t kStorageFirst = 0x00465A38u;
-constexpr uint32_t kStorageLast = 0x00465A40u;
-
-// A borrow: the item brought from the storage (its stack and the storage place it came
-// from) and, for a full bag, the bag item that stepped to the storage (its stack and
-// bag place). Both are put back once the item is placed or the chart is closed, so
-// the bag and the storage end as they were (but for what the placing used up; with
-// items that never run out, nothing).
+// A borrow: the item brought from the storage (its stack, the bag place it was brought to
+// and the storage place it came from) and, when the bag had no free place, the bag item it
+// swapped places with (InvMoveItem swaps two stacks' places, as the game's own moves do),
+// which waits at that storage place. Put back once the item is placed or the chart is
+// closed, so the bag and the storage end as they were (but for what the placing used up;
+// with items that never run out, nothing). The storage need not have a free place.
 uint32_t g_borrowed = 0u;
+int32_t g_borrowedTo = -1;
 int32_t g_borrowedFrom = -1;
 uint32_t g_displaced = 0u;
-int32_t g_displacedPlace = -1;
 
-// A free place between the places at `firstAt` and `lastAt` (the bag's or the
-// storage's), or -1; `holder`, when given, gets the stack at the range's last place.
-int32_t freePlace(const uint8_t *rdram, uint32_t firstAt, uint32_t lastAt, uint32_t *holder = nullptr)
+// A free place in the bag, or -1; `holder` gets the stack at the bag's last place.
+int32_t freeBagPlace(const uint8_t *rdram, uint32_t &holder)
 {
     uint32_t party = 0u, pool = 0u, elements = 0u, stride = 0u, size = 0u, used = 0u;
     int32_t first = 0, last = -1;
+    holder = 0u;
     if (!read(rdram, kGameData + kGameDataParty, party) || !read(rdram, party + kPartyPool, pool) ||
         !read(rdram, pool + kPoolElements, elements) || !read(rdram, pool + kPoolStride, stride) ||
         !read(rdram, pool + kPoolSize, size) || !read(rdram, pool + kPoolUsed, used) ||
-        !read(rdram, firstAt, first) || !read(rdram, lastAt, last) || last < first)
+        !read(rdram, kBagFirst, first) || !read(rdram, kBagLast, last) || last < first)
     {
         return -1;
     }
@@ -162,9 +160,9 @@ int32_t freePlace(const uint8_t *rdram, uint32_t firstAt, uint32_t lastAt, uint3
             read(rdram, elements + stride * index + kStackPlace, place) && place >= first && place <= last)
         {
             taken[static_cast<size_t>(place - first)] = true;
-            if (holder && place == last)
+            if (place == last)
             {
-                *holder = elements + stride * index;
+                holder = elements + stride * index;
             }
         }
     }
@@ -194,30 +192,33 @@ bool stackPlace(const uint8_t *rdram, uint32_t stack, int16_t &place)
            read(rdram, stack + kStackPlace, place);
 }
 
-// The borrow put back: what is left of the borrowed item to its storage place, then the
-// bag item that made room to its bag place.
+void moveStack(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t party, uint32_t stack, int32_t place)
+{
+    callGame(rdram, ctx, runtime, kInvMoveItem,
+             {party, stack, static_cast<uint32_t>(place), 0xFFFFFFFFu, 0u, 0u, 0u, 0u});
+}
+
+// The borrow put back: what is left of the borrowed item to its storage place (the bag item
+// waiting there swaps back to the bag); or, the item used up, that bag item to its place.
 void restoreBorrow(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     uint32_t party = 0u;
-    if ((g_borrowed == 0u && g_displaced == 0u) || !read(rdram, kGameData + kGameDataParty, party))
+    if (g_borrowed != 0u && read(rdram, kGameData + kGameDataParty, party))
     {
-        return;
-    }
-    int16_t at = -1;
-    if (g_borrowed != 0u && g_borrowedFrom >= 0 && stackPlace(rdram, g_borrowed, at))
-    {
-        callGame(rdram, ctx, runtime, kInvMoveItem,
-                 {party, g_borrowed, static_cast<uint32_t>(g_borrowedFrom), 0xFFFFFFFFu, 0u, 0u, 0u, 0u});
-    }
-    if (g_displaced != 0u && g_displacedPlace >= 0 && stackPlace(rdram, g_displaced, at))
-    {
-        callGame(rdram, ctx, runtime, kInvMoveItem,
-                 {party, g_displaced, static_cast<uint32_t>(g_displacedPlace), 0xFFFFFFFFu, 0u, 0u, 0u, 0u});
+        int16_t at = -1;
+        if (stackPlace(rdram, g_borrowed, at) && at == g_borrowedTo)
+        {
+            moveStack(rdram, ctx, runtime, party, g_borrowed, g_borrowedFrom);
+        }
+        else if (g_displaced != 0u && stackPlace(rdram, g_displaced, at) && at == g_borrowedFrom)
+        {
+            moveStack(rdram, ctx, runtime, party, g_displaced, g_borrowedTo);
+        }
     }
     g_borrowed = 0u;
+    g_borrowedTo = -1;
     g_borrowedFrom = -1;
     g_displaced = 0u;
-    g_displacedPlace = -1;
 }
 
 // After the item is placed (RevelationBoardPlaceItem) or the chart is closed
@@ -241,52 +242,73 @@ void boardClose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_boardClose(rdram, ctx, runtime);
 }
 
+// The storage's stack of the spot's item brought to the bag: to a free place, or, the bag
+// full, swapped with the bag's last item.
+void borrow(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t party, uint32_t stack, uint32_t item)
+{
+    int16_t from = -1;
+    if (!stackPlace(rdram, stack, from))
+    {
+        return;
+    }
+    uint32_t lastStack = 0u;
+    int32_t to = freeBagPlace(rdram, lastStack);
+    if (to >= 0)
+    {
+        lastStack = 0u;
+    }
+    else if (lastStack == 0u || !read(rdram, kBagLast, to))
+    {
+        return;
+    }
+    moveStack(rdram, ctx, runtime, party, stack, to);
+    int16_t now = -1;
+    if (!stackPlace(rdram, stack, now) || now != to)
+    {
+        std::fprintf(stderr, "[rg] Revelation Flow: item %04X could not be brought from the storage\n",
+                     item & 0xFFFFu);
+        return;
+    }
+    g_borrowed = stack;
+    g_borrowedTo = to;
+    g_borrowedFrom = from;
+    g_displaced = lastStack;
+    rg::landingmarker::showNote("Brought from the Item Storage", 2.5f);
+    std::fprintf(stderr, "[rg] Revelation Flow: item %04X brought from the storage to bag place %d%s\n",
+                 item & 0xFFFFu, to, lastStack != 0u ? " (the bag's last item waits in the storage)" : "");
+}
+
 void findInRange(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (!g_enabled.load(std::memory_order_relaxed) || getRegU32(ctx, 31) != kPickerFindReturn ||
+    const uint32_t ra = getRegU32(ctx, 31);
+    if (!g_enabled.load(std::memory_order_relaxed) || ra <= kPickerOpen.first || ra > kPickerOpen.last + 8u ||
         static_cast<int32_t>(getRegU32(ctx, 6)) != kKindBag)
     {
         widen(ctx);
         g_findInRange(rdram, ctx, runtime);
         return;
     }
-    // The picker: the spot's item in the bag, or else brought there from the storage, then
-    // looked for in the bag as the game asked.
+    // The picker opening: the spot's item looked for in the bag, or else brought there from
+    // the storage, then looked for in the bag as the game asked, so the picker opens on it.
+    // An earlier borrow still out, for another spot, is put back first.
     const uint32_t party = getRegU32(ctx, 4), item = getRegU32(ctx, 5);
-    if (callGame(rdram, ctx, runtime, kInvFindInCategoryRange,
-                 {party, item, static_cast<uint32_t>(kKindBag), getRegU32(ctx, 7), getRegU32(ctx, 8),
-                  getRegU32(ctx, 9)}) == 0u)
+    const auto find = [&](int32_t kind) {
+        return callGame(rdram, ctx, runtime, kInvFindInCategoryRange,
+                        {party, item, static_cast<uint32_t>(kind), getRegU32(ctx, 7), getRegU32(ctx, 8),
+                         getRegU32(ctx, 9)});
+    };
+    uint32_t inBag = find(kKindBag);
+    if (g_borrowed != 0u && inBag != g_borrowed)
     {
-        const uint32_t stack = callGame(rdram, ctx, runtime, kInvFindInCategoryRange,
-                                        {party, item, static_cast<uint32_t>(kKindBagThenStorage),
-                                         getRegU32(ctx, 7), getRegU32(ctx, 8), getRegU32(ctx, 9)});
-        uint32_t lastStack = 0u;
-        int32_t place = stack != 0u ? freePlace(rdram, kBagFirst, kBagLast, &lastStack) : -1;
-        // A full bag: its last place's item steps to the storage for the moment
-        // (restoreBorrow puts it back).
-        int32_t last = -1;
-        if (stack != 0u && place < 0 && lastStack != 0u && g_borrowed == 0u && read(rdram, kBagLast, last))
+        R5900Context call = *ctx;
+        restoreBorrow(rdram, &call, runtime);
+        inBag = find(kKindBag);
+    }
+    if (inBag == 0u)
+    {
+        if (const uint32_t stack = find(kKindBagThenStorage))
         {
-            const int32_t spare = freePlace(rdram, kStorageFirst, kStorageLast);
-            if (spare >= 0)
-            {
-                callGame(rdram, ctx, runtime, kInvMoveItem,
-                         {party, lastStack, static_cast<uint32_t>(spare), 0xFFFFFFFFu, 0u, 0u, 0u, 0u});
-                g_displaced = lastStack;
-                g_displacedPlace = last;
-                place = freePlace(rdram, kBagFirst, kBagLast);
-            }
-        }
-        int16_t from = -1;
-        if (place >= 0 && stackPlace(rdram, stack, from))
-        {
-            g_borrowed = stack;
-            g_borrowedFrom = from;
-            callGame(rdram, ctx, runtime, kInvMoveItem,
-                     {party, stack, static_cast<uint32_t>(place), 0xFFFFFFFFu, 0u, 0u, 0u, 0u});
-            rg::landingmarker::showNote("Brought from the Item Storage", 2.5f);
-            std::fprintf(stderr, "[rg] Revelation Flow: item %04X brought from the storage to the bag\n",
-                         item & 0xFFFFu);
+            borrow(rdram, ctx, runtime, party, stack, item);
         }
     }
     g_findInRange(rdram, ctx, runtime);
