@@ -46,8 +46,8 @@ constexpr float kStandardAspect = 0.75f;
 // (x + s1 - 1, y + s0 - 1, s1 x s0 its size).
 constexpr uint32_t kMovieTopLeftReturn = 0x001D5A80u;
 constexpr uint32_t kMovieBottomRightReturn = 0x001D5ADCu;
-constexpr int kLeftRegister = 21;
-constexpr int kTopRegister = 22;
+[[maybe_unused]] constexpr int kLeftRegister = 21;
+[[maybe_unused]] constexpr int kTopRegister = 22;
 constexpr int kWidthRegister = 17;
 constexpr int kHeightRegister = 16;
 constexpr int32_t kFrameWidth = 0x200;

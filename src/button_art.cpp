@@ -1208,7 +1208,7 @@ bool drawPrompt(int prompt, uint32_t regionWidth, uint32_t regionHeight, float b
     {
         std::memcpy(text, label, 3);
     }
-    else if (const char face = faceChar(glyph); face != 0 && prompt < kButtons)
+    else if (const char face = faceChar(glyph); face != 0 && static_cast<size_t>(prompt) < kButtons)
     {
         text[0] = face;
         letter = faceColour(glyph);

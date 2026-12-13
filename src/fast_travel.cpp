@@ -771,19 +771,24 @@ int nearestTransporterBlock(uint8_t *rdram, const R5900Context *ctx, float x, fl
     // for the purpose (the Teleport page's map), kept a second.
     static std::vector<Point> cache;
     static std::chrono::steady_clock::time_point built{};
+    // g_points outlives the picker (the departure still reads it): another area's list once
+    // the map is closed, so only the open picker's is used.
     const std::vector<Point> *list = &g_points;
-    if (g_points.empty())
+    if (!pickerOpen() || g_points.empty())
     {
         const auto now = std::chrono::steady_clock::now();
         if (cache.empty() || now - built > std::chrono::seconds(1))
         {
             const int selected = g_selected;
             const std::string area = g_area;
+            // The list kept for the departure stays as it is.
+            std::vector<Point> kept;
+            kept.swap(g_points);
             g_quietBuild = true;
             buildPoints(rdram, ctx);
             g_quietBuild = false;
             cache.swap(g_points);
-            g_points.clear();
+            g_points.swap(kept);
             g_selected = selected;
             g_area = area;
             built = now;

@@ -24,7 +24,7 @@ namespace
 {
 
 constexpr uint32_t kGameMode = 0x004B51A0u;
-constexpr uint32_t kModeBattle = 7u;
+[[maybe_unused]] constexpr uint32_t kModeBattle = 7u;
 // Samples come from every screen past the title unless RG_PROMPT_SAMPLE_MODE names one.
 constexpr uint32_t kAnyMode = 0xFFFFFFFFu;
 constexpr const char *kSampleDirectory = "build/prompt-samples";
@@ -144,7 +144,7 @@ struct Known
 // Measured 2026-11-05 at 3x with RG_TEXTURE_DUMP (texels_palette_WxH).
 constexpr uint64_t kPausePalette = 0xB1A8978B7A105276ull;
 constexpr uint64_t kSequencePalette = 0xCA737A8E4409D931ull;
-constexpr uint64_t kSceneButtonPalette = 0x844F1E0969532C9Dull;
+[[maybe_unused]] constexpr uint64_t kSceneButtonPalette = 0x844F1E0969532C9Dull;
 constexpr uint64_t kMenuTabPalette = 0xEAA223ABC2880E9Bull;
 constexpr uint64_t kItemAskPalette = 0x4180A642426A5273ull;
 constexpr Known kKnown[] = {
@@ -177,7 +177,6 @@ constexpr Known kKnown[] = {
 };
 
 std::atomic<bool> g_answered{false};
-bool g_log = false;
 
 const Known *find(const dq8::gfx::RegionRequest &request)
 {
@@ -266,7 +265,7 @@ Paint questionAt(float x, float y)
 }
 
 // A shop: a coin bag, light so the marker's own colour (the game's yellow) shows.
-Paint shopAt(float x, float y)
+[[maybe_unused]] Paint shopAt(float x, float y)
 {
     const auto bag = [](float px, float py, float grow) {
         const float dx = (px - 0.5f) / (0.36f + grow), dy = (py - 0.62f) / (0.32f + grow);

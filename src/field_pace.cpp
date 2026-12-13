@@ -128,7 +128,8 @@ float eased(float share)
 // character's at +0xC.
 constexpr uint32_t kParty = 0x00483820u;
 constexpr uint32_t kPartyCount = 0x18Cu, kPartyLeader = 0x18Eu, kPartyIds = 0x190u;
-constexpr uint32_t kCharaId = 0xCu, kCharaSpeedScale = 0x414u;
+[[maybe_unused]] constexpr uint32_t kCharaId = 0xCu;
+constexpr uint32_t kCharaSpeedScale = 0x414u;
 constexpr int kMostMembers = 8;
 
 bool g_alliesFollow = std::getenv("RG_ALLIES_FOLLOW") == nullptr || *std::getenv("RG_ALLIES_FOLLOW") != '0';
@@ -343,10 +344,61 @@ void smoothFacing(uint8_t *rdram, uint32_t c)
     }
 }
 
+// The followers' speed scales last written here, the field's alone: a battle that starts
+// mid-sprint would otherwise keep a follower at the sprint's speed (up to about 2.4x, its
+// moves and its clock) for the whole fight, as nothing in battle writes it back.
+struct WrittenSpeed
+{
+    uint32_t chara = 0u;
+    float speed = 1.0f;
+};
+WrittenSpeed g_writtenSpeeds[8];
+
+void writeFollowerSpeed(uint8_t *rdram, uint32_t chara, float speed)
+{
+    const uint32_t c = chara & 0x1FFFFFFFu;
+    std::memcpy(rdram + c + kCharaSpeedScale, &speed, sizeof(speed));
+    WrittenSpeed *slot = nullptr;
+    for (WrittenSpeed &written : g_writtenSpeeds)
+    {
+        if (written.chara == c)
+        {
+            slot = &written;
+            break;
+        }
+        if (slot == nullptr && written.chara == 0u)
+            slot = &written;
+    }
+    if (slot == nullptr)
+        slot = &g_writtenSpeeds[0];
+    *slot = WrittenSpeed{c, speed};
+}
+
+// Out of the field: a follower's speed scale back to the game's 1, once, if it is still the
+// one written here (anything the game set since is left alone).
+void followerSpeedBack(uint8_t *rdram, uint32_t chara)
+{
+    const uint32_t c = chara & 0x1FFFFFFFu;
+    for (WrittenSpeed &written : g_writtenSpeeds)
+    {
+        if (written.chara != c || c == 0u)
+            continue;
+        float now = 0.0f;
+        if (written.speed != 1.0f && readGuest(rdram, c + kCharaSpeedScale, now) && now == written.speed)
+        {
+            const float one = 1.0f;
+            std::memcpy(rdram + c + kCharaSpeedScale, &one, sizeof(one));
+        }
+        written = WrittenSpeed{};
+    }
+}
+
 // The leader's clock while sprinting: the stride's boost, not the speed's.
 void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t chara = getRegU32(ctx, 4);
+    if (!g_field && (chara & 0x1FFFFFFFu) + 0x420u <= PS2_RAM_SIZE)
+        followerSpeedBack(rdram, chara);
     bool leader = g_sprint > 0.0f && chara == g_leader && g_leader != 0u;
     if (!leader && g_field && chara != g_leader && (chara & 3u) == 0u &&
         (chara & 0x1FFFFFFFu) + 0x420u <= PS2_RAM_SIZE && follower(rdram, chara & 0x1FFFFFFFu))
@@ -433,12 +485,11 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         }
         if (!g_alliesFollow)
         {
-            const float one = 1.0f;
-            std::memcpy(rdram + (chara & 0x1FFFFFFFu) + kCharaSpeedScale, &one, sizeof(one));
+            writeFollowerSpeed(rdram, chara, 1.0f);
             g_effectiveSpeedScale(rdram, ctx, runtime);
             return;
         }
-        std::memcpy(rdram + (chara & 0x1FFFFFFFu) + kCharaSpeedScale, &speed, sizeof(speed));
+        writeFollowerSpeed(rdram, chara, speed);
         static const bool log = std::getenv("RG_SPRINT_LOG") != nullptr;
         if (log && g_leader != 0u)
         {

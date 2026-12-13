@@ -30,6 +30,13 @@ struct Bounty
     int where = 0;    // told once near it: 1 well above the party, -1 well below
 };
 
+// A quarry whose beast is beaten (its kills counted): its circle is taken off the maps,
+// though the game keeps it up for a while after the kill (Dah, 2026-12-12: the "?" stayed).
+inline bool beaten(const Bounty &bounty)
+{
+    return bounty.have >= bounty.need;
+}
+
 // A circle, its map block, and its quarry (none for the story's).
 struct Spot
 {

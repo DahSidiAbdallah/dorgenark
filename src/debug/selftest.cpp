@@ -169,10 +169,10 @@ bool vramRunWriters()
         {
             uint32_t value = 0u;
             std::memcpy(&value, ours.data() + size_t(i) * bytes, bytes);
-            const uint32_t expected = mode == 0   ? GSMem::ReadP8(actual.data(), base, bw, x + i, y)
+            const uint32_t want = mode == 0   ? GSMem::ReadP8(actual.data(), base, bw, x + i, y)
                                       : mode == 1 ? GSMem::ReadCT32(actual.data(), base, bw, x + i, y)
                                                   : GSMem::ReadZ32(actual.data(), base, bw, x + i, y);
-            same = value == expected;
+            same = value == want;
         }
         if (!same)
         {

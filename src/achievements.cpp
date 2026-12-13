@@ -105,7 +105,8 @@ std::filesystem::path settingsDir()
     {
         return std::filesystem::path(file).parent_path();
     }
-    return std::filesystem::u8path(dq8::ui::defaultSettingsPath()).parent_path();
+    const std::string settings = dq8::ui::defaultSettingsPath();
+    return std::filesystem::path(std::u8string(settings.begin(), settings.end())).parent_path();
 }
 
 #if defined(_WIN32)
