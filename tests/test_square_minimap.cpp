@@ -300,6 +300,87 @@ TEST(minimap_talk_reward_takes_the_person_off_every_map)
     CHECK_EQ(logic::orbsOnMaps(ram.data(), person, back) & logic::kOrbBits, 0);
 }
 
+TEST(minimap_reward_had_before_learned_from_a_talk_again)
+{
+    // Dah, 2026-12-13: Ulbor gave his memo before the learning came in; his orb is still
+    // offered as the game has it and he stayed on every map. Talked to again, he gives
+    // nothing: the talk turns no flag on, and the one flag the game found on that is not an
+    // orb flag nor the field's own is his reward check. Off every map, in this save and any
+    // other that has it on; in a save before the reward he is back.
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x4, {0, 0x712, 0, 0});
+    ram.put<int16_t>(kPerson, 22234);
+    setSaveFlag(ram, 0x712);
+    setSaveFlag(ram, 0x6E1); // another person's orb flag
+    setSaveFlag(ram, 0x7A3); // his reward, had long ago
+    setSaveFlag(ram, 0x050); // checked by the field all the time
+    const uint8_t *person = ram.data() + kPerson;
+    std::vector<logic::TakenOrb> taken;
+    CHECK(logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, taken), 0, false, false));
+    CHECK_EQ(logic::rewardCheckReport(ram.data(), 22234, taken), std::string("reward check not known yet (talk to them once)"));
+
+    const std::vector<logic::FlagRead> reads = {
+        {0x712, true}, {0x6E1, true}, {0x050, true}, {0x7A3, true}, {0x101, false}, {0x7A3, true}};
+    const std::vector<int16_t> notIt = {0x6E1, 0x050};
+    CHECK_EQ(logic::rewardCheckCandidates(person, reads, {}, notIt).size(), size_t{1});
+    const int16_t check = logic::rewardCheckFromTalk(person, reads, {}, notIt);
+    CHECK_EQ(check, int16_t{0x7A3});
+    CHECK(logic::learnTaken(taken, person, check));
+
+    // Off every map; the game's bits (the orb over his head) as they were.
+    CHECK_EQ(logic::orbsOnMaps(ram.data(), person, taken) & logic::kOrbBits, 0);
+    CHECK(!logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, taken), 0, true, true));
+    CHECK_EQ(logic::orbsLeft(person), 0x1 | 0x4);
+    CHECK_EQ(logic::rewardCheckReport(ram.data(), 22234, taken), std::string("reward check flag 7A3 on: had, off our maps"));
+    // Kept across sessions, and so for a save loaded later without talking again.
+    std::stringstream file;
+    logic::writeTaken(file, taken);
+    std::vector<logic::TakenOrb> back;
+    logic::readTaken(file, back);
+    FakeRam later;
+    makePerson(later, 0x1 | 0x4, {0, 0x712, 0, 0});
+    later.put<int16_t>(kPerson, 22234);
+    setSaveFlag(later, 0x712);
+    setSaveFlag(later, 0x7A3);
+    CHECK_EQ(logic::orbsOnMaps(later.data(), later.data() + kPerson, back) & logic::kOrbBits, 0);
+    // A save from before the reward: he is on the maps again.
+    FakeRam earlier;
+    makePerson(earlier, 0x1 | 0x4, {0, 0x712, 0, 0});
+    earlier.put<int16_t>(kPerson, 22234);
+    setSaveFlag(earlier, 0x712);
+    CHECK_EQ(logic::orbsOnMaps(earlier.data(), earlier.data() + kPerson, back) & logic::kOrbBits, 0x4);
+    CHECK_EQ(logic::rewardCheckReport(earlier.data(), 22234, back), std::string("reward check flag 7A3 off: not had yet"));
+}
+
+TEST(minimap_reward_check_never_guessed)
+{
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x2, {0x701, 0, 0, 0});
+    ram.put<int16_t>(kPerson, 25233);
+    const uint8_t *person = ram.data() + kPerson;
+    // Two flags on that could be it (a story step checked beside the reward): none taken.
+    const std::vector<logic::FlagRead> two = {{0x701, true}, {0x2C0, true}, {0x7B0, true}};
+    CHECK_EQ(logic::rewardCheckCandidates(person, two, {}, {}).size(), size_t{2});
+    CHECK_EQ(logic::rewardCheckFromTalk(person, two, {}, {}), int16_t{0});
+    // A talk that turned a flag on gave the reward now: that is learned the other way.
+    const std::vector<logic::FlagRead> one = {{0x701, true}, {0x7B0, true}};
+    CHECK_EQ(logic::rewardCheckFromTalk(person, one, {0x7B1}, {}), int16_t{0});
+    // Only flags found on; never the person's own orb flag, another orb flag or the field's.
+    CHECK_EQ(logic::rewardCheckFromTalk(person, {{0x7B0, false}, {0x701, true}}, {}, {}), int16_t{0});
+    CHECK_EQ(logic::rewardCheckFromTalk(person, {{0x7B0, true}}, {}, {0x7B0}), int16_t{0});
+    CHECK_EQ(logic::rewardCheckFromTalk(person, {{0x7B0, true}}, {}, {}), int16_t{0x7B0});
+    // Odd ids are no flag.
+    CHECK_EQ(logic::rewardCheckFromTalk(person, {{0, true}, {0x800, true}, {-3, true}}, {}, {}), int16_t{0});
+    // No orb on offer, or no person: nothing.
+    FakeRam plain;
+    makePerson(plain, 0x1, {0x701, 0, 0, 0});
+    plain.put<int16_t>(kPerson, 25233);
+    CHECK_EQ(logic::rewardCheckFromTalk(plain.data() + kPerson, {{0x7B0, true}}, {}, {}), int16_t{0});
+    FakeRam nobody;
+    makePerson(nobody, 0x1 | 0x2, {0x701, 0, 0, 0});
+    CHECK_EQ(logic::rewardCheckFromTalk(nobody.data() + kPerson, {{0x7B0, true}}, {}, {}), int16_t{0});
+}
+
 TEST(minimap_taken_file_round_trip)
 {
     const std::vector<logic::TakenOrb> taken = {{22234, 0x1A3, 0x4}, {25233, 0x701, 0x2}};

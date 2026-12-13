@@ -215,6 +215,66 @@ inline std::vector<int16_t> flagsTurnedOn(const uint8_t *before, const uint8_t *
     return on;
 }
 
+// A save flag the game checked (StateFlagTest) while the party talked to someone, and
+// whether it was on.
+struct FlagRead
+{
+    int16_t flag;
+    bool on;
+};
+
+// The flag that tells an orb person's talk their reward was had already (Dah, 2026-12-13:
+// Ulbor and Nommid, talked to again after their memo and blueprint, gave nothing more, and
+// stayed on our maps, as they had given before the learning came in). Read from a talk that
+// turned no flag on (`turnedOn` empty: nothing given, so the game took its "already had"
+// way): of the flags the game checked during that talk and found on, those that are not the
+// person's own orb flags nor in `notIt` (any other person's orb flags, and the flags the
+// field checks all the time anyway). Exactly one is it; none, or more than one (a story
+// step checked beside it), and 0: nothing is guessed, the talk's line says which
+// (rewardCheckCandidates, the flags that could be it).
+inline std::vector<int16_t> rewardCheckCandidates(const uint8_t *person, const std::vector<FlagRead> &reads,
+                                                  const std::vector<int16_t> &turnedOn, const std::vector<int16_t> &notIt)
+{
+    std::vector<int16_t> found;
+    if (!turnedOn.empty() || personIdOf(person) <= 0 || (orbsLeft(person) & kOrbBits) == 0)
+        return found;
+    for (const FlagRead &read : reads)
+    {
+        if (!read.on || read.flag <= 0 || read.flag >= 0x800 ||
+            std::find(found.begin(), found.end(), read.flag) != found.end())
+            continue;
+        bool skip = std::find(notIt.begin(), notIt.end(), read.flag) != notIt.end();
+        for (int orb = 0; orb < 4; ++orb)
+            skip = skip || orbFlag(person, orb) == read.flag;
+        if (!skip)
+            found.push_back(read.flag);
+    }
+    return found;
+}
+inline int16_t rewardCheckFromTalk(const uint8_t *person, const std::vector<FlagRead> &reads,
+                                   const std::vector<int16_t> &turnedOn, const std::vector<int16_t> &notIt)
+{
+    const std::vector<int16_t> found = rewardCheckCandidates(person, reads, turnedOn, notIt);
+    return found.size() == 1u ? found[0] : static_cast<int16_t>(0);
+}
+
+// For the person's "[orbs]" line: the reward checks known for them and what the save says,
+// "reward check flag 7A3 on: had, off our maps", or that none is known yet.
+inline std::string rewardCheckReport(const uint8_t *rdram, int16_t person, const std::vector<TakenOrb> &taken)
+{
+    std::string text;
+    for (const TakenOrb &orb : taken)
+    {
+        if (orb.person != person)
+            continue;
+        char flag[8];
+        std::snprintf(flag, sizeof(flag), "%X", static_cast<unsigned>(orb.flag));
+        text += std::string(text.empty() ? "" : "; ") + "reward check flag " + flag +
+                (saveFlag(rdram, orb.flag) ? " on: had, off our maps" : " off: not had yet");
+    }
+    return text.empty() ? "reward check not known yet (talk to them once)" : text;
+}
+
 // Learns that `flag`, just turned on, is `person`'s orb taken (the person's record beside it,
 // for its own orb flags). False when it is not learned: an odd id, one of the person's own
 // orb flags, already known, or no room.

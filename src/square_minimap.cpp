@@ -830,12 +830,7 @@ void tellOrbs(const uint8_t *rdram, int32_t area, int32_t group, uint32_t record
         return;
     const int32_t id = personId(rdram, record);
     loadTaken();
-    if (const int32_t taken = logic::takenOrbs(rdram, static_cast<int16_t>(id), g_taken))
-    {
-        char note[48];
-        std::snprintf(note, sizeof(note), "; taken (orbs %X), off our maps", static_cast<unsigned>(taken));
-        report += note;
-    }
+    report += "; " + logic::rewardCheckReport(rdram, static_cast<int16_t>(id), g_taken);
     std::string &told = g_orbsTold[id];
     if (told == report)
         return;
@@ -870,6 +865,40 @@ bool mayTell()
     ++g_learnLines;
     return true;
 }
+// The people table's records (the planet's districts), each with the orbs our maps show for
+// them and where their record puts them. A record lent the pointer's kind has its own bits.
+void collectPeople(const uint8_t *rdram, std::vector<logic::Nearby> &people, std::vector<uint32_t> &records)
+{
+    loadTaken();
+    const uint32_t data = guestWord(rdram, kGameDataAt + 8u);
+    const uint32_t groups = guestWord(rdram, guestWord(rdram, data + 0x6Cu) + 0xCu) & 0x1FFFFFFFu;
+    const int32_t count = static_cast<int32_t>(guestWord(rdram, 0x004644A8u));
+    for (int32_t g = 0; groups != 0u && g < count && g < 64; ++g)
+    {
+        const uint32_t group = groups + static_cast<uint32_t>(g) * 0x98u;
+        const uint32_t list = guestWord(rdram, group + 0x8Cu) & 0x1FFFFFFFu;
+        const int32_t many = static_cast<int16_t>(guestWord(rdram, group + 0x7Cu) & 0xFFFFu);
+        for (int32_t i = 0; list != 0u && i < many; ++i)
+        {
+            const uint32_t record = list + static_cast<uint32_t>(i) * kPersonBytes;
+            if (record + kPersonBytes > PS2_RAM_SIZE)
+                break;
+            logic::Nearby one{personId(rdram, record), mapOrbs(rdram, rdram + record), {}};
+            if (record == g_lent)
+                one.orbs = g_lentFlags & ~logic::takenOrbs(rdram, one.person, g_taken);
+            std::memcpy(one.place, rdram + record + 0x38u, sizeof(one.place));
+            people.push_back(one);
+            records.push_back(record);
+        }
+    }
+}
+// The record as the game has it (a lent record's own bits), for learning from.
+void personRecord(const uint8_t *rdram, uint32_t at, uint8_t (&record)[kPersonBytes])
+{
+    std::memcpy(record, rdram + at, sizeof(record));
+    if (at == g_lent)
+        std::memcpy(record + kPersonFlags, &g_lentFlags, sizeof(g_lentFlags));
+}
 void learnFrom(const uint8_t *rdram, const std::vector<int16_t> &turnedOn, const char *how)
 {
     if (turnedOn.empty())
@@ -893,30 +922,9 @@ void learnFrom(const uint8_t *rdram, const std::vector<int16_t> &turnedOn, const
     float at[3] = {};
     std::memcpy(at, rdram + leader + 0x70u, sizeof(at));
     const double you[3] = {at[0], at[1], at[2]};
-    loadTaken();
     std::vector<logic::Nearby> people;
     std::vector<uint32_t> records;
-    const uint32_t data = guestWord(rdram, kGameDataAt + 8u);
-    const uint32_t groups = guestWord(rdram, guestWord(rdram, data + 0x6Cu) + 0xCu) & 0x1FFFFFFFu;
-    const int32_t count = static_cast<int32_t>(guestWord(rdram, 0x004644A8u));
-    for (int32_t g = 0; groups != 0u && g < count && g < 64; ++g)
-    {
-        const uint32_t group = groups + static_cast<uint32_t>(g) * 0x98u;
-        const uint32_t list = guestWord(rdram, group + 0x8Cu) & 0x1FFFFFFFu;
-        const int32_t many = static_cast<int16_t>(guestWord(rdram, group + 0x7Cu) & 0xFFFFu);
-        for (int32_t i = 0; list != 0u && i < many; ++i)
-        {
-            const uint32_t record = list + static_cast<uint32_t>(i) * kPersonBytes;
-            if (record + kPersonBytes > PS2_RAM_SIZE)
-                break;
-            logic::Nearby one{personId(rdram, record), mapOrbs(rdram, rdram + record), {}};
-            if (record == g_lent)
-                one.orbs = g_lentFlags & ~logic::takenOrbs(rdram, one.person, g_taken);
-            std::memcpy(one.place, rdram + record + 0x38u, sizeof(one.place));
-            people.push_back(one);
-            records.push_back(record);
-        }
-    }
+    collectPeople(rdram, people, records);
     float apart = 0.0f;
     const int nearest = logic::nearestOrb(people, at, apart);
     if (nearest < 0)
@@ -938,11 +946,8 @@ void learnFrom(const uint8_t *rdram, const std::vector<int16_t> &turnedOn, const
                          you[1], you[2], them[0], them[1], them[2]);
         return;
     }
-    // The record as the game has it (a lent record's own bits).
     uint8_t record[kPersonBytes];
-    std::memcpy(record, rdram + records[static_cast<size_t>(nearest)], sizeof(record));
-    if (records[static_cast<size_t>(nearest)] == g_lent)
-        std::memcpy(record + kPersonFlags, &g_lentFlags, sizeof(g_lentFlags));
+    personRecord(rdram, records[static_cast<size_t>(nearest)], record);
     bool learned = false;
     for (const int16_t flag : turnedOn)
     {
@@ -975,6 +980,201 @@ void evFlagSet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     rg::hooks::callThen(g_evFlagSet, rdram, ctx, runtime, &flagSetDone, at);
 }
 
+// The reward already had (Dah, 2026-12-13: Ulbor and Nommid, whose memo and blueprint he had
+// before the learning above came in, stayed on every map; talked to again, they gave
+// nothing). Their talk shows it: while the party talks to someone (game mode 12,
+// CharaInteract) the save flags the game checks (StateFlagTest, a0 the save, a1 the flag)
+// are kept, with whether each was on. A talk with an orb person that turns no flag on took
+// the game's "already had" way, and the one flag it found on that is not an orb flag nor one
+// the field checks all the time anyway is their reward check (logic::rewardCheckFromTalk):
+// learned as the flags turned on are, into orbs-taken.txt, so they are off our maps in every
+// save that has it on. Each such talk is logged with every flag checked ("[orbs] talk with
+// person ..."). Read only, but for orbs-taken.txt; the game's answers are left as they are.
+constexpr uint32_t kStateFlagTest = 0x003CCD70u;
+constexpr uint32_t kModeTalk = 12u;
+// A flag the field has been checking for half a second or more, up to the talk, is the
+// field's own (the people's refresh and the like), not the talk's; one first checked in the
+// last half second before the talk (as the talk button was pressed) is the talk's.
+constexpr uint32_t kFieldOwnMs = 500u, kFieldLiveMs = 5000u, kFieldStreakGapMs = 1000u;
+constexpr size_t kTalkReadsMost = 64u;
+constexpr float kTalkTellReach = logic::kTalkReach * 3.0f; // a talk this near an orb person is logged
+PS2Runtime::RecompiledFunction g_stateFlagTest = nullptr;
+// When the field last checked each flag, and since when without a second's gap (ms, 0 never).
+std::array<uint32_t, 0x800> g_fieldRead{}, g_fieldSince{};
+uint32_t msNow()
+{
+    static const auto start = std::chrono::steady_clock::now();
+    return static_cast<uint32_t>(
+               std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()) +
+           1u;
+}
+struct Talk
+{
+    bool open = false;
+    bool someone = false; // an orb person within reach
+    int16_t person = 0;
+    float apart = 0.0f;
+    uint8_t record[kPersonBytes] = {};
+    std::vector<logic::FlagRead> reads;
+    std::vector<int16_t> notIt;  // any orb flag, and the flags the field checks anyway
+    std::vector<int16_t> field;  // of those, the field's own
+    size_t more = 0u;            // checks past kTalkReadsMost
+};
+Talk g_talk;
+void openTalk(const uint8_t *rdram)
+{
+    if (g_talk.open)
+        return;
+    g_talk = Talk{};
+    g_talk.open = true;
+    const uint32_t now = msNow();
+    for (uint32_t id = 1u; id < g_fieldRead.size(); ++id)
+    {
+        if (g_fieldRead[id] == 0u || now - g_fieldRead[id] > kFieldLiveMs)
+            continue;
+        if (now - g_fieldSince[id] >= kFieldOwnMs)
+        {
+            g_talk.notIt.push_back(static_cast<int16_t>(id));
+            g_talk.field.push_back(static_cast<int16_t>(id));
+        }
+        else if (g_talk.reads.size() < kTalkReadsMost)
+            g_talk.reads.push_back({static_cast<int16_t>(id), logic::saveFlag(rdram, static_cast<int32_t>(id))});
+    }
+    const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
+    if (leader == 0u || leader + 0x7Cu > PS2_RAM_SIZE)
+        return;
+    float at[3] = {};
+    std::memcpy(at, rdram + leader + 0x70u, sizeof(at));
+    std::vector<logic::Nearby> people;
+    std::vector<uint32_t> records;
+    collectPeople(rdram, people, records);
+    for (const uint32_t record : records)
+        for (int orb = 0; orb < 4; ++orb)
+            if (const int16_t flag = logic::orbFlag(rdram + record, orb); flag > 0)
+                g_talk.notIt.push_back(flag);
+    float apart = 0.0f;
+    const int nearest = logic::nearestOrb(people, at, apart);
+    if (nearest < 0 || apart > kTalkTellReach)
+        return;
+    g_talk.person = people[static_cast<size_t>(nearest)].person;
+    g_talk.apart = apart;
+    g_talk.someone = apart <= logic::kTalkReach;
+    personRecord(rdram, records[static_cast<size_t>(nearest)], g_talk.record);
+}
+void stateFlagTest(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const int32_t id = static_cast<int32_t>(getRegU32(ctx, 5));
+    const uint32_t save = guestWord(rdram, kGameDataAt + 0x10u) & 0x1FFFFFFFu;
+    if (id > 0 && id < static_cast<int32_t>(g_fieldRead.size()) && save != 0u && (getRegU32(ctx, 4) & 0x1FFFFFFFu) == save)
+    {
+        uint32_t mode = 0u;
+        std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
+        if (mode == kModeField)
+        {
+            const uint32_t now = msNow();
+            const size_t at = static_cast<size_t>(id);
+            if (g_fieldRead[at] == 0u || now - g_fieldRead[at] > kFieldStreakGapMs)
+                g_fieldSince[at] = now;
+            g_fieldRead[at] = now;
+        }
+        else if (mode == kModeTalk)
+        {
+            openTalk(rdram);
+            const int16_t flag = static_cast<int16_t>(id);
+            const bool known = std::any_of(g_talk.reads.begin(), g_talk.reads.end(),
+                                           [flag](const logic::FlagRead &read) { return read.flag == flag; });
+            if (!known && g_talk.reads.size() < kTalkReadsMost)
+                g_talk.reads.push_back({flag, logic::saveFlag(rdram, id)});
+            else if (!known)
+                ++g_talk.more;
+        }
+    }
+    g_stateFlagTest(rdram, ctx, runtime);
+}
+// The talk over, the field drawn again: what it checked and turned on, and whether that tells
+// the person's reward check. `spoiled` when the flags before and after cannot be compared (a
+// battle, another save, or many flags at once: a save loaded).
+void endTalk(const std::vector<int16_t> &turnedOn, const char *spoiled)
+{
+    if (!g_talk.open)
+        return;
+    const Talk talk = std::move(g_talk);
+    g_talk = Talk{};
+    if (talk.person <= 0)
+        return;
+    std::string checked;
+    for (const logic::FlagRead &read : talk.reads)
+    {
+        char one[24];
+        const bool field = std::find(talk.field.begin(), talk.field.end(), read.flag) != talk.field.end();
+        std::snprintf(one, sizeof(one), "%s%X %s%s", checked.empty() ? "" : ", ", static_cast<unsigned>(read.flag),
+                      read.on ? "on" : "off", field ? " (field too)" : "");
+        checked += one;
+    }
+    if (talk.more != 0u)
+        checked += ", and " + std::to_string(talk.more) + " more";
+    if (checked.empty())
+        checked = "none";
+    std::string set;
+    for (const int16_t flag : turnedOn)
+    {
+        char one[12];
+        std::snprintf(one, sizeof(one), "%s%X", set.empty() ? "" : " ", static_cast<unsigned>(flag));
+        set += one;
+    }
+    if (set.empty())
+        set = "nothing";
+    if (!mayTell())
+        return;
+    const double apart = static_cast<double>(talk.apart);
+    if (!talk.someone)
+    {
+        std::fprintf(stderr, "[orbs] a talk with orb person %d %.0f away, too far to be theirs (reach %.0f); flags checked: %s\n",
+                     talk.person, apart, static_cast<double>(logic::kTalkReach), checked.c_str());
+        return;
+    }
+    if (spoiled != nullptr)
+    {
+        std::fprintf(stderr, "[orbs] talk with person %d (%.0f away): flags checked: %s; not learned (%s)\n", talk.person,
+                     apart, checked.c_str(), spoiled);
+        return;
+    }
+    const std::vector<int16_t> could = logic::rewardCheckCandidates(talk.record, talk.reads, turnedOn, talk.notIt);
+    std::string verdict;
+    if (!turnedOn.empty())
+        verdict = "a reward given now: learned from the flags turned on (lines above)";
+    else if (could.empty())
+        verdict = "no flag checked could be their reward check, not learned";
+    else if (could.size() > 1u)
+    {
+        verdict = "more than one flag could be their reward check, not learned:";
+        for (const int16_t flag : could)
+        {
+            char one[8];
+            std::snprintf(one, sizeof(one), " %X", static_cast<unsigned>(flag));
+            verdict += one;
+        }
+    }
+    else
+    {
+        loadTaken();
+        const bool learned = logic::learnTaken(g_taken, talk.record, could[0]);
+        char one[96];
+        std::snprintf(one, sizeof(one), "flag %X is their reward check, on: had, %s", static_cast<unsigned>(could[0]),
+                      learned ? "learned, off our maps" : "known already");
+        verdict = one;
+        if (learned)
+        {
+            std::ofstream out(takenFile(), std::ios::trunc);
+            logic::writeTaken(out, g_taken);
+            if (!out)
+                verdict += " (could not write " + takenFile().string() + ")";
+        }
+    }
+    std::fprintf(stderr, "[orbs] talk with person %d (%.0f away): flags checked: %s; turned on: %s; %s\n", talk.person, apart,
+                 checked.c_str(), set.c_str(), verdict.c_str());
+}
+
 // The flags as they were on the field's last drawn frame, compared once the field is drawn
 // again after a pause (more than a quarter second, or another mode drawn between): what a
 // talk turned on, by whatever means. A battle in the pause, or another save, teaches nothing.
@@ -988,6 +1188,8 @@ void watchFieldFlags(const uint8_t *rdram, uint32_t mode)
     const uint32_t at = saveFlagsAt(rdram);
     if (mode == kModeBattle)
         g_battleInPause = true;
+    if (mode == kModeTalk)
+        openTalk(rdram);
     if (mode != kModeField)
     {
         g_pauseSeen = true;
@@ -995,7 +1197,17 @@ void watchFieldFlags(const uint8_t *rdram, uint32_t mode)
     }
     const bool paused = g_pauseSeen || now - g_fieldDrawn > std::chrono::milliseconds(250);
     if (paused && at != 0u && at == g_fieldFlagsAt && !g_battleInPause)
-        learnFrom(rdram, logic::flagsTurnedOn(g_fieldFlags.data(), rdram + at, kFlagBytes), "after a pause");
+    {
+        const std::vector<int16_t> turnedOn = logic::flagsTurnedOn(g_fieldFlags.data(), rdram + at, kFlagBytes);
+        learnFrom(rdram, turnedOn, "after a pause");
+        size_t changed = 0u;
+        for (size_t i = 0; i < kFlagBytes; ++i)
+            for (unsigned bits = static_cast<unsigned>(rdram[at + i] & ~g_fieldFlags[i]) & 0xFFu; bits != 0u; bits &= bits - 1u)
+                ++changed;
+        endTalk(turnedOn, changed > logic::kTurnedOnMost ? "many flags at once: a save loaded" : nullptr);
+    }
+    else if (paused)
+        endTalk({}, g_battleInPause ? "a battle in between" : "another save, or none");
     g_pauseSeen = false;
     g_battleInPause = false;
     g_fieldDrawn = now;
@@ -2358,6 +2570,7 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kFindBlockId, &findBlockId, g_findBlockId) &&
                           rg::timing::hookFunction(runtime, kNpcInfoGet, &npcInfoGet, g_npcInfoGet) &&
                           rg::timing::hookFunction(runtime, kEvFlagSet, &evFlagSet, g_evFlagSet) &&
+                          rg::timing::hookFunction(runtime, kStateFlagTest, &stateFlagTest, g_stateFlagTest) &&
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
                           rg::timing::hookFunction(runtime, kSlotUpdate, &slotUpdate, g_slotUpdate) &&
                           rg::timing::hookFunction(runtime, kSetColor, &setColor, g_setColor) &&
@@ -2375,8 +2588,9 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
     }
-    std::fprintf(stderr, "[orbs] learning which flag means an orb taken: %s\n",
-                 g_evFlagSet != nullptr ? "scripts and pauses watched" : "pauses watched only (no script hook)");
+    std::fprintf(stderr, "[orbs] learning which flag means an orb taken: %s; %s\n",
+                 g_evFlagSet != nullptr ? "scripts and pauses watched" : "pauses watched only (no script hook)",
+                 g_stateFlagTest != nullptr ? "talks watched for a reward had before" : "talks not watched (no flag check hook)");
 }
 
 int floorOf(float height, float leaderHeight, bool &known)
