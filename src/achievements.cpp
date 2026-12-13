@@ -1,4 +1,5 @@
 #include "achievements.h"
+#include "achievements_logic.h"
 
 #include "mini_json.h"
 
@@ -861,7 +862,7 @@ void setExecutable(const std::string &path)
     g_executable = path;
 }
 
-void frame(const uint8_t *rdram)
+void frame(const uint8_t *rdram, uint64_t vsync)
 {
     if (const char *env = std::getenv("RG_ACHIEVEMENTS"); env && *env && *env != '0')
     {
@@ -885,7 +886,8 @@ void frame(const uint8_t *rdram)
         return;
     }
     deliverResponses();
-    if (g_state == State::Running)
+    static uint64_t lastVsync = logic::kNoFrameYet;
+    if (g_state == State::Running && logic::takeNewFrame(lastVsync, vsync))
     {
         rc_client_do_frame(g_client);
         // The counts ("3/9") change as the game is played: copy them about

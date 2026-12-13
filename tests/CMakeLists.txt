@@ -18,12 +18,17 @@ option(RG_TESTS_WERROR "Treat warnings in the tests as errors" OFF)
 
 add_executable(rg_tests
     test_main.cpp
+    test_achievements.cpp
     test_bounty.cpp
     test_button_glyphs.cpp
+    test_fast_travel.cpp
+    test_keep_items.cpp
     test_lip_sync.cpp
+    test_menu_equip.cpp
     test_revelation_storage.cpp
     test_square_minimap.cpp
     test_transporter_reward.cpp
+    test_travel_talk.cpp
     test_watchdog.cpp
     # The game's own pure code, built as it is.
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/bounty_text.cpp

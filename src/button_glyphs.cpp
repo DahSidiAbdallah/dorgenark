@@ -63,6 +63,10 @@ constexpr Cell kPlate = kCells[4];
 // circle, 20x20 at (81, 42), is redrawn before that call as the face buttons
 // are, its centre a pixel nearer.
 constexpr uint32_t kNameTableRegisterImArchive = 0x001594D0u;
+// NameTableRegisterImArchiveFwd, for the effects' and the model configs' callers, ends in a
+// `j` to it past the function table (as rg::artfix has it), the archive in a1 as well: a
+// picture registered that way is only seen by hooking it too.
+constexpr uint32_t kNameTableRegisterImArchiveFwd = 0x001594C0u;
 constexpr uint32_t kLoadingArchiveReturn = 0x00344774u;
 constexpr uint32_t kLoadingArena = 0x004E8970u;
 constexpr char kLoadingPicture[] = "Loading_01";
@@ -119,6 +123,7 @@ PS2Runtime::RecompiledFunction g_findMetric = nullptr;
 PS2Runtime::RecompiledFunction g_loadOriginal = nullptr;
 PS2Runtime::RecompiledFunction g_getTexOriginal = nullptr;
 PS2Runtime::RecompiledFunction g_registerArchiveOriginal = nullptr;
+PS2Runtime::RecompiledFunction g_registerArchiveFwdOriginal = nullptr;
 const char *g_dumpPath = nullptr;
 
 // Packed Glyphs, four bits a button: what the presenting thread wants, and
@@ -146,6 +151,8 @@ struct Picture
 {
     uint8_t *pixels = nullptr;
     uint8_t *clut = nullptr;
+    // The CLUT's order (the TIM2's CLUT type): CSM1 unless its bit 0x80 says CSM2.
+    bool csm1 = true;
 };
 
 // The 8-bit TIM2 picture at `tim2`, 256 colours, if it is `width` by
@@ -176,6 +183,7 @@ bool tim2Picture(uint8_t *rdram, uint32_t tim2, int width, int height, uint32_t 
     }
     out.pixels = image + pixels;
     out.clut = image + pixels + size;
+    out.csm1 = logic::clutIsCsm1(header[0x12]);
     return true;
 }
 
@@ -192,7 +200,7 @@ uint8_t nearest(const Picture &pic, Rgb rgb)
     long bestError = -1;
     for (int index = 0; index < 256; ++index)
     {
-        const uint8_t *c = pic.clut + clutEntry(index) * 4;
+        const uint8_t *c = pic.clut + clutEntry(index, pic.csm1) * 4;
         if (c[3] < 0x40)
         {
             continue;
@@ -221,11 +229,11 @@ uint8_t exact(const Picture &pic, uint32_t pixelCount, Rgb rgb, uint8_t like)
     {
         if (!used[index])
         {
-            uint8_t *c = pic.clut + clutEntry(index) * 4;
+            uint8_t *c = pic.clut + clutEntry(index, pic.csm1) * 4;
             c[0] = rgb.r;
             c[1] = rgb.g;
             c[2] = rgb.b;
-            c[3] = pic.clut[clutEntry(like) * 4 + 3];
+            c[3] = pic.clut[clutEntry(like, pic.csm1) * 4 + 3];
             return static_cast<uint8_t>(index);
         }
     }
@@ -400,7 +408,6 @@ void drawKey(Region &region, const Picture &pic, const Cell &cell, const char *l
 }
 
 using logic::faceGlyph;
-using logic::plateGlyph;
 
 // The looks of the added characters last drawn into the picture.
 uint32_t g_extrasApplied = 0xFFFFFFFFu;
@@ -415,7 +422,7 @@ void drawExtras(const Picture &pic)
     uint8_t clear = 0u;
     for (int index = 0; index < 256; ++index)
     {
-        if (pic.clut[clutEntry(index) * 4 + 3] == 0u)
+        if (pic.clut[clutEntry(index, pic.csm1) * 4 + 3] == 0u)
         {
             clear = static_cast<uint8_t>(index);
             break;
@@ -465,18 +472,27 @@ void apply(uint8_t *rdram, uint32_t packed)
     {
         const Glyph glyph = glyphAt(packed, i);
         const Cell &cell = kCells[i];
-        if (glyph == Glyph::Key)
+        switch (logic::cellLook(glyph, cell.face))
         {
-            const KeyLabel label = art::keyLabel(i);
+        case logic::CellLook::Key:
+        {
+            // A key's own label, or a button of the other shape by its name (LB in a circle).
+            const KeyLabel label = glyph == Glyph::Key ? art::keyLabel(i) : logic::glyphName(glyph);
             drawKey(region, pic, cell, label.data());
+            break;
         }
-        else if (cell.face && faceGlyph(glyph))
-        {
-            drawFace(region, pic, cell, glyph);
-        }
-        else if (!cell.face && plateGlyph(glyph))
-        {
-            drawPlate(region, pic, cell, glyph);
+        case logic::CellLook::Glyph:
+            if (cell.face)
+            {
+                drawFace(region, pic, cell, glyph);
+            }
+            else
+            {
+                drawPlate(region, pic, cell, glyph);
+            }
+            break;
+        case logic::CellLook::Leave:
+            break;
         }
     }
     for (int y = 0; y < kRegionHeight; ++y)
@@ -710,7 +726,8 @@ void drawLoadingCross(uint8_t *rdram, uint32_t archive)
         for (int x = 0; x < kFaceSize; ++x)
         {
             const uint8_t index = gaiji.pixels[swizzled(kCircle.x + x, kCircle.y + y)];
-            std::memcpy(&crossCell[(size_t(y) * kFaceSize + x) * 4u], gaiji.clut + clutEntry(index) * 4, 4);
+            std::memcpy(&crossCell[(size_t(y) * kFaceSize + x) * 4u],
+                        gaiji.clut + clutEntry(index, gaiji.csm1) * 4, 4);
         }
     }
     const auto step = [](uint64_t hash, uint64_t value) {
@@ -736,7 +753,7 @@ void drawLoadingCross(uint8_t *rdram, uint32_t archive)
 // A colour of the picture: its CLUT entry's red, green and blue.
 const uint8_t *colourOf(const Picture &pic, uint8_t index)
 {
-    return pic.clut + clutEntry(index) * 4;
+    return pic.clut + clutEntry(index, pic.csm1) * 4;
 }
 
 // The circle as the PlayStation's cross draws it: blue at its centre (the X's
@@ -820,6 +837,12 @@ void nameTableRegisterImArchive(uint8_t *rdram, R5900Context *ctx, PS2Runtime *r
     g_registerArchiveOriginal(rdram, ctx, runtime);
 }
 
+void nameTableRegisterImArchiveFwd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    drawArchiveCrosses(rdram, getRegU32(ctx, 5));
+    g_registerArchiveFwdOriginal(rdram, ctx, runtime);
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
@@ -889,6 +912,12 @@ void install(PS2Runtime &runtime)
                                   g_registerArchiveOriginal))
     {
         std::fprintf(stderr, "[rg] the button symbols stay the PlayStation's\n");
+        return;
+    }
+    if (!rg::timing::hookFunction(runtime, kNameTableRegisterImArchiveFwd, &nameTableRegisterImArchiveFwd,
+                                  g_registerArchiveFwdOriginal))
+    {
+        std::fprintf(stderr, "[rg] pictures registered through the forwarder keep the PlayStation's cross\n");
     }
 }
 

@@ -33,6 +33,7 @@ PS2Runtime::RecompiledFunction g_start = nullptr;
 PS2Runtime::RecompiledFunction g_stop = nullptr;
 PS2Runtime::RecompiledFunction g_frame = nullptr;
 std::atomic<bool> g_active{false};
+std::atomic<unsigned> g_sessions{0u};
 std::atomic<bool> g_instantRecap{false};
 
 template <typename T>
@@ -60,6 +61,7 @@ void writeGuest(uint8_t *rdram, uint32_t address, T value)
 void start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_active.store(true, std::memory_order_relaxed);
+    g_sessions.fetch_add(1u, std::memory_order_relaxed);
     g_start(rdram, ctx, runtime);
 }
 
@@ -110,6 +112,11 @@ void install(PS2Runtime &runtime)
 bool active()
 {
     return g_active.load(std::memory_order_relaxed);
+}
+
+unsigned sessions()
+{
+    return g_sessions.load(std::memory_order_relaxed);
 }
 
 void setInstantRecap(bool on)
