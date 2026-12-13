@@ -23,6 +23,7 @@ add_executable(rg_tests
     test_revelation_storage.cpp
     test_square_minimap.cpp
     test_transporter_reward.cpp
+    test_travel_talk.cpp
     # The game's own pure code, built as it is.
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/bounty_text.cpp
 )

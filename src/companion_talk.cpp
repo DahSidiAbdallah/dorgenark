@@ -13,6 +13,7 @@
 #include "field_pace.h"
 #include "game_call.h"
 #include "scene_timing.h"
+#include "travel_talk.h"
 
 namespace rg::companiontalk
 {
@@ -21,12 +22,8 @@ namespace
 
 using Clock = std::chrono::steady_clock;
 
-struct Line
-{
-    int chapter, first, last;
-    const char *who, *text;
-};
-#include "companion_lines.inc"
+using rg::traveltalk::Hold;
+using rg::traveltalk::Line;
 
 constexpr uint32_t kGetDataMgr = 0x001FEDE0u, kCharaRecordById = 0x003A8C60u, kProgressValueGet = 0x003CD2C0u;
 // MesSlot0ShowText: a0 the text, a1 the speaker's name or 0, a2 the frames it stays, f12 f13
@@ -141,26 +138,6 @@ uint32_t nameOf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int id)
 }
 
 // The character's line: one of this moment first, then one for any time.
-const Line *lineFor(const Line *lines, size_t count, const std::string &who, int chapter, int step, bool toJaster)
-{
-    for (const int wanted : {chapter, 0})
-    {
-        for (size_t i = 0; i < count; ++i)
-        {
-            const Line &line = lines[i];
-            if (line.chapter != wanted || who != line.who || (wanted != 0 && (step < line.first || step > line.last)))
-                continue;
-            const bool named = std::strstr(line.text, "Jaster") || std::strstr(line.text, "kid.") ||
-                               std::strstr(line.text, "kid\n");
-            if (!named || toJaster)
-                return &line;
-        }
-        if (chapter == 0)
-            break;
-    }
-    return nullptr;
-}
-
 uint32_t camera(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t scene = callGame(rdram, ctx, runtime, kScene, {});
@@ -334,10 +311,11 @@ void install(PS2Runtime &runtime)
     }
 }
 
-bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Topic topic)
+bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Hold hold, bool aboard)
 {
     const uint32_t party = read<uint32_t>(rdram, kPartyAt);
-    if (g_block == 0u || g_on || party == 0u)
+    const rg::traveltalk::Table table = rg::traveltalk::tableFor(hold);
+    if (g_block == 0u || g_on || party == 0u || table.count == 0u)
         return false;
 
     // The moment: the chapter, and the step in it.
@@ -361,8 +339,6 @@ bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Topic topic)
 
     const int leaderId = read<int16_t>(rdram, party + kPartyLeader);
     const bool toJaster = gameText(rdram, nameOf(rdram, ctx, runtime, leaderId)) == "Jaster";
-    const Line *const lines = topic == Topic::HelmFirst ? kHelm : kNotNow;
-    const size_t count = topic == Topic::HelmFirst ? std::size(kHelm) : std::size(kNotNow);
     struct Voice
     {
         uint32_t name;
@@ -376,16 +352,20 @@ bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Topic topic)
         if (id < 0 || id == leaderId)
             continue;
         const uint32_t name = nameOf(rdram, ctx, runtime, id);
-        if (const Line *line = lineFor(lines, count, gameText(rdram, name), chapter, step, toJaster))
+        if (const Line *line = rg::traveltalk::lineFor(table, gameText(rdram, name), chapter, step, toJaster, aboard))
             voices.push_back({name, rg::fieldpace::member(rdram, id), line});
     }
     // The one it concerns first; asked again in the same moment, the next.
     std::stable_sort(voices.begin(), voices.end(),
                      [](const Voice &a, const Voice &b) { return (a.line->chapter != 0) > (b.line->chapter != 0); });
-    const int when = chapter * 1000 + step * 2 + static_cast<int>(topic);
+    const int when = (chapter * 1000 + step) * 8 + static_cast<int>(hold) * 2 + (aboard ? 1 : 0);
     g_asked = when == g_askedWhen ? g_asked + 1 : 0;
     g_askedWhen = when;
-    const Voice nobody{0u, 0u, &lines[count - 1]};
+    // Nobody to say it: the words alone (every table ends with one said by nobody, anywhere).
+    const Line *const alone = rg::traveltalk::lineFor(table, "", 0, 0, false, aboard);
+    if (voices.empty() && alone == nullptr)
+        return false;
+    const Voice nobody{0u, 0u, alone};
     const Voice voice = voices.empty() ? nobody : voices[static_cast<size_t>(g_asked) % voices.size()];
 
     char text[kTextBytes] = {};
@@ -435,9 +415,9 @@ bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Topic topic)
     g_down = true;
     g_since = g_lastFrame = Clock::now();
     g_seen.store(g_since.time_since_epoch().count(), std::memory_order_relaxed);
-    std::fprintf(stderr, "[story] chapter %d step %d: '%s' speaks, %.0f away%s, %zu could\n", chapter, step,
-                 gameText(rdram, voice.name).c_str(), static_cast<double>(apart), g_posed ? "" : " (box only)",
-                 voices.size());
+    std::fprintf(stderr, "[story] chapter %d step %d, %s%s: '%s' speaks, %.0f away%s, %zu could\n", chapter, step,
+                 rg::traveltalk::nameOf(hold), aboard ? " (aboard)" : "", gameText(rdram, voice.name).c_str(),
+                 static_cast<double>(apart), g_posed ? "" : " (box only)", voices.size());
     return true;
 }
 
