@@ -60,6 +60,7 @@ In these groups:
 | Seventh bag page | The bag holds 280 items instead of 240; the transporter's storage keeps its 320. A save made with it loads without it too, the seventh page's items kept out of sight until it is back on. From the next start. |
 | Fast transporters | Transporter warps play up to twice as fast. |
 | Check for Updates | At each start, asks GitHub for this project's releases and says when a newer one is out (System > About links to it). On by default. |
+| Bug Watchdog | While you play, checks the bag and the storage (two items in one square, a count out of range), your Zehn, items Revelation Flow borrows from the storage, stutters in calm play and the game's log, and writes anything odd to `build\watchdog-report.txt` with where you were (the run before: `watchdog-report.prev.txt`). It only reads the game. On by default. |
 
 **Battles and rewards**
 
