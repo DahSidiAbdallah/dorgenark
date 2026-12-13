@@ -161,6 +161,7 @@ bool g_people = false;
 // Exploring now: only then do the orb people seen go stale (in a menu the world, and
 // so its orb icons, is not drawn).
 bool g_inField = true;
+void watchFieldFlags(const uint8_t *rdram, uint32_t mode);
 // The people pass is on a remembered copy (nextMark).
 bool g_passCopyShown = false;
 uint32_t g_revealPerson = 0u;       // the record the reward reveals that the pass is on
@@ -216,6 +217,7 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     // and the transporter's (its menu runs in another game mode).
     g_people = mode != kModeBattle;
     g_inField = mode == kModeField;
+    watchFieldFlags(rdram, mode);
     if (g_active)
     {
         // Square on screen: on a frame shown wider than 4:3 a frame pixel is wider than
@@ -842,35 +844,56 @@ void tellOrbs(const uint8_t *rdram, int32_t area, int32_t group, uint32_t record
     std::fprintf(stderr, "[orbs] person %d (group %d, party in area %d): %s\n", id, group, area, report.c_str());
 }
 
-// A save flag the game's scripts turned on while the leader stood beside an orb person:
-// learned as that person's orb taken (logic::learnTaken), and their orb off our maps from
-// then on. Read only, but for orbs-taken.txt.
+// Which save flag means an orb taken, learned as Dah plays (logic::TakenOrb): a save flag
+// turned on while the leader stands beside an orb person is that person's, and their orb is
+// off our maps from then on. Two ways see a flag turned on: the scripts' "set a flag"
+// (EvCmdStateFlagSet), and the flags compared across a pause in the field (a talk or a
+// scene: the field's map not drawn, or the game in another mode), which sees a flag set by
+// any means. Every step is logged ("[orbs] ...", at most 200 lines) so a talk that teaches
+// nothing shows why (Dah, 2026-12-13: Ulbor and Nommid gave their memo and blueprint and
+// stayed on the maps, with no line at all). Read only, but for orbs-taken.txt.
 constexpr uint32_t kEvFlagSet = 0x0026A370u; // EvCmdStateFlagSet, the scripts' "set a flag"
 constexpr uint32_t kFlagBytes = 0x800u / 8u;
 PS2Runtime::RecompiledFunction g_evFlagSet = nullptr;
 std::array<uint8_t, kFlagBytes> g_flagsBefore{};
+size_t g_learnLines = 0u;
 uint32_t saveFlagsAt(const uint8_t *rdram)
 {
     const uint32_t save = guestWord(rdram, kGameDataAt + 0x10u) & 0x1FFFFFFFu;
     return save != 0u && save + 0x28u + kFlagBytes <= PS2_RAM_SIZE ? save + 0x28u : 0u;
 }
-void flagSetDone(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t at)
+// Whether one more learning line may be logged (at most 200).
+bool mayTell()
 {
-    if (at == 0u || at != saveFlagsAt(rdram) || !g_inField)
+    if (g_learnLines >= 200u)
+        return false;
+    ++g_learnLines;
+    return true;
+}
+void learnFrom(const uint8_t *rdram, const std::vector<int16_t> &turnedOn, const char *how)
+{
+    if (turnedOn.empty())
         return;
-    std::vector<int16_t> turnedOn;
-    for (uint32_t i = 0u; i < kFlagBytes; ++i)
+    const unsigned first = static_cast<unsigned>(turnedOn[0]);
+    uint32_t mode = 0u;
+    std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
+    if (mode == kModeBattle)
     {
-        const uint8_t on = static_cast<uint8_t>(rdram[at + i] & ~g_flagsBefore[i]);
-        for (int bit = 0; bit < 8; ++bit)
-            if ((on >> bit) & 1u)
-                turnedOn.push_back(static_cast<int16_t>(i * 8u + static_cast<uint32_t>(bit)));
+        if (mayTell())
+            std::fprintf(stderr, "[orbs] flag %X turned on (%s) in a battle: not learned\n", first, how);
+        return;
     }
     const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
-    if (turnedOn.empty() || leader == 0u || leader + 0x7Cu > PS2_RAM_SIZE)
+    if (leader == 0u || leader + 0x7Cu > PS2_RAM_SIZE)
+    {
+        if (mayTell())
+            std::fprintf(stderr, "[orbs] flag %X turned on (%s, mode %u): no party leader to measure from\n", first, how, mode);
         return;
-    float place[3] = {};
-    std::memcpy(place, rdram + leader + 0x70u, sizeof(place));
+    }
+    float at[3] = {};
+    std::memcpy(at, rdram + leader + 0x70u, sizeof(at));
+    const double you[3] = {at[0], at[1], at[2]};
+    loadTaken();
     std::vector<logic::Nearby> people;
     std::vector<uint32_t> records;
     const uint32_t data = guestWord(rdram, kGameDataAt + 8u);
@@ -894,30 +917,55 @@ void flagSetDone(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t at)
             records.push_back(record);
         }
     }
-    const int nearest = logic::nearestTalk(people, place);
+    float apart = 0.0f;
+    const int nearest = logic::nearestOrb(people, at, apart);
     if (nearest < 0)
+    {
+        if (mayTell())
+            std::fprintf(stderr, "[orbs] flag %X turned on (%s, mode %u): no orb person on your floor (%zu people; you at %.0f %.0f %.0f)\n",
+                         first, how, mode, people.size(), you[0], you[1], you[2]);
         return;
+    }
     const logic::Nearby &who = people[static_cast<size_t>(nearest)];
+    const double them[3] = {who.place[0], who.place[1], who.place[2]};
+    if (apart > logic::kTalkReach)
+    {
+        if (mayTell())
+            std::fprintf(stderr,
+                         "[orbs] flag %X turned on (%s, mode %u): nearest orb person %d is %.0f away, too far (reach %.0f; you at "
+                         "%.0f %.0f %.0f, them at %.0f %.0f %.0f)\n",
+                         first, how, mode, who.person, static_cast<double>(apart), static_cast<double>(logic::kTalkReach), you[0],
+                         you[1], you[2], them[0], them[1], them[2]);
+        return;
+    }
     // The record as the game has it (a lent record's own bits).
     uint8_t record[kPersonBytes];
     std::memcpy(record, rdram + records[static_cast<size_t>(nearest)], sizeof(record));
     if (records[static_cast<size_t>(nearest)] == g_lent)
         std::memcpy(record + kPersonFlags, &g_lentFlags, sizeof(g_lentFlags));
-    const float apart = std::hypot(who.place[0] - place[0], who.place[2] - place[2]);
     bool learned = false;
     for (const int16_t flag : turnedOn)
     {
-        if (!logic::learnTaken(g_taken, record, flag))
-            continue;
-        learned = true;
-        std::fprintf(stderr, "[orbs] person %d: flag %X turned on %.0f away, as you talked to them: orbs %X off our maps\n",
-                     who.person, static_cast<unsigned>(flag), static_cast<double>(apart), static_cast<unsigned>(who.orbs & 0x1E));
+        const bool now = logic::learnTaken(g_taken, record, flag);
+        learned = learned || now;
+        if (mayTell())
+            std::fprintf(stderr, "[orbs] person %d: flag %X turned on (%s, mode %u) %.0f away: %s\n", who.person,
+                         static_cast<unsigned>(flag), how, mode, static_cast<double>(apart),
+                         now ? "learned, their orb is off our maps" : "not learned (known already, or their own orb flag)");
     }
     if (learned)
     {
         std::ofstream out(takenFile(), std::ios::trunc);
         logic::writeTaken(out, g_taken);
+        if (!out && mayTell())
+            std::fprintf(stderr, "[orbs] could not write %s\n", takenFile().string().c_str());
     }
+}
+void flagSetDone(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t at)
+{
+    if (at == 0u || at != saveFlagsAt(rdram))
+        return;
+    learnFrom(rdram, logic::flagsTurnedOn(g_flagsBefore.data(), rdram + at, kFlagBytes), "a script");
 }
 void evFlagSet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -925,6 +973,35 @@ void evFlagSet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (at != 0u)
         std::memcpy(g_flagsBefore.data(), rdram + at, kFlagBytes);
     rg::hooks::callThen(g_evFlagSet, rdram, ctx, runtime, &flagSetDone, at);
+}
+
+// The flags as they were on the field's last drawn frame, compared once the field is drawn
+// again after a pause (more than a quarter second, or another mode drawn between): what a
+// talk turned on, by whatever means. A battle in the pause, or another save, teaches nothing.
+std::array<uint8_t, kFlagBytes> g_fieldFlags{};
+uint32_t g_fieldFlagsAt = 0u;
+bool g_pauseSeen = false, g_battleInPause = false;
+std::chrono::steady_clock::time_point g_fieldDrawn{};
+void watchFieldFlags(const uint8_t *rdram, uint32_t mode)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const uint32_t at = saveFlagsAt(rdram);
+    if (mode == kModeBattle)
+        g_battleInPause = true;
+    if (mode != kModeField)
+    {
+        g_pauseSeen = true;
+        return;
+    }
+    const bool paused = g_pauseSeen || now - g_fieldDrawn > std::chrono::milliseconds(250);
+    if (paused && at != 0u && at == g_fieldFlagsAt && !g_battleInPause)
+        learnFrom(rdram, logic::flagsTurnedOn(g_fieldFlags.data(), rdram + at, kFlagBytes), "after a pause");
+    g_pauseSeen = false;
+    g_battleInPause = false;
+    g_fieldDrawn = now;
+    g_fieldFlagsAt = at;
+    if (at != 0u)
+        std::memcpy(g_fieldFlags.data(), rdram + at, kFlagBytes);
 }
 
 // The party's district copied afresh: what was kept of it goes, so an orb taken or a
@@ -2298,6 +2375,8 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
     }
+    std::fprintf(stderr, "[orbs] learning which flag means an orb taken: %s\n",
+                 g_evFlagSet != nullptr ? "scripts and pauses watched" : "pauses watched only (no script hook)");
 }
 
 int floorOf(float height, float leaderHeight, bool &known)

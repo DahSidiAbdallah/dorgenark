@@ -237,9 +237,67 @@ TEST(minimap_talk_is_the_nearest_orb_person_in_reach)
     CHECK_EQ(logic::nearestTalk(people, at), 1);
     people[1].orbs = 0;
     CHECK_EQ(logic::nearestTalk(people, at), 0);
-    people[0].place[0] = 1500.0f; // 500 away: out of reach
+    people[0].place[0] = 1700.0f; // 700 away: out of reach
     CHECK_EQ(logic::nearestTalk(people, at), -1);
     CHECK_EQ(logic::nearestTalk({}, at), -1);
+    // Still found, with how far, for the log.
+    float apart = 0.0f;
+    CHECK_EQ(logic::nearestOrb(people, at, apart), 0);
+    CHECK(apart > 699.0f && apart < 701.0f);
+    CHECK_EQ(logic::nearestOrb({}, at, apart), -1);
+}
+
+TEST(minimap_flags_turned_on)
+{
+    uint8_t before[0x100] = {}, after[0x100] = {};
+    before[0x22] = 0x01; // 0x110 on already
+    after[0x22] = 0x05;  // 0x112 turned on
+    after[0x40] = 0x80;  // 0x207 turned on
+    after[0x10] = 0x00;  // a flag turned off is not counted
+    before[0x10] = 0x01;
+    const std::vector<int16_t> on = logic::flagsTurnedOn(before, after, sizeof(after));
+    CHECK_EQ(on.size(), size_t{2});
+    CHECK_EQ(on[0], int16_t{0x112});
+    CHECK_EQ(on[1], int16_t{0x207});
+    // A save loaded: far more than a talk turns on, so nothing.
+    uint8_t loaded[0x100];
+    std::memset(loaded, 0xFF, sizeof(loaded));
+    CHECK(logic::flagsTurnedOn(before, loaded, sizeof(loaded)).empty());
+}
+
+TEST(minimap_talk_reward_takes_the_person_off_every_map)
+{
+    // Dah, 2026-12-13: Ulbor offers his blue orb, Dah talks to him and gets the memo, and he
+    // must leave every map while the orb over his head stays the game's.
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x4, {0, 0x712, 0, 0});
+    ram.put<int16_t>(kPerson, 22234);
+    setSaveFlag(ram, 0x712);
+    const uint8_t *person = ram.data() + kPerson;
+    std::vector<logic::TakenOrb> taken;
+    CHECK(logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, taken), 0, false, false));
+
+    // The talk: the flags before and after, the leader 1.5 m from him.
+    uint8_t before[0x100];
+    std::memcpy(before, ram.data() + kSave + 0x28u, sizeof(before));
+    setSaveFlag(ram, 0x1A3);
+    const std::vector<int16_t> on = logic::flagsTurnedOn(before, ram.data() + kSave + 0x28u, sizeof(before));
+    CHECK_EQ(on.size(), size_t{1});
+    const std::vector<logic::Nearby> near = {{22234, logic::orbsOnMaps(ram.data(), person, taken), {300.0f, 0.0f, 0.0f}}};
+    const float leader[3] = {0.0f, 20.0f, 0.0f};
+    CHECK_EQ(logic::nearestTalk(near, leader), 0);
+    CHECK(logic::learnTaken(taken, person, on[0]));
+
+    // Off every map (each map asks orbsOnMaps and keptForOtherMaps); the game's bits as they were.
+    CHECK_EQ(logic::orbsOnMaps(ram.data(), person, taken) & logic::kOrbBits, 0);
+    CHECK(!logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, taken), 0, true, true));
+    CHECK_EQ(logic::orbsLeft(person), 0x1 | 0x4);
+    // Kept across sessions.
+    std::stringstream file;
+    logic::writeTaken(file, taken);
+    std::vector<logic::TakenOrb> back;
+    logic::readTaken(file, back);
+    CHECK_EQ(logic::orbsOnMaps(ram.data(), person, back) & logic::kOrbBits, 0);
 }
 
 TEST(minimap_taken_file_round_trip)
