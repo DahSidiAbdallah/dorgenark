@@ -201,3 +201,24 @@ TEST(minimap_loaded_quarries_dropped)
     CHECK(!marks[0].quarry);          // the person stays, even on a loaded map
     CHECK_EQ(marks[1].blockId, 11);   // the other map's quarry stays
 }
+
+TEST(minimap_marks_added_make_room)
+{
+    // Full: the oldest district's marks go, and the new district's all go in.
+    std::vector<logic::Mark> marks = {mark('P', 1, 1, "A", 0), mark('P', 1, 2, "A", 1), mark('P', 2, 3, "B", 2),
+                                      mark('P', 3, 4, "C", 3)};
+    const std::vector<logic::Mark> taken = {mark('P', 4, 5, "D", 4), mark('C', 4, 6, "D", 5)};
+    logic::addMarks(marks, taken, 5);
+    CHECK_EQ(marks.size(), size_t(5));
+    CHECK_EQ(marks[0].blockId, 2); // only the first went
+    CHECK_EQ(marks[3].area, 4);
+    CHECK_EQ(marks[4].blockId, 6);
+}
+
+TEST(minimap_marks_added_with_room)
+{
+    std::vector<logic::Mark> marks = {mark('P', 1, 1, "A", 0)};
+    logic::addMarks(marks, {mark('Q', 2, 2, "B", 0)}, 4096);
+    CHECK_EQ(marks.size(), size_t(2));
+    CHECK(marks[1].quarry);
+}

@@ -11,6 +11,7 @@
 
 #include "game_call.h"
 #include "ps2_runtime.h"
+#include "return_hook.h"
 #include "revelation_storage_logic.h"
 #include "scene_timing.h"
 
@@ -121,11 +122,17 @@ constexpr uint32_t kBoardClose = 0x00347B90u;
 PS2Runtime::RecompiledFunction g_boardPlaceItem = nullptr;
 PS2Runtime::RecompiledFunction g_boardClose = nullptr;
 
+// Once RevelationBoardPlaceItem has really returned: a call inside it can hand the rest of
+// it back to the run loop (return_hook.h), and putting the item back then would take it
+// out of the bag while the placing still uses it.
+void afterPlaceItem(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t)
+{
+    logic::restore(rdram, g_borrow);
+}
+
 void boardPlaceItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    g_boardPlaceItem(rdram, ctx, runtime);
-    R5900Context call = *ctx;
-    restoreBorrow(rdram, &call, runtime);
+    rg::hooks::callThen(g_boardPlaceItem, rdram, ctx, runtime, &afterPlaceItem, 0u);
 }
 
 void boardClose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)

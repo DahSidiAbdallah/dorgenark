@@ -209,9 +209,13 @@ uint32_t g_autosaveLabel = 0u;
 // The Save list's first look: it starts on File 1, not the Autosave.
 bool g_saveListNew = false;
 
+// The PC saves' hooks all in place (install): without the one that maps the Autosave row to
+// its own folder, the row's save would go to File 1's folder.
+bool g_hooked = false;
+
 bool enabled()
 {
-    return g_enabled.load(std::memory_order_relaxed);
+    return g_hooked && g_enabled.load(std::memory_order_relaxed);
 }
 
 void setReg(R5900Context *ctx, int reg, uint32_t value)
@@ -781,6 +785,7 @@ void install(PS2Runtime &runtime)
         std::fprintf(stderr, "[rg] saving keeps the console's screens\n");
         return;
     }
+    g_hooked = true;
     using rg::overlay::hookFunction;
     if (!hookFunction(kTitle.overlay, kTitleRefresh, &titleRefresh, g_titleRefresh) ||
         !hookFunction(kNormal.overlay, kNormalRefresh, &normalRefresh, g_normalRefresh) ||

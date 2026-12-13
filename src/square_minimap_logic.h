@@ -5,6 +5,8 @@
 // when the live list has them, and map-marks.txt's lines. No game calls and no framework, so
 // tests/ runs them on fake records and a fake save. square_minimap.cpp is the game's side.
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <istream>
@@ -183,6 +185,17 @@ size_t dropLoadedQuarries(std::vector<Mark> &marks, Loaded loaded)
             ++it;
     }
     return dropped;
+}
+
+// A district's marks, copied afresh, added to those kept (its old ones already taken out).
+// At most `most` in all: the districts copied longest ago (the first) make room, so the
+// district the party stands in never loses all it had for want of room.
+inline void addMarks(std::vector<Mark> &marks, const std::vector<Mark> &taken, size_t most)
+{
+    const size_t adding = std::min(taken.size(), most);
+    if (marks.size() + adding > most)
+        marks.erase(marks.begin(), marks.begin() + static_cast<std::ptrdiff_t>(marks.size() + adding - most));
+    marks.insert(marks.end(), taken.begin(), taken.begin() + static_cast<std::ptrdiff_t>(adding));
 }
 
 } // namespace rg::squareminimap::logic

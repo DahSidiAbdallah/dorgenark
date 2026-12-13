@@ -145,12 +145,19 @@ void encounterDistTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_encounterDistTick(rdram, ctx, runtime);
 }
 
+// Once BattleCalcResults has really returned to its caller. It can hand the rest of itself
+// back to the run loop at a call (return_hook.h); clearing g_results then skipped the
+// experience and money scaling of that battle.
+void afterCalcResults(uint8_t *, R5900Context *, PS2Runtime *, uint32_t)
+{
+    g_results = 0u;
+}
+
 void battleCalcResults(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_results = getRegU32(ctx, 4);
     g_experienceScaled = false;
-    g_battleCalcResults(rdram, ctx, runtime);
-    g_results = 0u;
+    rg::hooks::callThen(g_battleCalcResults, rdram, ctx, runtime, &afterCalcResults, 0u);
 }
 
 void scaleExperience(uint8_t *rdram)
