@@ -73,6 +73,7 @@
 #include "hud_size.h"
 #include "inventory.h"
 #include "save_anywhere.h"
+#include "watchdog.h"
 #include "widescreen.h"
 #include "ps2_runtime.h"
 #include "stick_response.h"
@@ -403,6 +404,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::widescreen::setMenusStandard(on);
     else if (key == "check_updates")
         rg::updates::setEnabled(on);
+    else if (key == "watchdog")
+        rg::watchdog::setEnabled(on);
     else if (key == "skip_opening")
         rg::opening::setSkip(on);
     else if (key == "instant_loading_recap")
@@ -1073,6 +1076,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"check_updates", "Check for new versions",
          "At each start the game asks GitHub for this project's releases (nothing is sent but the request) and, "
          "when a newer one is out, says so and links to it from the menu's About window.",
+         true},
+        {"watchdog", "Bug watchdog",
+         "While you play, checks the bag and the storage, your Zehn, items Revelation Flow borrows from the "
+         "storage, stutters and the game's log, and writes anything odd to build\\watchdog-report.txt with where "
+         "you were. It only reads the game and costs no frame rate to speak of.",
          true},
         {"action_gauge", "Action gauge speed",
          "How fast the party's action gauge fills again in battle, against the game's (1.0x).",

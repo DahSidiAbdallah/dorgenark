@@ -1,0 +1,42 @@
+#pragma once
+
+#include <cstdint>
+
+class PS2Runtime;
+
+// The play-time watchdog: while the game is played as usual, it checks rules of the game's
+// own data in the background and writes what breaks them to build\watchdog-report.txt (the
+// run before is kept as watchdog-report.prev.txt), one plain entry each: what was checked,
+// what was wrong, and where the party was. A line for each also goes to the game's log as
+// [watch]. It only reads: nothing it does changes the game.
+//
+// What it checks (watchdog_logic.h has the rules):
+//   - the bag and the storage: two items at one place; a recovery item, battle item,
+//     material or food in the bag with a count below 1 or over its limit
+//   - the party's Zehn below 0 or over the game's limit
+//   - Revelation Flow from storage: an item brought from the storage still out of it once
+//     the party is back in the field or in a battle
+//   - stutters: one long frame (100 ms or more) in otherwise calm play, not next to a change
+//     of scene, with where the party was
+//   - the game's log (build\last-run.log, from Dorgenark.exe or debug\Dorgenark.bat): lines
+//     that say something failed, a freeze ([stall]) or a crash; and a crash in the run
+//     before (last-run.prev.log)
+// A problem is told once it has lasted a few seconds, so a moment in the middle of a change
+// is not told; each is told once a session.
+//
+// Game option `watchdog` (RG_WATCHDOG=0 turns it off for a run), on by default.
+namespace rg::watchdog
+{
+
+// After loadELF().
+void install(PS2Runtime &runtime);
+
+void setEnabled(bool on);
+
+// After each of the game's frames, on the game's thread (flip_pacing.cpp).
+void onFrame(uint8_t *rdram, PS2Runtime *runtime);
+
+// After PS2Runtime::run() returns: the summary at the end of the report.
+void shutdown();
+
+} // namespace rg::watchdog
