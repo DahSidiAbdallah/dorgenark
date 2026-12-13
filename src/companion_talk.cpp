@@ -339,12 +339,13 @@ rg::traveltalk::Moment moment(uint8_t *rdram, R5900Context *ctx, PS2Runtime *run
 bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Hold hold, bool aboard)
 {
     const uint32_t party = read<uint32_t>(rdram, kPartyAt);
-    const rg::traveltalk::Table table = rg::traveltalk::tableFor(hold);
-    if (g_block == 0u || g_on || party == 0u || table.count == 0u)
+    if (g_block == 0u || g_on || party == 0u || rg::traveltalk::tableFor(hold).count == 0u)
         return false;
 
     const rg::traveltalk::Moment now = moment(rdram, ctx, runtime);
     const int chapter = now.chapter, step = now.step;
+    // Waiting for the helm names it only where the story's goal is known to need the ship.
+    const rg::traveltalk::Table table = rg::traveltalk::tableFor(hold, rg::traveltalk::goalAt(now));
 
     const int leaderId = read<int16_t>(rdram, party + kPartyLeader);
     const bool toJaster = gameText(rdram, nameOf(rdram, ctx, runtime, leaderId)) == "Jaster";

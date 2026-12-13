@@ -17,11 +17,13 @@
 //                first, and Travel waits for it even when the story has not moved;
 //              - the story moved, the helm was asked since, and its own story kept the map
 //                closed (its triggers took the ask), with no story step since;
-//              - the story moved at a step known to keep the party on its planet (kStoryHere,
-//                each seen in the game), away from the ship.
+//              - the story moved at a step whose goal is on this planet (kStoryPlaces,
+//                from the game's own recaps), away from the ship.
 //   SeeHelm    the story moved (a story step, a state flag a story script changed, or a
 //              load) and the helm has not been asked since:
-//              whatever waits on the way to it has to play first.
+//              whatever waits on the way to it has to play first. The lines name the helm
+//              only where the story's goal is the ship or another planet; where the game's
+//              recaps can't tell, they say to wait and point nowhere (kNotYet).
 //
 // Aboard the ship (its location group) nobody says "back to the ship".
 
@@ -71,27 +73,69 @@ struct Moment
     int chapter = 0, step = 0;
 };
 
-// Steps known to keep the party on its planet, each seen in the game: there the helm is
-// not where the story waits, so nobody sends the party back to the ship.
-struct Span
+// Where the story sends the party at each of its moments, read from the game's own
+// loading recaps (rc\param\purpose\loading_2_en.pac, story_outline_EN.cfg.bin; written out
+// by `python setup.py story-texts`). A recap is keyed by the game's chapter and step (the
+// same numbers a new game, GameDataApplyStartConfig, gives ProgressSetChapter and
+// ProgressValueSet, and so the [story] log's), and tells what has happened by that step and
+// what the party sets out to do next: that is the goal here. A step lasts until the next one
+// is set, so each span runs to the step before the next recap's.
+enum class Goal
+{
+    Unknown, // the recap doesn't say, or says both: no line points anywhere
+    Here,    // on this planet: nobody sends the party to the ship
+    Aboard,  // the ship (the helm, the bridge) or another planet, which only the helm reaches
+};
+struct Place
 {
     int chapter, first, last;
+    Goal goal;
 };
-constexpr Span kStoryHere[] = {
-    // Dah, 2026-12-13: Eden's forest after Kisala's father, gathering the Drigellum.
-    {11, 10, 10},
+constexpr Place kStoryPlaces[] = {
+    {1, 0, 99, Goal::Unknown},  // 1,10-40: Rosa, the beast; the ship not yet theirs
+    {2, 0, 19, Goal::Unknown},  // 2,10: aboard, the first flight
+    {2, 20, 99, Goal::Here},    // 2,20-40: landed on Juraika, Fire Fruit for booster oil, the Burkaqua
+    {3, 10, 99, Goal::Here},    // 3,10-50: Burkaqua Village, Miri, the Star God's altar
+    {4, 10, 19, Goal::Aboard},  // 4,10: fly to Zerard to renew the visa
+    {4, 20, 99, Goal::Here},    // 4,20-30: Rosencaster Prison, then the Galaxy Corporation
+    {5, 10, 29, Goal::Here},    // 5,10-20: to the Galaxy Corporation; Jupis in the factory
+    {5, 30, 99, Goal::Aboard},  // 5,30: the factory is theirs; the voyage goes on
+    {6, 10, 39, Goal::Aboard},  // 6,10-30: aboard; the captain on the bridge; to Vedan's mine
+    {6, 40, 49, Goal::Here},    // 6,40: Gale in the mining town
+    {6, 50, 99, Goal::Aboard},  // 6,50: the tablet flown off; after it
+    {7, 10, 99, Goal::Here},    // 7,10: across the Sylvazard Desert on foot, not by ship
+    {8, -1, 99, Goal::Unknown}, // 8: three Key Pieces on three planets, any order
+    {9, 10, 29, Goal::Aboard},  // 9,10-20: consult the captain; after Zegram to Rosa's ruins
+    {9, 30, 39, Goal::Here},    // 9,30: the puzzle and the labyrinth
+    {9, 40, 99, Goal::Unknown}, // 9,40-50: the robot's missing part; the Kuje Desert
+    {10, 10, 19, Goal::Unknown}, // 10,10: Desert Claw explains; into the Kuje Desert
+    {10, 20, 29, Goal::Here},   // 10,20: the village in the Kuje Desert
+    {10, 30, 99, Goal::Aboard}, // 10,30: on to Eden
+    {11, 10, 99, Goal::Here},   // 11,10: Mariglenn and Mother (Dah, 2026-12-13: Eden's forest)
+    {12, 10, 99, Goal::Here},   // 12,10-30: the Drigellums, Gulza Sanctuary
+    {13, 10, 19, Goal::Here},   // 13,10: back to Yuvan at the sanctuary's entrance
+    {13, 20, 99, Goal::Unknown}, // 13,20: Mother's lair
 };
-
+// Every moment the game has a recap for (chapter, step), in its order: the tests check that
+// each has its place.
+constexpr Moment kRecapMoments[] = {
+    {1, 10},  {1, 20},  {1, 30},  {1, 40},  {2, 10},  {2, 20},  {2, 30},  {2, 40},  {3, 10},  {3, 20},
+    {3, 30},  {3, 40},  {3, 50},  {4, 10},  {4, 20},  {4, 30},  {5, 10},  {5, 20},  {5, 30},  {6, 10},
+    {6, 20},  {6, 30},  {6, 40},  {6, 50},  {7, 10},  {8, 0},   {9, 10},  {9, 20},  {9, 30},  {9, 40},
+    {9, 50},  {10, 10}, {10, 20}, {10, 30}, {11, 10}, {12, 10}, {12, 20}, {12, 30}, {13, 10}, {13, 20},
+};
+constexpr Goal goalAt(const Moment &moment)
+{
+    for (const Place &place : kStoryPlaces)
+        if (place.chapter == moment.chapter && moment.step >= place.first && moment.step <= place.last)
+            return place.goal;
+    return Goal::Unknown;
+}
+// Away from the ship at a step that keeps the party on its planet.
 constexpr bool staysHere(const Moment &moment, bool aboard)
 {
-    if (aboard)
-        return false;
-    for (const Span &span : kStoryHere)
-        if (span.chapter == moment.chapter && moment.step >= span.first && moment.step <= span.last)
-            return true;
-    return false;
+    return !aboard && goalAt(moment) == Goal::Here;
 }
-
 constexpr const char *nameOf(Hold hold)
 {
     switch (hold)
@@ -129,7 +173,9 @@ struct Table
     size_t count;
 };
 
-constexpr Table tableFor(Hold hold)
+// The words for a reason at a moment whose goal is known or not: waiting for the helm names
+// the helm only when the goal is not unknown.
+constexpr Table tableFor(Hold hold, Goal goal = Goal::Aboard)
 {
     switch (hold)
     {
@@ -138,6 +184,8 @@ constexpr Table tableFor(Hold hold)
     case Hold::StayHere:
         return {kStayHere, sizeof(kStayHere) / sizeof(kStayHere[0])};
     case Hold::SeeHelm:
+        if (goal == Goal::Unknown)
+            return {kNotYet, sizeof(kNotYet) / sizeof(kNotYet[0])};
         return {kSeeHelm, sizeof(kSeeHelm) / sizeof(kSeeHelm[0])};
     case Hold::None:
         break;
