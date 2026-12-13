@@ -1,0 +1,188 @@
+#pragma once
+
+// The maps' marks decided on the game's memory and on plain lists alone: which orbs a person
+// can still give and in what colour, who is kept for the other maps, the "?" circles dropped
+// when the live list has them, and map-marks.txt's lines. No game calls and no framework, so
+// tests/ runs them on fake records and a fake save. square_minimap.cpp is the game's side.
+
+#include <cstdint>
+#include <cstring>
+#include <istream>
+#include <ostream>
+#include <string>
+#include <vector>
+
+namespace rg::squareminimap::logic
+{
+
+// The PS2's main memory, as the framework's PS2_RAM_SIZE (square_minimap.cpp checks).
+constexpr uint32_t kRamSize = 32u * 1024u * 1024u;
+
+// A person's record: its orb bits at +0x48 (0x2 the Factory's blueprints, 0x4 the Info
+// Edge's memos, 0x8 and 0x10 the other two; bit 0x1 the map's own), and beside each orb the
+// save flag set once that orb is given, +0x1C for 0x2 up to +0x22 for 0x10.
+constexpr uint32_t kPersonFlags = 0x48u;
+constexpr uint32_t kOrbGivenFlags = 0x1Cu;
+constexpr int32_t kOrbBits = 0x1E;
+
+// Whether one of the save's own flags is on: StateFlagTest (0x3CCD70), the bits from the
+// save's +0x28, below 0x800. Off while there is no save.
+inline bool saveFlag(const uint8_t *rdram, int32_t id)
+{
+    uint32_t save = 0u;
+    std::memcpy(&save, rdram + 0x004B8B30u + 0x10u, sizeof(save));
+    save &= 0x1FFFFFFFu;
+    if (save == 0u || save + 0x128u > kRamSize || id <= 0 || id >= 0x800)
+        return false;
+    return (rdram[save + 0x28u + (static_cast<uint32_t>(id) >> 3)] >> (id & 7) & 1) != 0;
+}
+
+// A person's flags (+0x48) with only the orbs they can still give (Dah, 2026-12-12: hidden
+// on every map until the orb is there to be had, and off every map once they are talked
+// to; the orb over their head stays, as the game draws it). The record's own orb bits say
+// the orb is there: NpcDataRefreshConds (0x3EB930) clears them and sets one only while it
+// can be had. The flag in the record beside each orb is set in the save once that orb is
+// given, so such an orb is taken off here, as commit fb3c9ec did (Dah: the people he had
+// talked to left the maps with it).
+inline int32_t orbsLeft(const uint8_t *rdram, const uint8_t *person)
+{
+    int32_t flags = 0;
+    std::memcpy(&flags, person + kPersonFlags, sizeof(flags));
+    for (int orb = 0; orb < 4; ++orb)
+    {
+        int16_t id = -1;
+        std::memcpy(&id, person + kOrbGivenFlags + orb * 2, sizeof(id));
+        if (saveFlag(rdram, id))
+            flags &= ~(2 << orb);
+    }
+    return flags;
+}
+
+// The orb's colour, as NpcObjDrawIcons picks it (the last bit wins).
+inline bool orbColour(int32_t flags, uint32_t (&rgb)[3])
+{
+    struct Orb
+    {
+        int32_t bit;
+        uint32_t r, g, b;
+    };
+    // Orange (Factory blueprints) the field's orb orange: the colour multiplies the
+    // icon's light texels at about twice its value, so 0x58 green came out a yellow
+    // orange and 0x2C a red (Dah, 2026-12-11) on the white ball; on the shaded one, whose
+    // texels are about 2/3, 0x60 is the field's orb, about (240, 150, 30). The blue keeps
+    // clear of the map's lavender in every shade (gs_draw.frag, mapLavender).
+    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x60, 0x10}, {0x4, 0x3C, 0x70, 0xFF}, {0x8, 0x60, 0xF0, 0x60},
+                             {0x10, 0xF0, 0x50, 0xF0}};
+    bool any = false;
+    for (const Orb &orb : kOrbs)
+    {
+        if (flags & orb.bit)
+        {
+            rgb[0] = orb.r;
+            rgb[1] = orb.g;
+            rgb[2] = orb.b;
+            any = true;
+        }
+    }
+    return any;
+}
+
+// Whether a person of the party's district is kept for the other maps: an orb they can
+// give now, whether or not they stand in the world, as the party's own map shows it (Dah,
+// 2026-12-12, every icon on every map while it is there to be had); or someone the map
+// shows (kind 2 or 4 with the map's bit) who is here or was drawn in the world.
+// `flags` are orbsLeft's.
+inline bool keptForOtherMaps(int32_t flags, int32_t kind, bool here, bool seen)
+{
+    return (flags & kOrbBits) || ((here || seen) && (kind & 6) && (flags & 1));
+}
+
+// A person, chest or quarry's circle of a district, kept for the maps it is drawn on.
+constexpr uint32_t kMarkBytes = 0x58u;   // a person's record; a chest's is shorter
+constexpr uint32_t kMapNameBytes = 0x22u; // of a minimap entry's name, at its +0x54
+constexpr uint32_t kQuarryPlace = 0x38u;  // a quarry's place (3 floats) in its bytes
+struct Mark
+{
+    bool chest = false;
+    bool quarry = false;                  // a quarry's circle (nextBounty): its place at +0x38
+    int32_t area = -1, blockId = -1;
+    uint32_t source = 0u;                 // the live record, this session
+    std::string map;
+    uint8_t bytes[kMarkBytes] = {};
+};
+
+inline std::string hexOf(const uint8_t *bytes, size_t count)
+{
+    constexpr char kDigits[] = "0123456789abcdef";
+    std::string text;
+    for (size_t i = 0; i < count; ++i)
+    {
+        text += kDigits[bytes[i] >> 4];
+        text += kDigits[bytes[i] & 15];
+    }
+    return text;
+}
+
+inline bool bytesOf(const std::string &text, uint8_t *bytes, size_t count)
+{
+    if (text.size() != count * 2u || text.find_first_not_of("0123456789abcdef") != std::string::npos)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        bytes[i] = static_cast<uint8_t>(std::stoi(text.substr(i * 2u, 2u), nullptr, 16));
+    return true;
+}
+
+// map-marks.txt: one mark a line, "<C|Q|P> <area> <block> <map name in hex> <bytes in hex>";
+// a quarry's line keeps its place alone (12 bytes), which an older build skips. Lines that
+// don't read are skipped. At most `most` marks in `marks` in all.
+inline void readMarks(std::istream &in, std::vector<Mark> &marks, size_t most)
+{
+    char kind = 0;
+    Mark mark;
+    std::string map, bytes;
+    while (marks.size() < most && in >> kind >> mark.area >> mark.blockId >> map >> bytes)
+    {
+        mark.chest = kind == 'C';
+        mark.quarry = kind == 'Q';
+        mark.map.assign(map.size() / 2u, '\0');
+        std::memset(mark.bytes, 0, sizeof(mark.bytes));
+        if (!map.empty() && map.size() / 2u < kMapNameBytes &&
+            bytesOf(map, reinterpret_cast<uint8_t *>(mark.map.data()), mark.map.size()) &&
+            (mark.quarry ? bytesOf(bytes, mark.bytes + kQuarryPlace, 12u)
+                         : bytesOf(bytes, mark.bytes, sizeof(mark.bytes))))
+            marks.push_back(mark);
+    }
+}
+
+inline void writeMarks(std::ostream &out, const std::vector<Mark> &marks)
+{
+    for (const Mark &mark : marks)
+        out << (mark.chest ? 'C' : mark.quarry ? 'Q' : 'P') << ' ' << mark.area << ' ' << mark.blockId << ' '
+            << hexOf(reinterpret_cast<const uint8_t *>(mark.map.data()), mark.map.size()) << ' '
+            << (mark.quarry ? hexOf(mark.bytes + kQuarryPlace, 12u) : hexOf(mark.bytes, sizeof(mark.bytes)))
+            << '\n';
+}
+
+// The kept "?" circles of the maps loaded now are the live list's to tell (it adds back the
+// ones still up): dropped, or a beaten quarry's "?" kept while the party stood in another
+// part of the map stayed there for good (Dah, 2026-12-12: two stayed after their beasts were
+// beaten, walked away from). `loaded(block)` says whether a block's map is loaded now. The
+// number dropped.
+template <typename Loaded>
+size_t dropLoadedQuarries(std::vector<Mark> &marks, Loaded loaded)
+{
+    size_t dropped = 0u;
+    for (auto it = marks.begin(); it != marks.end();)
+    {
+        if (it->quarry && loaded(it->blockId))
+        {
+            it = marks.erase(it);
+            ++dropped;
+        }
+        else
+            ++it;
+    }
+    return dropped;
+}
+
+} // namespace rg::squareminimap::logic

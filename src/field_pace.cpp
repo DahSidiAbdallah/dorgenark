@@ -128,7 +128,8 @@ float eased(float share)
 // character's at +0xC.
 constexpr uint32_t kParty = 0x00483820u;
 constexpr uint32_t kPartyCount = 0x18Cu, kPartyLeader = 0x18Eu, kPartyIds = 0x190u;
-constexpr uint32_t kCharaId = 0xCu, kCharaSpeedScale = 0x414u;
+[[maybe_unused]] constexpr uint32_t kCharaId = 0xCu;
+constexpr uint32_t kCharaSpeedScale = 0x414u;
 constexpr int kMostMembers = 8;
 
 bool g_alliesFollow = std::getenv("RG_ALLIES_FOLLOW") == nullptr || *std::getenv("RG_ALLIES_FOLLOW") != '0';

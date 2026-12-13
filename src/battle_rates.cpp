@@ -77,7 +77,7 @@ constexpr uint32_t kActionGauge = 0x1C4u;
 // The gauge's flags (bit 0: spent).
 constexpr uint32_t kGaugeFlags = 0x1C8u;
 constexpr uint32_t kActionGaugeMax = 0x00465CD0u;
-constexpr uint32_t kButtonSquare = 0x80u;
+[[maybe_unused]] constexpr uint32_t kButtonSquare = 0x80u;
 // InvAddItemCore(inventory, id, place, count, ...), its calls for a drop
 // (the bag, then the storage when the bag is full), and the results' items:
 // how many kinds, then an entry of an id and a count (99 at most) each.
@@ -378,7 +378,6 @@ void gaugeBeforeUpdate(uint8_t *rdram, uint32_t unit)
             // field's only).
             const uint8_t byte3 = ps2_stubs::getPadDebugSnapshot().ports[0][0].lastData[3];
             buttons = static_cast<uint8_t>(~byte3);
-            const bool gun = (buttons & kButtonSquare) != 0u;
             static const bool probe = std::getenv("RG_GUN_PROBE") != nullptr;
             static int frames = 0;
             if (probe && (++frames % 120) == 0)

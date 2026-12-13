@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "button_art.h"
+#include "button_glyphs_logic.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "runtime/ps2_memory.h"
@@ -133,47 +134,13 @@ bool g_loaded = false;
 // The buttons' corner as loaded, unswizzled.
 std::vector<uint8_t> g_original;
 
-uint32_t pack(const Glyphs &glyphs)
-{
-    uint32_t packed = 0u;
-    for (size_t i = 0; i < kButtons; ++i)
-    {
-        packed |= static_cast<uint32_t>(glyphs[i]) << (i * 4u);
-    }
-    return packed;
-}
+// The looks packed, the picture's pixel order and the CLUT's: button_glyphs_logic.h.
+using logic::pack;
+using logic::glyphAt;
 
-Glyph glyphAt(uint32_t packed, size_t i)
-{
-    return static_cast<Glyph>((packed >> (i * 4u)) & 0xFu);
-}
-
-// Where pixel (x, y) of a PSMT8 picture `width` wide stored in the GS's
-// order is.
-uint32_t swizzled(int x, int y, int width = kWidth)
-{
-    const int block = (y & ~0xF) * width + (x & ~0xF) * 2;
-    const int swap = (((y + 2) >> 2) & 1) * 4;
-    const int row = (((y & ~3) >> 1) + (y & 1)) & 7;
-    const int column = row * width * 2 + ((x + swap) & 7) * 4;
-    const int byte = ((y >> 1) & 1) + ((x >> 2) & 2);
-    return static_cast<uint32_t>(block + column + byte);
-}
-
-// CSM1 keeps a CLUT's entries 8-15 and 16-23 of every 32 swapped.
-int clutEntry(int index)
-{
-    const int row = index & 31;
-    if (row >= 8 && row < 16)
-    {
-        return index + 8;
-    }
-    if (row >= 16 && row < 24)
-    {
-        return index - 8;
-    }
-    return index;
-}
+using logic::swizzled;
+static_assert(kWidth == 256, "swizzled()'s width");
+using logic::clutEntry;
 
 struct Picture
 {
@@ -432,16 +399,8 @@ void drawKey(Region &region, const Picture &pic, const Cell &cell, const char *l
     }
 }
 
-bool faceGlyph(Glyph glyph)
-{
-    return glyph == Glyph::A || glyph == Glyph::B || glyph == Glyph::X || glyph == Glyph::Y || glyph == Glyph::Key ||
-           glyph == Glyph::Menu;
-}
-
-bool plateGlyph(Glyph glyph)
-{
-    return glyph == Glyph::LB || glyph == Glyph::RB || glyph == Glyph::LT || glyph == Glyph::RT;
-}
+using logic::faceGlyph;
+using logic::plateGlyph;
 
 // The looks of the added characters last drawn into the picture.
 uint32_t g_extrasApplied = 0xFFFFFFFFu;
