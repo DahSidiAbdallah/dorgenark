@@ -20,6 +20,12 @@ class PS2Runtime;
 //     mark left behind while the person walks)
 //   - stutters: one long frame (100 ms or more) in otherwise calm play, not next to a change
 //     of scene, with where the party was
+//   - frame-rate dips: the frame rate staying below 80% of what the game aims at for 2
+//     seconds or more, with what was on screen (a movie, an ability in battle, a story
+//     scene with voices, the field, a battle, a menu), where, and the average and slowest
+//     frame; listed again in the performance section at the end
+//   - F5: a mark the player drops where they saw a graphics glitch (time, place, what was
+//     on screen, the frame rate), with a screenshot as F12 takes
 //   - the game's log (build\last-run.log, from Dorgenark.exe or debug\Dorgenark.bat): lines
 //     that say something failed, a freeze ([stall]) or a crash; and a crash in the run
 //     before (last-run.prev.log)
@@ -43,6 +49,15 @@ void onFrame(uint8_t *rdram, PS2Runtime *runtime);
 // Only reads; nothing is kept while the watchdog is off.
 void noteMapPerson(const uint8_t *rdram, uint32_t record, bool copy);
 void endMapPass();
+
+// AbilityModeRun ran (skip_ability_scene.cpp): an ability or special attack in battle.
+// EventVoiceTick heard a voice line playing (lip_sync.cpp): a story scene. Game's thread.
+void noteAbility();
+void noteVoiceLine();
+
+// F5 was pressed (graphics.cpp, the window's thread): a glitch mark at the next frame.
+// False while the watchdog is off (nothing is marked then).
+bool markGlitch(bool screenshot);
 
 // After PS2Runtime::run() returns: the summary at the end of the report.
 void shutdown();

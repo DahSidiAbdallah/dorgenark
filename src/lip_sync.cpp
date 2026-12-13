@@ -12,6 +12,7 @@
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
+#include "watchdog.h"
 
 namespace rg::lipsync
 {
@@ -85,6 +86,8 @@ void eventVoiceTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void afterPeak(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t channelIndex)
 {
+    // A voice line is playing: a story scene, for the watchdog's frame-rate dips.
+    rg::watchdog::noteVoiceLine();
     std::lock_guard<std::mutex> lock(g_mutex);
     const int index = static_cast<int>(channelIndex);
     if (index < 0 || index >= kChannels)

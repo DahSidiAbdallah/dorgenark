@@ -52,6 +52,12 @@ void beforeFlip(uint8_t *rdram, R5900Context *ctx);
 // RG_FPS=60 is on, with its hooks in place.
 bool sixtyFps();
 
+// The vblanks the last flip waited for: 1 in the 60 fps mode, 2 there in a movie, the
+// loading screen and the Factory, and 2 in the game's own 30 (its 60 Hz menus left out).
+// A movie is playing. Both for the watchdog's frame-rate dips; on the game's thread.
+uint32_t flipVblanks();
+bool moviePlaying();
+
 // The menu's "60 frames per second" switch (on its Game page), which
 // install() reads: set at start-up as the menu applies the saved settings, so
 // a change takes effect the next time the game starts. RG_FPS, when set,
