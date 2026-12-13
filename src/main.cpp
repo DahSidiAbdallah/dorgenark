@@ -92,6 +92,7 @@
 #include "vif1_thread.h"
 #include "vu0_flags.h"
 #include "vu0_native.h"
+#include "watchdog.h"
 #include "ps2_runtime.h"
 #include "runtime/ps2_native_iop.h"
 
@@ -299,6 +300,7 @@ int run(int argc, char **argv)
     rg::freecamera::install(runtime);
     rg::settingspages::install(runtime);
     rg::quickscenes::install();
+    rg::watchdog::install(runtime);
     // Read here, after the menu's settings and before anything native sets
     // itself up, so the whole run sees one answer.
     if (rg::nativerenderer::enabled())
@@ -315,6 +317,7 @@ int run(int argc, char **argv)
     std::fflush(stdout);
 
     runtime.run();
+    rg::watchdog::shutdown();
     rg::debug::stopSampler();
     rg::debug::stopStallWatch();
     rg::vif1::shutdown();
