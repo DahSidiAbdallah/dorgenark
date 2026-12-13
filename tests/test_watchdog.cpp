@@ -496,3 +496,123 @@ TEST(watchdog_stutters_only_on_steady_screens)
     CHECK_EQ(logic::modeText(logic::kModeWarp), std::string("on a transporter's warp"));
     CHECK_EQ(logic::modeText(19), std::string("on game screen 19"));
 }
+
+namespace
+{
+// Frames of `ms` each into the detector; the dips it tells.
+std::vector<logic::Dip> feed(logic::DipDetector &dips, uint64_t &frame, int count, double ms, double aim, int scene)
+{
+    std::vector<logic::Dip> told;
+    for (int i = 0; i < count; ++i)
+    {
+        if (std::optional<logic::Dip> dip = dips.push(frame++, ms, aim, scene))
+        {
+            told.push_back(*dip);
+        }
+    }
+    return told;
+}
+constexpr double kAim60 = logic::kVblankMs;
+} // namespace
+
+TEST(watchdog_dip_in_a_story_scene)
+{
+    logic::DipDetector dips;
+    uint64_t frame = 0u;
+    CHECK(feed(dips, frame, 300, 16.7, kAim60, logic::kModeField).empty());
+    // A cutscene at about 30 fps for 4 seconds, where the game aims at 60.
+    CHECK(feed(dips, frame, 120, 33.4, kAim60, logic::kSceneStory).empty());
+    CHECK(dips.open());
+    const std::vector<logic::Dip> told = feed(dips, frame, 120, 16.7, kAim60, logic::kModeField);
+    CHECK_EQ(told.size(), size_t{1});
+    const logic::Dip &dip = told.front();
+    CHECK_EQ(dip.scene, logic::kSceneStory);
+    CHECK(dip.seconds > 3.5 && dip.seconds < 5.0);
+    CHECK(dip.averageMs > 28.0 && dip.averageMs < 34.0);
+    CHECK(dip.worstMs > 33.0 && dip.worstMs < 34.0);
+    CHECK(dip.aimMs > 16.0 && dip.aimMs < 17.0);
+    CHECK_EQ(dip.firstFrame, uint64_t{300});
+    CHECK(!dips.open());
+    const std::string text = logic::dipText(dip);
+    CHECK(text.find("the game aims at 17 ms a frame (60 fps)") != std::string::npos);
+    CHECK(text.find("the slowest 33 ms") != std::string::npos);
+    CHECK_EQ(logic::sceneText(dip.scene), std::string("a story scene (a voice line was playing)"));
+}
+
+TEST(watchdog_dip_not_for_one_long_frame)
+{
+    logic::DipDetector dips;
+    uint64_t frame = 0u;
+    // Long single frames (a stutter, a load) now and then: not a dip.
+    for (int round = 0; round < 20; ++round)
+    {
+        CHECK(feed(dips, frame, 40, 16.7, kAim60, logic::kModeBattle).empty());
+        CHECK(feed(dips, frame, 1, 700.0, kAim60, logic::kModeBattle).empty());
+        CHECK(!dips.open());
+    }
+    CHECK(!dips.finish());
+}
+
+TEST(watchdog_dip_too_short_is_not_told)
+{
+    logic::DipDetector dips;
+    uint64_t frame = 0u;
+    feed(dips, frame, 100, 16.7, kAim60, logic::kModeField);
+    // Under a second slow, then back: shorter than 2 s in all.
+    CHECK(feed(dips, frame, 25, 30.0, kAim60, logic::kModeField).empty());
+    CHECK(feed(dips, frame, 100, 16.7, kAim60, logic::kModeField).empty());
+}
+
+TEST(watchdog_dip_aim_follows_the_game)
+{
+    logic::DipDetector dips;
+    uint64_t frame = 0u;
+    // A movie or the 30 fps mode aims at two vblanks: 30 fps there is no dip.
+    CHECK(feed(dips, frame, 300, 33.4, 2.0 * kAim60, logic::kSceneMovie).empty());
+    CHECK(!dips.open());
+    // 20 fps there is.
+    CHECK(feed(dips, frame, 120, 50.0, 2.0 * kAim60, logic::kSceneMovie).empty());
+    CHECK(dips.open());
+    const std::optional<logic::Dip> dip = dips.finish();
+    CHECK(dip.has_value());
+    CHECK_EQ(dip->scene, logic::kSceneMovie);
+    CHECK(dip->aimMs > 33.0 && dip->aimMs < 34.0);
+    CHECK(logic::dipText(*dip).find("(30 fps)") != std::string::npos);
+}
+
+TEST(watchdog_dip_names_every_scene_it_took_in)
+{
+    logic::DipDetector dips;
+    uint64_t frame = 0u;
+    feed(dips, frame, 60, 16.7, kAim60, logic::kModeBattle);
+    feed(dips, frame, 150, 40.0, kAim60, logic::kSceneAbility);
+    feed(dips, frame, 40, 40.0, kAim60, logic::kModeBattle);
+    const std::optional<logic::Dip> dip = dips.finish();
+    CHECK(dip.has_value());
+    CHECK_EQ(dip->scene, logic::kSceneAbility);
+    CHECK_EQ(dip->others.size(), size_t{1});
+    CHECK_EQ(logic::dipScenes(*dip), std::string("an ability or special attack in battle; it also took in a battle"));
+}
+
+TEST(watchdog_dip_odd_frames_are_left_out)
+{
+    logic::DipDetector dips;
+    uint64_t frame = 0u;
+    CHECK(!dips.push(frame++, -1.0, kAim60, logic::kModeField));
+    CHECK(!dips.push(frame++, 0.0, kAim60, logic::kModeField));
+    CHECK(!dips.push(frame++, std::nan(""), kAim60, logic::kModeField));
+    CHECK(!dips.push(frame++, 16.7, 0.0, logic::kModeField));
+    CHECK(dips.recentMs() == 0.0);
+}
+
+TEST(watchdog_scene_of_a_frame)
+{
+    CHECK_EQ(logic::sceneOf(logic::kModeBattle, true, true, true), logic::kSceneMovie);
+    CHECK_EQ(logic::sceneOf(logic::kModeBattle, false, true, true), logic::kSceneAbility);
+    CHECK_EQ(logic::sceneOf(logic::kModeField, false, false, true), logic::kSceneStory);
+    CHECK_EQ(logic::sceneOf(logic::kModeField, false, false, false), logic::kModeField);
+    CHECK_EQ(logic::sceneText(logic::kModeMainMenu), std::string("the main menu"));
+    CHECK_EQ(logic::sceneText(19), std::string("game screen 19"));
+    CHECK_EQ(logic::fpsText(16.683), std::string("60 fps"));
+    CHECK_EQ(logic::fpsText(0.0), std::string("0 fps"));
+}
