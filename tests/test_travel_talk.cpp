@@ -66,12 +66,12 @@ bool saysGoBack(const char *text)
 // words.
 TEST(travel_talk_never_lets_more_through)
 {
-    for (int bits = 0; bits < 32; ++bits)
+    for (int bits = 0; bits < 64; ++bits)
     {
-        const talk::Facts facts{(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0,
-                                (bits & 16) != 0};
+        const talk::Facts facts{(bits & 1) != 0,  (bits & 2) != 0,  (bits & 4) != 0,
+                                (bits & 8) != 0,  (bits & 16) != 0, (bits & 32) != 0};
         const bool before = !facts.courseSet && !facts.storyMoved; // the guard before reasons
-        const bool goes = before && !facts.teleportLocked;
+        const bool goes = before && !facts.teleportLocked && !facts.goalPlanet;
         CHECK_EQ(talk::holdFor(facts) == Hold::None, goes);
     }
 }
@@ -90,8 +90,11 @@ TEST(travel_talk_reasons)
     CHECK_EQ(talk::holdFor({true, true, false, true, false}), Hold::StayHere);
     // A step that stays on its planet: stay, not the helm.
     CHECK_EQ(talk::holdFor({false, true, false, false, true}), Hold::StayHere);
-    // ...but it never holds Travel by itself.
+    // ...but it never holds Travel by itself (the planet not known for sure)...
     CHECK_EQ(talk::holdFor({false, false, false, false, true}), Hold::None);
+    // ...only on the very planet of the goal, the helm visited or not.
+    CHECK_EQ(talk::holdFor({false, false, false, false, true, true}), Hold::StayHere);
+    CHECK_EQ(talk::holdFor({true, false, false, false, true, true}), Hold::CourseSet);
     // ...and the course set still comes first.
     CHECK_EQ(talk::holdFor({true, true, false, false, true}), Hold::CourseSet);
     CHECK(talk::tableFor(Hold::None).count == 0u);
@@ -647,4 +650,44 @@ TEST(travel_talk_every_planet_goal_has_its_planet)
         else
             CHECK_EQ(place.planet, talk::planet::kUnknown);
     }
+}
+
+// Dah, 2026-12-13: after the helm, he went to the planet where the quest takes place and
+// Travel let him go without a word. On the goal's very planet Travel now stays, helm
+// visited or not, with the step's own words; on any other planet, after the helm, it goes.
+TEST(travel_talk_goal_planet_holds_after_the_helm)
+{
+    namespace planet = talk::planet;
+    const talk::Moment drigellum{12, 20};
+    talk::Facts afterHelm; // nothing moved since the helm
+    afterHelm.storyHere = talk::staysHere(drigellum, false, planet::kMariglenn);
+    afterHelm.goalPlanet = talk::onGoalPlanet(drigellum, false, planet::kMariglenn);
+    CHECK(afterHelm.goalPlanet);
+    CHECK_EQ(talk::holdFor(afterHelm), Hold::StayHere);
+    const talk::Moment said = talk::wordsAt(Hold::StayHere, talk::goalFrom(drigellum, planet::kMariglenn), drigellum);
+    const talk::Line *deego = talk::lineFor(talk::tableFor(Hold::StayHere), "Deego", said.chapter, said.step, false, false);
+    CHECK(deego != nullptr && deego->chapter == 12 && std::strstr(deego->text, "Drigellum") != nullptr);
+
+    // Another planet, after the helm: Travel goes.
+    for (const int on : {planet::kRosa, planet::kVedan, planet::kJuraika})
+    {
+        talk::Facts elsewhere;
+        elsewhere.storyHere = talk::staysHere(drigellum, false, on);
+        elsewhere.goalPlanet = talk::onGoalPlanet(drigellum, false, on);
+        CHECK(!elsewhere.goalPlanet);
+        CHECK_EQ(talk::holdFor(elsewhere), Hold::None);
+    }
+    // Aboard, a planet not read, or a goal not on a planet: never held by this alone.
+    CHECK(!talk::onGoalPlanet(drigellum, true, planet::kMariglenn));
+    CHECK(!talk::onGoalPlanet(drigellum, false, planet::kUnknown));
+    CHECK(talk::staysHere(drigellum, false, planet::kUnknown)); // its words, as before
+    CHECK(!talk::onGoalPlanet({6, 30}, false, planet::kVedan)); // the ship next
+    CHECK(!talk::onGoalPlanet({8, 0}, false, planet::kRosa));   // not known
+    // Every planet goal holds only on its own planet.
+    for (const talk::Place &place : talk::kStoryPlaces)
+        for (int on = planet::kRosa; on <= planet::kMariglenn; ++on)
+        {
+            const talk::Moment at{place.chapter, place.first};
+            CHECK_EQ(talk::onGoalPlanet(at, false, on), place.goal == Goal::Here && place.planet == on);
+        }
 }
