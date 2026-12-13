@@ -70,6 +70,25 @@ constexpr int kLoadingHeight = 64;
 // FNV-1a of the cross's 400 indices as loaded, row by row: drawn over only
 // when it is that one.
 constexpr uint64_t kLoadingCrossHash = 0x7B28227F944320B0ull;
+// The transporter's Exchange Points draws "Press X button" from pictures of their
+// own, registered with NameTableRegisterImArchive like Loading_01: tp_rslt_1 (256x64,
+// the whole line) and tp_rslt_0 (256x256, a sheet with the same cross among the
+// screen's icons). Their cross is the loading screen's 20x20 circle (its corner
+// measured from the user's pictures of them, 2026-12-13). Its indices were never
+// hashed, so a cross is redrawn only when its centre is the cross's blue and its
+// circle grey (crossLooksRight).
+struct CrossPicture
+{
+    const char *name;
+    int width, height;
+    int crossX, crossY;
+};
+constexpr CrossPicture kCrossPictures[] = {
+    {"tp_rslt_1", 256, 64, 104, 6},
+    {"tp_rslt_0", 256, 256, 1, 85},
+};
+// The end of the PS2's 32 MB: no archive reaches past it.
+constexpr uint32_t kRdramEnd = 0x02000000u;
 // What the larger version takes (loadingPalette, loadingCrossCell), for the
 // renderer's thread and sharp_letters.cpp's.
 std::atomic<uint64_t> g_loadingPalette{0u};
@@ -631,32 +650,28 @@ bool loadingPicture(uint8_t *rdram, uint32_t archive, Picture &out)
     return false;
 }
 
-// The loading screen's pictures, before they are registered: its cross as
-// the button bound to Cross shows.
-void drawLoadingCross(uint8_t *rdram, uint32_t archive)
+// The cross's 20x20 circle at (crossX, crossY) of a picture `width` by `height`, its
+// indices row by row.
+using CrossCell = uint8_t[kLoadingCross][kLoadingCross];
+uint64_t readCross(const Picture &pic, int width, int crossX, int crossY, CrossCell &cell)
 {
-    g_loadingPalette.store(0u, std::memory_order_relaxed);
-    const Glyph glyph = glyphAt(g_wanted.load(std::memory_order_relaxed), 0);
-    Picture pic;
-    if (!faceGlyph(glyph) || !loadingPicture(rdram, archive, pic))
-    {
-        return;
-    }
-    uint8_t cell[kLoadingCross][kLoadingCross];
     uint64_t hash = 0xCBF29CE484222325ull;
     for (int y = 0; y < kLoadingCross; ++y)
     {
         for (int x = 0; x < kLoadingCross; ++x)
         {
-            cell[y][x] = pic.pixels[swizzled(kLoadingCrossX + x, kLoadingCrossY + y, kLoadingWidth)];
+            cell[y][x] = pic.pixels[swizzled(crossX + x, crossY + y, width)];
             hash = (hash ^ cell[y][x]) * 0x100000001B3ull;
         }
     }
-    if (hash != kLoadingCrossHash)
-    {
-        std::fprintf(stderr, "[buttons] the loading screen's cross is not the one expected, left as it is\n");
-        return;
-    }
+    return hash;
+}
+
+// The circle emptied and the button bound to Cross drawn in it, as the face buttons
+// in gaiji2.img are, its letter in a colour of the picture's own (one no pixel uses,
+// set to the letter's).
+void drawCross(const Picture &pic, int width, int height, int crossX, int crossY, Glyph glyph, CrossCell &cell)
+{
     const auto distance = [](int x, int y) { return std::hypot(x - 9.5, y - 9.5); };
     std::map<uint8_t, int> counts;
     for (int y = 0; y < kLoadingCross; ++y)
@@ -687,17 +702,37 @@ void drawLoadingCross(uint8_t *rdram, uint32_t archive)
         {
             for (int x = 0; x < kLoadingCross; ++x)
             {
-                pic.pixels[swizzled(kLoadingCrossX + x, kLoadingCrossY + y, kLoadingWidth)] = cell[y][x];
+                pic.pixels[swizzled(crossX + x, crossY + y, width)] = cell[y][x];
             }
         }
     };
-    // Its 256 colours are all in use, the cross's blues by the cross alone:
-    // emptied, one of them takes the letter's colour.
+    // Loading_01's 256 colours are all in use, the cross's blues by the cross
+    // alone: emptied, one of them takes the letter's colour.
     put();
-    const uint8_t colour = exact(pic, kLoadingWidth * kLoadingHeight, art::faceColour(glyph), fill);
+    const uint8_t colour = exact(pic, uint32_t(width * height), art::faceColour(glyph), fill);
     const Bitmap letter = art::faceLetter(glyph);
     stamp(cell, letter, art::faceLetterX(letter) - 1, art::kFaceLetterY - 1, colour, nearest(pic, art::kLetterEdge));
     put();
+}
+
+// The loading screen's pictures, before they are registered: its cross as
+// the button bound to Cross shows.
+void drawLoadingCross(uint8_t *rdram, uint32_t archive)
+{
+    g_loadingPalette.store(0u, std::memory_order_relaxed);
+    const Glyph glyph = glyphAt(g_wanted.load(std::memory_order_relaxed), 0);
+    Picture pic;
+    if (!faceGlyph(glyph) || !loadingPicture(rdram, archive, pic))
+    {
+        return;
+    }
+    CrossCell cell;
+    if (readCross(pic, kLoadingWidth, kLoadingCrossX, kLoadingCrossY, cell) != kLoadingCrossHash)
+    {
+        std::fprintf(stderr, "[buttons] the loading screen's cross is not the one expected, left as it is\n");
+        return;
+    }
+    drawCross(pic, kLoadingWidth, kLoadingHeight, kLoadingCrossX, kLoadingCrossY, glyph, cell);
     // For the larger version: the special characters' Cross cell with the
     // same button (the face the text's buttons are drawn from), and the
     // palette it goes with.
@@ -739,11 +774,87 @@ void drawLoadingCross(uint8_t *rdram, uint32_t archive)
     g_loadingPalette.store(palette, std::memory_order_relaxed);
 }
 
+// A colour of the picture: its CLUT entry's red, green and blue.
+const uint8_t *colourOf(const Picture &pic, uint8_t index)
+{
+    return pic.clut + clutEntry(index) * 4;
+}
+
+// The circle as the PlayStation's cross draws it: blue at its centre (the X's
+// crossing), grey a little in from its top (the circle's face).
+bool crossLooksRight(const Picture &pic, const CrossCell &cell)
+{
+    const uint8_t *centre = colourOf(pic, cell[9][9]);
+    const uint8_t *face = colourOf(pic, cell[4][9]);
+    const bool blue = centre[2] > centre[0] + 50 && centre[2] > centre[1] + 30;
+    const bool grey = std::abs(face[0] - face[1]) < 24 && std::abs(face[1] - face[2]) < 24 && face[0] > 30 &&
+                      face[0] < 160;
+    return blue && grey;
+}
+
+// Exchange Points' pictures with a cross (kCrossPictures), before they are
+// registered: each cross as the button bound to Cross shows.
+void drawArchiveCrosses(uint8_t *rdram, uint32_t archive)
+{
+    const Glyph glyph = glyphAt(g_wanted.load(std::memory_order_relaxed), 0);
+    const uint8_t *im3 = getConstMemPtr(rdram, archive);
+    if (!faceGlyph(glyph) || !im3 || archive == 0u || archive + 0x10u > kRdramEnd ||
+        std::memcmp(im3, "IM3", 4) != 0)
+    {
+        return;
+    }
+    static const bool log = std::getenv("RG_ARCHIVE_LOG") != nullptr;
+    const uint32_t size = kRdramEnd - archive;
+    uint32_t count = 0u;
+    std::memcpy(&count, im3 + 8, 4);
+    for (uint32_t i = 0; i < count && i < 1024u && 0x10u + (i + 1u) * 0x40u <= size; ++i)
+    {
+        const uint8_t *entry = im3 + 0x10u + i * 0x40u;
+        if (log)
+        {
+            char name[0x21] = {};
+            std::memcpy(name, entry, 0x20);
+            std::printf("[buttons] archive %08X picture %s\n", archive, name);
+        }
+        for (const CrossPicture &wanted : kCrossPictures)
+        {
+            if (std::strncmp(reinterpret_cast<const char *>(entry), wanted.name, 0x20) != 0)
+            {
+                continue;
+            }
+            uint32_t offset = 0u;
+            std::memcpy(&offset, entry + 0x24, 4);
+            Picture pic;
+            if (offset >= size ||
+                !tim2Picture(rdram, archive + offset, wanted.width, wanted.height, size - offset, pic))
+            {
+                std::fprintf(stderr, "[buttons] %s is not the picture expected, left as it is\n", wanted.name);
+                continue;
+            }
+            CrossCell cell;
+            const uint64_t hash = readCross(pic, wanted.width, wanted.crossX, wanted.crossY, cell);
+            if (!crossLooksRight(pic, cell))
+            {
+                std::fprintf(stderr, "[buttons] %s's cross is not where expected (%016llX), left as it is\n",
+                             wanted.name, static_cast<unsigned long long>(hash));
+                continue;
+            }
+            drawCross(pic, wanted.width, wanted.height, wanted.crossX, wanted.crossY, glyph, cell);
+            std::printf("[buttons] %s's cross redrawn (it was %016llX)\n", wanted.name,
+                        static_cast<unsigned long long>(hash));
+        }
+    }
+}
+
 void nameTableRegisterImArchive(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (getRegU32(ctx, 31) == kLoadingArchiveReturn)
     {
         drawLoadingCross(rdram, getRegU32(ctx, 5));
+    }
+    else
+    {
+        drawArchiveCrosses(rdram, getRegU32(ctx, 5));
     }
     g_registerArchiveOriginal(rdram, ctx, runtime);
 }
