@@ -10,8 +10,9 @@ class PS2Runtime;
 // SavePointAreaCompleteCheck (0x3EC7E0, from TaskStepFuncPoint as a transporter is stepped
 // on) answers yes once, the step that completes the planet, and sets its flag (460 to 466
 // by planet, SavePointAreaCompleteFlagId). On that yes the party is paid kReward zehn
-// (its money, a 64-bit count at party+0x160, held to the game's limit at 0x4659E0), and a
-// line says so; the maps show the area's people and orb people too (planetComplete).
+// (its money, a 64-bit count at party+0x160, held to the game's limit at 0x4659E0); the maps
+// show the area's people and orb people too (planetComplete). The game's own message that
+// follows (chests on the map) is replaced by one telling both, in its message box.
 namespace rg::transporterreward
 {
 
