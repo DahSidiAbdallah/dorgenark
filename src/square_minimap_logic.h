@@ -60,6 +60,63 @@ inline int32_t orbsLeft(const uint8_t *rdram, const uint8_t *person)
     return flags;
 }
 
+// What became of one of a person's four orbs (`orb` 0 for 0x2 up to 3 for 0x10), for the
+// "[orbs]" log line (Dah, 2026-12-13: which orb people were done, can be done now, or wait):
+// given (its save flag on), offered now (the record's orb bit, which the game sets only
+// while the orb can be had), waiting (a given flag but neither: not yet, not any more, or an
+// earlier step first), or none (no given flag: the person has no such orb).
+enum class OrbState : uint8_t
+{
+    None,
+    Given,
+    Offered,
+    Waiting,
+};
+
+inline int16_t orbGivenFlag(const uint8_t *person, int orb)
+{
+    int16_t id = -1;
+    std::memcpy(&id, person + kOrbGivenFlags + static_cast<uint32_t>(orb) * 2u, sizeof(id));
+    return id;
+}
+
+inline OrbState orbState(const uint8_t *rdram, const uint8_t *person, int orb)
+{
+    if (orb < 0 || orb > 3)
+        return OrbState::None;
+    const int16_t id = orbGivenFlag(person, orb);
+    if (id <= 0 || id >= 0x800)
+        return OrbState::None;
+    if (saveFlag(rdram, id))
+        return OrbState::Given;
+    int32_t flags = 0;
+    std::memcpy(&flags, person + kPersonFlags, sizeof(flags));
+    return (flags & (2 << orb)) ? OrbState::Offered : OrbState::Waiting;
+}
+
+// A person's orbs in words, "blue, Info Edge memo (flag 71A): offered now; ...", or empty
+// when they have none. Each orb's flag id is kept so a line can be checked later.
+inline std::string orbReport(const uint8_t *rdram, const uint8_t *person)
+{
+    static const char *const kNames[] = {"orange, Factory blueprint", "blue, Info Edge memo", "green", "pink"};
+    static const char *const kStates[] = {"", "given", "offered now", "not offered now"};
+    constexpr char kDigits[] = "0123456789ABCDEF";
+    std::string text;
+    for (int orb = 0; orb < 4; ++orb)
+    {
+        const OrbState state = orbState(rdram, person, orb);
+        if (state == OrbState::None)
+            continue;
+        std::string flag;
+        for (unsigned id = static_cast<unsigned>(orbGivenFlag(person, orb)); id != 0u || flag.empty(); id >>= 4)
+            flag.insert(flag.begin(), kDigits[id & 15u]);
+        if (!text.empty())
+            text += "; ";
+        text += std::string(kNames[orb]) + " (flag " + flag + "): " + kStates[static_cast<int>(state)];
+    }
+    return text;
+}
+
 // The orb's colour, as NpcObjDrawIcons picks it (the last bit wins).
 inline bool orbColour(int32_t flags, uint32_t (&rgb)[3])
 {

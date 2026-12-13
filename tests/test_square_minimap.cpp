@@ -100,6 +100,41 @@ TEST(minimap_given_orb_leaves_the_maps)
     CHECK_EQ(logic::orbsLeft(ram.data(), person), 0x1);
 }
 
+TEST(minimap_orb_report_states)
+{
+    FakeRam ram;
+    // Orange offered now, blue waiting (flag but no orb bit), green none (no flag), pink
+    // waiting until its flag is set.
+    makePerson(ram, 0x1 | 0x2, {0x5A7, 0x71A, 0, 0x123});
+    ram.put<uint32_t>(0x004B8B30u + 0x10u, kSave);
+    const uint8_t *person = ram.data() + kPerson;
+    CHECK(logic::orbState(ram.data(), person, 0) == logic::OrbState::Offered);
+    CHECK(logic::orbState(ram.data(), person, 1) == logic::OrbState::Waiting);
+    CHECK(logic::orbState(ram.data(), person, 2) == logic::OrbState::None);
+    CHECK(logic::orbState(ram.data(), person, 3) == logic::OrbState::Waiting);
+    CHECK(logic::orbState(ram.data(), person, 4) == logic::OrbState::None);
+
+    setSaveFlag(ram, 0x5A7); // the orange orb given: given wins over the record's bit
+    setSaveFlag(ram, 0x123);
+    CHECK(logic::orbState(ram.data(), person, 0) == logic::OrbState::Given);
+    CHECK(logic::orbState(ram.data(), person, 3) == logic::OrbState::Given);
+    CHECK_EQ(logic::orbReport(ram.data(), person), std::string("orange, Factory blueprint (flag 5A7): given; "
+                                                               "blue, Info Edge memo (flag 71A): not offered now; "
+                                                               "pink (flag 123): given"));
+}
+
+TEST(minimap_orb_report_empty_without_orbs)
+{
+    FakeRam ram;
+    makePerson(ram, 0x1, {-1, 0, -1, 0x800}); // no flag in range: no orb
+    ram.put<uint32_t>(0x004B8B30u + 0x10u, kSave);
+    CHECK(logic::orbReport(ram.data(), ram.data() + kPerson).empty());
+    // No save loaded: an orb bit still reads as offered, never as given.
+    FakeRam none;
+    makePerson(none, 0x4, {0, 0x71A, 0, 0});
+    CHECK_EQ(logic::orbReport(none.data(), none.data() + kPerson), std::string("blue, Info Edge memo (flag 71A): offered now"));
+}
+
 TEST(minimap_orb_without_given_flag_stays)
 {
     FakeRam ram;
