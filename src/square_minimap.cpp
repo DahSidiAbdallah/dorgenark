@@ -843,11 +843,14 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         if (chest == 0u || chest + kMarkChestBytes > PS2_RAM_SIZE)
             continue;
         const uint32_t conditions = guestWord(rdram, chest + 0x3Cu) & 0x1FFFFFFFu;
-        if (conditions != 0u && (rdram[conditions + 0xAu] & 1u) == 0u && (guestWord(rdram, chest + 0x40u) & 2u) != 0u)
+        if (conditions != 0u && conditions + 0xBu <= PS2_RAM_SIZE && (rdram[conditions + 0xAu] & 1u) == 0u &&
+            (guestWord(rdram, chest + 0x40u) & 2u) != 0u)
             keep(true, chest, 0x14u);
     }
-    // Nothing at all: the district is still loading.
-    if (taken.empty())
+    // Nothing at all: the district is still loading. But not when the quarry list is this
+    // district's: a district with no people, orbs or chests left (a looted dungeon) still has
+    // its "?" circles to keep, and its beaten quarries' circles to drop.
+    if (taken.empty() && rg::fasttravel::bountyArea() != area)
         return;
     std::vector<Mark> before;
     for (auto it = g_marks.begin(); it != g_marks.end();)
@@ -900,8 +903,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         if (before.size() != taken.size())
             std::fprintf(stderr, "[minimap] area %d: %zu people and chests remembered\n", area, taken.size());
     }
-    if (g_marks.size() + taken.size() <= kMarksMax)
-        g_marks.insert(g_marks.end(), taken.begin(), taken.end());
+    logic::addMarks(g_marks, taken, kMarksMax);
 }
 
 // MapFindBlockIdAtPos (a0 the map, a1 the place; the people pass's call returns to
@@ -1208,6 +1210,8 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (own != 0u)
         {
             g_passPeople.push_back(own);
+            // Drawn from the game's own list: its remembered copy (nextMark) is not drawn too.
+            g_passLive.push_back(own);
         }
         else if (const uint32_t orb = g_revealDone || g_markNext[0] != 0u || g_revealNext != 0u || g_bountyNext != 0u ? 0u : nextOrbPerson(rdram))
         {
@@ -1800,7 +1804,8 @@ std::vector<Stair> findStairs(const std::vector<CollTri> &tris)
 void loadStairs(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t block)
 {
     static int wait = 0;
-    if (block == 0u || block == g_stairsBlock || ++wait % 30 != 0)
+    // The stairs are not shown: no collision walk and no guest memory for them.
+    if (!g_stairsShown.load(std::memory_order_relaxed) || block == 0u || block == g_stairsBlock || ++wait % 30 != 0)
         return;
     if (g_collBuffer == 0u)
         g_collBuffer = runtime->guestMalloc(kTrisPerCall * kTriBytes + 64u, 16u);

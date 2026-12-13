@@ -219,7 +219,9 @@ bool lockOn(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int32_t id)
 void modelSetPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t vec = getRegU32(ctx, 5) & 0x1FFFFFFFu;
-    if (getRegU32(ctx, 31) == kMarkerPlaceReturn && g_reticle.load(std::memory_order_relaxed) &&
+    // Hidden only when the new reticle is drawn in its place (as slotDraw): a target the
+    // reticle can't place keeps the game's own marker.
+    if (getRegU32(ctx, 31) == kMarkerPlaceReturn && g_reticle.load(std::memory_order_relaxed) && g_reticleKnown &&
         lockedId(rdram) >= 0 && vec != 0u && vec + 8u <= PS2_RAM_SIZE)
     {
         float y = 0.0f;

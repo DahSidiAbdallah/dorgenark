@@ -291,6 +291,8 @@ void stamp(uint8_t *rdram)
     }
 }
 
+bool loadIcon(PS2Runtime &runtime);
+
 // a0 and on as the field's update is called. Our calls return here too.
 void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -364,12 +366,20 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             entered = true;
         }
         g_wasOn = on;
+        // No save on the card when the game started: its icon is looked for again, so the
+        // first manual save is enough (no restart needed).
+        if ((entered || g_testNow) && g_iconInfo == 0u && g_heap != 0u && runtime != nullptr && loadIcon(*runtime))
+        {
+            std::fprintf(stderr, "[rg] autosave: save icon found, transporters save\n");
+        }
         if (!(entered || g_testNow) || !g_enabled.load(std::memory_order_relaxed) || g_iconInfo == 0u || g_heap == 0u)
         {
             g_field(rdram, ctx, runtime);
             return;
         }
         g_testNow = false;
+        // Not saved until the result says so: a stage that never finishes isn't a save.
+        g_status = 1u;
         g_lastSave = now;
         g_savedOnce = true;
         g_creating = false;
@@ -583,10 +593,14 @@ void install(PS2Runtime &runtime)
     g_manager = runtime.guestCalloc(1, kManagerBytes, 64u);
     g_stack = runtime.guestCalloc(1, kStackObjectBytes, 64u);
     g_heap = kHeapPlace;
-    if (g_manager == 0u || g_stack == 0u || g_heap == 0u || !loadIcon(runtime))
+    if (g_manager == 0u || g_stack == 0u || g_heap == 0u)
     {
         g_heap = 0u;
-        std::fprintf(stderr, "[rg] autosave: no room or no save icon, transporters don't save\n");
+        std::fprintf(stderr, "[rg] autosave: no room, transporters don't save\n");
+    }
+    else if (!loadIcon(runtime))
+    {
+        std::fprintf(stderr, "[rg] autosave: no save on the card yet, transporters save after the first one\n");
     }
     g_packet = runtime.guestCalloc(1, kPacketBytes, 64u);
     if (const char *value = std::getenv("RG_AUTOSAVE_NOW"))

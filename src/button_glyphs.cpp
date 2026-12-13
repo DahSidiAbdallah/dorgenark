@@ -756,6 +756,8 @@ bool crossLooksRight(const Picture &pic, const CrossCell &cell)
 void drawArchiveCrosses(uint8_t *rdram, uint32_t archive)
 {
     const Glyph glyph = glyphAt(g_wanted.load(std::memory_order_relaxed), 0);
+    // An uncached or kernel-segment pointer is the same memory (as art_fixes takes it).
+    archive &= 0x1FFFFFFFu;
     const uint8_t *im3 = getConstMemPtr(rdram, archive);
     if (!faceGlyph(glyph) || !im3 || archive == 0u || archive + 0x10u > kRdramEnd ||
         std::memcmp(im3, "IM3", 4) != 0)
