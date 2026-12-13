@@ -20,6 +20,7 @@ add_executable(rg_tests
     test_main.cpp
     test_bounty.cpp
     test_button_glyphs.cpp
+    test_lip_sync.cpp
     test_revelation_storage.cpp
     test_square_minimap.cpp
     test_transporter_reward.cpp

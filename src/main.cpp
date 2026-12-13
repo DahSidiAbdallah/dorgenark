@@ -29,6 +29,7 @@
 #include "graphics.h"
 #include "movie_audio.h"
 #include "libc_rand.h"
+#include "lip_sync.h"
 #include "loading_screen.h"
 #include "art_fixes.h"
 #include "battle_rates.h"
@@ -290,6 +291,7 @@ int run(int argc, char **argv)
         std::fprintf(stderr, "[rg] the IOP heap's frees are not in the function table\n");
     }
     rg::voicelanguage::install(runtime);
+    rg::lipsync::install(runtime);
     rg::letters::install(runtime);
     rg::dcbalance::install(runtime);
     rg::textlanguage::install(runtime);

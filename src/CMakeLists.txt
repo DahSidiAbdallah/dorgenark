@@ -115,6 +115,7 @@ add_executable(roguegalaxy
     battle_hints.cpp
     gun_reload.cpp
     landing_marker.cpp
+    lip_sync.cpp
     travel_window.cpp
     revelation_storage.cpp
     alchemax_preview.cpp
