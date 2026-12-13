@@ -10,6 +10,7 @@
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
+#include "transporter_reward_logic.h"
 
 namespace rg::transporterreward
 {
@@ -17,14 +18,14 @@ namespace
 {
 
 constexpr uint32_t kCompleteCheck = 0x003EC7E0u;
-constexpr uint32_t kGameData = 0x004B8B30u;
-constexpr uint32_t kGameDataState = 0x10u;
-constexpr uint32_t kGameDataParty = 0x18u;
-constexpr uint32_t kPartyPlanet = 0x4u;
-constexpr uint32_t kPartyMoney = 0x160u;
-constexpr uint32_t kMoneyLimit = 0x004659E0u;
-constexpr uint32_t kStateFlags = 0x28u;
-constexpr int64_t kReward = 50000;
+// The sums, the flags and the words: transporter_reward_logic.h, where tests/ runs them.
+static_assert(logic::kRamSize == PS2_RAM_SIZE, "transporter_reward_logic.h's memory size is the framework's");
+using logic::kGameData;
+using logic::kGameDataParty;
+using logic::kMoneyLimit;
+using logic::kPartyMoney;
+using logic::kReward;
+using logic::read;
 
 // The game's own word on it: TaskStepFuncPoint, on the check's yes, asks for a warp
 // (GameReqPushWarp, 0x352) whose MapWarpModeUpdate phase 12 calls MesShowMsgByIndex
@@ -36,9 +37,7 @@ constexpr uint32_t kMesShowByIndex = 0x00278FD0u;
 constexpr uint32_t kMesShowText = 0x00278E90u;
 constexpr int32_t kCompleteMessage = 5;
 constexpr uint32_t kTextBytes = 256u;
-// At most 48 letters a line, as wide as the game's own line.
-constexpr const char *kRewardText = "All transporters found! You got 50,000 Zehn.\n"
-                                    "People and orbs now show on this planet's maps.";
+using logic::kRewardText;
 
 PS2Runtime::RecompiledFunction g_completeCheck = nullptr;
 PS2Runtime::RecompiledFunction g_mesShowByIndex = nullptr;
@@ -49,59 +48,6 @@ bool g_paid = false;
 void setRegister(R5900Context *ctx, int reg, uint32_t value)
 {
     ctx->r[reg] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(value)));
-}
-
-template <typename T> bool read(const uint8_t *rdram, uint32_t address, T &out)
-{
-    address &= 0x1FFFFFFFu;
-    if (address == 0u || address + sizeof(T) > PS2_RAM_SIZE)
-    {
-        return false;
-    }
-    std::memcpy(&out, rdram + address, sizeof(T));
-    return true;
-}
-
-// SavePointAreaCompleteFlagId's table.
-int flagOf(int planet)
-{
-    switch (planet)
-    {
-    case 2:
-        return 460;
-    case 3:
-        return 461;
-    case 4:
-        return 462;
-    case 5:
-        return 463;
-    case 6:
-        return 464;
-    case 7:
-        return 465;
-    case 21:
-        return 466;
-    default:
-        return -1;
-    }
-}
-
-bool complete(const uint8_t *rdram)
-{
-    uint32_t party = 0u, state = 0u;
-    int16_t planet = 0;
-    if (!read(rdram, kGameData + kGameDataParty, party) || !read(rdram, kGameData + kGameDataState, state) ||
-        !read(rdram, party + kPartyPlanet, planet))
-    {
-        return false;
-    }
-    const int flag = flagOf(planet);
-    uint64_t word = 0u;
-    if (flag < 0 || !read(rdram, state + kStateFlags + uint32_t(flag >> 6) * 8u, word))
-    {
-        return false;
-    }
-    return (word >> (flag & 0x3F)) & 1u;
 }
 
 void afterCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *, uint32_t)
@@ -117,11 +63,7 @@ void afterCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *, uint32_t)
     {
         return;
     }
-    if (limit <= 0)
-    {
-        limit = 99999999;
-    }
-    money = std::min(money + kReward, std::max(money, limit));
+    money = logic::paid(money, limit);
     std::memcpy(rdram + ((party + kPartyMoney) & 0x1FFFFFFFu), &money, sizeof(money));
     g_paid = true;
     std::fprintf(stderr, "[rg] transporters complete here: %lld zehn paid\n", static_cast<long long>(kReward));
@@ -178,7 +120,7 @@ void install(PS2Runtime &runtime)
 bool planetComplete(const uint8_t *rdram)
 {
     static const bool force = std::getenv("RG_PLANET_COMPLETE_FORCE") != nullptr;
-    return force || complete(rdram);
+    return force || logic::complete(rdram);
 }
 
 } // namespace rg::transporterreward

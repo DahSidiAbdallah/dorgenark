@@ -25,6 +25,7 @@
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
+#include "square_minimap_logic.h"
 #include "transporter_reward.h"
 #include "widescreen.h"
 
@@ -598,69 +599,13 @@ void giveBack(uint8_t *rdram)
     }
 }
 
-// The orb's colour, as NpcObjDrawIcons picks it (the last bit wins).
-bool orbColour(int32_t flags, uint32_t (&rgb)[3])
-{
-    struct Orb
-    {
-        int32_t bit;
-        uint32_t r, g, b;
-    };
-    // Orange (Factory blueprints) the field's orb orange: the colour multiplies the
-    // icon's light texels at about twice its value, so 0x58 green came out a yellow
-    // orange and 0x2C a red (Dah, 2026-12-11) on the white ball; on the shaded one, whose
-    // texels are about 2/3, 0x60 is the field's orb, about (240, 150, 30). The blue keeps
-    // clear of the map's lavender in every shade (gs_draw.frag, mapLavender).
-    constexpr Orb kOrbs[] = {{0x2, 0xFF, 0x60, 0x10}, {0x4, 0x3C, 0x70, 0xFF}, {0x8, 0x60, 0xF0, 0x60},
-                             {0x10, 0xF0, 0x50, 0xF0}};
-    bool any = false;
-    for (const Orb &orb : kOrbs)
-    {
-        if (flags & orb.bit)
-        {
-            rgb[0] = orb.r;
-            rgb[1] = orb.g;
-            rgb[2] = orb.b;
-            any = true;
-        }
-    }
-    return any;
-}
-
-// Whether one of the save's own flags is on: StateFlagTest (0x3CCD70), the bits from the
-// save's +0x28, below 0x800. Off while there is no save.
-bool saveFlag(const uint8_t *rdram, int32_t id)
-{
-    uint32_t save = 0u;
-    std::memcpy(&save, rdram + 0x004B8B30u + 0x10u, sizeof(save));
-    save &= 0x1FFFFFFFu;
-    if (save == 0u || save + 0x128u > PS2_RAM_SIZE || id <= 0 || id >= 0x800)
-        return false;
-    return (rdram[save + 0x28u + (static_cast<uint32_t>(id) >> 3)] >> (id & 7) & 1) != 0;
-}
-
-// A person's flags (+0x48) with only the orbs they can still give (Dah, 2026-12-12: hidden
-// on every map until the orb is there to be had, and off every map once they are talked
-// to; the orb over their head stays, as the game draws it). The record's own orb bits say
-// the orb is there: NpcDataRefreshConds (0x3EB930) clears them and sets one only while it
-// can be had. The flag in the record beside each orb (+0x1C for bit 0x2, the Factory's
-// blueprints; +0x1E for 0x4, the Info Edge's memos; +0x20 and +0x22 for the other two) is
-// set in the save once that orb is given, so such an orb is taken off here, as commit
-// fb3c9ec did (Dah: the people he had talked to left the maps with it). The "[orb]" log
-// line gives each person's four flags, to check one that stays.
-int32_t orbsLeft(const uint8_t *rdram, const uint8_t *person)
-{
-    int32_t flags = 0;
-    std::memcpy(&flags, person + kPersonFlags, sizeof(flags));
-    for (int orb = 0; orb < 4; ++orb)
-    {
-        int16_t id = -1;
-        std::memcpy(&id, person + 0x1Cu + orb * 2, sizeof(id));
-        if (saveFlag(rdram, id))
-            flags &= ~(2 << orb);
-    }
-    return flags;
-}
+// The orbs: which a person can still give (the save's flags), in which colour, in
+// square_minimap_logic.h, where tests/ runs them. The "[orb]" log line gives each person's
+// four given-flags, to check one that stays.
+static_assert(logic::kRamSize == PS2_RAM_SIZE, "square_minimap_logic.h's memory size is the framework's");
+static_assert(logic::kPersonFlags == kPersonFlags, "the person's orb bits");
+using logic::orbColour;
+using logic::orbsLeft;
 
 // The people with an orb left the world draws (NpcObjDrawIcons looks each one's record up
 // with NpcInfoGet, 0x41C2A0, returning to 0x2FBB8C, orb or not), kept a few seconds after the last
@@ -761,15 +706,9 @@ constexpr uint32_t kMapNameBytes = 0x22u;     // of a minimap entry's name, at i
 constexpr uint32_t kGameDataAt = 0x004B8B30u, kMapMgrAt = 0x004B8C70u;
 constexpr uint32_t kChestView = 0x00426D70u;  // TreasureBoxViewCtor(view, game data, -1: every one)
 constexpr size_t kMarksMax = 4096u, kMarkPool = 256u;
-struct Mark
-{
-    bool chest = false;
-    bool quarry = false;                      // a quarry's circle (nextBounty): its place at +0x38
-    int32_t area = -1, blockId = -1;
-    uint32_t source = 0u;                     // the live record, this session
-    std::string map;
-    uint8_t bytes[kPersonBytes] = {};
-};
+// A kept mark and its line in map-marks.txt: square_minimap_logic.h.
+using logic::Mark;
+static_assert(logic::kMarkBytes == kPersonBytes && logic::kMapNameBytes == kMapNameBytes, "a mark's sizes");
 std::vector<Mark> g_marks;                    // the game thread's
 bool g_marksLoaded = false, g_marksDirty = false;
 std::chrono::steady_clock::time_point g_marksTaken{}, g_marksWritten{};
@@ -793,56 +732,18 @@ std::filesystem::path marksFile()
     return PS2Runtime::getIoPaths().mcRoot / "map-marks.txt";
 }
 
-std::string hexOf(const uint8_t *bytes, size_t count)
-{
-    constexpr char kDigits[] = "0123456789abcdef";
-    std::string text;
-    for (size_t i = 0; i < count; ++i)
-    {
-        text += kDigits[bytes[i] >> 4];
-        text += kDigits[bytes[i] & 15];
-    }
-    return text;
-}
-
-bool bytesOf(const std::string &text, uint8_t *bytes, size_t count)
-{
-    if (text.size() != count * 2u || text.find_first_not_of("0123456789abcdef") != std::string::npos)
-        return false;
-    for (size_t i = 0; i < count; ++i)
-        bytes[i] = static_cast<uint8_t>(std::stoi(text.substr(i * 2u, 2u), nullptr, 16));
-    return true;
-}
-
 void loadMarks()
 {
     g_marksLoaded = true;
     std::ifstream in(marksFile());
-    char kind = 0;
-    Mark mark;
-    std::string map, bytes;
-    while (g_marks.size() < kMarksMax && in >> kind >> mark.area >> mark.blockId >> map >> bytes)
-    {
-        mark.chest = kind == 'C';
-        mark.quarry = kind == 'Q';
-        mark.map.assign(map.size() / 2u, '\0');
-        // A quarry's line keeps its place alone (12 bytes), which an older build skips.
-        std::memset(mark.bytes, 0, sizeof(mark.bytes));
-        if (!map.empty() && map.size() / 2u < kMapNameBytes &&
-            bytesOf(map, reinterpret_cast<uint8_t *>(mark.map.data()), mark.map.size()) &&
-            (mark.quarry ? bytesOf(bytes, mark.bytes + 0x38u, 12u) : bytesOf(bytes, mark.bytes, sizeof(mark.bytes))))
-            g_marks.push_back(mark);
-    }
+    logic::readMarks(in, g_marks, kMarksMax);
 }
 
 void saveMarks()
 {
     g_marksDirty = false;
     std::ofstream out(marksFile(), std::ios::trunc);
-    for (const Mark &mark : g_marks)
-        out << (mark.chest ? 'C' : mark.quarry ? 'Q' : 'P') << ' ' << mark.area << ' ' << mark.blockId << ' '
-            << hexOf(reinterpret_cast<const uint8_t *>(mark.map.data()), mark.map.size()) << ' '
-            << (mark.quarry ? hexOf(mark.bytes + 0x38u, 12u) : hexOf(mark.bytes, sizeof(mark.bytes))) << '\n';
+    logic::writeMarks(out, g_marks);
 }
 
 // The party's area, the game's coarse location id (the Factory 450): the party's
@@ -926,7 +827,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
             // An orb they can give now is kept whether or not they stand in the world, as the
             // party's own map shows it (iterNext lends them the shown bit): Dah, 2026-12-12,
             // every icon on every map while it is there to be had.
-            if (!lent && ((flags & 0x1E) || ((here || seen) && (kind & 6) && (flags & 1))))
+            if (!lent && logic::keptForOtherMaps(flags, kind, here, seen))
                 keep(false, record, 0x38u);
         }
     }
@@ -967,20 +868,13 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         // A circle kept while the party stood in another part of a map loaded now is the
         // live list's to tell: dropped, or a beaten quarry's "?" stayed there for good (Dah,
         // 2026-12-12: two stayed after their beasts were beaten, walked away from).
-        size_t dropped = 0u;
-        for (auto it = g_marks.begin(); it != g_marks.end();)
-        {
-            if (it->quarry && !mapOfBlock(rdram, ctx, runtime, it->blockId).empty())
-            {
-                it = g_marks.erase(it);
-                ++dropped;
-                g_marksDirty = true;
-            }
-            else
-                ++it;
-        }
+        const size_t dropped = logic::dropLoadedQuarries(
+            g_marks, [&](int32_t block) { return !mapOfBlock(rdram, ctx, runtime, block).empty(); });
         if (dropped != 0u)
+        {
+            g_marksDirty = true;
             std::fprintf(stderr, "[minimap] area %d: %zu kept \"?\" circles of the maps here dropped\n", area, dropped);
+        }
         for (const rg::bountyplaces::Spot &spot : rg::fasttravel::bountySpots())
         {
             Mark mark;
@@ -1396,8 +1290,8 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         rdram[person + kPersonShown] = static_cast<uint8_t>(shown | 1u);
         const int16_t lent = static_cast<int16_t>(kind | 2);
         std::memcpy(rdram + person + kPersonKind, &lent, sizeof(lent));
-        const int32_t shown = flags | 1;
-        std::memcpy(rdram + person + kPersonFlags, &shown, sizeof(shown));
+        const int32_t lentFlags = flags | 1;
+        std::memcpy(rdram + person + kPersonFlags, &lentFlags, sizeof(lentFlags));
     }
 }
 

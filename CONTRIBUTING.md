@@ -32,8 +32,12 @@ before you start coding so we can talk about it first.
 2. Set it up with the [build guide](docs/BUILDING.md).
    [How it works](docs/HOW-IT-WORKS.md) and [Hooks](docs/HOOKS.md) explain the
    code and how to change the game's behavior.
-3. Make your change and test it in the game.
-4. Open a pull request. Say what it changes and how you tested it.
+3. Make your change and test it in the game. Run `run-tests.bat` too: it
+   builds and runs the small tests in [tests/](tests) (made-up data, no game
+   files). A feature whose logic can be checked without the game gets a test
+   there, with that logic in a `*_logic.h` header as in `src/square_minimap_logic.h`.
+4. Open a pull request. Say what it changes and how you tested it. GitHub then
+   runs the tests and compiles `src/` with strict warnings (`.github/workflows/checks.yml`).
 
 Please keep each pull request to one change, and make new gameplay features
 optional so players can turn them off.

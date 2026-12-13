@@ -1,0 +1,76 @@
+# Checks run on every pull request (and on pushes to gameplay-options):
+#   - feature tests: the tests in tests/, on Linux and on Windows with the same
+#     llvm-mingw clang as Install.bat. Made-up data only.
+#   - code check: Dorgenark's own source files compiled with the strict warnings;
+#     any warning fails it.
+# No game files are used or uploaded: the game's generated code comes from the
+# disc and is never in the repository, so the code check uses empty stand-ins.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [gameplay-options]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests-linux:
+    name: Feature tests (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Build the tests
+        run: |
+          cmake -S tests -B build/tests -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DRG_TESTS_WERROR=ON
+          cmake --build build/tests
+      - name: Run the tests
+        run: build/tests/rg_tests
+
+  tests-windows:
+    name: Feature tests (Windows, llvm-mingw)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get llvm-mingw and Ninja (the versions Install.bat uses)
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $tools = Join-Path $env:RUNNER_TEMP 'toolchain'
+          New-Item -ItemType Directory -Force $tools | Out-Null
+          Invoke-WebRequest https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/llvm-mingw-20260616-ucrt-x86_64.zip -OutFile "$tools\llvm.zip"
+          Expand-Archive "$tools\llvm.zip" $tools
+          Invoke-WebRequest https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip -OutFile "$tools\ninja.zip"
+          Expand-Archive "$tools\ninja.zip" "$tools\ninja"
+          Add-Content $env:GITHUB_PATH "$tools\llvm-mingw-20260616-ucrt-x86_64\bin"
+          Add-Content $env:GITHUB_PATH "$tools\ninja"
+      - name: Build the tests
+        run: |
+          cmake -S tests -B build/tests -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DRG_TESTS_WERROR=ON
+          cmake --build build/tests
+      - name: Run the tests
+        run: build/tests/rg_tests.exe
+
+  code-check:
+    name: Code check (strict warnings)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install the build's dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang libc++-dev libc++abi-dev \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
+      - name: Check Dorgenark's source files
+        run: python3 tools/ci/compile_check.py build/ci-check
