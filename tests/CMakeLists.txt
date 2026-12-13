@@ -1,0 +1,43 @@
+# Tests for Dorgenark's own features, on fake data: no game files, no PS2Recomp, no window.
+#
+#   run-tests.bat                  (Windows, from the repository's folder)
+#   cmake -S tests -B build/tests && cmake --build build/tests && build/tests/rg_tests
+#
+# rg_tests runs every test; `rg_tests minimap` runs those whose name has "minimap" in it.
+cmake_minimum_required(VERSION 3.20)
+project(rg_tests LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/warnings.cmake)
+
+# The checks on GitHub turn warnings into errors; at home a warning only shows.
+option(RG_TESTS_WERROR "Treat warnings in the tests as errors" OFF)
+
+add_executable(rg_tests
+    test_main.cpp
+    test_bounty.cpp
+    test_button_glyphs.cpp
+    test_revelation_storage.cpp
+    test_square_minimap.cpp
+    test_transporter_reward.cpp
+    # The game's own pure code, built as it is.
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/bounty_text.cpp
+)
+target_include_directories(rg_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+
+if (RG_TESTS_WERROR)
+    rg_strict_warnings(rg_tests AS_ERRORS)
+else ()
+    rg_strict_warnings(rg_tests)
+endif ()
+
+# llvm-mingw: one .exe that needs no DLLs beside it.
+if (MINGW)
+    target_link_options(rg_tests PRIVATE -static)
+endif ()
+
+enable_testing()
+add_test(NAME rg_tests COMMAND rg_tests)

@@ -35,7 +35,8 @@ constexpr uint32_t kFindGrid = 0x0028EA40u, kRowGrid = 0x24u, kGridRow = 0x16u;
 // parent's, position, flags (bit 0 hidden), sprites of 0x20 bytes and texts of 0x10, both
 // ended by an x of -1, then the links to its relatives.
 constexpr uint32_t kNodeBack = 4u, kNodeNext = 8u, kNodeBytes = 0xCu, kWidgetBytes = 0x94u;
-constexpr uint32_t kWidgetParentId = 2u, kWidgetPos = 0x14u, kWidgetFlags = 0x1Cu, kWidgetSprites = 0x20u,
+[[maybe_unused]] constexpr uint32_t kWidgetPos = 0x14u;
+constexpr uint32_t kWidgetParentId = 2u, kWidgetFlags = 0x1Cu, kWidgetSprites = 0x20u,
                    kWidgetTexts = 0x28u, kWidgetParent = 0x84u, kWidgetLinks = 0x88u;
 constexpr uint32_t kAppendChild = 0x00290100u;
 // The Quarries tab's bar at the bottom of the page, whose frame the box is a copy of; the

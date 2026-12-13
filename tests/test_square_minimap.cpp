@@ -1,0 +1,224 @@
+// The maps' people, orbs and kept marks (src/square_minimap_logic.h).
+
+#include "check.h"
+#include "fake_ram.h"
+#include "square_minimap_logic.h"
+
+#include <sstream>
+
+namespace
+{
+
+namespace logic = rg::squareminimap::logic;
+
+constexpr uint32_t kSave = 0x00200000u;
+constexpr uint32_t kPerson = 0x00300000u;
+
+// A fake save with the given save flags on.
+void setSaveFlag(FakeRam &ram, int32_t id)
+{
+    ram.put<uint32_t>(0x004B8B30u + 0x10u, kSave);
+    const uint32_t at = kSave + 0x28u + (static_cast<uint32_t>(id) >> 3);
+    ram.put<uint8_t>(at, static_cast<uint8_t>(ram.get<uint8_t>(at) | (1u << (id & 7))));
+}
+
+// A person record with these orb bits, and orb `orb`'s given-flag id.
+void makePerson(FakeRam &ram, int32_t flags, const int16_t (&given)[4])
+{
+    ram.put<int32_t>(kPerson + logic::kPersonFlags, flags);
+    for (int orb = 0; orb < 4; ++orb)
+        ram.put<int16_t>(kPerson + logic::kOrbGivenFlags + static_cast<uint32_t>(orb) * 2u, given[orb]);
+}
+
+logic::Mark mark(char kind, int32_t area, int32_t block, const std::string &map, uint8_t fill)
+{
+    logic::Mark m;
+    m.chest = kind == 'C';
+    m.quarry = kind == 'Q';
+    m.area = area;
+    m.blockId = block;
+    m.map = map;
+    for (uint32_t i = 0; i < logic::kMarkBytes; ++i)
+        m.bytes[i] = static_cast<uint8_t>(fill + i);
+    return m;
+}
+
+} // namespace
+
+TEST(minimap_orb_colours)
+{
+    uint32_t rgb[3] = {};
+    CHECK(!logic::orbColour(0, rgb));
+    CHECK(!logic::orbColour(0x1, rgb)); // the map's own bit is no orb
+
+    CHECK(logic::orbColour(0x2, rgb)); // Factory blueprints: orange
+    CHECK_EQ(rgb[0], 0xFFu);
+    CHECK_EQ(rgb[1], 0x60u);
+    CHECK_EQ(rgb[2], 0x10u);
+
+    CHECK(logic::orbColour(0x4, rgb)); // Info Edge memos: blue
+    CHECK_EQ(rgb[0], 0x3Cu);
+    CHECK_EQ(rgb[2], 0xFFu);
+
+    CHECK(logic::orbColour(0x8, rgb)); // green
+    CHECK_EQ(rgb[1], 0xF0u);
+
+    CHECK(logic::orbColour(0x10, rgb)); // pink
+    CHECK_EQ(rgb[0], 0xF0u);
+    CHECK_EQ(rgb[2], 0xF0u);
+
+    CHECK(logic::orbColour(0x2 | 0x10, rgb)); // two orbs: the last bit wins, as the game draws
+    CHECK_EQ(rgb[0], 0xF0u);
+    CHECK_EQ(rgb[1], 0x50u);
+}
+
+TEST(minimap_save_flag_needs_a_save)
+{
+    FakeRam ram;
+    CHECK(!logic::saveFlag(ram.data(), 0x5A7)); // no save yet
+    setSaveFlag(ram, 0x5A7);
+    CHECK(logic::saveFlag(ram.data(), 0x5A7));
+    CHECK(!logic::saveFlag(ram.data(), 0x5A6));
+    CHECK(!logic::saveFlag(ram.data(), 0));     // ids 0 and -1 are "no flag"
+    CHECK(!logic::saveFlag(ram.data(), -1));
+    CHECK(!logic::saveFlag(ram.data(), 0x800)); // past the save's flags
+}
+
+TEST(minimap_given_orb_leaves_the_maps)
+{
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x2 | 0x4, {0x5A7, 0x71A, -1, 0});
+    ram.put<uint32_t>(0x004B8B30u + 0x10u, kSave); // a save, nothing given yet
+    const uint8_t *person = ram.data() + kPerson;
+    CHECK_EQ(logic::orbsLeft(ram.data(), person), 0x1 | 0x2 | 0x4);
+
+    setSaveFlag(ram, 0x5A7); // the orange orb given
+    CHECK_EQ(logic::orbsLeft(ram.data(), person), 0x1 | 0x4);
+
+    setSaveFlag(ram, 0x71A); // and the blue one
+    CHECK_EQ(logic::orbsLeft(ram.data(), person), 0x1);
+}
+
+TEST(minimap_orb_without_given_flag_stays)
+{
+    FakeRam ram;
+    makePerson(ram, 0x8, {-1, -1, 0, -1});
+    setSaveFlag(ram, 0x100);
+    CHECK_EQ(logic::orbsLeft(ram.data(), ram.data() + kPerson), 0x8);
+}
+
+TEST(minimap_who_is_kept_for_other_maps)
+{
+    // An orb they can give: kept, wherever they are.
+    CHECK(logic::keptForOtherMaps(0x2, 0, false, false));
+    CHECK(logic::keptForOtherMaps(0x10, 1, false, false));
+    // Someone the map shows (kind 2 or 4 with the map's bit), here or seen.
+    CHECK(logic::keptForOtherMaps(0x1, 2, true, false));
+    CHECK(logic::keptForOtherMaps(0x1, 4, false, true));
+    // ... but not if never here and never seen.
+    CHECK(!logic::keptForOtherMaps(0x1, 2, false, false));
+    // Without the map's bit, or of a kind the map doesn't show.
+    CHECK(!logic::keptForOtherMaps(0x0, 2, true, true));
+    CHECK(!logic::keptForOtherMaps(0x1, 1, true, true));
+    // Talked to: their orb gone (orbsLeft cleared it), nothing else: off the maps.
+    CHECK(!logic::keptForOtherMaps(0x0, 0, true, true));
+}
+
+TEST(minimap_marks_file_round_trip)
+{
+    std::vector<logic::Mark> marks = {mark('P', 3, 17, "Rosa", 1), mark('C', 3, 18, "Rosa", 50),
+                                      mark('Q', 4, 2, "Zerard Plains", 90)};
+    std::stringstream file;
+    logic::writeMarks(file, marks);
+
+    std::vector<logic::Mark> back;
+    logic::readMarks(file, back, 100);
+    CHECK_EQ(back.size(), size_t(3));
+    if (back.size() != 3u)
+        return;
+
+    CHECK(!back[0].chest && !back[0].quarry);
+    CHECK_EQ(back[0].area, 3);
+    CHECK_EQ(back[0].blockId, 17);
+    CHECK_EQ(back[0].map, std::string("Rosa"));
+    CHECK(std::memcmp(back[0].bytes, marks[0].bytes, logic::kMarkBytes) == 0);
+
+    CHECK(back[1].chest);
+    CHECK(std::memcmp(back[1].bytes, marks[1].bytes, logic::kMarkBytes) == 0);
+
+    // A quarry keeps its place (12 bytes at +0x38) alone; the rest reads back as zero.
+    CHECK(back[2].quarry);
+    CHECK_EQ(back[2].map, std::string("Zerard Plains"));
+    CHECK(std::memcmp(back[2].bytes + logic::kQuarryPlace, marks[2].bytes + logic::kQuarryPlace, 12u) == 0);
+    CHECK_EQ(back[2].bytes[0], uint8_t(0));
+    CHECK_EQ(back[2].bytes[logic::kQuarryPlace + 12u], uint8_t(0));
+}
+
+TEST(minimap_marks_file_line_format)
+{
+    logic::Mark m = mark('Q', 1, 2, "AB", 0);
+    std::stringstream file;
+    logic::writeMarks(file, {m});
+    // "Q <area> <block> <name hex> <24 hex digits>"
+    CHECK_EQ(file.str(), std::string("Q 1 2 4142 38393a3b3c3d3e3f40414243\n"));
+}
+
+TEST(minimap_bad_lines_are_skipped)
+{
+    const std::string good = logic::hexOf(reinterpret_cast<const uint8_t *>("Rosa"), 4);
+    const std::string bytes(logic::kMarkBytes * 2u, 'a');
+    std::stringstream file;
+    file << "P 1 1 " << good << ' ' << bytes.substr(2) << '\n'      // bytes too short
+         << "P 1 2 " << good << ' ' << bytes.substr(1) << "g\n"     // not hex
+         << "Q 1 3 " << good << ' ' << bytes << '\n'                // a quarry with 88 bytes
+         << "P 1 4 " << good << ' ' << bytes << '\n';               // fine
+    std::vector<logic::Mark> marks;
+    logic::readMarks(file, marks, 100);
+    CHECK_EQ(marks.size(), size_t(1));
+    if (!marks.empty())
+        CHECK_EQ(marks[0].blockId, 4);
+}
+
+TEST(minimap_marks_read_stops_at_most)
+{
+    std::stringstream file;
+    std::vector<logic::Mark> many;
+    for (int i = 0; i < 10; ++i)
+        many.push_back(mark('P', 1, i, "M", static_cast<uint8_t>(i)));
+    logic::writeMarks(file, many);
+    std::vector<logic::Mark> marks;
+    logic::readMarks(file, marks, 4);
+    CHECK_EQ(marks.size(), size_t(4));
+}
+
+TEST(minimap_loaded_quarries_dropped)
+{
+    std::vector<logic::Mark> marks = {mark('Q', 1, 10, "A", 0), mark('P', 1, 10, "A", 0),
+                                      mark('Q', 1, 11, "B", 0), mark('Q', 1, 10, "A", 5)};
+    const size_t dropped = logic::dropLoadedQuarries(marks, [](int32_t block) { return block == 10; });
+    CHECK_EQ(dropped, size_t(2));
+    CHECK_EQ(marks.size(), size_t(2));
+    CHECK(!marks[0].quarry);          // the person stays, even on a loaded map
+    CHECK_EQ(marks[1].blockId, 11);   // the other map's quarry stays
+}
+
+TEST(minimap_marks_added_make_room)
+{
+    // Full: the oldest district's marks go, and the new district's all go in.
+    std::vector<logic::Mark> marks = {mark('P', 1, 1, "A", 0), mark('P', 1, 2, "A", 1), mark('P', 2, 3, "B", 2),
+                                      mark('P', 3, 4, "C", 3)};
+    const std::vector<logic::Mark> taken = {mark('P', 4, 5, "D", 4), mark('C', 4, 6, "D", 5)};
+    logic::addMarks(marks, taken, 5);
+    CHECK_EQ(marks.size(), size_t(5));
+    CHECK_EQ(marks[0].blockId, 2); // only the first went
+    CHECK_EQ(marks[3].area, 4);
+    CHECK_EQ(marks[4].blockId, 6);
+}
+
+TEST(minimap_marks_added_with_room)
+{
+    std::vector<logic::Mark> marks = {mark('P', 1, 1, "A", 0)};
+    logic::addMarks(marks, {mark('Q', 2, 2, "B", 0)}, 4096);
+    CHECK_EQ(marks.size(), size_t(2));
+    CHECK(marks[1].quarry);
+}

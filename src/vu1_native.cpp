@@ -388,7 +388,7 @@ void putWords(std::vector<uint8_t> &packet, uint32_t x, uint32_t y, uint32_t z, 
     putQuad(packet, words);
 }
 
-void putFloats(std::vector<uint8_t> &packet, float x, float y, float z, float w)
+[[maybe_unused]] void putFloats(std::vector<uint8_t> &packet, float x, float y, float z, float w)
 {
     const float words[4] = {x, y, z, w};
     putQuad(packet, words);

@@ -159,7 +159,8 @@ std::string sheetPlace(int32_t id)
 // size, room number and block id.
 constexpr uint32_t kMapSlotsAt = 0x1928u, kMapSlotSize = 0x1CCu, kMapSlots = 4u;
 constexpr uint32_t kAreaBoxCount = 0x54u + 0x3Eu, kAreaBoxes = 0x54u + 0x4Cu, kBoxSize = 0x50u;
-constexpr uint32_t kBoxVolume = 0x18u, kBoxMiddle = 0x28u, kBoxBottom = 0x48u, kBoxRoom = 0x4Cu;
+[[maybe_unused]] constexpr uint32_t kBoxVolume = 0x18u;
+constexpr uint32_t kBoxMiddle = 0x28u, kBoxBottom = 0x48u, kBoxRoom = 0x4Cu;
 // Its blocks (the floors), each a record in the map's own table: which holds a place is
 // asked of its box list (+0x54), the smallest of them, as MapAreaFindSmallestBlockAt
 // does of the loaded ones.
@@ -321,7 +322,7 @@ void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
                 bounty.need = wanted->kills;
                 bounty.name = monsterName(rdram, ctx, runtime, bounty.monster);
                 bounty.area = sheetPlace(id);
-                if (bounty.have >= bounty.need)
+                if (beaten(bounty))
                     continue;
                 if (!bounty.name.empty())
                     spot.bounties.push_back(bounty);
@@ -396,27 +397,6 @@ std::vector<Spot> spots(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *run
     return out;
 }
 
-void merge(std::vector<Bounty> &into, const std::vector<Bounty> &from)
-{
-    for (const Bounty &bounty : from)
-        if (std::none_of(into.begin(), into.end(), [&](const Bounty &b) { return b.monster == bounty.monster; }))
-            into.push_back(bounty);
-}
-
-std::string line(const std::vector<Bounty> &bounties, size_t letters)
-{
-    std::string out;
-    for (size_t i = 0; i < bounties.size(); ++i)
-    {
-        const Bounty &b = bounties[i];
-        const std::string one = (i ? ", " : "") + b.name + (b.area.empty() ? "" : ": " + b.area) +
-                                (b.where > 0 ? " (above)" : b.where < 0 ? " (below)" : "");
-        const size_t left = bounties.size() - i - 1u;
-        if (i > 0 && out.size() + one.size() + (left ? 4u : 0u) > letters)
-            return out + ", +" + std::to_string(left + 1u);
-        out += one;
-    }
-    return out;
-}
+// merge() and line(): bounty_text.cpp, which tests/ builds without the game.
 
 } // namespace rg::bountyplaces

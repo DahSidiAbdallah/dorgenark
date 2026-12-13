@@ -305,7 +305,7 @@ constexpr uint16_t kItemCounts = 0x77u;
 constexpr uint16_t kItemMarks = 0x74u;
 constexpr uint32_t kWidgetSubItems = 0x24u;
 constexpr uint32_t kDefKind = 0x2u;
-constexpr uint32_t kDefName = 0xCu;
+[[maybe_unused]] constexpr uint32_t kDefName = 0xCu;
 constexpr uint32_t kDefSellPrice = 0x1Cu;
 // The price, in the free column under the hints; which plans use it, on the name's line.
 constexpr int kPriceY = 274;
