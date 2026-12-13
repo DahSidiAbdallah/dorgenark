@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 #include <sstream>
+#include <vector>
 
 namespace
 {
@@ -24,12 +25,12 @@ void setSaveFlag(FakeRam &ram, int32_t id)
     ram.put<uint8_t>(at, static_cast<uint8_t>(ram.get<uint8_t>(at) | (1u << (id & 7))));
 }
 
-// A person record with these orb bits, and orb `orb`'s given-flag id.
-void makePerson(FakeRam &ram, int32_t flags, const int16_t (&given)[4])
+// A person record with these orb bits, and each orb's own flag id.
+void makePerson(FakeRam &ram, int32_t flags, const int16_t (&ids)[4])
 {
     ram.put<int32_t>(kPerson + logic::kPersonFlags, flags);
     for (int orb = 0; orb < 4; ++orb)
-        ram.put<int16_t>(kPerson + logic::kOrbGivenFlags + static_cast<uint32_t>(orb) * 2u, given[orb]);
+        ram.put<int16_t>(kPerson + logic::kOrbFlags + static_cast<uint32_t>(orb) * 2u, ids[orb]);
 }
 
 logic::Mark mark(char kind, int32_t area, int32_t block, const std::string &map, uint8_t fill)
@@ -86,62 +87,192 @@ TEST(minimap_save_flag_needs_a_save)
     CHECK(!logic::saveFlag(ram.data(), 0x800)); // past the save's flags
 }
 
-TEST(minimap_given_orb_leaves_the_maps)
+TEST(minimap_orb_shown_while_its_flag_is_on)
+{
+    // Ulbor in Salgin (Dah, 2026-12-13): blue orb drawn over his head, its flag 712 on. He is
+    // still to be talked to, so he stays on the maps; the flag doesn't hide him.
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x4, {0, 0x712, 0, 0});
+    setSaveFlag(ram, 0x712);
+    const uint8_t *person = ram.data() + kPerson;
+    CHECK_EQ(logic::orbsLeft(person), 0x1 | 0x4);
+    CHECK(logic::orbState(person, 1) == logic::OrbState::Offered);
+    CHECK(logic::keptForOtherMaps(logic::orbsLeft(person), 0, false, false));
+}
+
+TEST(minimap_orb_follows_the_games_bits)
 {
     FakeRam ram;
     makePerson(ram, 0x1 | 0x2 | 0x4, {0x5A7, 0x71A, -1, 0});
-    ram.put<uint32_t>(0x004B8B30u + 0x10u, kSave); // a save, nothing given yet
+    ram.put<uint32_t>(0x004B8B30u + 0x10u, kSave);
     const uint8_t *person = ram.data() + kPerson;
-    CHECK_EQ(logic::orbsLeft(ram.data(), person), 0x1 | 0x2 | 0x4);
-
-    setSaveFlag(ram, 0x5A7); // the orange orb given
-    CHECK_EQ(logic::orbsLeft(ram.data(), person), 0x1 | 0x4);
-
-    setSaveFlag(ram, 0x71A); // and the blue one
-    CHECK_EQ(logic::orbsLeft(ram.data(), person), 0x1);
+    CHECK_EQ(logic::orbsLeft(person), 0x1 | 0x2 | 0x4);
+    // Save flags never change what the game shows.
+    setSaveFlag(ram, 0x5A7);
+    setSaveFlag(ram, 0x71A);
+    CHECK_EQ(logic::orbsLeft(person), 0x1 | 0x2 | 0x4);
+    // The game takes the bit away: the orb is gone from the maps too.
+    ram.put<int32_t>(kPerson + logic::kPersonFlags, 0x1);
+    CHECK_EQ(logic::orbsLeft(person) & logic::kOrbBits, 0);
+    CHECK(!logic::keptForOtherMaps(logic::orbsLeft(person), 0, true, true));
 }
 
 TEST(minimap_orb_report_states)
 {
     FakeRam ram;
-    // Orange offered now, blue waiting (flag but no orb bit), green none (no flag), pink
-    // waiting until its flag is set.
+    // Orange offered (bit on, flag on), blue not offered (flag but no bit), green none (no
+    // flag), pink not offered with its flag off.
     makePerson(ram, 0x1 | 0x2, {0x5A7, 0x71A, 0, 0x123});
-    ram.put<uint32_t>(0x004B8B30u + 0x10u, kSave);
+    setSaveFlag(ram, 0x5A7);
     const uint8_t *person = ram.data() + kPerson;
-    CHECK(logic::orbState(ram.data(), person, 0) == logic::OrbState::Offered);
-    CHECK(logic::orbState(ram.data(), person, 1) == logic::OrbState::Waiting);
-    CHECK(logic::orbState(ram.data(), person, 2) == logic::OrbState::None);
-    CHECK(logic::orbState(ram.data(), person, 3) == logic::OrbState::Waiting);
-    CHECK(logic::orbState(ram.data(), person, 4) == logic::OrbState::None);
-
-    setSaveFlag(ram, 0x5A7); // the orange orb given: given wins over the record's bit
-    setSaveFlag(ram, 0x123);
-    CHECK(logic::orbState(ram.data(), person, 0) == logic::OrbState::Given);
-    CHECK(logic::orbState(ram.data(), person, 3) == logic::OrbState::Given);
-    CHECK_EQ(logic::orbReport(ram.data(), person), std::string("orange, Factory blueprint (flag 5A7): given; "
-                                                               "blue, Info Edge memo (flag 71A): not offered now; "
-                                                               "pink (flag 123): given"));
+    CHECK(logic::orbState(person, 0) == logic::OrbState::Offered);
+    CHECK(logic::orbState(person, 1) == logic::OrbState::NotOffered);
+    CHECK(logic::orbState(person, 2) == logic::OrbState::None);
+    CHECK(logic::orbState(person, 3) == logic::OrbState::NotOffered);
+    CHECK(logic::orbState(person, 4) == logic::OrbState::None);
+    CHECK(logic::orbState(person, -1) == logic::OrbState::None);
+    CHECK_EQ(logic::orbReport(ram.data(), person), std::string("orange, Factory blueprint (flag 5A7 on): offered now; "
+                                                               "blue, Info Edge memo (flag 71A off): not offered now; "
+                                                               "pink (flag 123 off): not offered now"));
 }
 
 TEST(minimap_orb_report_empty_without_orbs)
 {
     FakeRam ram;
-    makePerson(ram, 0x1, {-1, 0, -1, 0x800}); // no flag in range: no orb
+    makePerson(ram, 0x1 | 0x1E, {-1, 0, -1, 0x800}); // no flag in range: no orb
     ram.put<uint32_t>(0x004B8B30u + 0x10u, kSave);
     CHECK(logic::orbReport(ram.data(), ram.data() + kPerson).empty());
-    // No save loaded: an orb bit still reads as offered, never as given.
+    // No save loaded: the flag reads off, the orb bit still says offered.
     FakeRam none;
     makePerson(none, 0x4, {0, 0x71A, 0, 0});
-    CHECK_EQ(logic::orbReport(none.data(), none.data() + kPerson), std::string("blue, Info Edge memo (flag 71A): offered now"));
+    CHECK_EQ(logic::orbReport(none.data(), none.data() + kPerson),
+             std::string("blue, Info Edge memo (flag 71A off): offered now"));
 }
 
-TEST(minimap_orb_without_given_flag_stays)
+TEST(minimap_orb_without_a_flag_stays)
 {
     FakeRam ram;
     makePerson(ram, 0x8, {-1, -1, 0, -1});
     setSaveFlag(ram, 0x100);
-    CHECK_EQ(logic::orbsLeft(ram.data(), ram.data() + kPerson), 0x8);
+    CHECK_EQ(logic::orbsLeft(ram.data() + kPerson), 0x8);
+}
+
+TEST(minimap_taken_orb_leaves_the_maps_while_its_flag_is_on)
+{
+    // Ulbor (22234): blue orb offered. Once the flag learned for him is on, his orb is off our
+    // maps; the game's own bits (the orb over his head) are not touched.
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x4, {0, 0x712, 0, 0});
+    ram.put<int16_t>(kPerson, 22234);
+    setSaveFlag(ram, 0x712);
+    const uint8_t *person = ram.data() + kPerson;
+    std::vector<logic::TakenOrb> taken = {{22234, 0x1A3, 0x4}, {25233, 0x701, 0x2}};
+    CHECK_EQ(logic::orbsOnMaps(ram.data(), person, taken), 0x1 | 0x4); // not taken yet
+    setSaveFlag(ram, 0x1A3);
+    CHECK_EQ(logic::orbsOnMaps(ram.data(), person, taken), 0x1);
+    CHECK_EQ(logic::orbsLeft(person), 0x1 | 0x4);
+    CHECK(!logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, taken), 0, false, false));
+    // An earlier save, without the flag: back on the maps.
+    FakeRam earlier;
+    makePerson(earlier, 0x1 | 0x4, {0, 0x712, 0, 0});
+    earlier.put<int16_t>(kPerson, 22234);
+    setSaveFlag(earlier, 0x712);
+    CHECK_EQ(logic::orbsOnMaps(earlier.data(), earlier.data() + kPerson, taken), 0x1 | 0x4);
+    // Someone else's learned flag does nothing to him.
+    CHECK_EQ(logic::takenOrbs(ram.data(), 25233, taken), 0);
+}
+
+TEST(minimap_taken_orb_only_the_orbs_offered_then)
+{
+    // Orange and blue offered; the flag was learned when only blue was: orange stays.
+    FakeRam ram;
+    makePerson(ram, 0x2 | 0x4, {0x5A7, 0x71A, 0, 0});
+    ram.put<int16_t>(kPerson, 100);
+    setSaveFlag(ram, 0x300);
+    const std::vector<logic::TakenOrb> taken = {{100, 0x300, 0x4}};
+    CHECK_EQ(logic::orbsOnMaps(ram.data(), ram.data() + kPerson, taken), 0x2);
+}
+
+TEST(minimap_learn_taken)
+{
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x4, {0, 0x712, 0, 0});
+    ram.put<int16_t>(kPerson, 22234);
+    const uint8_t *person = ram.data() + kPerson;
+    std::vector<logic::TakenOrb> taken;
+    CHECK(logic::learnTaken(taken, person, 0x1A3));
+    CHECK_EQ(taken.size(), size_t{1});
+    CHECK_EQ(taken[0].person, int16_t{22234});
+    CHECK_EQ(taken[0].orbs, 0x4);
+    CHECK(!logic::learnTaken(taken, person, 0x1A3)); // known
+    CHECK(!logic::learnTaken(taken, person, 0x712)); // his own orb flag: can offer, not taken
+    CHECK(!logic::learnTaken(taken, person, 0));
+    CHECK(!logic::learnTaken(taken, person, 0x800));
+    CHECK(logic::learnTaken(taken, person, 0x1A4));
+    CHECK(logic::learnTaken(taken, person, 0x1A5));
+    CHECK(logic::learnTaken(taken, person, 0x1A6));
+    CHECK(!logic::learnTaken(taken, person, 0x1A7)); // four per person at most
+    CHECK_EQ(taken.size(), size_t{4});
+    // No orb offered, or no id: nothing learned.
+    FakeRam plain;
+    makePerson(plain, 0x1, {0, 0x712, 0, 0});
+    plain.put<int16_t>(kPerson, 5);
+    CHECK(!logic::learnTaken(taken, plain.data() + kPerson, 0x1B0));
+    FakeRam nobody;
+    makePerson(nobody, 0x4, {0, 0x712, 0, 0});
+    CHECK(!logic::learnTaken(taken, nobody.data() + kPerson, 0x1B0));
+    CHECK_EQ(taken.size(), size_t{4});
+}
+
+TEST(minimap_talk_is_the_nearest_orb_person_in_reach)
+{
+    const float at[3] = {1000.0f, 50.0f, 1000.0f};
+    std::vector<logic::Nearby> people = {
+        {10, 0x4, {1300.0f, 50.0f, 1000.0f}},  // 300 away
+        {11, 0x2, {1100.0f, 60.0f, 1050.0f}},  // about 112 away: nearest
+        {12, 0x0, {1000.0f, 50.0f, 1010.0f}},  // closer, but no orb
+        {13, 0x4, {1010.0f, 400.0f, 1000.0f}}, // one floor up
+        {0, 0x4, {1000.0f, 50.0f, 1001.0f}},   // no id
+    };
+    CHECK_EQ(logic::nearestTalk(people, at), 1);
+    people[1].orbs = 0;
+    CHECK_EQ(logic::nearestTalk(people, at), 0);
+    people[0].place[0] = 1500.0f; // 500 away: out of reach
+    CHECK_EQ(logic::nearestTalk(people, at), -1);
+    CHECK_EQ(logic::nearestTalk({}, at), -1);
+}
+
+TEST(minimap_taken_file_round_trip)
+{
+    const std::vector<logic::TakenOrb> taken = {{22234, 0x1A3, 0x4}, {25233, 0x701, 0x2}};
+    std::stringstream file;
+    logic::writeTaken(file, taken);
+    CHECK_EQ(file.str(), std::string("22234 1A3 4\n25233 701 2\n"));
+    std::vector<logic::TakenOrb> back;
+    logic::readTaken(file, back);
+    CHECK_EQ(back.size(), size_t{2});
+    CHECK_EQ(back[1].person, int16_t{25233});
+    CHECK_EQ(back[1].flag, int16_t{0x701});
+    CHECK_EQ(back[1].orbs, 0x2);
+}
+
+TEST(minimap_taken_file_bad_lines_skipped)
+{
+    std::stringstream file("22234 1A3 4\n"
+                           "22234 1A3 4\n"   // twice
+                           "0 1A3 4\n"       // no person
+                           "5 800 4\n"       // flag out of range
+                           "5 10 1\n"        // the map's bit, no orb
+                           "5 10 24\n"       // not an orb bit
+                           "5 10\n"          // short
+                           "5 10 4 extra\n"  // long
+                           "nonsense\n"
+                           "7 20 10\n");
+    std::vector<logic::TakenOrb> taken;
+    logic::readTaken(file, taken);
+    CHECK_EQ(taken.size(), size_t{2});
+    CHECK_EQ(taken[1].person, int16_t{7});
+    CHECK_EQ(taken[1].orbs, 0x10);
 }
 
 TEST(minimap_who_is_kept_for_other_maps)
@@ -157,7 +288,7 @@ TEST(minimap_who_is_kept_for_other_maps)
     // Without the map's bit, or of a kind the map doesn't show.
     CHECK(!logic::keptForOtherMaps(0x0, 2, true, true));
     CHECK(!logic::keptForOtherMaps(0x1, 1, true, true));
-    // Talked to: their orb gone (orbsLeft cleared it), nothing else: off the maps.
+    // Their orb bits gone (the game took them), nothing else: off the maps.
     CHECK(!logic::keptForOtherMaps(0x0, 0, true, true));
 }
 
