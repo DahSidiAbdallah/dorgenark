@@ -24,6 +24,10 @@ void install(PS2Runtime &runtime);
 // The loading screen is up.
 bool active();
 
+// How many times a game has been started or loaded (its loading screen came up) since the
+// program started: a change says the story may be another one now.
+unsigned sessions();
+
 void setInstantRecap(bool on);
 
 } // namespace rg::loading
