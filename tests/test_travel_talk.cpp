@@ -31,6 +31,7 @@ std::vector<talk::Table> allTables()
     for (const Hold hold : kHolds)
         out.push_back(talk::tableFor(hold));
     out.push_back(talk::tableFor(Hold::SeeHelm, Goal::Unknown));
+    out.push_back(talk::tableFor(Hold::SeeHelm, Goal::Elsewhere));
     return out;
 }
 
@@ -419,7 +420,9 @@ TEST(travel_talk_never_points_to_the_ship_unless_aboard_is_next)
     };
     const Rule rules[] = {{talk::tableFor(Hold::SeeHelm, Goal::Aboard), Goal::Aboard},
                           {talk::tableFor(Hold::SeeHelm, Goal::Unknown), Goal::Unknown},
-                          {talk::tableFor(Hold::StayHere), Goal::Here}};
+                          {talk::tableFor(Hold::StayHere), Goal::Here},
+                          // the goal on another planet: lines for goals on a planet only
+                          {talk::tableFor(Hold::SeeHelm, Goal::Elsewhere), Goal::Here}};
     for (const Rule &rule : rules)
         for (size_t i = 0; i < rule.table.count; ++i)
         {
@@ -474,6 +477,9 @@ TEST(travel_talk_every_moment_has_its_words)
                 break;
             case Goal::Unknown:
                 break; // the any-time words say to wait; some moments have their own
+            case Goal::Elsewhere:
+                CHECK(false); // only ever worked out from the party's planet, never a place's
+                break;
             }
         }
     for (const talk::Moment &moment : talk::kRecapMoments)
@@ -574,4 +580,71 @@ TEST(travel_talk_only_who_is_there)
                                 line.text);
             }
         }
+}
+
+// Dah, 2026-12-13: at chapter 12 step 20 (the Drigellum, in Gulza Sanctuary on Mariglenn),
+// in Vedan's Rockbelter Mine, Deego said "Deeper we go, partner. Those Drigellum are down
+// there." The step's "stay" words are for its own planet; elsewhere, the helm.
+TEST(travel_talk_stay_lines_only_on_their_planet)
+{
+    namespace planet = talk::planet;
+    const talk::Moment drigellum{12, 20};
+    CHECK_EQ(talk::goalFrom(drigellum, planet::kMariglenn), Goal::Here);
+    CHECK_EQ(talk::goalFrom(drigellum, planet::kVedan), Goal::Elsewhere);
+    CHECK_EQ(talk::goalFrom(drigellum, planet::kUnknown), Goal::Here); // not read: as before
+    CHECK_EQ(talk::goalFrom({6, 30}, planet::kVedan), Goal::Aboard);   // other goals don't change
+    CHECK_EQ(talk::goalFrom({8, 0}, planet::kVedan), Goal::Unknown);
+    CHECK_EQ(talk::goalFrom({6, 40}, planet::kVedan), Goal::Here);     // Gale's town is on Vedan
+    CHECK_EQ(talk::goalFrom({6, 40}, planet::kRosa), Goal::Elsewhere);
+    CHECK(talk::staysHere(drigellum, false, planet::kMariglenn));
+    CHECK(!talk::staysHere(drigellum, false, planet::kVedan));
+    CHECK(!talk::staysHere(drigellum, true, planet::kMariglenn));
+
+    // Dah's log on Vedan: the story moved, so Travel waits for the helm, not "stay".
+    talk::Facts facts;
+    facts.storyMoved = true;
+    facts.storyHere = talk::staysHere(drigellum, false, planet::kVedan);
+    CHECK_EQ(talk::holdFor(facts), Hold::SeeHelm);
+    const talk::Table helm = talk::tableFor(Hold::SeeHelm, Goal::Elsewhere);
+    for (const std::string &who : kPeople)
+        for (const bool aboard : {false, true})
+        {
+            const talk::Line *line = talk::lineFor(helm, who, drigellum.chapter, drigellum.step, true, aboard);
+            CHECK(line != nullptr && std::strstr(line->text, "Deeper") == nullptr);
+            CHECK(line != nullptr && (std::strstr(line->text, "elm") != nullptr || // helm, Helm
+                                      std::strstr(line->text, "ship") != nullptr));
+        }
+    for (const bool aboard : {false, true})
+    {
+        const talk::Line *deego = talk::lineFor(helm, "Deego", drigellum.chapter, drigellum.step, false, aboard);
+        CHECK(deego != nullptr && deego->chapter == 12 && std::strstr(deego->text, "Mariglenn") != nullptr);
+    }
+
+    // Still held there for another reason (the game's teleport lock): stay, in any-time
+    // words, never the Drigellum's.
+    const talk::Moment said = talk::wordsAt(Hold::StayHere, Goal::Elsewhere, drigellum);
+    CHECK_EQ(said.chapter, 0);
+    const talk::Table stay = talk::tableFor(Hold::StayHere);
+    for (const std::string &who : kPeople)
+    {
+        const talk::Line *line = talk::lineFor(stay, who, said.chapter, said.step, true, false);
+        CHECK(line != nullptr && line->chapter == 0);
+    }
+    // On its own planet, the step's own words still.
+    const talk::Moment own = talk::wordsAt(Hold::StayHere, Goal::Here, drigellum);
+    CHECK_EQ(own.chapter, 12);
+    const talk::Line *there = talk::lineFor(stay, "Deego", own.chapter, own.step, false, false);
+    CHECK(there != nullptr && std::strstr(there->text, "Drigellum") != nullptr);
+}
+
+// Every goal on a planet says which one, so "stay" is never said on another.
+TEST(travel_talk_every_planet_goal_has_its_planet)
+{
+    for (const talk::Place &place : talk::kStoryPlaces)
+    {
+        if (place.goal == Goal::Here)
+            CHECK(place.planet >= talk::planet::kRosa && place.planet <= talk::planet::kMariglenn);
+        else
+            CHECK_EQ(place.planet, talk::planet::kUnknown);
+    }
 }

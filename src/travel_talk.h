@@ -85,35 +85,46 @@ enum class Goal
     Unknown, // the recap doesn't say, or says both: no line points anywhere
     Here,    // on this planet: nobody sends the party to the ship
     Aboard,  // the ship (the helm, the bridge) or another planet, which only the helm reaches
+    // A goal on one planet while the party is on another (Dah, 2026-12-13: on Vedan's
+    // Rockbelter Mine at chapter 12, whose Drigellum are on Mariglenn): only the helm gets
+    // there, so the words say so, and the goal's own "stay here" words are never said.
+    Elsewhere,
 };
+// The game's planet numbers (the party's +0x4, as the disc's rc\param\planet files number
+// them: bounty_hints.cpp's kAreas).
+namespace planet
+{
+constexpr int kUnknown = -1, kRosa = 2, kJuraika = 3, kZerard = 4, kVedan = 5, kMariglenn = 6;
+}
 struct Place
 {
     int chapter, first, last;
     Goal goal;
+    int planet = planet::kUnknown; // where a Goal::Here goal is
 };
 constexpr Place kStoryPlaces[] = {
     {1, 0, 99, Goal::Unknown},  // 1,10-40: Rosa, the beast; the ship not yet theirs
     {2, 0, 19, Goal::Unknown},  // 2,10: aboard, the first flight
-    {2, 20, 99, Goal::Here},    // 2,20-40: landed on Juraika, Fire Fruit for booster oil, the Burkaqua
-    {3, 10, 99, Goal::Here},    // 3,10-50: Burkaqua Village, Miri, the Star God's altar
+    {2, 20, 99, Goal::Here, planet::kJuraika},    // 2,20-40: landed on Juraika, Fire Fruit for booster oil, the Burkaqua
+    {3, 10, 99, Goal::Here, planet::kJuraika},    // 3,10-50: Burkaqua Village, Miri, the Star God's altar
     {4, 10, 19, Goal::Aboard},  // 4,10: fly to Zerard to renew the visa
-    {4, 20, 99, Goal::Here},    // 4,20-30: Rosencaster Prison, then the Galaxy Corporation
-    {5, 10, 29, Goal::Here},    // 5,10-20: to the Galaxy Corporation; Jupis in the factory
+    {4, 20, 99, Goal::Here, planet::kZerard},     // 4,20-30: Rosencaster Prison, then the Galaxy Corporation
+    {5, 10, 29, Goal::Here, planet::kZerard},     // 5,10-20: to the Galaxy Corporation; Jupis in the factory
     {5, 30, 99, Goal::Aboard},  // 5,30: the factory is theirs; the voyage goes on
     {6, 10, 39, Goal::Aboard},  // 6,10-30: aboard; the captain on the bridge; to Vedan's mine
-    {6, 40, 49, Goal::Here},    // 6,40: Gale in the mining town
+    {6, 40, 49, Goal::Here, planet::kVedan},      // 6,40: Gale in the mining town
     {6, 50, 99, Goal::Aboard},  // 6,50: the tablet flown off; after it
-    {7, 10, 99, Goal::Here},    // 7,10: across the Sylvazard Desert on foot, not by ship
+    {7, 10, 99, Goal::Here, planet::kRosa},       // 7,10: across the Sylvazard Desert on foot, not by ship
     {8, -1, 99, Goal::Unknown}, // 8: three Key Pieces on three planets, any order
     {9, 10, 29, Goal::Aboard},  // 9,10-20: consult the captain; after Zegram to Rosa's ruins
-    {9, 30, 39, Goal::Here},    // 9,30: the puzzle and the labyrinth
+    {9, 30, 39, Goal::Here, planet::kRosa},       // 9,30: the puzzle and the labyrinth
     {9, 40, 99, Goal::Unknown}, // 9,40-50: the robot's missing part; the Kuje Desert
     {10, 10, 19, Goal::Unknown}, // 10,10: Desert Claw explains; into the Kuje Desert
-    {10, 20, 29, Goal::Here},   // 10,20: the village in the Kuje Desert
+    {10, 20, 29, Goal::Here, planet::kRosa},      // 10,20: the village in the Kuje Desert
     {10, 30, 99, Goal::Aboard}, // 10,30: on to Eden
-    {11, 10, 99, Goal::Here},   // 11,10: Mariglenn and Mother (Dah, 2026-12-13: Eden's forest)
-    {12, 10, 99, Goal::Here},   // 12,10-30: the Drigellums, Gulza Sanctuary
-    {13, 10, 19, Goal::Here},   // 13,10: back to Yuvan at the sanctuary's entrance
+    {11, 10, 99, Goal::Here, planet::kMariglenn},   // 11,10: Mariglenn and Mother (Dah, 2026-12-13: Eden's forest)
+    {12, 10, 99, Goal::Here, planet::kMariglenn},   // 12,10-30: the Drigellums, Gulza Sanctuary
+    {13, 10, 19, Goal::Here, planet::kMariglenn},   // 13,10: back to Yuvan at the sanctuary's entrance
     {13, 20, 99, Goal::Unknown}, // 13,20: Mother's lair
 };
 // Every moment the game has a recap for (chapter, step), in its order: the tests check that
@@ -124,18 +135,36 @@ constexpr Moment kRecapMoments[] = {
     {6, 20},  {6, 30},  {6, 40},  {6, 50},  {7, 10},  {8, 0},   {9, 10},  {9, 20},  {9, 30},  {9, 40},
     {9, 50},  {10, 10}, {10, 20}, {10, 30}, {11, 10}, {12, 10}, {12, 20}, {12, 30}, {13, 10}, {13, 20},
 };
-constexpr Goal goalAt(const Moment &moment)
+constexpr const Place *placeAt(const Moment &moment)
 {
     for (const Place &place : kStoryPlaces)
         if (place.chapter == moment.chapter && moment.step >= place.first && moment.step <= place.last)
-            return place.goal;
-    return Goal::Unknown;
+            return &place;
+    return nullptr;
 }
-// Away from the ship at a step that keeps the party on its planet.
-constexpr bool staysHere(const Moment &moment, bool aboard)
+constexpr Goal goalAt(const Moment &moment)
 {
-    return !aboard && goalAt(moment) == Goal::Here;
+    const Place *place = placeAt(moment);
+    return place != nullptr ? place->goal : Goal::Unknown;
 }
+// The goal as seen from the planet the party is on: a goal on another planet is Elsewhere.
+// A planet not read (kUnknown) changes nothing.
+constexpr Goal goalFrom(const Moment &moment, int on)
+{
+    const Place *place = placeAt(moment);
+    if (place == nullptr)
+        return Goal::Unknown;
+    if (place->goal == Goal::Here && on != planet::kUnknown && place->planet != planet::kUnknown &&
+        on != place->planet)
+        return Goal::Elsewhere;
+    return place->goal;
+}
+// Away from the ship, on the planet of a step whose goal is there.
+constexpr bool staysHere(const Moment &moment, bool aboard, int on = planet::kUnknown)
+{
+    return !aboard && goalFrom(moment, on) == Goal::Here;
+}
+
 constexpr const char *nameOf(Hold hold)
 {
     switch (hold)
@@ -186,6 +215,8 @@ constexpr Table tableFor(Hold hold, Goal goal = Goal::Aboard)
     case Hold::SeeHelm:
         if (goal == Goal::Unknown)
             return {kNotYet, sizeof(kNotYet) / sizeof(kNotYet[0])};
+        if (goal == Goal::Elsewhere)
+            return {kElsewhere, sizeof(kElsewhere) / sizeof(kElsewhere[0])};
         return {kSeeHelm, sizeof(kSeeHelm) / sizeof(kSeeHelm[0])};
     case Hold::None:
         break;
@@ -194,6 +225,15 @@ constexpr Table tableFor(Hold hold, Goal goal = Goal::Aboard)
 }
 
 // A line that calls the leader Jaster ("Jaster", "kid") is only said to him.
+// The moment whose words are said: the moment's own, but where the party is away from the
+// planet of a goal there, staying says only the any-time words (chapter 0), never that goal's.
+constexpr Moment wordsAt(Hold hold, Goal goal, const Moment &moment)
+{
+    if (hold == Hold::StayHere && goal == Goal::Elsewhere)
+        return {0, 0};
+    return moment;
+}
+
 inline bool namesJaster(const char *text)
 {
     return std::strstr(text, "Jaster") != nullptr || std::strstr(text, "kid.") != nullptr ||

@@ -142,6 +142,7 @@ std::atomic<bool> g_galaxyHere{false};
 bool g_galaxyBlocked = false;
 // Standing aboard the ship (location group 1): nobody says "back to the ship".
 bool g_aboard = false;
+int g_planet = rg::traveltalk::planet::kUnknown; // the party's planet, the game's number
 // The game's own transporters may not teleport now: a story script set the party's bit
 // (+0x42D0, bit 1; TransMenuCanWarp greys out Teleport while it is set).
 bool g_teleportLocked = false;
@@ -284,6 +285,7 @@ bool galaxyAllowed(const uint8_t *rdram, int point)
         std::memcpy(&group, rdram + (record & 0x1FFFFFFFu), sizeof(group));
     }
     g_aboard = group == kShipGroup;
+    g_planet = planet;
     const uint32_t locks = (party + kPartyLocks) & 0x1FFFFFFFu;
     g_teleportLocked = locks < PS2_RAM_SIZE && (rdram[locks] & kTeleportLocked) != 0u;
     if (log)
@@ -447,18 +449,19 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             {
                 // The moment only now: it asks the game, and only says which words.
                 const rg::traveltalk::Moment moment = rg::companiontalk::moment(rdram, ctx, runtime);
-                facts.storyHere = rg::traveltalk::staysHere(moment, g_aboard);
+                facts.storyHere = rg::traveltalk::staysHere(moment, g_aboard, g_planet);
                 hold = rg::traveltalk::holdFor(facts);
-                std::fprintf(stderr, "[story] Travel waits: %s (chapter %d step %d%s%s%s%s%s)\n",
-                             rg::traveltalk::nameOf(hold), moment.chapter, moment.step,
+                const rg::traveltalk::Goal goal = rg::traveltalk::goalFrom(moment, g_planet);
+                std::fprintf(stderr, "[story] Travel waits: %s (chapter %d step %d, planet %d%s%s%s%s%s%s)\n",
+                             rg::traveltalk::nameOf(hold), moment.chapter, moment.step, g_planet,
                              facts.teleportLocked ? ", the game's teleport is locked" : "",
                              facts.helmHeld ? ", the helm kept the map closed" : "",
                              facts.storyHere ? ", a step that stays on this planet" : "",
-                             rg::traveltalk::goalAt(moment) == rg::traveltalk::Goal::Unknown
-                                 ? ", where to next is not known"
-                                 : "",
+                             goal == rg::traveltalk::Goal::Unknown ? ", where to next is not known" : "",
+                             goal == rg::traveltalk::Goal::Elsewhere ? ", the story's goal is on another planet"
+                                                                       : "",
                              g_aboard ? ", aboard" : "");
-                rg::companiontalk::start(rdram, ctx, runtime, hold, g_aboard);
+                rg::companiontalk::start(rdram, ctx, runtime, hold, g_aboard, g_planet);
             }
             else if (here && pressed && now - g_fieldSince > kFieldSettle)
             {

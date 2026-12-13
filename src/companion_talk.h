@@ -22,7 +22,8 @@ void install(PS2Runtime &runtime);
 rg::traveltalk::Moment moment(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 
 // From the field's update. False when nobody could say it (or nothing holds Travel).
-bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, rg::traveltalk::Hold hold, bool aboard);
+bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, rg::traveltalk::Hold hold, bool aboard,
+           int planet);
 
 // Once a field frame: keeps the talk going, and ends it.
 void frame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
