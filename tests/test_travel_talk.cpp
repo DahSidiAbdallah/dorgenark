@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -48,13 +49,17 @@ bool saysGoBack(const char *text)
 
 // The guard's decision is unchanged: Travel goes ahead only when nothing holds it, whatever
 // the reason the companions give.
+// The game's own teleport lock holds it too; a step that stays on its planet only changes the
+// words.
 TEST(travel_talk_never_lets_more_through)
 {
-    for (int bits = 0; bits < 8; ++bits)
+    for (int bits = 0; bits < 32; ++bits)
     {
-        const talk::Facts facts{(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0};
+        const talk::Facts facts{(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0,
+                                (bits & 16) != 0};
         const bool before = !facts.courseSet && !facts.storyMoved; // the guard before reasons
-        CHECK_EQ(talk::holdFor(facts) == Hold::None, before);
+        const bool goes = before && !facts.teleportLocked;
+        CHECK_EQ(talk::holdFor(facts) == Hold::None, goes);
     }
 }
 
@@ -67,6 +72,15 @@ TEST(travel_talk_reasons)
     CHECK_EQ(talk::holdFor({false, true, true}), Hold::StayHere);
     // The helm's answer alone, with no story step waiting, holds nothing.
     CHECK_EQ(talk::holdFor({false, false, true}), Hold::None);
+    // The game's transporters may not teleport: stay, before anything else.
+    CHECK_EQ(talk::holdFor({false, false, false, true, false}), Hold::StayHere);
+    CHECK_EQ(talk::holdFor({true, true, false, true, false}), Hold::StayHere);
+    // A step that stays on its planet: stay, not the helm.
+    CHECK_EQ(talk::holdFor({false, true, false, false, true}), Hold::StayHere);
+    // ...but it never holds Travel by itself.
+    CHECK_EQ(talk::holdFor({false, false, false, false, true}), Hold::None);
+    // ...and the course set still comes first.
+    CHECK_EQ(talk::holdFor({true, true, false, false, true}), Hold::CourseSet);
     CHECK(talk::tableFor(Hold::None).count == 0u);
     for (const Hold hold : kHolds)
         CHECK(talk::tableFor(hold).count > 0u);
@@ -184,6 +198,61 @@ TEST(travel_talk_picks_the_moment)
     CHECK(fruit != nullptr && std::strstr(fruit->text, "Fire") != nullptr);
 }
 
+// Staying here is said away from the ship too: never "back to the ship", never "the helm".
+TEST(travel_talk_stay_lines_keep_us_here)
+{
+    const talk::Table stay = talk::tableFor(Hold::StayHere);
+    for (size_t i = 0; i < stay.count; ++i)
+    {
+        const talk::Line &line = stay.lines[i];
+        CHECK(line.where == Where::Anywhere);
+        CHECK(!saysGoBack(line.text));
+        CHECK(std::strstr(line.text, "helm") == nullptr);
+        if (std::strstr(line.text, "helm") != nullptr || saysGoBack(line.text))
+            std::printf("    a stay line sends us away: \"%s\"\n", line.text);
+    }
+}
+
+// Dah, 2026-12-13: in Eden's forest after Kisala's father, gathering the Drigellum, the log
+// said chapter 11 step 10, and the line sent him back to the ship. Now: stay, and the words
+// name what is left to do.
+TEST(travel_talk_eden_drigellum_stays)
+{
+    const talk::Moment eden{11, 10};
+    CHECK(talk::staysHere(eden, false));
+    CHECK(!talk::staysHere(eden, true));          // aboard, the helm is where it waits
+    CHECK(!talk::staysHere({11, 20}, false));     // not a step seen yet
+    CHECK(!talk::staysHere({12, 10}, false));
+    talk::Facts facts;
+    facts.storyMoved = true; // the fight's scenes set the step
+    facts.storyHere = talk::staysHere(eden, false);
+    CHECK_EQ(talk::holdFor(facts), Hold::StayHere);
+    facts.storyHere = talk::staysHere(eden, true);
+    CHECK_EQ(talk::holdFor(facts), Hold::SeeHelm);
+
+    const talk::Table stay = talk::tableFor(Hold::StayHere);
+    for (const char *who : {"Kisala", "Zegram", "Lilika", "Simon", "Steve", "Jupis", "Deego"})
+        for (const bool toJaster : {false, true})
+        {
+            const talk::Line *line = talk::lineFor(stay, who, eden.chapter, eden.step, toJaster, false);
+            CHECK(line != nullptr && line->chapter == 11 && std::strstr(line->text, "Drigellum") != nullptr);
+        }
+    // The two who spoke in Dah's log, to him.
+    const talk::Line *kisala = talk::lineFor(stay, "Kisala", 11, 10, true, false);
+    CHECK(kisala != nullptr && std::strstr(kisala->text, "leave Eden") != nullptr);
+    const talk::Line *zegram = talk::lineFor(stay, "Zegram", 11, 10, true, false);
+    CHECK(zegram != nullptr && talk::namesJaster(zegram->text));
+    // Every step known to stay has a line of its own for someone.
+    for (const talk::Span &span : talk::kStoryHere)
+    {
+        bool any = false;
+        for (size_t i = 0; i < stay.count; ++i)
+            any = any || (stay.lines[i].chapter == span.chapter && stay.lines[i].first <= span.first &&
+                          stay.lines[i].last >= span.last);
+        CHECK(any);
+    }
+}
+
 // The three reasons sound different: no line is said for two of them.
 TEST(travel_talk_reasons_have_their_own_words)
 {
@@ -199,6 +268,33 @@ TEST(travel_talk_reasons_have_their_own_words)
         seen.insert(mine.begin(), mine.end());
     }
     CHECK_EQ(seen.size(), total);
+}
+
+// Dah, 2026-12-13: each character's lines are their own. No words are said by two people,
+// in any table, and everyone has their own any-time line for every reason.
+TEST(travel_talk_each_voice_is_their_own)
+{
+    std::map<std::string, std::string> owner;
+    for (const Hold hold : kHolds)
+    {
+        const talk::Table table = talk::tableFor(hold);
+        for (size_t i = 0; i < table.count; ++i)
+        {
+            const talk::Line &line = table.lines[i];
+            const auto [it, added] = owner.emplace(line.text, line.who);
+            CHECK(added || it->second == line.who);
+            if (!added && it->second != line.who)
+                std::printf("    said by %s and %s: \"%s\"\n", it->second.c_str(), line.who, line.text);
+        }
+        for (const std::string &who : kPeople)
+        {
+            bool own = false;
+            for (size_t i = 0; i < table.count; ++i)
+                own = own || (table.lines[i].chapter == 0 && who == table.lines[i].who &&
+                              table.lines[i].where == Where::Anywhere);
+            CHECK(own);
+        }
+    }
 }
 
 TEST(travel_talk_names_jaster)
