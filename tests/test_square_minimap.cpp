@@ -5,6 +5,7 @@
 #include "square_minimap_logic.h"
 
 #include <algorithm>
+#include <cstring>
 #include <sstream>
 
 namespace
@@ -255,6 +256,39 @@ TEST(minimap_nothing_taken_drops_nothing)
                                   [](int32_t) { return true; }),
              size_t(0));
     CHECK_EQ(marks.size(), size_t(1));
+}
+
+TEST(minimap_copy_of_a_person_drawn_live_is_not_drawn)
+{
+    // Person 22196 (Dah's watchdog report): drawn from the game's list, and a copy of them
+    // from an earlier visit, its record another and its place older.
+    logic::Mark live = mark('P', 240, 10, "Forest", 0x20);
+    const int16_t id = 22196;
+    std::memcpy(live.bytes + logic::kPersonIdAt, &id, sizeof(id));
+    logic::Mark copy = live;
+    copy.bytes[0x38] ^= 0x5A;
+    const logic::Mark other = mark('P', 240, 10, "Forest", 0x30);
+    CHECK(logic::copyOfLive(copy.bytes, {other.bytes, live.bytes}));
+    // Someone else drawn, or no one: the copy is drawn.
+    CHECK(!logic::copyOfLive(copy.bytes, {other.bytes}));
+    CHECK(!logic::copyOfLive(copy.bytes, {}));
+    // Same id, another kind: not the same person.
+    logic::Mark shop = live;
+    shop.bytes[logic::kPersonKindAt] ^= 4;
+    CHECK(!logic::copyOfLive(copy.bytes, {shop.bytes}));
+}
+
+TEST(minimap_id_0_is_not_a_persons_own)
+{
+    // Several records can hold id 0: a copy with it is left to the record check.
+    logic::Mark live = mark('P', 220, 10, "Forest", 0x20);
+    const int16_t zero = 0, below = -1;
+    std::memcpy(live.bytes + logic::kPersonIdAt, &zero, sizeof(zero));
+    logic::Mark copy = live;
+    CHECK(!logic::copyOfLive(copy.bytes, {live.bytes}));
+    std::memcpy(live.bytes + logic::kPersonIdAt, &below, sizeof(below));
+    std::memcpy(copy.bytes + logic::kPersonIdAt, &below, sizeof(below));
+    CHECK(!logic::copyOfLive(copy.bytes, {live.bytes}));
 }
 
 TEST(minimap_marks_added_make_room)

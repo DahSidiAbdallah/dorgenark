@@ -195,6 +195,20 @@ inline bool samePerson(const uint8_t *a, const uint8_t *b)
     return std::memcmp(a + kPersonIdAt, b + kPersonIdAt, 2) == 0 && std::memcmp(a + kPersonKindAt, b + kPersonKindAt, 2) == 0;
 }
 
+// Whether a remembered copy is of someone the game's own list drew in this pass (`live`,
+// each one's record bytes): the same person (samePerson) with a real id. A person's id is
+// their own (22196 in Dah's watchdog report, 2026-12-13), so the copy is a second mark of
+// them wherever it was kept and whichever record it came from: before the district is
+// copied afresh (the first seconds back in it) a copy's record is the one of the earlier
+// visit, and the check on records alone let it through beside them. Id 0 and below are not
+// a person's own (several records can hold 0), so those are left to the record check.
+inline bool copyOfLive(const uint8_t *copy, const std::vector<const uint8_t *> &live)
+{
+    int16_t id = 0;
+    std::memcpy(&id, copy + kPersonIdAt, sizeof(id));
+    return id > 0 && std::any_of(live.begin(), live.end(), [&](const uint8_t *bytes) { return samePerson(bytes, copy); });
+}
+
 // The people kept under another area whose block is loaded now and who are the same person
 // as one just copied from the party's own district: dropped. The party's area can change
 // before its district's people do (or after), so a district's people can be kept under the

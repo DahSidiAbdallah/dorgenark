@@ -953,25 +953,27 @@ void findBlockId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(g_passMarkBlock));
 }
 
-// A copy about to be drawn of someone the game's own list drew this pass: the same person
-// twice on the map. Logged once each (at most 16), to find why if it still happens.
-void tellDoubled(const uint8_t *rdram, const Mark &mark, int32_t area)
+// A copy of someone the game's own list drew this pass (logic::copyOfLive): not drawn, as
+// that would be the same person twice on the map. Logged once each (at most 16).
+bool copyOfLive(const uint8_t *rdram, const Mark &mark, int32_t area)
 {
-    static std::vector<uint32_t> told;
-    for (const uint32_t live : g_passLive)
+    std::vector<const uint8_t *> live;
+    for (const uint32_t record : g_passLive)
+        if (record != 0u && record + kPersonBytes <= PS2_RAM_SIZE)
+            live.push_back(rdram + record);
+    if (!logic::copyOfLive(mark.bytes, live))
+        return false;
+    static std::vector<std::pair<int16_t, int32_t>> told;
+    int16_t id = 0, kind = 0;
+    std::memcpy(&id, mark.bytes, sizeof(id));
+    std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
+    if (told.size() < 16u && std::find(told.begin(), told.end(), std::make_pair(id, mark.area)) == told.end())
     {
-        if (live == 0u || live + kPersonBytes > PS2_RAM_SIZE || !logic::samePerson(rdram + live, mark.bytes))
-            continue;
-        if (told.size() >= 16u || std::find(told.begin(), told.end(), live) != told.end())
-            return;
-        told.push_back(live);
-        int16_t id = 0, kind = 0;
-        std::memcpy(&id, mark.bytes, sizeof(id));
-        std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
-        std::fprintf(stderr, "[minimap] doubled person id %d kind %d: live record %08X, copy of %08X kept under area %d, party in area %d\n",
-                     id, kind, live, mark.source, mark.area, area);
-        return;
+        told.emplace_back(id, mark.area);
+        std::fprintf(stderr, "[minimap] doubled person id %d kind %d not drawn: copy of %08X kept under area %d, party in area %d\n",
+                     id, kind, mark.source, mark.area, area);
     }
+    return true;
 }
 
 // The next copy of the map being drawn (its entry in s2), written into a guest record, or
@@ -997,8 +999,8 @@ uint32_t nextMark(uint8_t *rdram, const R5900Context *ctx, bool chest)
             std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
             if (!chest && (flags & 0x1E) == 0 && !((kind & 6) && (flags & 1)))
                 continue;
-            if (!chest)
-                tellDoubled(rdram, mark, area);
+            if (!chest && copyOfLive(rdram, mark, area))
+                continue;
             const uint32_t record = g_markPool + static_cast<uint32_t>((chest ? kMarkPool : 0u) + slot++) * kSnapStride;
             std::memset(rdram + record, 0, kSnapStride);
             std::memcpy(rdram + record, mark.bytes, chest ? kMarkChestBytes : kPersonBytes);
