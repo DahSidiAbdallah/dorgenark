@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <string>
 
+#include "lip_sync.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
@@ -187,11 +188,17 @@ void soundStreamQueueOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     g_originalStreamOpen(rdram, ctx, runtime);
 }
 
-// Voices start here with the localized path. With Japanese voices each one is
-// written to the log, to tell which lines have no Japanese file.
+// Voices start here with the localized path (a1 the channel). With Japanese voices
+// each one is written to the log, to tell which lines have no Japanese file.
 void streamMgrStartChan(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t pathAddress = getRegU32(ctx, 6);
+    if (pathAddress != 0)
+    {
+        // The lip log names each line by its file (lip_sync.h).
+        rg::lipsync::noteVoiceFile(static_cast<int>(getRegU32(ctx, 5)),
+                                   reinterpret_cast<const char *>(rdram + (pathAddress & 0x1FFFFFFFu)));
+    }
     if (g_japaneseVoices && pathAddress != 0)
     {
         const char *path = reinterpret_cast<const char *>(rdram + (pathAddress & 0x1FFFFFFFu));
