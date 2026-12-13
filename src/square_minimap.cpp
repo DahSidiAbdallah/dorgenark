@@ -785,6 +785,29 @@ std::string mapOfBlock(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runt
     return std::string(text, strnlen(text, kMapNameBytes - 1u));
 }
 
+// Each orb person of the people table, logged once and again when their orbs change (Dah,
+// 2026-12-13: which orb people were done, can be done now, or wait). Read only. The table
+// holds the planet's districts, not only the party's; "offered now" is surest for the
+// district the party stands in, where the game has just refreshed it.
+std::unordered_map<int32_t, std::string> g_orbsTold;
+size_t g_orbsLines = 0u;
+
+void tellOrbs(const uint8_t *rdram, int32_t area, int32_t group, uint32_t record)
+{
+    if (g_orbsLines >= 600u)
+        return;
+    std::string report = logic::orbReport(rdram, rdram + record);
+    if (report.empty())
+        return;
+    const int32_t id = personId(rdram, record);
+    std::string &told = g_orbsTold[id];
+    if (told == report)
+        return;
+    told = report;
+    ++g_orbsLines;
+    std::fprintf(stderr, "[orbs] person %d (group %d, party in area %d): %s\n", id, group, area, report.c_str());
+}
+
 // The party's district copied afresh: what was kept of it goes, so an orb taken or a
 // person gone is forgotten.
 void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
@@ -834,6 +857,8 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
                 break;
             // As it is without the bits a pass may have lent it.
             const bool lent = record == g_lent;
+            if (!lent)
+                tellOrbs(rdram, area, g, record);
             const int32_t flags = lent ? g_lentFlags : orbsLeft(rdram, rdram + record);
             const int32_t kind = lent ? g_lentKind : static_cast<int16_t>(guestWord(rdram, record + kPersonKind) & 0xFFFFu);
             const bool seen = drawnInWorld(rdram, record);
