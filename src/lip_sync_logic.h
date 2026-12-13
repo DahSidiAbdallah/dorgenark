@@ -16,10 +16,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <cstddef>
 #include <cstring>
 #include <string>
-#include <vector>
 
 namespace rg::lipsync::logic
 {
@@ -34,13 +32,16 @@ constexpr int32_t kLoud = 1000;
 // sequence at +0x14 (ModelObjTexAnimStartByName).
 constexpr uint32_t kObjTexAnims = 0x220u;
 constexpr uint32_t kNodeSequence = 0x14u;
-// A sequence (TexAnimSeqFindByName, TexAnimSeqReset): its count at +0, then 48 words
-// each of active flags (+0x4), first keys (+0xC4), current keys (+0x184) and names
-// (+0x244).
+// A sequence (TexAnimSeqFindByName, TexAnimSeqReset, TexAnimSeqUpdate): its count at +0,
+// then 48 words each of active flags (+0x4), first keys (+0xC4), current keys (+0x184),
+// names (+0x244) and clocks (+0x304, a float: the time on the current key, which
+// TexAnimSeqUpdate moves on by its step while the animation is active).
 constexpr uint32_t kSeqCount = 0x0u;
+constexpr uint32_t kSeqActive = 0x4u;
 constexpr uint32_t kSeqHead = 0xC4u;
 constexpr uint32_t kSeqCurrent = 0x184u;
 constexpr uint32_t kSeqNames = 0x244u;
+constexpr uint32_t kSeqClock = 0x304u;
 constexpr uint32_t kSeqMax = 48u;
 // A bound on the list, against garbage.
 constexpr int kMaxNodes = 64;
@@ -77,6 +78,26 @@ inline std::string readText(const uint8_t *rdram, uint32_t address, size_t limit
     return text;
 }
 
+// Every mouth animation's name ends in "pak" (Shift-JIS "\x83\x70\x83\x4E", the sound of a
+// moving mouth): an expression's mouth has the expression's name in front ('???p?N' is the
+// plain one as readText shows it).
+inline bool isMouthName(const uint8_t *rdram, uint32_t address)
+{
+    static const uint8_t kPak[4] = {0x83u, 0x70u, 0x83u, 0x4Eu};
+    address &= 0x1FFFFFFFu;
+    if (address == 0u || address >= kRamSize)
+    {
+        return false;
+    }
+    size_t length = 0u;
+    while (length < 64u && address + length < kRamSize && rdram[address + length] != 0u)
+    {
+        ++length;
+    }
+    return length >= 4u && address + length < kRamSize && rdram[address + length] == 0u &&
+           std::memcmp(rdram + address + length - 4u, kPak, 4u) == 0;
+}
+
 struct Mouth
 {
     // The model has an animation of that name (the game's search: the first sequence that
@@ -84,6 +105,12 @@ struct Mouth
     bool found = false;
     // It is past its first picture: the mouth has moved since its last reset.
     bool pastFirst = false;
+    // Its current key and its clock, when found.
+    uint32_t current = 0u;
+    float clock = 0.0f;
+    // Another mouth animation of the model running (active) at the same time, by name: a
+    // face that moves one mouth while another is shown.
+    std::string other;
 };
 
 inline Mouth mouthOf(const uint8_t *rdram, uint32_t object, const std::string &name)
@@ -94,6 +121,8 @@ inline Mouth mouthOf(const uint8_t *rdram, uint32_t object, const std::string &n
     {
         return mouth;
     }
+    // The game's search stops at the first sequence that has the name; the look for another
+    // mouth goes through them all.
     for (int n = 0; node != 0u && n < kMaxNodes; ++n)
     {
         uint32_t sequence = 0u, count = 0u;
@@ -104,16 +133,37 @@ inline Mouth mouthOf(const uint8_t *rdram, uint32_t object, const std::string &n
             for (uint32_t i = 0u; i < count; ++i)
             {
                 uint32_t text = 0u;
-                if (!readWord(rdram, sequence + kSeqNames + 4u * i, text) || text == 0u ||
-                    readText(rdram, text, 63u) != name)
+                if (!readWord(rdram, sequence + kSeqNames + 4u * i, text) || text == 0u)
                 {
                     continue;
                 }
-                uint32_t head = 0u, current = 0u;
-                mouth.found = true;
-                mouth.pastFirst = readWord(rdram, sequence + kSeqHead + 4u * i, head) &&
-                                  readWord(rdram, sequence + kSeqCurrent + 4u * i, current) && current != head;
-                return mouth;
+                const std::string here = readText(rdram, text, 63u);
+                if (here == name)
+                {
+                    if (mouth.found)
+                    {
+                        continue;
+                    }
+                    uint32_t head = 0u, current = 0u, clock = 0u;
+                    mouth.found = true;
+                    if (readWord(rdram, sequence + kSeqHead + 4u * i, head) &&
+                        readWord(rdram, sequence + kSeqCurrent + 4u * i, current))
+                    {
+                        mouth.current = current;
+                        mouth.pastFirst = current != head;
+                    }
+                    if (readWord(rdram, sequence + kSeqClock + 4u * i, clock))
+                    {
+                        std::memcpy(&mouth.clock, &clock, sizeof clock);
+                    }
+                    continue;
+                }
+                uint32_t active = 0u;
+                if (mouth.other.empty() && readWord(rdram, sequence + kSeqActive + 4u * i, active) &&
+                    active != 0u && isMouthName(rdram, text))
+                {
+                    mouth.other = here;
+                }
             }
         }
         if (!readWord(rdram, node, node))
@@ -137,17 +187,67 @@ struct Line
     int loud = 0;           // frames above kLoud
     int moved = 0;          // frames the mouth was past its first picture
     int32_t loudest = 0;    // the loudest peak
+    // A still mouth inside a line: the loud frames in a row on its first picture, the most
+    // of them, and the loud frames its clock stood still on (an animation that runs moves
+    // its clock on every frame, or moves to its next picture; a picture the data holds for
+    // good, or the game's pause, also stops it).
+    int stillRun = 0;
+    int longestStill = 0;
+    int clockStopped = 0;
+    std::string other;      // another mouth running on the model while this one moved
 
-    // A frame: the peak read, then the model looked up.
+    // A frame: the peak read, then the model looked up, then the mouth (mouthSeen).
     void frame(int32_t peak)
     {
         ++frames;
         loudest = std::max(loudest, peak);
-        if (peak > kLoud)
+        loudNow_ = peak > kLoud;
+        if (loudNow_)
         {
             ++loud;
         }
     }
+
+    // The mouth as the frame's start (loud) or reset (quiet) found it.
+    void mouthSeen(const Mouth &seen)
+    {
+        if (!seen.found)
+        {
+            stillRun = 0;
+            before_ = false;
+            return;
+        }
+        if (seen.pastFirst)
+        {
+            ++moved;
+        }
+        if (loudNow_ && !seen.pastFirst)
+        {
+            longestStill = std::max(longestStill, ++stillRun);
+        }
+        else
+        {
+            stillRun = 0;
+        }
+        // Started on the frame before too: it was running since, and its clock moved.
+        if (loudNow_ && before_ && seen.current == currentBefore_ && !(seen.clock > clockBefore_))
+        {
+            ++clockStopped;
+        }
+        before_ = loudNow_;
+        currentBefore_ = seen.current;
+        clockBefore_ = seen.clock;
+        if (other.empty() && loudNow_)
+        {
+            other = seen.other;
+        }
+    }
+
+  private:
+    bool loudNow_ = false;
+    bool before_ = false; // the frame before started the mouth
+    uint32_t currentBefore_ = 0u;
+    float clockBefore_ = 0.0f;
 };
 
 // The log's line for a voice line that ended.
@@ -168,150 +268,30 @@ inline std::string summary(int channel, const Line &line)
         std::snprintf(speaker, sizeof speaker, "speaker %d, model %08X, mouth '%s'", line.speaker, line.model,
                       line.mouth.c_str());
     }
-    std::string missing;
+    std::string extra;
     if (line.missing > 0 && line.model != 0u)
     {
-        missing = ", speaker missing on " + std::to_string(line.missing);
+        extra = ", speaker missing on " + std::to_string(line.missing);
     }
-    char text[512];
+    if (line.found)
+    {
+        extra += ", longest still while loud " + std::to_string(line.longestStill) + " frames";
+        if (line.clockStopped > 0)
+        {
+            extra += ", ITS CLOCK STOOD STILL on " + std::to_string(line.clockStopped);
+        }
+        if (!line.other.empty())
+        {
+            extra += ", ANOTHER MOUTH '" + line.other + "' RAN TOO";
+        }
+    }
+    char text[640];
     std::snprintf(text, sizeof text,
                   "[lips] channel %d %s: %s; %d frames, loud on %d (loudest %d, the mouth moves above %d), mouth "
                   "open on %d%s",
                   channel, line.file.empty() ? "(file not seen)" : line.file.c_str(), speaker, line.frames, line.loud,
-                  line.loudest, kLoud, line.moved, missing.c_str());
+                  line.loudest, kLoud, line.moved, extra.c_str());
     return text;
 }
-
-// --- Mouths moved outside the event voices --------------------------------------------
-// The party's talk on the field and in dungeons (LiveTalkStep, 0x321240, among others)
-// starts and resets mouths by name too, outside EventVoiceTick. Every mouth animation's
-// name ends in "pak" (Shift-JIS "\x83\x70\x83\x4E", the sound of a moving mouth); the
-// eyes' and the rest don't, and are left out.
-inline bool isMouthName(const uint8_t *rdram, uint32_t address)
-{
-    static const uint8_t kPak[4] = {0x83u, 0x70u, 0x83u, 0x4Eu};
-    address &= 0x1FFFFFFFu;
-    if (address == 0u || address >= kRamSize)
-    {
-        return false;
-    }
-    size_t length = 0u;
-    while (length < 64u && address + length < kRamSize && rdram[address + length] != 0u)
-    {
-        ++length;
-    }
-    return length >= 4u && address + length < kRamSize && rdram[address + length] == 0u &&
-           std::memcmp(rdram + address + length - 4u, kPak, 4u) == 0;
-}
-
-// One mouth moved by one caller, from its first start or reset to a second of quiet.
-struct Talk
-{
-    uint32_t from = 0u;   // the caller's return address
-    uint32_t model = 0u;  // the model
-    std::string mouth;    // the animation's name, as readText gives it
-    bool found = false;   // that animation on the model
-    int starts = 0;       // calls that start it (the voice loud)
-    int resets = 0;       // calls that reset it (the voice quiet)
-    int moved = 0;        // calls with the mouth past its first picture
-    double last = 0.0;    // when it was last called, in seconds
-};
-
-// After this long with no call, a talk has ended.
-constexpr double kTalkQuiet = 1.0;
-// More talks at once than this are not kept (the oldest is told first).
-constexpr size_t kMaxTalks = 8u;
-
-inline std::string talkSummary(const Talk &talk)
-{
-    char text[400];
-    if (!talk.found)
-    {
-        std::snprintf(text, sizeof text,
-                      "[lips] talk mouth (from %08X): model %08X has NO MOUTH ANIMATION '%s'; started %d times, "
-                      "reset %d times",
-                      talk.from, talk.model, talk.mouth.c_str(), talk.starts, talk.resets);
-    }
-    else
-    {
-        std::snprintf(text, sizeof text,
-                      "[lips] talk mouth (from %08X): model %08X, mouth '%s'; started %d times, reset %d times, "
-                      "mouth open on %d",
-                      talk.from, talk.model, talk.mouth.c_str(), talk.starts, talk.resets, talk.moved);
-    }
-    return text;
-}
-
-// The talks going on; each call is noted, and the ones that went quiet are told.
-class Talks
-{
-  public:
-    // A start (or reset) of `mouth` on `model` by `from` at `now` seconds; the talks that
-    // ended (quiet for kTalkQuiet, or pushed out) come back in `ended`.
-    void note(uint32_t from, uint32_t model, const std::string &name, const Mouth &mouth, bool start, double now,
-              std::string &ended)
-    {
-        due(now, ended);
-        Talk *talk = nullptr;
-        for (Talk &t : talks_)
-        {
-            if (t.from == from && t.model == model && t.mouth == name)
-            {
-                talk = &t;
-                break;
-            }
-        }
-        if (!talk)
-        {
-            if (talks_.size() >= kMaxTalks)
-            {
-                ended += talkSummary(talks_.front()) + "\n";
-                talks_.erase(talks_.begin());
-            }
-            talks_.push_back(Talk{});
-            talk = &talks_.back();
-            talk->from = from;
-            talk->model = model;
-            talk->mouth = name;
-        }
-        talk->found = talk->found || mouth.found;
-        if (start)
-        {
-            ++talk->starts;
-        }
-        else
-        {
-            ++talk->resets;
-        }
-        if (mouth.pastFirst)
-        {
-            ++talk->moved;
-        }
-        talk->last = now;
-    }
-
-    // The talks quiet since kTalkQuiet before `now` (all of them when `now` is negative,
-    // at the end), one log line each.
-    void due(double now, std::string &ended)
-    {
-        for (size_t i = 0u; i < talks_.size();)
-        {
-            if (now < 0.0 || now - talks_[i].last >= kTalkQuiet)
-            {
-                ended += talkSummary(talks_[i]) + "\n";
-                talks_.erase(talks_.begin() + static_cast<std::ptrdiff_t>(i));
-            }
-            else
-            {
-                ++i;
-            }
-        }
-    }
-
-    size_t size() const { return talks_.size(); }
-
-  private:
-    std::vector<Talk> talks_;
-};
 
 } // namespace rg::lipsync::logic
