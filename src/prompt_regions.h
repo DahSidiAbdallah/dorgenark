@@ -16,9 +16,10 @@ class SdlGpuBackend;
 // player's keyboard or controller calls it (button_art.h's drawPrompt). Above 1x only:
 // these are the larger versions of the regions the renderer asks the host for.
 //
-// RG_PROMPT_LOG=1 prints each region it answers. In battle, the small regions drawn are
-// kept as pictures in build/prompt-samples (a few hundred at most, each once), for
-// finding the battle's buttons among them, with RG_PROMPT_SAMPLES=1 only.
+// RG_PROMPT_LOG=1 prints each region it answers. With RG_PROMPT_SAMPLES=1 only, the
+// small regions drawn (up to 160x48) are kept as pictures in build/prompt-samples, and
+// wider ones (up to 512x128, a whole line of text drawn as one picture) in its wide/
+// folder: a few hundred at most, each once, for finding a screen's buttons among them.
 namespace rg::prompts
 {
 
