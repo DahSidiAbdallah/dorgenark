@@ -4,6 +4,7 @@
 #include "fake_ram.h"
 #include "square_minimap_logic.h"
 
+#include <algorithm>
 #include <sstream>
 
 namespace
@@ -200,6 +201,60 @@ TEST(minimap_loaded_quarries_dropped)
     CHECK_EQ(marks.size(), size_t(2));
     CHECK(!marks[0].quarry);          // the person stays, even on a loaded map
     CHECK_EQ(marks[1].blockId, 11);   // the other map's quarry stays
+}
+
+TEST(minimap_same_person_is_id_and_kind)
+{
+    logic::Mark a = mark('P', 1, 10, "A", 0), b = a;
+    // Walked and gave an orb: still the same person.
+    b.bytes[0x38] ^= 0xFF;
+    b.bytes[logic::kPersonFlags] ^= 0x02;
+    CHECK(logic::samePerson(a.bytes, b.bytes));
+    // Another id, or another kind: someone else.
+    b = a;
+    b.bytes[logic::kPersonIdAt] ^= 1;
+    CHECK(!logic::samePerson(a.bytes, b.bytes));
+    b = a;
+    b.bytes[logic::kPersonKindAt + 1] ^= 1;
+    CHECK(!logic::samePerson(a.bytes, b.bytes));
+}
+
+TEST(minimap_person_kept_twice_dropped)
+{
+    // The shopkeeper of area 2, copied while the party's area still read 1, and copied again
+    // now under 2 at a new place (he walks).
+    logic::Mark shopkeeper = mark('P', 2, 10, "Forest", 0x40);
+    logic::Mark old = shopkeeper;
+    old.area = 1;
+    old.bytes[0x38] = 0x77;
+    std::vector<logic::Mark> marks = {
+        old,
+        mark('P', 1, 10, "Forest", 0x10),    // someone else of area 1, on a loaded block: stays
+        mark('C', 1, 10, "Forest", 0x40),    // a chest with the same bytes: not a person, stays
+    };
+    logic::Mark far = old;                   // the same bytes on a block not loaded: stays
+    far.blockId = 30;
+    marks.push_back(far);
+    logic::Mark own = shopkeeper;            // the party's own area's: not this rule's
+    marks.push_back(own);
+    const std::vector<logic::Mark> taken = {shopkeeper};
+    const size_t dropped = logic::dropKeptTwice(marks, taken, 2, [](int32_t block) { return block == 10; });
+    CHECK_EQ(dropped, size_t(1));
+    CHECK_EQ(marks.size(), size_t(4));
+    CHECK(std::none_of(marks.begin(), marks.end(), [](const logic::Mark &m) { return m.area == 1 && !m.chest && m.blockId == 10 && m.bytes[0x38] == 0x77; }));
+    CHECK_EQ(marks[2].blockId, 30);
+    CHECK_EQ(marks[3].area, 2);
+}
+
+TEST(minimap_nothing_taken_drops_nothing)
+{
+    std::vector<logic::Mark> marks = {mark('P', 1, 10, "Forest", 0x40)};
+    CHECK_EQ(logic::dropKeptTwice(marks, {}, 2, [](int32_t) { return true; }), size_t(0));
+    // A quarry or chest just taken is not a person.
+    CHECK_EQ(logic::dropKeptTwice(marks, {mark('C', 2, 10, "Forest", 0x40), mark('Q', 2, 10, "Forest", 0x40)}, 2,
+                                  [](int32_t) { return true; }),
+             size_t(0));
+    CHECK_EQ(marks.size(), size_t(1));
 }
 
 TEST(minimap_marks_added_make_room)

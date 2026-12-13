@@ -722,6 +722,7 @@ constexpr size_t kMarksMax = 4096u, kMarkPool = 256u;
 // A kept mark and its line in map-marks.txt: square_minimap_logic.h.
 using logic::Mark;
 static_assert(logic::kMarkBytes == kPersonBytes && logic::kMapNameBytes == kMapNameBytes, "a mark's sizes");
+static_assert(logic::kPersonKindAt == kPersonKind, "a person's kind");
 std::vector<Mark> g_marks;                    // the game thread's
 bool g_marksLoaded = false, g_marksDirty = false;
 std::chrono::steady_clock::time_point g_marksTaken{}, g_marksWritten{};
@@ -876,6 +877,24 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         before.push_back(std::move(*it));
         it = g_marks.erase(it);
     }
+    // The same people kept under the area next door, on blocks loaded now: the live list
+    // shows them, so that older copy is not drawn behind them (one shopkeeper, two "$").
+    {
+        std::vector<std::pair<int32_t, bool>> known;
+        const size_t twice = logic::dropKeptTwice(g_marks, taken, area, [&](int32_t block) {
+            for (const auto &seen : known)
+                if (seen.first == block)
+                    return seen.second;
+            const bool loaded = !mapOfBlock(rdram, ctx, runtime, block).empty();
+            known.emplace_back(block, loaded);
+            return loaded;
+        });
+        if (twice != 0u)
+        {
+            g_marksDirty = true;
+            std::fprintf(stderr, "[minimap] area %d: %zu doubled people kept under another area dropped\n", area, twice);
+        }
+    }
     // The district's quarries (nextBounty), for the other maps: those found here, or, while
     // the ones found are still another area's, those kept before. A circle off every floor
     // (block -1) is not kept: its map is not known.
@@ -934,6 +953,27 @@ void findBlockId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(g_passMarkBlock));
 }
 
+// A copy about to be drawn of someone the game's own list drew this pass: the same person
+// twice on the map. Logged once each (at most 16), to find why if it still happens.
+void tellDoubled(const uint8_t *rdram, const Mark &mark, int32_t area)
+{
+    static std::vector<uint32_t> told;
+    for (const uint32_t live : g_passLive)
+    {
+        if (live == 0u || live + kPersonBytes > PS2_RAM_SIZE || !logic::samePerson(rdram + live, mark.bytes))
+            continue;
+        if (told.size() >= 16u || std::find(told.begin(), told.end(), live) != told.end())
+            return;
+        told.push_back(live);
+        int16_t id = 0, kind = 0;
+        std::memcpy(&id, mark.bytes, sizeof(id));
+        std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
+        std::fprintf(stderr, "[minimap] doubled person id %d kind %d: live record %08X, copy of %08X kept under area %d, party in area %d\n",
+                     id, kind, live, mark.source, mark.area, area);
+        return;
+    }
+}
+
 // The next copy of the map being drawn (its entry in s2), written into a guest record, or
 // 0 (and the pass is done with them).
 uint32_t nextMark(uint8_t *rdram, const R5900Context *ctx, bool chest)
@@ -957,6 +997,8 @@ uint32_t nextMark(uint8_t *rdram, const R5900Context *ctx, bool chest)
             std::memcpy(&kind, mark.bytes + kPersonKind, sizeof(kind));
             if (!chest && (flags & 0x1E) == 0 && !((kind & 6) && (flags & 1)))
                 continue;
+            if (!chest)
+                tellDoubled(rdram, mark, area);
             const uint32_t record = g_markPool + static_cast<uint32_t>((chest ? kMarkPool : 0u) + slot++) * kSnapStride;
             std::memset(rdram + record, 0, kSnapStride);
             std::memcpy(rdram + record, mark.bytes, chest ? kMarkChestBytes : kPersonBytes);
