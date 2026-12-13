@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 class PS2Runtime;
 
@@ -7,8 +7,9 @@ class PS2Runtime;
 // inventory looks in the bag and then the storage (kind 10, the game's own), so a spot whose
 // item waits in the storage lights up and can be filled; the item picker shows the bag's
 // pages, so when the picker opens on an item only in the storage, that stack is first moved
-// into the bag (InvMoveItem, 0x3C5B10: a free place, or, the bag full, swapped with its last
-// item), the picker and the placing run as the game has them, and the two go back after.
+// into the bag (its place set: a free place, or, the bag full, swapped with its last item;
+// InvMoveItem won't do it), the picker and the placing run as the game has them, and the two
+// go back after.
 namespace rg::revelationstorage
 {
 
