@@ -2,7 +2,9 @@
 
 #include "pc_saves.h"
 
+#include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -114,6 +116,8 @@ constexpr uint32_t kPadButtons = 0x004B2574u;
 constexpr uint32_t kPadR1 = 0x8u, kPadTriangle = 0x10u;
 constexpr uint32_t kPartyPlanet = 0x4u, kPartyLocation = 0x24u, kLocationGroup = 0x10u;
 constexpr int kShipGroup = 1;
+constexpr uint32_t kPartyLocks = 0x42D0u; // bit 0: leader change locked; bit 1: teleport locked
+constexpr uint8_t kTeleportLocked = 0x02u;
 struct GalaxyPoint
 {
     int planet, point;
@@ -125,6 +129,9 @@ constexpr GalaxyPoint kGalaxyPoints[] = {{-1, -1}};
 constexpr uint32_t kPacketReset = 0x003E3D00u;
 constexpr uint32_t kPacketInitSpaceMenu = 0x003E39F0u;
 constexpr uint32_t kFireTriggers = 0x003E2660u;
+// The story scripts' "set a state flag" command (EvCmdStateFlagSet, by number or by name).
+constexpr uint32_t kEvFlagSet = 0x0026A370u;
+constexpr uint32_t kStateFlagBytes = 0x800u / 8u;
 constexpr uint32_t kGameDataStateWord = 0x10u;
 constexpr uint32_t kStateFlagBits = 0x28u;
 constexpr uint32_t kPacketBytes = 0x400u;
@@ -135,6 +142,9 @@ std::atomic<bool> g_galaxyHere{false};
 bool g_galaxyBlocked = false;
 // Standing aboard the ship (location group 1): nobody says "back to the ship".
 bool g_aboard = false;
+// The game's own transporters may not teleport now: a story script set the party's bit
+// (+0x42D0, bit 1; TransMenuCanWarp greys out Teleport while it is set).
+bool g_teleportLocked = false;
 // Travel from a transporter must not skip the story (Dah 2026-11-21: with the three Key
 // Pieces he flew straight to Rosa and the bridge scene where Zegram takes them never
 // played). The story moves through the progress setters (ProgressSetByCode, ProgressValueSet,
@@ -188,6 +198,43 @@ void initSpaceMenu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_helmPacket = packet;
     g_initSpaceMenu(rdram, ctx, runtime);
 }
+// A story script set or cleared a state flag (Dah, 2026-12-13: Travel waits on story flags
+// too). Only a flag that changed counts, so a script setting one again changes nothing. Not
+// a story step: the helm's own scene setting a flag still lets its answer say "stay".
+PS2Runtime::RecompiledFunction g_evFlagSet = nullptr;
+std::array<uint8_t, kStateFlagBytes> g_flagsBefore{};
+uint32_t stateFlagsAt(const uint8_t *rdram)
+{
+    uint32_t state = 0u;
+    std::memcpy(&state, rdram + ((kGameData + kGameDataStateWord) & 0x1FFFFFFFu), sizeof(state));
+    const uint32_t at = (state + kStateFlagBits) & 0x1FFFFFFFu;
+    return state != 0u && at + kStateFlagBytes <= PS2_RAM_SIZE ? at : 0u;
+}
+void flagSetDone(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t at)
+{
+    if (at == 0u || at != stateFlagsAt(rdram))
+        return;
+    for (uint32_t i = 0u; i < kStateFlagBytes; ++i)
+    {
+        const uint8_t changed = static_cast<uint8_t>(rdram[at + i] ^ g_flagsBefore[i]);
+        if (changed == 0u)
+            continue;
+        const int bit = std::countr_zero(changed);
+        const uint32_t index = i * 8u + static_cast<uint32_t>(bit);
+        g_helmHeld.store(false, std::memory_order_relaxed);
+        if (!g_storyMoved.exchange(true, std::memory_order_relaxed))
+            std::fprintf(stderr, "[story] story flag %u %s: Travel waits for the helm\n", index,
+                         ((rdram[at + i] >> bit) & 1u) != 0u ? "set" : "cleared");
+        return;
+    }
+}
+void evFlagSet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t at = stateFlagsAt(rdram);
+    if (at != 0u)
+        std::memcpy(g_flagsBefore.data(), rdram + at, kStateFlagBytes);
+    rg::hooks::callThen(g_evFlagSet, rdram, ctx, runtime, &flagSetDone, at);
+}
 void helmAnswered(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t steps)
 {
     const int32_t taken = static_cast<int32_t>(getRegU32(ctx, 2));
@@ -237,6 +284,8 @@ bool galaxyAllowed(const uint8_t *rdram, int point)
         std::memcpy(&group, rdram + (record & 0x1FFFFFFFu), sizeof(group));
     }
     g_aboard = group == kShipGroup;
+    const uint32_t locks = (party + kPartyLocks) & 0x1FFFFFFFu;
+    g_teleportLocked = locks < PS2_RAM_SIZE && (rdram[locks] & kTeleportLocked) != 0u;
     if (log)
     {
         static int lastPoint = -2;
@@ -388,13 +437,24 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             const uint32_t pad = readU32(rdram, kPadButtons);
             const bool pressed = (pad & kPadR1) != 0u && (g_lastPad & kPadR1) == 0u && (pad & kPadTriangle) == 0u;
             g_lastPad = pad;
-            const rg::traveltalk::Hold hold = rg::traveltalk::holdFor(
-                {g_galaxyBlocked, g_storyMoved.load(std::memory_order_relaxed),
-                 g_helmHeld.load(std::memory_order_relaxed)});
+            rg::traveltalk::Facts facts;
+            facts.courseSet = g_galaxyBlocked;
+            facts.storyMoved = g_storyMoved.load(std::memory_order_relaxed);
+            facts.helmHeld = g_helmHeld.load(std::memory_order_relaxed);
+            facts.teleportLocked = g_teleportLocked;
+            rg::traveltalk::Hold hold = rg::traveltalk::holdFor(facts);
             if (here && pressed && hold != rg::traveltalk::Hold::None)
             {
-                std::fprintf(stderr, "[story] Travel waits: %s%s\n", rg::traveltalk::nameOf(hold),
-                             g_aboard ? " (aboard)" : "");
+                // The moment only now: it asks the game, and only says which words.
+                const rg::traveltalk::Moment moment = rg::companiontalk::moment(rdram, ctx, runtime);
+                facts.storyHere = rg::traveltalk::staysHere(moment, g_aboard);
+                hold = rg::traveltalk::holdFor(facts);
+                std::fprintf(stderr, "[story] Travel waits: %s (chapter %d step %d%s%s%s%s)\n",
+                             rg::traveltalk::nameOf(hold), moment.chapter, moment.step,
+                             facts.teleportLocked ? ", the game's teleport is locked" : "",
+                             facts.helmHeld ? ", the helm kept the map closed" : "",
+                             facts.storyHere ? ", a step that stays on this planet" : "",
+                             g_aboard ? ", aboard" : "");
                 rg::companiontalk::start(rdram, ctx, runtime, hold, g_aboard);
             }
             else if (here && pressed && now - g_fieldSince > kFieldSettle)
@@ -673,8 +733,9 @@ void install(PS2Runtime &runtime)
         const auto hookSetters = [&]<size_t... I>(std::index_sequence<I...>) {
             return (rg::timing::hookFunction(runtime, kProgressSetters[I], &progressSet<I>, g_progressSetters[I]) && ...);
         };
-        if (!hookSetters(std::make_index_sequence<std::size(kProgressSetters)>{}) ||
-            !rg::timing::hookFunction(runtime, kPushBack, &pushBack, g_pushBackHook))
+        const bool following = hookSetters(std::make_index_sequence<std::size(kProgressSetters)>{}) &&
+                               rg::timing::hookFunction(runtime, kPushBack, &pushBack, g_pushBackHook);
+        if (!following)
         {
             std::fprintf(stderr, "[rg] Travel can't follow the story: it stays as it was\n");
             g_storyMoved.store(false);
@@ -685,6 +746,11 @@ void install(PS2Runtime &runtime)
                  !rg::timing::hookFunction(runtime, kFireTriggers, &fireTriggers, g_fireTriggers))
         {
             std::fprintf(stderr, "[rg] Travel can't hear the helm's answer: its line says the helm first\n");
+        }
+        // Only while the helm's space menu is seen (pushBack): it is what lets Travel go again.
+        if (following && !rg::timing::hookFunction(runtime, kEvFlagSet, &evFlagSet, g_evFlagSet))
+        {
+            std::fprintf(stderr, "[rg] Travel can't see story flags: it waits on story steps only\n");
         }
     }
     if (!rg::timing::hookFunction(runtime, kPushWarp, &pushWarp, g_pushWarp))
