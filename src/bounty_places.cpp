@@ -264,6 +264,8 @@ void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
     const uint32_t state = get<uint32_t>(rdram, kGameData + 0x18u);
     const uint32_t lists = get<uint32_t>(rdram, get<uint32_t>(rdram, world + kMapObjLists) + 0x4Cu);
     static int logged = 0;
+    static std::string reported;
+    std::string report;
     for (uint32_t slot = 0u; lists != 0u && slot < 2u; ++slot)
     {
         const uint32_t entry = get<uint32_t>(rdram, world + 0xCu) + slot * 28u;
@@ -278,11 +280,31 @@ void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
             const uint32_t object = call(rdram, ctx, runtime, kIterNext, iter);
             if (object == 0u)
                 break;
-            if (get<int16_t>(rdram, object + 8u) != 3 || (get<uint32_t>(rdram, object + 0x1Cu) & 2u) == 0u)
+            if (get<int16_t>(rdram, object + 8u) != 3)
                 continue;
+            const uint32_t bits = get<uint32_t>(rdram, object + 0x1Cu);
             const int32_t id = get<int32_t>(rdram, object) - kCircleIds;
             const auto wanted = std::find_if(wantedList().begin(), wantedList().end(),
                                              [&](const Wanted &w) { return w.id == id; });
+            // Each circle as it stands, logged whenever one changes: which bit goes when a
+            // quarry is beaten (Dah, 2026-12-12: two stayed on the maps after the kill).
+            {
+                char one[160];
+                int have = -1;
+                if (wanted != wantedList().end() && hunter)
+                {
+                    const uint32_t defeated =
+                        call(rdram, ctx, runtime, kDefeatedCount, state, static_cast<uint32_t>(wanted->monster));
+                    have = defeated ? get<int16_t>(rdram, defeated + 2u) : 0;
+                }
+                std::snprintf(one, sizeof(one), "[bounty] circle %d: bits %X, %s monster %d, kills %d of %d\n",
+                              id + kCircleIds, bits, wanted != wantedList().end() ? "quarry" : "not a known quarry",
+                              wanted != wantedList().end() ? wanted->monster : -1, have,
+                              wanted != wantedList().end() ? wanted->kills : -1);
+                report += one;
+            }
+            if ((bits & 2u) == 0u)
+                continue;
             Spot spot;
             // The game's own bit says the circle is there (for a quarry's: its sheet held, the
             // beast not hunted yet), so it is marked whatever else; a quarry's also gets its
@@ -337,6 +359,11 @@ void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
                              spot.bounties.empty() ? "no quarry" : line(spot.bounties, 200).c_str());
             out.push_back(spot);
         }
+    }
+    if (report != reported)
+    {
+        reported = report;
+        std::fputs(report.c_str(), stderr);
     }
 }
 
