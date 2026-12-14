@@ -147,13 +147,94 @@ inline int32_t takenOrbs(const uint8_t *rdram, int16_t person, const std::vector
     return bits;
 }
 
-// A person's flags for our maps: the orbs the game offers now, less those taken.
+// The reward an orb gives, by the orb's own flag (the person's "NPC Essential Info" flag,
+// beside the orb in their record), and the save flag the game keeps that reward as owned by.
+// For a blue orb that is the Info Edge memo's "got" flag (infoedge_data_EN.txt's
+// got_flag_no; InfoEdgeFillList lists a memo only while it is on), and each memo here is
+// the one whose own text names the person (cmd_infoedge_en.txt, read from Dah's disc on
+// 2026-12-14). Talking to them again does not turn the flag off, and loading an earlier save
+// brings the orb back, so this covers a reward had before as well as one had now. An orb
+// whose reward is not here (the orange ones: which factory hint a talk gives is not read
+// yet) stays on our maps while the game offers it, as before.
+struct OrbReward
+{
+    int16_t orbFlag;
+    int16_t ownedFlag;
+    const char *name;
+};
+constexpr OrbReward kOrbRewards[] = {
+    // "NPC Essential Info: Seven-Star Sword 01" (Ulbor, outside the church in Salgin).
+    // Memo 161: "According to Ulbor outside the church in Salgin, a treasure chest has
+    // suddenly turned up in a corner inside the church."
+    {0x712, 1441, "Info Edge memo \"Raul's Treasure Chest 1\""},
+    // "NPC Essential Info: Seven-Star Sword 07" (Misanna, in the church in Salgin).
+    // Memo 173: "At the church in Salgin, Misanna outlined some factory blueprints for
+    // making a sword."
+    {0x71A, 1453, "Info Edge memo \"The Sword Whisperer 2\""},
+    // "NPC Essential Info: Rare 01" (Muskul, Sylvazard Desert). Memo 130: "In the
+    // Sylvazard Desert on planet Rosa, Muskul told you a rumor about a beautiful sword..."
+    {0x71C, 1410, "Info Edge memo \"The Ancient Sword in the Labyrinth 1\""},
+};
+
+inline const OrbReward *rewardOf(int16_t orbFlag)
+{
+    for (const OrbReward &reward : kOrbRewards)
+        if (reward.orbFlag == orbFlag)
+            return &reward;
+    return nullptr;
+}
+
+// The orbs of this person whose reward Dah owns in the save being played (OrbReward).
+inline int32_t ownedOrbs(const uint8_t *rdram, const uint8_t *person)
+{
+    int32_t bits = 0;
+    for (int orb = 0; orb < 4; ++orb)
+    {
+        const OrbReward *reward = rewardOf(orbFlag(person, orb));
+        if (reward != nullptr && saveFlag(rdram, reward->ownedFlag))
+            bits |= 2 << orb;
+    }
+    return bits;
+}
+
+// The orbs of this person that are done: the reward owned, or learned as taken.
+inline int32_t doneOrbs(const uint8_t *rdram, const uint8_t *person, const std::vector<TakenOrb> &taken)
+{
+    return ownedOrbs(rdram, person) | takenOrbs(rdram, personIdOf(person), taken);
+}
+
+// A person's flags for our maps: the orbs the game offers now, less those done.
 inline int32_t orbsOnMaps(const uint8_t *rdram, const uint8_t *person, const std::vector<TakenOrb> &taken)
 {
     const int32_t flags = orbsLeft(person);
-    if ((flags & kOrbBits) == 0 || taken.empty())
+    if ((flags & kOrbBits) == 0)
         return flags;
-    return flags & ~takenOrbs(rdram, personIdOf(person), taken);
+    return flags & ~doneOrbs(rdram, person, taken);
+}
+
+// For the person's "[orbs]" line: each orb's reward and whether the save has it owned,
+// "reward Info Edge memo "Raul's Treasure Chest 1" (flag 5A1 on): owned, off our maps", or
+// that its reward is not known.
+inline std::string rewardReport(const uint8_t *rdram, const uint8_t *person)
+{
+    std::string text;
+    for (int orb = 0; orb < 4; ++orb)
+    {
+        const int16_t id = orbFlag(person, orb);
+        if (id <= 0 || id >= 0x800)
+            continue;
+        const OrbReward *reward = rewardOf(id);
+        char flag[8];
+        std::snprintf(flag, sizeof(flag), "%X", static_cast<unsigned>(reward != nullptr ? reward->ownedFlag : id));
+        if (!text.empty())
+            text += "; ";
+        if (reward == nullptr)
+            text += std::string("orb flag ") + flag + ": reward not known yet";
+        else
+            text += std::string("reward ") + reward->name + " (flag " + flag +
+                    (saveFlag(rdram, reward->ownedFlag) ? " on): owned, off our maps" : " off): not owned yet");
+    }
+    return text;
 }
 
 // Someone the leader may be talking to: an orb person and where their record puts them.

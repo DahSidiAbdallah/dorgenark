@@ -16,6 +16,13 @@ extracted disc, whole:
   5. the executable's code that runs a talk's scripts, and the tables of
      commands those scripts call, with the names functions_main.csv gives them.
 
+The first run (2026-12-14) settled the blue orbs: each Info Edge memo's own text
+names the person who gives it. It left the orange ones (Nommid, Dorban): which
+"Obtained Factory Hint" flag a talk gives is in the factory's hint table
+(factory_hint_param, beside the plans), and the materials a hint names are items.
+So the factory pack is written whole, with the factory's menu texts, the item
+tables, and a list of every file whose name speaks of a hint, a factory or items.
+
 It only reads: the extracted disc (disc\\, as Install.bat leaves it).
 """
 
@@ -33,13 +40,17 @@ from . import archive, cfgbin
 FILES = (
     ("menu\\rc\\static_rc_en.pac", "infoedge_data_en.txt"),
     ("menu\\cmd_infoedge_en.txt", ""),
-    ("rc\\param\\purpose\\factory_2_en.pac", "factory_plan_param_en.cfg.bin"),
+    ("rc\\param\\purpose\\factory_2_en.pac", "*"),
+    ("menu\\cmd_factory_en.txt", ""),
+    ("rc\\param\\param_2_en.pac", "item*"),
     ("rc\\param\\param_2_en.pac", "bit_flag_param_en.cfg.bin"),
     ("rc\\param\\zone\\rz01_2_en.pac", "rz01_b10npct*"),
     ("rc\\param\\zone\\bd03_2_en.pac", "bd03_b10npct*"),
     ("rc\\param\\text\\rz01_text_2_en.pac", "rz01_b10npct*"),
     ("rc\\param\\text\\bd03_text_2_en.pac", "bd03_b10npct*"),
 )
+# Words that put a file in the list of names (section 0), wherever it is.
+NAMED = ("hint", "factory", "item")
 # The executable's functions to write out, by the name functions_main.csv gives them.
 FUNCTIONS = (
     "ScriptExecOpStream",
@@ -91,7 +102,7 @@ def whole(path: str, data: bytes) -> list[str]:
 
 def files(disc: Path) -> list[str]:
     """The FILES, whole, from the archives; each one missing is said."""
-    out, found = [], set()
+    out, found, named = [], set(), []
     for hd6 in sorted(disc.glob("DATA*_*.HD6")):
         dat = hd6.with_suffix(".DAT")
         if not dat.is_file():
@@ -101,6 +112,15 @@ def files(disc: Path) -> list[str]:
         with open(dat, "rb") as f:
             for path, (offset, size) in sorted(index.items()):
                 low = path.lower().replace("/", "\\")
+                if any(w in low for w in NAMED):
+                    named.append(f"  {path} (in {hd6.stem}, {size} bytes)")
+                if low.endswith(".pac") and any(w in low for w in ("purpose", "param_2", "static_rc")):
+                    f.seek(offset)
+                    try:
+                        inside = [name for name, _ in archive.pac_entries(f.read(size))]
+                    except (struct.error, UnicodeDecodeError):
+                        inside = []
+                    named += [f"  {path} (in {hd6.stem}) > {name}" for name in inside if any(w in name.lower() for w in NAMED)]
                 for n, (outer, inner) in enumerate(FILES):
                     if low != outer:
                         continue
@@ -121,7 +141,7 @@ def files(disc: Path) -> list[str]:
     for n, (outer, inner) in enumerate(FILES):
         if n not in found:
             out += ["", f"== {outer}{' > ' + inner if inner else ''}: not found"]
-    return out
+    return ["", f"== files whose names speak of {', '.join(NAMED)} ({len(named)})"] + named + out
 
 
 def _functions(csv_path: Path) -> dict[str, tuple[int, int]]:
