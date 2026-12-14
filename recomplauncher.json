@@ -1,0 +1,93 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Dorgenark",
+  "repo": "DahSidiAbdallah/dorgenark",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your disc image (.iso) of the USA PlayStation 2 release of Rogue Galaxy, serial SCUS-97490.",
+      "help": "An uncompressed .iso made from your own disc. The game is built from it on this PC, once.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "iso9660": "SCUS_974.90", "ids": ["SCUS-97490"] },
+      "dumps": [{ "name": "Rogue Galaxy (USA)", "size": 6967721984, "crc32": "044f1164" }]
+    }
+  ],
+  "prepare": {
+    "program": ["tools/install/recomplauncher-setup.bat"],
+    "args": ["--iso={input:game}"],
+    "label": "Building the game from your disc (20 minutes to an hour, once)",
+    "done": ["{install}/Dorgenark.exe", "{install}/build/recomplauncher-build.txt"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["Dorgenark.exe"],
+    "env": { "RG_SETTINGS_FILE": "{data}/settings.ini" }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/settings.ini" }]
+    }
+  ],
+  "folders": {
+    "game": [{ "path": "{install}/disc" }],
+    "logs": [{ "path": "{install}/build" }],
+    "saves": [{ "path": "{install}/disc/mc0" }],
+    "screenshots": [{ "path": "{data}/screenshots" }]
+  },
+  "saves": ["{install}/disc/mc0", "{install}/disc/mc1", "{data}/settings.ini"],
+  "settings": [
+    {
+      "id": "fullscreen", "label": "Full Screen",
+      "help": "Fills the whole screen. F11 does it too.",
+      "defaults": { "window/fullscreen": "0" },
+      "choices": [
+        { "label": "Off", "set": { "window/fullscreen": "0" } },
+        { "label": "On", "set": { "window/fullscreen": "1" } }
+      ]
+    },
+    {
+      "id": "widescreen", "label": "Widescreen",
+      "help": "Fills a wide screen with the picture.",
+      "defaults": { "game/widescreen": "1" },
+      "choices": [
+        { "label": "On", "set": { "game/widescreen": "1" } },
+        { "label": "Off", "set": { "game/widescreen": "0" } }
+      ]
+    },
+    {
+      "id": "resolution", "label": "Resolution",
+      "help": "How many times the PlayStation 2's resolution the game draws at. Higher is sharper and needs a stronger PC.",
+      "defaults": { "display/scale": "2" },
+      "slider": { "key": "display/scale", "min": 1, "max": 8, "step": 1, "format": "%d" }
+    },
+    {
+      "id": "sixty_fps", "label": "60 FPS",
+      "help": "Smoother motion. Movies, the loading screen and the Factory keep 30.",
+      "defaults": { "game/sixty_fps": "1" },
+      "choices": [
+        { "label": "On", "set": { "game/sixty_fps": "1" } },
+        { "label": "Off", "set": { "game/sixty_fps": "0" } }
+      ]
+    },
+    {
+      "id": "vsync", "label": "VSync",
+      "help": "Stops tearing. Fast has less delay.",
+      "defaults": { "display/present": "mailbox" },
+      "choices": [
+        { "label": "Fast", "set": { "display/present": "mailbox" } },
+        { "label": "On", "set": { "display/present": "vsync" } },
+        { "label": "Off", "set": { "display/present": "immediate" } }
+      ]
+    }
+  ],
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "Your memory card.", "open": "saves" },
+    { "id": "screenshots", "label": "Screenshots", "help": "Pictures taken with F12.", "open": "screenshots" }
+  ],
+  "system": {
+    "windows": { "version": "10" }
+  }
+}
