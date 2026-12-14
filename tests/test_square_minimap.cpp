@@ -638,21 +638,89 @@ TEST(minimap_orb_status_dorban_offered_shows_where_the_mark_goes)
     FakeRam ram;
     makePerson(ram, 0x1 | 0x2, {0x6E1, 0, 0, 0});
     ram.put<int16_t>(kPerson, 22212);
+    ram.put<float>(kPerson + 0x38u, 1770.94f);
+    ram.put<float>(kPerson + 0x3Cu, 22.3f);
+    ram.put<float>(kPerson + 0x40u, 1298.39f);
     setSaveFlag(ram, 0x6E1);
     const uint8_t *person = ram.data() + kPerson;
     const std::vector<logic::TakenOrb> none;
-    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, true, "rz01_town", none),
-             std::string("Dorban (person 22212), area 210, standing in the world now: yes | orange orb: offered now, reward "
-                         "factory hint for \"Devil Forks\" not had yet, on our maps | map mark: on map rz01_town"));
-    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, false, "", none),
-             std::string("Dorban (person 22212), area 210, standing in the world now: no | orange orb: offered now, reward "
-                         "factory hint for \"Devil Forks\" not had yet, on our maps | map mark: NO MAP FOUND for the place "
-                         "they stand, so no mark"));
+    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, true, "rz01_town", 7, none),
+             std::string("Dorban (person 22212), area 210, place 1771 22 1298, kind 0, the game's own map marks them itself: "
+                         "no, the game drew them near you lately: yes | orange orb: offered now, reward factory hint for "
+                         "\"Devil Forks\" not had yet, on our maps | map mark: on map rz01_town (block 7)"));
+    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, false, "", -1, none),
+             std::string("Dorban (person 22212), area 210, place 1771 22 1298, kind 0, the game's own map marks them itself: "
+                         "no, the game drew them near you lately: no | orange orb: offered now, reward factory hint for "
+                         "\"Devil Forks\" not had yet, on our maps | map mark: NO MAP FOUND for the place they stand, so no "
+                         "mark"));
     // Had: off our maps, no mark needed.
     setSaveFlag(ram, 1108);
-    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, true, "", none),
-             std::string("Dorban (person 22212), area 210, standing in the world now: yes | orange orb: offered now, reward "
-                         "factory hint for \"Devil Forks\" had, not on our maps | map mark: none needed"));
+    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, true, "", -1, none),
+             std::string("Dorban (person 22212), area 210, place 1771 22 1298, kind 0, the game's own map marks them itself: "
+                         "no, the game drew them near you lately: yes | orange orb: offered now, reward factory hint for "
+                         "\"Devil Forks\" had, not on our maps | map mark: none needed"));
+}
+
+TEST(minimap_orb_status_map_name_is_readable_ascii)
+{
+    // Dah, 2026-12-14: Dorban's "on map" was followed by the minimap's Shift-JIS name, raw,
+    // so the file read as mojibake. The same bytes now come out as ASCII hex in brackets,
+    // and nothing but printable ASCII is ever written.
+    const std::string dorbansMap("\x83\x8A\x83\x55\x81\x5B\x83\x69\x82\xDC\x82\xC5", 12);
+    CHECK_EQ(logic::readableMapName(dorbansMap), std::string("[83 8A 83 55 81 5B 83 69 82 DC 82 C5]"));
+    CHECK_EQ(logic::readableMapName("rz01_town"), std::string("rz01_town"));
+    CHECK_EQ(logic::readableMapName(std::string("RZ\x82\xDC" "01\x83", 7)), std::string("RZ[82 DC]01[83]"));
+    CHECK_EQ(logic::readableMapName("a|b[c]"), std::string("a[7C]b[5B]c[5D]"));
+    CHECK_EQ(logic::readableMapName(std::string("\x01\x7F", 2)), std::string("[01 7F]"));
+    // A lead byte's partner stays with it even when it is ASCII; a lone lead byte at the end too.
+    CHECK_EQ(logic::readableMapName(std::string("\x83\x55X\x82", 4)), std::string("[83 55]X[82]"));
+    CHECK(logic::readableMapName("").empty());
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x2, {0x6E1, 0, 0, 0});
+    ram.put<int16_t>(kPerson, 22212);
+    setSaveFlag(ram, 0x6E1);
+    const std::vector<logic::TakenOrb> none;
+    const std::string line = logic::orbStatusLine(ram.data(), ram.data() + kPerson, 210, false, dorbansMap, 3, none);
+    const std::string end = "| map mark: on map [83 8A 83 55 81 5B 83 69 82 DC 82 C5] (block 3)";
+    CHECK(line.size() > end.size() && line.compare(line.size() - end.size(), end.size(), end) == 0);
+    for (const char c : line)
+        CHECK(static_cast<unsigned char>(c) >= 0x20u && static_cast<unsigned char>(c) < 0x7Fu);
+    // Read back from the file as the same person and area.
+    logic::OrbStatus back;
+    CHECK(logic::parseOrbStatus(line, back));
+    CHECK_EQ(back.person, int16_t{22212});
+    CHECK_EQ(back.area, 210);
+}
+
+TEST(minimap_orb_status_tells_whether_the_game_maps_them_itself)
+{
+    // Dah, 2026-12-14: an orange orb and the game's shop letter drawn on one spot in Salgin,
+    // and nobody there. The line says whether the game's own map draws the person itself
+    // (kind 2 or 4, the map's bit, the shown bit: all three) and, apart from that, whether
+    // the world drew them near the party, so the file tells which one is wrong.
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x2, {0x6E1, 0, 0, 0});
+    ram.put<int16_t>(kPerson, 22212);
+    setSaveFlag(ram, 0x6E1);
+    const uint8_t *person = ram.data() + kPerson;
+    CHECK(!logic::gameMapsThemItself(person));
+    ram.put<int16_t>(kPerson + logic::kPersonKindAt, 6);
+    CHECK(!logic::gameMapsThemItself(person)); // not shown
+    ram.put<uint8_t>(kPerson + logic::kPersonShownAt, 1);
+    CHECK(logic::gameMapsThemItself(person));
+    const std::vector<logic::TakenOrb> none;
+    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, false, "rz01_town", 7, none),
+             std::string("Dorban (person 22212), area 210, place 0 0 0, kind 6, the game's own map marks them itself: yes, "
+                         "the game drew them near you lately: no | orange orb: offered now, reward factory hint for "
+                         "\"Devil Forks\" not had yet, on our maps | map mark: on map rz01_town (block 7)"));
+    // Without the map's bit, or with a kind of neither 2 nor 4, the game's map leaves them.
+    makePerson(ram, 0x2, {0x6E1, 0, 0, 0});
+    CHECK(!logic::gameMapsThemItself(person));
+    makePerson(ram, 0x1 | 0x2, {0x6E1, 0, 0, 0});
+    ram.put<int16_t>(kPerson + logic::kPersonKindAt, 8);
+    CHECK(!logic::gameMapsThemItself(person));
+    ram.put<int16_t>(kPerson + logic::kPersonKindAt, 2);
+    CHECK(logic::gameMapsThemItself(person));
 }
 
 TEST(minimap_orb_status_unknown_reward_is_never_guessed)
@@ -664,21 +732,23 @@ TEST(minimap_orb_status_unknown_reward_is_never_guessed)
     ram.put<int16_t>(kPerson, 100);
     setSaveFlag(ram, 1441);
     const std::vector<logic::TakenOrb> none;
-    CHECK_EQ(logic::orbStatusLine(ram.data(), ram.data() + kPerson, 300, true, "jr_town", none),
-             std::string("unknown name (person 100), area 300, standing in the world now: yes | orange orb: offered now, "
-                         "reward unknown, on our maps; blue orb: not offered now, reward Info Edge memo \"Raul's Treasure "
-                         "Chest 1\" had, not on our maps | map mark: on map jr_town"));
+    CHECK_EQ(logic::orbStatusLine(ram.data(), ram.data() + kPerson, 300, true, "jr_town", 2, none),
+             std::string("unknown name (person 100), area 300, place 0 0 0, kind 0, the game's own map marks them itself: "
+                         "no, the game drew them near you lately: yes | orange orb: offered now, reward unknown, on our "
+                         "maps; blue orb: not offered now, reward Info Edge memo \"Raul's Treasure Chest 1\" had, not on our "
+                         "maps | map mark: on map jr_town (block 2)"));
     // Learned as had (orbs-taken.txt): said so, still "unknown" as to which reward.
     setSaveFlag(ram, 0x300);
     const std::vector<logic::TakenOrb> taken = {{100, 0x300, 0x2}};
-    CHECK_EQ(logic::orbStatusLine(ram.data(), ram.data() + kPerson, 300, true, "", taken),
-             std::string("unknown name (person 100), area 300, standing in the world now: yes | orange orb: offered now, "
-                         "reward unknown (learned as had), not on our maps; blue orb: not offered now, reward Info Edge memo "
-                         "\"Raul's Treasure Chest 1\" had, not on our maps | map mark: none needed"));
+    CHECK_EQ(logic::orbStatusLine(ram.data(), ram.data() + kPerson, 300, true, "", -1, taken),
+             std::string("unknown name (person 100), area 300, place 0 0 0, kind 0, the game's own map marks them itself: "
+                         "no, the game drew them near you lately: yes | orange orb: offered now, reward unknown (learned as "
+                         "had), not on our maps; blue orb: not offered now, reward Info Edge memo \"Raul's Treasure Chest "
+                         "1\" had, not on our maps | map mark: none needed"));
     FakeRam plain;
     makePerson(plain, 0x1, {0, 0, 0, 0});
     plain.put<int16_t>(kPerson, 101);
-    CHECK(logic::orbStatusLine(plain.data(), plain.data() + kPerson, 300, true, "", none).empty());
+    CHECK(logic::orbStatusLine(plain.data(), plain.data() + kPerson, 300, true, "", -1, none).empty());
     // Every name in the table once.
     for (size_t i = 0; i < std::size(logic::kOrbPersonNames); ++i)
         for (size_t j = i + 1; j < std::size(logic::kOrbPersonNames); ++j)

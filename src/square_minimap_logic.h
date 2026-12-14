@@ -657,9 +657,9 @@ inline void addMarks(std::vector<Mark> &marks, const std::vector<Mark> &taken, s
 // instead of the log): a line for each orb person of the districts visited, from what the
 // game holds while the party is there. Each orb says whether the game offers it now, its
 // reward and whether the save has it (or "reward unknown" where kOrbRewards has none: never
-// a guess), and whether our maps show it; the person, whether the game has them standing in
-// the world now, and where on our maps their mark goes (or that no map was found for the
-// place they stand). Lines of districts not visited this session are kept from the file as
+// a guess), and whether our maps show it; the person, where their record puts them, whether
+// the game's own map marks them and whether the world drew them near the party lately, and
+// where on our maps their mark goes (or that no map was found for the place they stand). Lines of districts not visited this session are kept from the file as
 // they were.
 struct OrbPersonName
 {
@@ -677,9 +677,62 @@ inline const char *orbPersonName(int16_t person)
     return nullptr;
 }
 
-// `mapSpot`: the name of the map their mark is drawn on, empty when none was found.
-inline std::string orbStatusLine(const uint8_t *rdram, const uint8_t *person, int32_t area, bool inWorld,
-                                 const std::string &mapSpot, const std::vector<TakenOrb> &taken)
+// A map's name as the file can show it: the minimap keeps its names in Shift-JIS, written
+// raw they were unreadable (Dah, 2026-12-14: "on map" and mojibake), so plain ASCII stays as
+// it is and every other byte, a double-byte character's two bytes together, is written as two
+// hex digits, each run of them in brackets.
+inline std::string readableMapName(const std::string &name)
+{
+    static const char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    bool inRun = false;
+    const auto hex = [&](unsigned char byte) {
+        out += inRun ? " " : "[";
+        inRun = true;
+        out += kHex[byte >> 4];
+        out += kHex[byte & 0xFu];
+    };
+    for (size_t i = 0; i < name.size(); ++i)
+    {
+        const unsigned char byte = static_cast<unsigned char>(name[i]);
+        // A Shift-JIS lead byte takes the byte after it with it, ASCII or not ("U" in 83 55).
+        if (((byte >= 0x81u && byte <= 0x9Fu) || (byte >= 0xE0u && byte <= 0xFCu)) && i + 1u < name.size())
+        {
+            hex(byte);
+            hex(static_cast<unsigned char>(name[++i]));
+        }
+        else if (byte >= 0x20u && byte < 0x7Fu && byte != '[' && byte != ']' && byte != '|')
+        {
+            if (inRun)
+                out += ']';
+            inRun = false;
+            out += static_cast<char>(byte);
+        }
+        else
+            hex(byte);
+    }
+    if (inRun)
+        out += ']';
+    return out;
+}
+
+// What the game itself does with an orb person, for their line: the bits its own map pass
+// reads (+0x08 kind, +0x48 bit 0, +0x56 bit 0). With all three the game's own map draws
+// them itself, with its people letter (the "S" of its shopkeepers), and our orb colour is
+// not lent to that mark; whether it puts them in the world is another thing, told by
+// `drawnNear`: the world drew their orb over their head lately (only near the party).
+constexpr uint32_t kPersonShownAt = 0x56u;
+inline bool gameMapsThemItself(const uint8_t *person)
+{
+    int16_t kind = 0;
+    std::memcpy(&kind, person + kPersonKindAt, sizeof(kind));
+    return (kind & 6) != 0 && (orbsLeft(person) & 1) != 0 && (person[kPersonShownAt] & 1u) != 0u;
+}
+
+// `mapSpot`: the name of the map their mark is drawn on, empty when none was found, and
+// `block` the block the game finds for the place their record gives.
+inline std::string orbStatusLine(const uint8_t *rdram, const uint8_t *person, int32_t area, bool drawnNear,
+                                 const std::string &mapSpot, int32_t block, const std::vector<TakenOrb> &taken)
 {
     static const char *const kColours[] = {"orange", "blue", "green", "pink"};
     const int16_t id = personIdOf(person);
@@ -701,14 +754,23 @@ inline std::string orbStatusLine(const uint8_t *rdram, const uint8_t *person, in
     if (orbs.empty())
         return orbs;
     const char *name = orbPersonName(id);
+    int16_t kind = 0;
+    std::memcpy(&kind, person + kPersonKindAt, sizeof(kind));
+    float place[3] = {};
+    std::memcpy(place, person + 0x38u, sizeof(place));
+    char where[96] = {};
+    std::snprintf(where, sizeof(where), "place %.0f %.0f %.0f, kind %d", static_cast<double>(place[0]),
+                  static_cast<double>(place[1]), static_cast<double>(place[2]), static_cast<int>(kind));
     std::string text = std::string(name != nullptr ? name : "unknown name") + " (person " + std::to_string(id) + "), area " +
-                       std::to_string(area) + ", standing in the world now: " + (inWorld ? "yes" : "no") + " | " + orbs + " | ";
+                       std::to_string(area) + ", " + where + ", the game's own map marks them itself: " +
+                       (gameMapsThemItself(person) ? "yes" : "no") + ", the game drew them near you lately: " +
+                       (drawnNear ? "yes" : "no") + " | " + orbs + " | ";
     if ((onMaps & kOrbBits) == 0)
         text += "map mark: none needed";
     else if (mapSpot.empty())
         text += "map mark: NO MAP FOUND for the place they stand, so no mark";
     else
-        text += "map mark: on map " + mapSpot;
+        text += "map mark: on map " + readableMapName(mapSpot) + " (block " + std::to_string(block) + ")";
     return text;
 }
 
@@ -772,7 +834,9 @@ inline void writeOrbStatus(std::ostream &out, std::vector<OrbStatus> list)
     });
     out << "Orb people, as the game held them when you were last in their area (Dorgenark).\n"
            "\"offered now\": the game offers the orb. \"had\": its reward is in your save. "
-           "\"reward unknown\": we can't tell yet.\n\n";
+           "\"reward unknown\": we can't tell yet.\n"
+           "\"marks them itself\": the game's own map draws them (its letter). \"drew them near you\": the "
+           "game put them in the world near you lately. Map names in [hex] are Japanese.\n\n";
     for (const OrbStatus &status : list)
         out << status.text << '\n';
 }
