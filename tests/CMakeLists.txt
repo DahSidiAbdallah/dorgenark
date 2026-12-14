@@ -21,6 +21,7 @@ add_executable(rg_tests
     test_achievements.cpp
     test_bounty.cpp
     test_button_glyphs.cpp
+    test_control_guide.cpp
     test_fast_travel.cpp
     test_keep_items.cpp
     test_lip_sync.cpp
@@ -33,6 +34,7 @@ add_executable(rg_tests
     test_watchdog.cpp
     # The game's own pure code, built as it is.
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/bounty_text.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/settings_list.cpp
 )
 target_include_directories(rg_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 

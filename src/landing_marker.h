@@ -37,7 +37,10 @@ void setObjectiveEnabled(bool on);
 
 // The button guide (the menu's "Button Guide"): what the buttons do, in a corner of the
 // field and of battle, drawn with the HUD's markers in the game's font, its buttons as
-// the player's keyboard or controller calls them.
+// the player's keyboard or controller calls them. Both lists at once (RG_BUTTON_GUIDE), or
+// one each: View > Control Guide: Explore and Control Guide: Battle.
 void setGuideEnabled(bool on);
+void setFieldGuideEnabled(bool on);
+void setBattleGuideEnabled(bool on);
 
 } // namespace rg::landingmarker

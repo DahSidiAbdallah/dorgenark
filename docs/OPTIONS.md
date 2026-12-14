@@ -40,6 +40,8 @@ In these groups:
 | Widescreen | Off by default. A wider view, from 4:3 to 32:9; with Display > Aspect ratio on Auto (the default) it fills the window. |
 | Minimap size | 0.5x to 1.0x the game's, toward its corner. |
 | Compass size | 0.5x to 1.0x the game's, toward its corner. |
+| Control guide while exploring | View > Control Guide: Explore. The list of what the buttons do (Talk, Jump, Sprint, ...) in the top right corner while you explore. Off hides it; the minimap, the compass and the rest stay. On by default. |
+| Control guide in battle | View > Control Guide: Battle. The same list in battle (Attack, Guard, Lock On, ...). Off hides it; the rest of the battle screen stays. On by default. |
 | Field of view | 40 to 90 degrees (the game's is 52). |
 | Camera distance | 0.7x to 1.6x the game's. |
 | Faster camera rotation | The camera turns twice as fast. |

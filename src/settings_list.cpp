@@ -1,5 +1,7 @@
 #include "settings_list.h"
 
+#include "control_guide_logic.h"
+
 #include <cstring>
 #include <deque>
 #include <iterator>
@@ -78,6 +80,8 @@ constexpr Row kView[] = {
     toggle("integer_scaling", "Whole Scaling", "Even pixels, with borders around."),
     number("minimap_size", "Minimap Size", "%", "The size of the map in the corner."),
     number("compass_size", "Compass Size", "%", "The size of the compass."),
+    toggle(controlguide::logic::kFieldKey, "Control Guide: Explore", "The button list, top right, as you explore."),
+    toggle(controlguide::logic::kBattleKey, "Control Guide: Battle", "The button list, top right, in battle."),
 };
 constexpr Row kSound[] = {
     number("volume", "Volume", "%", "How loud the whole game is."),
