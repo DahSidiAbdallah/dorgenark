@@ -642,7 +642,7 @@ void loadTaken()
     logic::readTaken(in, g_taken);
 }
 // A person's flags for our maps (every map's orbs go by this): the orbs the game offers now,
-// less the ones Dah has taken.
+// less the ones whose reward Dah owns (logic::OrbReward) or has taken.
 int32_t mapOrbs(const uint8_t *rdram, const uint8_t *person)
 {
     loadTaken();
@@ -830,6 +830,7 @@ void tellOrbs(const uint8_t *rdram, int32_t area, int32_t group, uint32_t record
         return;
     const int32_t id = personId(rdram, record);
     loadTaken();
+    report += "; " + logic::rewardReport(rdram, rdram + record);
     report += "; " + logic::rewardCheckReport(rdram, static_cast<int16_t>(id), g_taken);
     std::string &told = g_orbsTold[id];
     if (told == report)
@@ -885,7 +886,7 @@ void collectPeople(const uint8_t *rdram, std::vector<logic::Nearby> &people, std
                 break;
             logic::Nearby one{personId(rdram, record), mapOrbs(rdram, rdram + record), {}};
             if (record == g_lent)
-                one.orbs = g_lentFlags & ~logic::takenOrbs(rdram, one.person, g_taken);
+                one.orbs = g_lentFlags & ~logic::doneOrbs(rdram, rdram + record, g_taken);
             std::memcpy(one.place, rdram + record + 0x38u, sizeof(one.place));
             people.push_back(one);
             records.push_back(record);
@@ -1267,7 +1268,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
             const bool lent = record == g_lent;
             if (!lent)
                 tellOrbs(rdram, area, g, record);
-            const int32_t flags = lent ? g_lentFlags & ~logic::takenOrbs(rdram, personId(rdram, record), g_taken)
+            const int32_t flags = lent ? g_lentFlags & ~logic::doneOrbs(rdram, rdram + record, g_taken)
                                        : mapOrbs(rdram, rdram + record);
             const int32_t kind = lent ? g_lentKind : static_cast<int16_t>(guestWord(rdram, record + kPersonKind) & 0xFFFFu);
             const bool seen = drawnInWorld(rdram, record);
