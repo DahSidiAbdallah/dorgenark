@@ -2590,6 +2590,65 @@ void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_floor.store(floor, std::memory_order_relaxed);
 }
 
+// Research only (Dah, 12-14): Dorban sits on the game's own list in Salgin, yet the room was
+// empty. These log every time the game switches a person off or on, so we can learn how it
+// says "not here now" before our maps act on it. Nothing here changes what the game does or
+// what our maps draw: each hook calls the game's own function first and only writes a line.
+constexpr uint32_t kNpcObjDeactivateById = 0x002FB680u;
+constexpr uint32_t kNpcObjActivateById = 0x002FB6C0u;
+constexpr uint32_t kEvCmdNpcObjDeactivate = 0x00260510u;
+constexpr uint32_t kEvCmdNpcObjActivate = 0x00260550u;
+constexpr size_t kNpcObjLogMax = 300u;
+PS2Runtime::RecompiledFunction g_npcObjDeactivateById = nullptr;
+PS2Runtime::RecompiledFunction g_npcObjActivateById = nullptr;
+PS2Runtime::RecompiledFunction g_evCmdNpcObjDeactivate = nullptr;
+PS2Runtime::RecompiledFunction g_evCmdNpcObjActivate = nullptr;
+std::vector<std::array<uint32_t, 4>> g_npcObjSeen; // the game thread's: what, a0, a1, area
+
+void noteNpcObj(const uint8_t *rdram, const R5900Context *ctx, uint32_t what, const char *name)
+{
+    const uint32_t a0 = getRegU32(ctx, 4), a1 = getRegU32(ctx, 5), a2 = getRegU32(ctx, 6);
+    const uint32_t ra = getRegU32(ctx, 31);
+    const int32_t area = partyArea(rdram);
+    const std::array<uint32_t, 4> key{what, a0, a1, static_cast<uint32_t>(area)};
+    if (g_npcObjSeen.size() >= kNpcObjLogMax ||
+        std::find(g_npcObjSeen.begin(), g_npcObjSeen.end(), key) != g_npcObjSeen.end())
+    {
+        return;
+    }
+    g_npcObjSeen.push_back(key);
+    std::fprintf(stderr, "[npcobj] %s a0=%d (0x%X) a1=%d (0x%X) a2=0x%X from 0x%08X, party in area %d\n", name,
+                 static_cast<int32_t>(a0), a0, static_cast<int32_t>(a1), a1, a2, ra, area);
+    if (g_npcObjSeen.size() == kNpcObjLogMax)
+    {
+        std::fprintf(stderr, "[npcobj] %zu lines written, no more this run\n", kNpcObjLogMax);
+    }
+}
+
+void npcObjDeactivateById(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    noteNpcObj(rdram, ctx, 0u, "off by id");
+    g_npcObjDeactivateById(rdram, ctx, runtime);
+}
+
+void npcObjActivateById(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    noteNpcObj(rdram, ctx, 1u, "on by id");
+    g_npcObjActivateById(rdram, ctx, runtime);
+}
+
+void evCmdNpcObjDeactivate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    noteNpcObj(rdram, ctx, 2u, "script off");
+    g_evCmdNpcObjDeactivate(rdram, ctx, runtime);
+}
+
+void evCmdNpcObjActivate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    noteNpcObj(rdram, ctx, 3u, "script on");
+    g_evCmdNpcObjActivate(rdram, ctx, runtime);
+}
+
 
 
 void install(PS2Runtime &runtime)
@@ -2639,6 +2698,14 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
     }
+    // Kept out of `complete`: they only log, so the maps work without them.
+    const bool npcObjWatched =
+        rg::timing::hookFunction(runtime, kNpcObjDeactivateById, &npcObjDeactivateById, g_npcObjDeactivateById) &&
+        rg::timing::hookFunction(runtime, kNpcObjActivateById, &npcObjActivateById, g_npcObjActivateById) &&
+        rg::timing::hookFunction(runtime, kEvCmdNpcObjDeactivate, &evCmdNpcObjDeactivate, g_evCmdNpcObjDeactivate) &&
+        rg::timing::hookFunction(runtime, kEvCmdNpcObjActivate, &evCmdNpcObjActivate, g_evCmdNpcObjActivate);
+    std::fprintf(stderr, "[npcobj] people switched off or on by the game: %s\n",
+                 npcObjWatched ? "watched" : "not watched (a hook is missing, see above)");
     std::fprintf(stderr,
                  "[orbs] rewards known for %zu orbs (off our maps once owned); for the others, learning which flag "
                  "means an orb taken: %s; %s\n",
