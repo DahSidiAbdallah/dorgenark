@@ -9,6 +9,7 @@
     python setup.py info     [--disc disc]
     python setup.py story-texts [--disc disc] [--out story-texts.txt]
     python setup.py orb-people [--disc disc] [--out orb-people.txt]
+    python setup.py orb-rewards [--disc disc] [--out orb-rewards.txt]
     python setup.py overlays  [--disc disc] [--out build/overlays]
     python setup.py check     [--disc disc]
     python setup.py recompile [--disc disc] [--recomp path/to/ps2_recomp]
@@ -452,6 +453,20 @@ def cmd_orb_people(args: argparse.Namespace) -> int:
     if disc is None:
         sys.exit("No extracted disc (DATA0_0.HD6) in " + " or ".join(str(t) for t in tried) + "; give its folder with --disc")
     lines = orb_people.dump(disc, load_hashes(args.version)["elf"], map_csv(args.version, "main"))
+    out = Path(args.out)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{len(lines)} lines from {disc} written to {out.resolve()}")
+    return 0
+
+
+def cmd_orb_rewards(args: argparse.Namespace) -> int:
+    from disc import orb_rewards, story_texts
+
+    tried = [Path(args.disc)] if args.disc else [ROOT / "disc", ROOT.parent / "disc"]
+    disc = story_texts.find_disc(tried)
+    if disc is None:
+        sys.exit("No extracted disc (DATA0_0.HD6) in " + " or ".join(str(t) for t in tried) + "; give its folder with --disc")
+    lines = orb_rewards.dump(disc, load_hashes(args.version)["elf"], map_csv(args.version, "main"))
     out = Path(args.out)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"{len(lines)} lines from {disc} written to {out.resolve()}")
@@ -1089,6 +1104,11 @@ def main() -> int:
     p.add_argument("--disc", help="the extracted disc (default: disc beside setup.py, or one folder up)")
     p.add_argument("--out", default="orb-people.txt")
     p.set_defaults(func=cmd_orb_people)
+
+    p = sub.add_parser("orb-rewards", help="write where the game keeps the orb people's rewards to a text file (read-only)")
+    p.add_argument("--disc", help="the extracted disc (default: disc beside setup.py, or one folder up)")
+    p.add_argument("--out", default="orb-rewards.txt")
+    p.set_defaults(func=cmd_orb_rewards)
 
     p = sub.add_parser("overlays", help="wrap each code overlay as an ELF for ps2_recomp")
     p.add_argument("--disc", default=str(ROOT / "disc"))
