@@ -1,0 +1,91 @@
+# RecompLauncher support (recomplauncher.json, docs in
+# https://github.com/elripalda/RecompLauncher/blob/main/docs/ADD-SUPPORT.md):
+#   - manifest check: recomplauncher.json against RecompLauncher's schema and
+#     this project (tools/ci/check_recomplauncher.py).
+#   - setup step: tools/install/recomplauncher-setup.bat on Windows PowerShell
+#     5.1, as the launcher runs it, for the answers that need no disc: a
+#     missing or wrong disc image and a game already built. Nothing is built
+#     and nothing is downloaded.
+name: RecompLauncher
+
+on:
+  pull_request:
+  push:
+    branches: [gameplay-options]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recomplauncher-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  manifest:
+    name: RecompLauncher manifest check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install jsonschema
+        run: python3 -m pip install --user jsonschema==4.23.0
+      - name: Check recomplauncher.json
+        run: python3 tools/ci/check_recomplauncher.py
+
+  setup-step:
+    name: RecompLauncher setup step (Windows PowerShell 5.1)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: The scripts parse
+        shell: powershell
+        run: |
+          $failed = $false
+          foreach ($file in @("tools\install\recomplauncher-setup.ps1", "tools\install\update.ps1", "tools\install\install.ps1")) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Host "${file}: $_" }; $failed = $true }
+          }
+          if ($failed) { exit 1 }
+      - name: Answers that need no disc
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          $script:failed = $false
+          function Test-Setup([string]$What, [string]$Iso, [int]$Code, [string]$Last) {
+            $out = & cmd /c "tools\install\recomplauncher-setup.bat --iso=$Iso" 2>&1 | ForEach-Object { "$_" }
+            $got = $LASTEXITCODE
+            $lines = @($out | Where-Object { $_.Trim() })
+            $end = if ($lines.Count) { $lines[-1] } else { "" }
+            $out | ForEach-Object { Write-Host "  | $_" }
+            if ($got -ne $Code -or -not $end.StartsWith($Last)) {
+              Write-Host "FAIL ${What}: exit $got, last line '$end' (expected exit $Code, '$Last...')"
+              $script:failed = $true
+            } else {
+              Write-Host "ok   ${What}"
+            }
+          }
+          $temp = $env:RUNNER_TEMP
+          Test-Setup "no disc image" "$temp\missing.iso" 1 "wrong-input game There is no file"
+          [IO.File]::WriteAllBytes("$temp\small.iso", (New-Object byte[] 1024))
+          Test-Setup "wrong disc image" "$temp\small.iso" 1 "wrong-input game This is not the disc image"
+          Set-Content -LiteralPath REVISION -Value "ci-check" -Encoding Ascii
+          Set-Content -LiteralPath Dorgenark.exe -Value "stand-in" -Encoding Ascii
+          New-Item -ItemType Directory -Force build | Out-Null
+          Set-Content -LiteralPath build\recomplauncher-build.txt -Value "ci-check" -Encoding Ascii
+          Test-Setup "already built" "$temp\missing.iso" 0 "progress 1 Already built"
+          Set-Content -LiteralPath REVISION -Value "ci-check-2" -Encoding Ascii
+          Test-Setup "built from another release" "$temp\missing.iso" 1 "wrong-input game There is no file"
+          Remove-Item -LiteralPath REVISION, Dorgenark.exe, build -Recurse -Force
+          if ($script:failed) { exit 1 }
+      - name: Update.bat leaves a RecompLauncher install alone
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          New-Item -ItemType Directory -Force recompdata | Out-Null
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\update.ps1 -Yes -NoBuild 2>&1 | ForEach-Object { "$_" }
+          $code = $LASTEXITCODE
+          Remove-Item -LiteralPath recompdata -Recurse -Force
+          $out | ForEach-Object { Write-Host "  | $_" }
+          if ($code -ne 0 -or -not ($out -match "RecompLauncher keeps this copy")) { Write-Host "FAIL: exit $code"; exit 1 }
+          Write-Host "ok   the updater stopped before asking GitHub"
