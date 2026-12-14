@@ -77,7 +77,10 @@ jobs:
           Set-Content -LiteralPath REVISION -Value "ci-check-2" -Encoding Ascii
           Test-Setup "built from another release" "$temp\missing.iso" 1 "wrong-input game There is no file"
           Remove-Item -LiteralPath REVISION, Dorgenark.exe, build -Recurse -Force
+          # Explicit: the runner otherwise exits with the last program's code
+          # (1, from the wrong-disc answers expected above).
           if ($script:failed) { exit 1 }
+          exit 0
       - name: Update.bat leaves a RecompLauncher install alone
         shell: powershell
         run: |
