@@ -1,5 +1,110 @@
 # Changelog
 
+## 0.6.0 (beta)
+
+Orb people on the maps, Travel that says why it waits, switches for the
+control guide, a bug watchdog, RecompLauncher support and many fixes.
+
+You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
+`.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
+
+### Install
+
+1. Download **Dorgenark-0.6.0.zip** below (not "Source code").
+2. Extract it to a short path, such as `C:\`.
+3. Run `Install.bat` and choose your `.iso`.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Run `Dorgenark.exe` to play.
+
+### Update from 0.5.0
+
+Run `Update.bat` in your game folder. It downloads this release and
+rebuilds only what changed. Your saves and settings stay.
+
+Or install and update it with [RecompLauncher](https://recomplauncher.com).
+
+### New
+
+- People who can give you an orb show on the minimap, the full map and the
+  Teleport map. They leave every map once you have their reward: the Info
+  Edge memo (blue orbs) or the factory blueprint hint (orange orbs). Load
+  an earlier save and they come back.
+- The maps keep the people, orbs, chests and "?" circles of every district
+  you have visited, and show them from any other district, the Teleport
+  page and the main menu's map.
+- Every red "?" circle the game shows is on the maps, quests' too, not only
+  quarries'. A quarry's "?" leaves once its beast is beaten.
+- When Travel (R1 at a transporter) has to wait for the story, your
+  companions say why: visit the helm first, stay on this planet, or the
+  course is already set. There are lines for all 40 story moments, in each
+  character's voice, and none of them tells what comes later.
+- Control Guide: Explore and Control Guide: Battle (View page) hide the
+  list of buttons in the top right corner. The minimap, the compass and the
+  rest stay. Both are on by default.
+- Bug watchdog (System, on by default): while you play, it writes anything
+  that looks wrong (items, Zehn, a person marked twice on the minimap,
+  stutters, frame-rate dips) to `build\watchdog-report.txt`, with where you
+  were. F5 adds a glitch mark and a screenshot. It only reads the game.
+- `orb-status.txt`, beside your memory card: one line for each orb person
+  you have seen, with their orbs, whether you have the reward and which map
+  shows them.
+- RecompLauncher support: it builds the game from your `.iso` and keeps it
+  up to date.
+
+### Improved
+
+- Finding every transporter on a planet shows its reward (the Zehn, and the
+  people and orbs on that planet's maps) in the game's own message box.
+- Revelation Flow: an item kept only in the Item Storage can be placed even
+  with a full bag, and the picker says "from storage" next to it.
+- Exchange Points' "Press X button" shows your controller's button instead
+  of the PlayStation cross.
+- A shoulder button bound to a face button's action (or the other way
+  round) is shown as a key with its name, not the wrong symbol.
+- With fast travel off, the full map still has the quarries' line.
+
+### Fixed
+
+- A shopkeeper or another person shown twice on the minimap.
+- A beaten quarry's "?" staying on the maps when you beat it from another
+  part of the map, and a district losing its "?" circles or all its marks.
+- The Teleport page's nearest transporter taken from another area's list.
+- Items Never Run Out: throwing an item away, moving a stack or the story
+  taking an item no longer makes extra stacks.
+- Moving an item onto a stack that is already full no longer fails.
+- Experience and money scaling sometimes skipped after a battle.
+- A follower's sprint speed carried into battle.
+- Lock-on: a target the new marker can't follow keeps the game's marker.
+- Autosave at transporters now works right after the first manual save,
+  without a restart. If the PC saves can't start fully, autosave turns off
+  instead of writing into File 1.
+- Start + Select now opens the settings menu on an Xbox controller.
+- RetroAchievements are checked once a frame, and not while paused.
+- A newer texture pack's map marker dropped by an older pack.
+
+### For developers
+
+- Strict compiler warnings for Dorgenark's own code, and 148 feature tests
+  that run without the game (`run-tests.bat`), on every pull request on
+  Linux and Windows. `recomplauncher.json` and its setup step are checked
+  too.
+- `setup.py story-texts`, `orb-people` and `orb-rewards` write what the
+  game's files say about the story recaps, the orb people and their
+  rewards, from your extracted disc (read only).
+- New log lines and switches for finding bugs (`[lips]`, `[orbs]`,
+  `[story]`, `RG_ARCHIVE_LOG`, `RG_PROMPT_SAMPLES`), listed in
+  [DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+### Known issues
+
+- Dorban, one of the two orange orb people, couldn't be checked in the game
+  yet: at the story point tested, the game doesn't place him in Salgin.
+- Kisala's mouth sometimes stays still for a few seconds during a cutscene
+  line. Still being looked into.
+- Some areas run slowly, especially at 5x resolution and above.
+- The game hasn't been tested from start to finish yet.
+- Roaming Battles is experimental and off by default.
+
 ## 0.5.0 (beta)
 
 First release of Dorgenark, based on
