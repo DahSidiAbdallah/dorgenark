@@ -23,6 +23,7 @@
 #include "battle_hints.h"
 #include "gun_reload.h"
 #include "landing_marker.h"
+#include "control_guide_logic.h"
 #include "menu_equip.h"
 #include "mouse_control.h"
 #include "party_tactics.h"
@@ -502,6 +503,10 @@ void applyGameOption(const std::string &key, bool on)
         rg::smoothmove::setSmoothTurning(on);
     else if (key == "always_drop")
         rg::battlerates::setAlwaysDrop(on);
+    else if (key == rg::controlguide::logic::kFieldKey)
+        rg::landingmarker::setFieldGuideEnabled(on);
+    else if (key == rg::controlguide::logic::kBattleKey)
+        rg::landingmarker::setBattleGuideEnabled(on);
 }
 
 void applyGameNumber(const std::string &key, int value)
@@ -977,6 +982,14 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"compass_size", "Compass size",
          "The compass in the field's corner, against the game's size (1.0x), smaller toward its corner.", false, 50,
          100, 100, kTimes, 5},
+        {rg::controlguide::logic::kFieldKey, "Control guide while exploring",
+         "The list of what the buttons do (Talk, Jump, Sprint, ...) in the top right corner while you explore. "
+         "Off: hidden, and the minimap, the compass and the rest stay.",
+         rg::controlguide::logic::kDefaultOn},
+        {rg::controlguide::logic::kBattleKey, "Control guide in battle",
+         "The list of what the buttons do (Attack, Guard, Lock On, ...) in the top right corner in battle. Off: "
+         "hidden, and the rest of the battle screen stays.",
+         rg::controlguide::logic::kDefaultOn},
         {"input_prompts", "Button prompts",
          "The buttons shown in the game's text. Automatic: whatever you used last. Your keyboard's keys as they are "
          "bound in Controls, or a controller's: an Xbox controller's A, B, X, Y, LB, RB, LT and RT, and the "
@@ -1305,13 +1318,13 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     rg::pcsaves::setEnabled(true);
     rg::battlehints::setEnabled(true);
     // And these (2026-11-12): the camera as one thing, the maps whole with their chests, the
-    // guide and the markers, the letters, and items held to 99.
+    // markers, the letters, and items held to 99. The control guide has its own two switches
+    // again (View > Control Guide: Explore and Battle, 2026-12-14), on by default.
     rg::cameraview::setModern(true);
     rg::cameraview::setLookUp(true);
     rg::cameraview::setFasterTurn(false);
     rg::squareminimap::setReveal(true);
     rg::mapchests::setEnabled(true);
-    rg::landingmarker::setGuideEnabled(true);
     rg::landingmarker::setObjectiveEnabled(true);
     rg::landingmarker::setEnabled(true);
     // The game's own letters: the traced ones looked soft to Dah (2026-11-13).

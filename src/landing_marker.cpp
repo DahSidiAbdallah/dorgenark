@@ -1,6 +1,7 @@
 #include "landing_marker.h"
 
 #include "companion_talk.h"
+#include "control_guide_logic.h"
 
 #include <chrono>
 #include <algorithm>
@@ -85,7 +86,9 @@ PS2Runtime::RecompiledFunction g_setSpeedScale = nullptr;
 PS2Runtime::RecompiledFunction g_drawStatus = nullptr;
 std::atomic<bool> g_landing{true};
 std::atomic<bool> g_objective{true};
-std::atomic<bool> g_guide{true};
+// The control guide's two switches (control_guide_logic.h): exploring, and battle.
+std::atomic<bool> g_fieldGuide{rg::controlguide::logic::kDefaultOn};
+std::atomic<bool> g_battleGuide{rg::controlguide::logic::kDefaultOn};
 uint32_t g_texts = 0u;
 uint32_t g_markers = 0u;
 uint32_t g_markerTypes = 0u;
@@ -336,6 +339,19 @@ void plainLandingText(uint8_t *rdram)
     std::memcpy(rdram + (g_texts & 0x1FFFFFFFu), text, sizeof(text));
 }
 
+namespace guidelogic = rg::controlguide::logic;
+
+guidelogic::Switches guideSwitches()
+{
+    return {g_fieldGuide.load(std::memory_order_relaxed), g_battleGuide.load(std::memory_order_relaxed)};
+}
+
+guidelogic::Mode guideMode(uint32_t mode)
+{
+    return mode == kModeField ? guidelogic::Mode::Field
+                              : mode == kModeBattle ? guidelogic::Mode::Battle : guidelogic::Mode::Other;
+}
+
 // The button guide: what the buttons do here, in the corner, as the game writes its
 // buttons in text ((X) Cross, (O) Circle, (#) Square, (A) Triangle, [r1] R1), so they
 // show what the player's keyboard or controller calls them (button_glyphs.h).
@@ -397,9 +413,14 @@ bool lineShown(const char *line)
 
 void guide(uint8_t *rdram, const View &view, uint32_t mode)
 {
-    // Not over the full map: none of the field's buttons act there, and the picker
-    // writes its own.
-    if (!g_guide.load(std::memory_order_relaxed) || (mode == kModeField && rg::fasttravel::list().mapOpen))
+    // Each mode's own switch; not over the full map: none of the field's buttons act there,
+    // and the picker writes its own.
+    const guidelogic::Switches on = guideSwitches();
+    const guidelogic::Mode in = guideMode(mode);
+    // The map is asked about only when the field's guide would show, as before.
+    const bool mapOpen =
+        in == guidelogic::Mode::Field && guidelogic::shown(on, in, false) && rg::fasttravel::list().mapOpen;
+    if (!guidelogic::shown(on, in, mapOpen))
     {
         return;
     }
@@ -463,7 +484,7 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const bool wanted = g_texts != 0u && g_leader != 0u && read(rdram, kGameMode, mode) &&
                             (mode == kModeField || mode == kModeBattle) &&
                             (g_landing.load(std::memory_order_relaxed) || saving() ||
-                             g_guide.load(std::memory_order_relaxed) || (mode == kModeBattle && rg::lockon::reticleShown()) ||
+                             guidelogic::shown(guideSwitches(), guideMode(mode), false) || (mode == kModeBattle && rg::lockon::reticleShown()) ||
                              (mode == kModeField && g_objective.load(std::memory_order_relaxed)));
         if (!wanted || !readView(rdram, view))
         {
@@ -514,8 +535,8 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         char text[kTextBytes] = {};
         std::snprintf(text, sizeof(text), "%s %s", kTurns[(g_savingTurn / 8) % 4], g_noteText);
         uint32_t savingMode = 0u;
-        const bool underGuide = g_guide.load(std::memory_order_relaxed) && read(rdram, kGameMode, savingMode) &&
-                                savingMode == kModeField;
+        const bool underGuide =
+            read(rdram, kGameMode, savingMode) && guidelogic::noteUnderGuide(guideSwitches(), guideMode(savingMode));
         for (const int layer : {0, 1})
         {
             Draw &draw = g_draws[g_drawCount];
@@ -617,7 +638,7 @@ void install(PS2Runtime &runtime)
     }
     if (const char *value = std::getenv("RG_BUTTON_GUIDE"))
     {
-        g_guide.store(*value != '0', std::memory_order_relaxed);
+        setGuideEnabled(*value != '0');
     }
     if (const char *value = std::getenv("RG_OBJECTIVE_MARKER"))
     {
@@ -655,7 +676,18 @@ void setObjectiveEnabled(bool on)
 
 void setGuideEnabled(bool on)
 {
-    g_guide.store(on, std::memory_order_relaxed);
+    setFieldGuideEnabled(on);
+    setBattleGuideEnabled(on);
+}
+
+void setFieldGuideEnabled(bool on)
+{
+    g_fieldGuide.store(on, std::memory_order_relaxed);
+}
+
+void setBattleGuideEnabled(bool on)
+{
+    g_battleGuide.store(on, std::memory_order_relaxed);
 }
 
 } // namespace rg::landingmarker
