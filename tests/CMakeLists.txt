@@ -25,6 +25,7 @@ add_executable(rg_tests
     test_keep_items.cpp
     test_lip_sync.cpp
     test_menu_equip.cpp
+    test_recomplauncher.cpp
     test_revelation_storage.cpp
     test_square_minimap.cpp
     test_transporter_reward.cpp

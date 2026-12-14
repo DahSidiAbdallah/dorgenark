@@ -28,6 +28,12 @@ param(
 $ErrorActionPreference = "Stop"
 if (-not $Root) { $Root = Join-Path $PSScriptRoot "..\.." }
 $Root = (Resolve-Path -LiteralPath $Root).Path.TrimEnd("\")
+# RecompLauncher installs this game's releases itself (it keeps its own
+# files in recompdata\): an update from here would change files under it.
+if ($env:RECOMPLAUNCHER -eq "1" -or (Test-Path -LiteralPath (Join-Path $Root "recompdata"))) {
+    Write-Host "RecompLauncher keeps this copy of the game up to date: update it there, not with Update.bat."
+    exit 0
+}
 $System32 = Join-Path $env:SystemRoot "System32"
 # Newest first, pre-releases included, as the game's own check does (0.1.0
 # is one, which /releases/latest leaves out).
