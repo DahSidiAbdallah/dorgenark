@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -350,6 +351,123 @@ TEST(minimap_reward_had_before_learned_from_a_talk_again)
     setSaveFlag(earlier, 0x712);
     CHECK_EQ(logic::orbsOnMaps(earlier.data(), earlier.data() + kPerson, back) & logic::kOrbBits, 0x4);
     CHECK_EQ(logic::rewardCheckReport(earlier.data(), 22234, back), std::string("reward check flag 7A3 off: not had yet"));
+}
+
+TEST(minimap_owned_reward_ulbor_off_every_map)
+{
+    // Dah, 2026-12-13/14: Ulbor gave his memo long ago, his orb is still offered as the game
+    // has it (the orb's own flag 712 stays on) and he stayed on every map. The memo his orb
+    // gives, "Raul's Treasure Chest 1", is owned while its got flag 1441 is on: off every map,
+    // with no talk, nothing learned and orbs-taken.txt empty. The game's bits stay as they are.
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x4, {0, 0x712, 0, 0});
+    ram.put<int16_t>(kPerson, 22234);
+    setSaveFlag(ram, 0x712);
+    setSaveFlag(ram, 1441);
+    const uint8_t *person = ram.data() + kPerson;
+    const std::vector<logic::TakenOrb> none;
+    CHECK_EQ(logic::ownedOrbs(ram.data(), person), 0x4);
+    CHECK_EQ(logic::orbsOnMaps(ram.data(), person, none) & logic::kOrbBits, 0);
+    CHECK(!logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, none), 0, true, true));
+    CHECK_EQ(logic::orbsLeft(person), 0x1 | 0x4);
+    CHECK_EQ(logic::doneOrbs(ram.data(), person, none), 0x4);
+    CHECK_EQ(logic::rewardReport(ram.data(), person),
+             std::string("reward Info Edge memo \"Raul's Treasure Chest 1\" (flag 5A1 on): owned, off our maps"));
+    // A save from before the memo: he is on the maps again.
+    FakeRam earlier;
+    makePerson(earlier, 0x1 | 0x4, {0, 0x712, 0, 0});
+    setSaveFlag(earlier, 0x712);
+    CHECK_EQ(logic::orbsOnMaps(earlier.data(), earlier.data() + kPerson, none), 0x1 | 0x4);
+    CHECK(logic::keptForOtherMaps(logic::orbsOnMaps(earlier.data(), earlier.data() + kPerson, none), 0, false, false));
+    CHECK_EQ(logic::rewardReport(earlier.data(), earlier.data() + kPerson),
+             std::string("reward Info Edge memo \"Raul's Treasure Chest 1\" (flag 5A1 off): not owned yet"));
+    // The second memo (opening the chest, 1442) is not his: it alone leaves him on.
+    FakeRam chest;
+    makePerson(chest, 0x1 | 0x4, {0, 0x712, 0, 0});
+    setSaveFlag(chest, 1442);
+    CHECK_EQ(logic::orbsOnMaps(chest.data(), chest.data() + kPerson, none), 0x1 | 0x4);
+}
+
+TEST(minimap_owned_reward_nommid_orange_not_known_stays)
+{
+    // Nommid (Rockbelter Mine): his orange orb (flag 701, "Factory 34") gives a factory hint,
+    // and which hint flag it is is not read yet. He stays on the maps while the game offers
+    // the orb, whatever the save holds, and his line says the reward is not known; another
+    // person's memo being owned never hides him.
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x2, {0x701, 0, 0, 0});
+    ram.put<int16_t>(kPerson, 25233);
+    setSaveFlag(ram, 0x701);
+    for (const logic::OrbReward &reward : logic::kOrbRewards)
+        setSaveFlag(ram, reward.ownedFlag);
+    for (int32_t hint = 1100; hint < 1172; ++hint) // every "Obtained Factory Hint" flag
+        setSaveFlag(ram, hint);
+    const uint8_t *person = ram.data() + kPerson;
+    const std::vector<logic::TakenOrb> none;
+    CHECK_EQ(logic::ownedOrbs(ram.data(), person), 0);
+    CHECK_EQ(logic::orbsOnMaps(ram.data(), person, none), 0x1 | 0x2);
+    CHECK(logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, none), 0, false, false));
+    CHECK_EQ(logic::rewardReport(ram.data(), person), std::string("orb flag 701: reward not known yet"));
+}
+
+TEST(minimap_owned_reward_new_person_leaves_on_first_reward)
+{
+    // Misanna (church in Salgin, flag 71A, memo "The Sword Whisperer 2", 1453) and Muskul
+    // (Sylvazard, flag 71C, memo "The Ancient Sword in the Labyrinth 1", 1410): on the maps
+    // while offered and the memo not had; off them the moment its got flag turns on.
+    struct One
+    {
+        int16_t orbFlag;
+        int32_t owned;
+    };
+    for (const One one : {One{0x71A, 1453}, One{0x71C, 1410}})
+    {
+        FakeRam ram;
+        makePerson(ram, 0x1 | 0x4, {0, one.orbFlag, 0, 0});
+        setSaveFlag(ram, one.orbFlag);
+        const uint8_t *person = ram.data() + kPerson;
+        const std::vector<logic::TakenOrb> none;
+        CHECK_EQ(logic::orbsOnMaps(ram.data(), person, none), 0x1 | 0x4);
+        CHECK(logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, none), 0, false, false));
+        setSaveFlag(ram, one.owned); // the talk: the game records the memo
+        CHECK_EQ(logic::orbsOnMaps(ram.data(), person, none), 0x1);
+        CHECK(!logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, none), 0, true, true));
+        CHECK_EQ(logic::orbsLeft(person), 0x1 | 0x4);
+    }
+    // An orb given in another slot is matched by its own flag, slot by slot.
+    FakeRam two;
+    makePerson(two, 0x1 | 0x2 | 0x4, {0x701, 0x71A, 0, 0});
+    setSaveFlag(two, 1453);
+    CHECK_EQ(logic::ownedOrbs(two.data(), two.data() + kPerson), 0x4);
+    CHECK_EQ(logic::orbsOnMaps(two.data(), two.data() + kPerson, {}), 0x1 | 0x2);
+    CHECK_EQ(logic::rewardReport(two.data(), two.data() + kPerson),
+             std::string("orb flag 701: reward not known yet; reward Info Edge memo \"The Sword Whisperer 2\" "
+                         "(flag 5AD on): owned, off our maps"));
+    // No save loaded: nothing is owned.
+    FakeRam unloaded;
+    makePerson(unloaded, 0x4, {0, 0x712, 0, 0});
+    CHECK_EQ(logic::ownedOrbs(unloaded.data(), unloaded.data() + kPerson), 0);
+}
+
+TEST(minimap_owned_reward_table_is_sound)
+{
+    // Each orb flag once, an "NPC Essential Info" flag (1760-1829); each reward an Info Edge
+    // got flag (1410-1485), none an orb flag; a person without orbs reports nothing.
+    for (size_t i = 0; i < std::size(logic::kOrbRewards); ++i)
+    {
+        const logic::OrbReward &reward = logic::kOrbRewards[i];
+        CHECK(reward.orbFlag >= 1760 && reward.orbFlag <= 1829);
+        CHECK(reward.ownedFlag >= 1410 && reward.ownedFlag <= 1485);
+        CHECK(reward.name != nullptr && reward.name[0] != '\0');
+        CHECK(logic::rewardOf(reward.orbFlag) == &reward);
+        for (size_t j = i + 1; j < std::size(logic::kOrbRewards); ++j)
+            CHECK(logic::kOrbRewards[j].orbFlag != reward.orbFlag);
+    }
+    CHECK(logic::rewardOf(0x701) == nullptr);
+    CHECK(logic::rewardOf(0) == nullptr);
+    FakeRam ram;
+    makePerson(ram, 0x1, {-1, 0, 0x800, 0});
+    CHECK(logic::rewardReport(ram.data(), ram.data() + kPerson).empty());
 }
 
 TEST(minimap_reward_check_never_guessed)
