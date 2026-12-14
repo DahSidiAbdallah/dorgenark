@@ -831,7 +831,9 @@ void tellOrbs(const uint8_t *rdram, int32_t area, int32_t group, uint32_t record
     const int32_t id = personId(rdram, record);
     loadTaken();
     report += "; " + logic::rewardReport(rdram, rdram + record);
-    report += "; " + logic::rewardCheckReport(rdram, static_cast<int16_t>(id), g_taken);
+    const std::string learned = logic::rewardCheckReport(rdram, static_cast<int16_t>(id), g_taken);
+    if (!learned.empty())
+        report += "; " + learned;
     std::string &told = g_orbsTold[id];
     if (told == report)
         return;
@@ -949,6 +951,8 @@ void learnFrom(const uint8_t *rdram, const std::vector<int16_t> &turnedOn, const
     }
     uint8_t record[kPersonBytes];
     personRecord(rdram, records[static_cast<size_t>(nearest)], record);
+    if (logic::rewardsKnown(record))
+        return; // the save's reward flags tell it (logic::kOrbRewards): nothing to learn
     bool learned = false;
     for (const int16_t flag : turnedOn)
     {
@@ -1101,8 +1105,8 @@ void endTalk(const std::vector<int16_t> &turnedOn, const char *spoiled)
         return;
     const Talk talk = std::move(g_talk);
     g_talk = Talk{};
-    if (talk.person <= 0)
-        return;
+    if (talk.person <= 0 || logic::rewardsKnown(talk.record))
+        return; // their reward's flag is known (logic::kOrbRewards): no guessing, no line
     std::string checked;
     for (const logic::FlagRead &read : talk.reads)
     {
@@ -2589,7 +2593,10 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] modern minimap: some hooks are missing, see above\n");
     }
-    std::fprintf(stderr, "[orbs] learning which flag means an orb taken: %s; %s\n",
+    std::fprintf(stderr,
+                 "[orbs] rewards known for %zu orbs (off our maps once owned); for the others, learning which flag "
+                 "means an orb taken: %s; %s\n",
+                 std::size(logic::kOrbRewards),
                  g_evFlagSet != nullptr ? "scripts and pauses watched" : "pauses watched only (no script hook)",
                  g_stateFlagTest != nullptr ? "talks watched for a reward had before" : "talks not watched (no flag check hook)");
 }
