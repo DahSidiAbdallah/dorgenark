@@ -775,6 +775,40 @@ std::filesystem::path marksFile()
     return PS2Runtime::getIoPaths().mcRoot / "map-marks.txt";
 }
 
+// orb-status.txt beside the memory card (logic::orbStatusLine): the orb people of the
+// districts visited, rewritten when a line changes. The game thread's.
+std::vector<logic::OrbStatus> g_orbStatus;
+bool g_orbStatusLoaded = false, g_orbStatusDirty = false;
+std::filesystem::path orbStatusFile()
+{
+    return PS2Runtime::getIoPaths().mcRoot / "orb-status.txt";
+}
+void noteOrbStatus(const uint8_t *rdram, uint32_t record, int32_t area, bool inWorld, const std::string &mapSpot)
+{
+    if (!g_orbStatusLoaded)
+    {
+        g_orbStatusLoaded = true;
+        std::ifstream in(orbStatusFile());
+        logic::readOrbStatus(in, g_orbStatus);
+    }
+    logic::OrbStatus status;
+    status.person = personId(rdram, record);
+    status.area = area;
+    status.text = logic::orbStatusLine(rdram, rdram + record, area, inWorld, mapSpot, g_taken);
+    if (status.person > 0 && !status.text.empty() && g_orbStatus.size() < 512u && logic::putOrbStatus(g_orbStatus, status))
+        g_orbStatusDirty = true;
+}
+void saveOrbStatus()
+{
+    if (!g_orbStatusDirty)
+        return;
+    g_orbStatusDirty = false;
+    std::ofstream out(orbStatusFile(), std::ios::trunc);
+    logic::writeOrbStatus(out, g_orbStatus);
+    if (!out)
+        std::fprintf(stderr, "[orbs] could not write %s\n", orbStatusFile().string().c_str());
+}
+
 void loadMarks()
 {
     g_marksLoaded = true;
@@ -1243,7 +1277,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         return;
     const uint32_t scratch = g_markPool + static_cast<uint32_t>(kMarkPool * 2u) * kSnapStride;
     std::vector<Mark> taken;
-    const auto keep = [&](bool chest, uint32_t record, uint32_t placeAt) {
+    const auto keep = [&](bool chest, uint32_t record, uint32_t placeAt) -> std::string {
         Mark mark;
         mark.chest = chest;
         mark.area = area;
@@ -1254,6 +1288,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         mark.map = mapOfBlock(rdram, ctx, runtime, mark.blockId);
         if (!mark.map.empty() && taken.size() < 512u)
             taken.push_back(mark);
+        return mark.map;
     };
     const uint32_t data = guestWord(rdram, kGameDataAt + 8u);
     const uint32_t groups = guestWord(rdram, guestWord(rdram, data + 0x6Cu) + 0xCu) & 0x1FFFFFFFu;
@@ -1280,10 +1315,14 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
             // An orb they can give now is kept whether or not they stand in the world, as the
             // party's own map shows it (iterNext lends them the shown bit): Dah, 2026-12-12,
             // every icon on every map while it is there to be had.
+            std::string spot;
             if (!lent && logic::keptForOtherMaps(flags, kind, here, seen))
-                keep(false, record, 0x38u);
+                spot = keep(false, record, 0x38u);
+            if (!lent)
+                noteOrbStatus(rdram, record, area, here || seen, spot);
         }
     }
+    saveOrbStatus();
     callGame(rdram, ctx, runtime, kChestView, {scratch + 0x20u, kGameDataAt, 0xFFFFFFFFu});
     const uint32_t table = guestWord(rdram, scratch + 0x20u);
     const int32_t chests = guestWord(rdram, scratch + 0x24u) != 0u

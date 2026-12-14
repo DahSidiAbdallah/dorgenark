@@ -653,4 +653,128 @@ inline void addMarks(std::vector<Mark> &marks, const std::vector<Mark> &taken, s
     marks.insert(marks.end(), taken.begin(), taken.begin() + static_cast<std::ptrdiff_t>(adding));
 }
 
+// orb-status.txt (Dah, 2026-12-14: one plain report of which orbs are still to be had,
+// instead of the log): a line for each orb person of the districts visited, from what the
+// game holds while the party is there. Each orb says whether the game offers it now, its
+// reward and whether the save has it (or "reward unknown" where kOrbRewards has none: never
+// a guess), and whether our maps show it; the person, whether the game has them standing in
+// the world now, and where on our maps their mark goes (or that no map was found for the
+// place they stand). Lines of districts not visited this session are kept from the file as
+// they were.
+struct OrbPersonName
+{
+    int16_t person;
+    const char *name;
+};
+constexpr OrbPersonName kOrbPersonNames[] = {
+    {22234, "Ulbor"}, {22210, "Misanna"}, {22236, "Muskul"}, {25233, "Nommid"}, {22212, "Dorban"},
+};
+inline const char *orbPersonName(int16_t person)
+{
+    for (const OrbPersonName &known : kOrbPersonNames)
+        if (known.person == person)
+            return known.name;
+    return nullptr;
+}
+
+// `mapSpot`: the name of the map their mark is drawn on, empty when none was found.
+inline std::string orbStatusLine(const uint8_t *rdram, const uint8_t *person, int32_t area, bool inWorld,
+                                 const std::string &mapSpot, const std::vector<TakenOrb> &taken)
+{
+    static const char *const kColours[] = {"orange", "blue", "green", "pink"};
+    const int16_t id = personIdOf(person);
+    const int32_t onMaps = orbsOnMaps(rdram, person, taken);
+    std::string orbs;
+    for (int orb = 0; orb < 4; ++orb)
+    {
+        const OrbState state = orbState(person, orb);
+        if (state == OrbState::None)
+            continue;
+        std::string one = std::string(kColours[orb]) + " orb: " + (state == OrbState::Offered ? "offered now" : "not offered now");
+        if (const OrbReward *reward = rewardOf(orbFlag(person, orb)))
+            one += std::string(", reward ") + reward->name + (saveFlag(rdram, reward->ownedFlag) ? " had" : " not had yet");
+        else
+            one += (takenOrbs(rdram, id, taken) & (2 << orb)) != 0 ? ", reward unknown (learned as had)" : ", reward unknown";
+        one += (onMaps & (2 << orb)) != 0 ? ", on our maps" : ", not on our maps";
+        orbs += (orbs.empty() ? "" : "; ") + one;
+    }
+    if (orbs.empty())
+        return orbs;
+    const char *name = orbPersonName(id);
+    std::string text = std::string(name != nullptr ? name : "unknown name") + " (person " + std::to_string(id) + "), area " +
+                       std::to_string(area) + ", standing in the world now: " + (inWorld ? "yes" : "no") + " | " + orbs + " | ";
+    if ((onMaps & kOrbBits) == 0)
+        text += "map mark: none needed";
+    else if (mapSpot.empty())
+        text += "map mark: NO MAP FOUND for the place they stand, so no mark";
+    else
+        text += "map mark: on map " + mapSpot;
+    return text;
+}
+
+// The person and area a line of orb-status.txt is about (0 and -1 when it is none of ours).
+struct OrbStatus
+{
+    int16_t person = 0;
+    int32_t area = -1;
+    std::string text;
+};
+inline bool parseOrbStatus(const std::string &line, OrbStatus &status)
+{
+    const size_t at = line.find(" (person ");
+    const size_t areaAt = line.find("), area ");
+    if (at == std::string::npos || areaAt == std::string::npos || areaAt <= at)
+        return false;
+    long person = 0, area = 0;
+    char end = 0;
+    if (std::sscanf(line.c_str() + at, " (person %ld%c", &person, &end) != 2 || end != ')' || person <= 0 || person > 32767 ||
+        std::sscanf(line.c_str() + areaAt, "), area %ld", &area) != 1 || area < 0)
+        return false;
+    status.person = static_cast<int16_t>(person);
+    status.area = static_cast<int32_t>(area);
+    status.text = line;
+    return true;
+}
+
+// A person's new line in the list: replaces their old one, false when it is the same.
+inline bool putOrbStatus(std::vector<OrbStatus> &list, const OrbStatus &status)
+{
+    for (OrbStatus &old : list)
+        if (old.person == status.person)
+        {
+            if (old.text == status.text && old.area == status.area)
+                return false;
+            old = status;
+            return true;
+        }
+    list.push_back(status);
+    return true;
+}
+
+inline void readOrbStatus(std::istream &in, std::vector<OrbStatus> &list)
+{
+    std::string line;
+    while (std::getline(in, line))
+    {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        OrbStatus status;
+        if (parseOrbStatus(line, status))
+            putOrbStatus(list, status);
+    }
+}
+
+// The file: a short header, then the lines by area and person.
+inline void writeOrbStatus(std::ostream &out, std::vector<OrbStatus> list)
+{
+    std::sort(list.begin(), list.end(), [](const OrbStatus &a, const OrbStatus &b) {
+        return a.area != b.area ? a.area < b.area : a.person < b.person;
+    });
+    out << "Orb people, as the game held them when you were last in their area (Dorgenark).\n"
+           "\"offered now\": the game offers the orb. \"had\": its reward is in your save. "
+           "\"reward unknown\": we can't tell yet.\n\n";
+    for (const OrbStatus &status : list)
+        out << status.text << '\n';
+}
+
 } // namespace rg::squareminimap::logic
