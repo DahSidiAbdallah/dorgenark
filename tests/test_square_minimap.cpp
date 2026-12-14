@@ -630,6 +630,92 @@ TEST(minimap_taken_file_bad_lines_skipped)
     CHECK_EQ(taken[1].orbs, 0x10);
 }
 
+TEST(minimap_orb_status_dorban_offered_shows_where_the_mark_goes)
+{
+    // Dah, 2026-12-14: Dorban offered his orange orb, its hint not had, yet no mark was seen
+    // in Salgin. His line says all of it: offered, not had, on our maps, and the map his mark
+    // goes on, or plainly that no map was found for where he stands.
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x2, {0x6E1, 0, 0, 0});
+    ram.put<int16_t>(kPerson, 22212);
+    setSaveFlag(ram, 0x6E1);
+    const uint8_t *person = ram.data() + kPerson;
+    const std::vector<logic::TakenOrb> none;
+    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, true, "rz01_town", none),
+             std::string("Dorban (person 22212), area 210, standing in the world now: yes | orange orb: offered now, reward "
+                         "factory hint for \"Devil Forks\" not had yet, on our maps | map mark: on map rz01_town"));
+    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, false, "", none),
+             std::string("Dorban (person 22212), area 210, standing in the world now: no | orange orb: offered now, reward "
+                         "factory hint for \"Devil Forks\" not had yet, on our maps | map mark: NO MAP FOUND for the place "
+                         "they stand, so no mark"));
+    // Had: off our maps, no mark needed.
+    setSaveFlag(ram, 1108);
+    CHECK_EQ(logic::orbStatusLine(ram.data(), person, 210, true, "", none),
+             std::string("Dorban (person 22212), area 210, standing in the world now: yes | orange orb: offered now, reward "
+                         "factory hint for \"Devil Forks\" had, not on our maps | map mark: none needed"));
+}
+
+TEST(minimap_orb_status_unknown_reward_is_never_guessed)
+{
+    // A person not in our tables: no name, the reward unknown, both orbs told; one not
+    // offered now; a person without orbs has no line.
+    FakeRam ram;
+    makePerson(ram, 0x1 | 0x2, {0x6E2, 0x712, 0, 0});
+    ram.put<int16_t>(kPerson, 100);
+    setSaveFlag(ram, 1441);
+    const std::vector<logic::TakenOrb> none;
+    CHECK_EQ(logic::orbStatusLine(ram.data(), ram.data() + kPerson, 300, true, "jr_town", none),
+             std::string("unknown name (person 100), area 300, standing in the world now: yes | orange orb: offered now, "
+                         "reward unknown, on our maps; blue orb: not offered now, reward Info Edge memo \"Raul's Treasure "
+                         "Chest 1\" had, not on our maps | map mark: on map jr_town"));
+    // Learned as had (orbs-taken.txt): said so, still "unknown" as to which reward.
+    setSaveFlag(ram, 0x300);
+    const std::vector<logic::TakenOrb> taken = {{100, 0x300, 0x2}};
+    CHECK_EQ(logic::orbStatusLine(ram.data(), ram.data() + kPerson, 300, true, "", taken),
+             std::string("unknown name (person 100), area 300, standing in the world now: yes | orange orb: offered now, "
+                         "reward unknown (learned as had), not on our maps; blue orb: not offered now, reward Info Edge memo "
+                         "\"Raul's Treasure Chest 1\" had, not on our maps | map mark: none needed"));
+    FakeRam plain;
+    makePerson(plain, 0x1, {0, 0, 0, 0});
+    plain.put<int16_t>(kPerson, 101);
+    CHECK(logic::orbStatusLine(plain.data(), plain.data() + kPerson, 300, true, "", none).empty());
+    // Every name in the table once.
+    for (size_t i = 0; i < std::size(logic::kOrbPersonNames); ++i)
+        for (size_t j = i + 1; j < std::size(logic::kOrbPersonNames); ++j)
+            CHECK(logic::kOrbPersonNames[i].person != logic::kOrbPersonNames[j].person);
+    CHECK(logic::orbPersonName(22234) != nullptr && std::string(logic::orbPersonName(22234)) == "Ulbor");
+    CHECK(logic::orbPersonName(1) == nullptr);
+}
+
+TEST(minimap_orb_status_file_round_trip)
+{
+    // Lines kept by person, replaced when they change, sorted by area then person; the header
+    // and odd lines are skipped when read back.
+    std::vector<logic::OrbStatus> list;
+    CHECK(logic::putOrbStatus(list, {22234, 210, "Ulbor (person 22234), area 210, standing in the world now: yes | x"}));
+    CHECK(logic::putOrbStatus(list, {25233, 530, "Nommid (person 25233), area 530, standing in the world now: yes | y"}));
+    CHECK(logic::putOrbStatus(list, {22212, 210, "Dorban (person 22212), area 210, standing in the world now: no | z"}));
+    CHECK(!logic::putOrbStatus(list, {22212, 210, "Dorban (person 22212), area 210, standing in the world now: no | z"}));
+    CHECK(logic::putOrbStatus(list, {22212, 210, "Dorban (person 22212), area 210, standing in the world now: yes | z"}));
+    CHECK_EQ(list.size(), size_t{3});
+    std::stringstream file;
+    logic::writeOrbStatus(file, list);
+    std::vector<logic::OrbStatus> back;
+    logic::readOrbStatus(file, back);
+    CHECK_EQ(back.size(), size_t{3});
+    CHECK_EQ(back[0].person, int16_t{22212});
+    CHECK_EQ(back[1].person, int16_t{22234});
+    CHECK_EQ(back[2].person, int16_t{25233});
+    CHECK_EQ(back[2].area, 530);
+    CHECK_EQ(back[0].text, std::string("Dorban (person 22212), area 210, standing in the world now: yes | z"));
+    std::stringstream odd("garbage\nX (person abc), area 1\nY (person 5, area 2\nZ (person 7), area -3\r\nW (person 9), area 4\r\n");
+    std::vector<logic::OrbStatus> some;
+    logic::readOrbStatus(odd, some);
+    CHECK_EQ(some.size(), size_t{1});
+    CHECK_EQ(some[0].person, int16_t{9});
+    CHECK_EQ(some[0].text, std::string("W (person 9), area 4"));
+}
+
 TEST(minimap_who_is_kept_for_other_maps)
 {
     // An orb they can give: kept, wherever they are.
