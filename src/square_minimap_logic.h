@@ -153,9 +153,14 @@ inline int32_t takenOrbs(const uint8_t *rdram, int16_t person, const std::vector
 // got_flag_no; InfoEdgeFillList lists a memo only while it is on), and each memo here is
 // the one whose own text names the person (cmd_infoedge_en.txt, read from Dah's disc on
 // 2026-12-14). Talking to them again does not turn the flag off, and loading an earlier save
-// brings the orb back, so this covers a reward had before as well as one had now. An orb
-// whose reward is not here (the orange ones: which factory hint a talk gives is not read
-// yet) stays on our maps while the game offers it, as before.
+// brings the orb back, so this covers a reward had before as well as one had now. For an
+// orange orb it is the factory hint's "Obtained Factory Hint" flag (1100-1171, in
+// factory_hint_param_EN.cfg.bin: hint PPHH, its product and its flag, 1100 + 2 * (PP - 1) +
+// (HH - 1)), and each hint here is the one whose parts, named and vague, are the very ones
+// the person's own talk speaks of (their npctt line, read from Dah's disc on 2026-12-14). A
+// hint's flag on means the blueprint is had, whoever gave it: talking to them would give
+// nothing new. An orb whose reward is not here stays on our maps while the game offers it,
+// as before.
 struct OrbReward
 {
     int16_t orbFlag;
@@ -174,6 +179,19 @@ constexpr OrbReward kOrbRewards[] = {
     // "NPC Essential Info: Rare 01" (Muskul, Sylvazard Desert). Memo 130: "In the
     // Sylvazard Desert on planet Rosa, Muskul told you a rumor about a beautiful sword..."
     {0x71C, 1410, "Info Edge memo \"The Ancient Sword in the Labyrinth 1\""},
+    // "NPC Essential Info: Factory 34" (Nommid, Rockbelter Mine on Vedan, BD03). His talk:
+    // "Super CPUs, Plasma Burst Circuits, fire-infused stones and metals with a hard name...
+    // blast this entire mine to bits." Hint 701, for "Dreadnought Cannons" (16247): Super
+    // CPU and Plasma Burst Circuit named, "A fire-infused stone" (Firestone) and "A metal
+    // with a hard name" (Conductive Liqui-Metal) vague. Its flag: 1112.
+    {0x701, 1112, "factory hint for \"Dreadnought Cannons\""},
+    // "NPC Essential Info: Factory 02" (Dorban, Salgin on Rosa, RZ01). His talk: "To make a
+    // demonic claw, you'll need some Iron Cubes, Izerium...and what else? If I recall,
+    // something that has a creature's name, and something sharp are also required..." Hint
+    // 501, for "Devil Forks" (16163, "Claw glowing with evil"): Iron Cube and Izerium named,
+    // "Has a creature's name" (Chameleon Particulate) and "Something sharp" (Queen Bee
+    // Stinger) vague. Its flag: 1108.
+    {0x6E1, 1108, "factory hint for \"Devil Forks\""},
 };
 
 inline const OrbReward *rewardOf(int16_t orbFlag)
@@ -182,6 +200,20 @@ inline const OrbReward *rewardOf(int16_t orbFlag)
         if (reward.orbFlag == orbFlag)
             return &reward;
     return nullptr;
+}
+
+// Whether every orb the game offers this person now has its reward in the table above, so
+// the save alone tells whether it is had: their talks need no watching or learning (the old
+// guessing, logic::learnTaken and logic::rewardCheckFromTalk, is left to the others).
+inline bool rewardsKnown(const uint8_t *person)
+{
+    const int32_t orbs = orbsLeft(person) & kOrbBits;
+    if (orbs == 0)
+        return false;
+    for (int orb = 0; orb < 4; ++orb)
+        if ((orbs & (2 << orb)) != 0 && rewardOf(orbFlag(person, orb)) == nullptr)
+            return false;
+    return true;
 }
 
 // The orbs of this person whose reward Dah owns in the save being played (OrbReward).
@@ -340,7 +372,8 @@ inline int16_t rewardCheckFromTalk(const uint8_t *person, const std::vector<Flag
 }
 
 // For the person's "[orbs]" line: the reward checks known for them and what the save says,
-// "reward check flag 7A3 on: had, off our maps", or that none is known yet.
+// "reward check flag 7A3 on: had, off our maps"; nothing when none is learned (the reward
+// table above decides, so the line no longer asks for another talk).
 inline std::string rewardCheckReport(const uint8_t *rdram, int16_t person, const std::vector<TakenOrb> &taken)
 {
     std::string text;
@@ -353,7 +386,7 @@ inline std::string rewardCheckReport(const uint8_t *rdram, int16_t person, const
         text += std::string(text.empty() ? "" : "; ") + "reward check flag " + flag +
                 (saveFlag(rdram, orb.flag) ? " on: had, off our maps" : " off: not had yet");
     }
-    return text.empty() ? "reward check not known yet (talk to them once)" : text;
+    return text;
 }
 
 // Learns that `flag`, just turned on, is `person`'s orb taken (the person's record beside it,
