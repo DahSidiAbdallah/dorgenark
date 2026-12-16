@@ -518,7 +518,7 @@ void effectiveSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             char motion[25] = {};
             std::memcpy(motion, rdram + name, 24u);
-            const float pace = rg::comboroutes::attackPace(motion, at);
+            const float pace = rg::comboroutes::attackPace(motion, at) * rg::smoothmove::attackRush();
             if (pace != 1.0f)
             {
                 rg::hooks::callThen(
@@ -716,7 +716,8 @@ void setSpeedScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         seconds = std::clamp(seconds, 0.0f, 0.1f);
         faceTarget(rdram, getRegU32(ctx, 4), seconds);
         const bool sprinting = g_sprintWanted && g_running;
-        g_sprint = sprinting ? std::min(1.0f, g_sprint + seconds / kSpeedUpSeconds)
+        // In battle the sprint is back twice as soon, so it flows on after a blow.
+        g_sprint = sprinting ? std::min(1.0f, g_sprint + seconds / (g_field ? kSpeedUpSeconds : 0.5f * kSpeedUpSeconds))
                              : std::max(0.0f, g_sprint - seconds / kSlowDownSeconds);
         static const bool log = std::getenv("RG_SPRINT_LOG") != nullptr;
         if (log)

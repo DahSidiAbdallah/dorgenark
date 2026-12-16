@@ -124,6 +124,7 @@ add_executable(roguegalaxy
     menu_art.cpp
     menu_equip.cpp
     mouse_control.cpp
+    ally_sense.cpp
     party_tactics.cpp
     pc_saves.cpp
     transporter_save.cpp

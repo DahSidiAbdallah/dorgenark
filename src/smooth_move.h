@@ -16,4 +16,6 @@ void setSmoothTurning(bool on);
 void setSnappy(bool on);
 // The party's leader as PlayerControlUpdate last found it (exploring and in battle); 0 none.
 uint32_t leader();
+// How much quicker the leader's blow swings for being struck on the run, 1 as a rule.
+float attackRush();
 } // namespace rg::smoothmove

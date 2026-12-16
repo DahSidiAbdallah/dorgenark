@@ -1,6 +1,7 @@
 #include "party_tactics.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -10,7 +11,6 @@
 #include <algorithm>
 
 #include "ally_orders_logic.h"
-#include "battle_hints.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
@@ -72,7 +72,6 @@ constexpr Range kHealDeciders[] = {
     {0x002C6FE0u, 0x002C7098u}, // AiCmdGetHp
     {0x002C3BE0u, 0x002C4344u}, // AiCmdPickRecoveryItem
 };
-constexpr float kToldShare = 0.75f;
 PS2Runtime::RecompiledFunction g_getHp = nullptr;
 std::atomic<bool> g_healEarlier{true};
 
@@ -184,14 +183,18 @@ void getFloat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     ctx->pc = getRegU32(ctx, 31);
 }
 
-void toldHp(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t)
+// Until when the allies are told to heal up (game thread).
+constexpr auto kHealUpFor = std::chrono::seconds(8);
+std::chrono::steady_clock::time_point g_healUpUntil{};
+
+// data: where the most HP was written (0 for nowhere).
+void toldHp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *, uint32_t data)
 {
-    const int32_t hp = static_cast<int32_t>(getRegU32(ctx, 2));
-    if (hp > 1)
-    {
-        const int32_t told = std::max<int32_t>(1, static_cast<int32_t>(static_cast<float>(hp) * kToldShare));
-        ctx->r[2] = _mm_set_epi64x(0, told);
-    }
+    int32_t most = 0;
+    read(rdram, data, most);
+    const bool healUp = std::chrono::steady_clock::now() < g_healUpUntil;
+    const int told = allyorders::logic::toldHp(static_cast<int32_t>(getRegU32(ctx, 2)), most, healUp);
+    ctx->r[2] = _mm_set_epi64x(0, told);
 }
 
 void getHp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -206,28 +209,33 @@ void getHp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (decider && id < kPartyIdLimit && g_healEarlier.load(std::memory_order_relaxed) &&
         read(rdram, kGameMode, mode) && mode == kModeBattle)
     {
-        rg::hooks::callThen(g_getHp, rdram, ctx, runtime, &toldHp, 0u);
+        rg::hooks::callThen(g_getHp, rdram, ctx, runtime, &toldHp, getRegU32(ctx, 5));
         return;
     }
     g_getHp(rdram, ctx, runtime);
 }
 
-// Orders without the menu: Guard held and Down pressed goes to the next of the four tactics,
-// in the game's own option, which the allies' scripts ask about all the time; the battle's
-// message window says which. scePadRead (a0 the port, a2 the data: bytes 2 and 3 the buttons,
-// 0 when pressed).
+// Orders without the menu: with Guard held, each direction gives one of the four tactics at
+// once, in the game's own option, which the allies' scripts ask about all the time and the
+// battle's picture at the top shows; Sprint's button has them heal (ally_orders_logic.h).
+// scePadRead (a0 the port, a2 the data: bytes 2 and 3 the buttons, 0 when pressed).
 constexpr uint32_t kScePadRead = 0x0012B800u;
-constexpr uint8_t kPadDown = 0x40u; // byte 2
-constexpr uint8_t kPadR1 = 0x08u;   // byte 3
-constexpr int kActiveMembers = 3;
-constexpr const char *kOrderTexts[allyorders::logic::kOrders] = {
-    "Team Command: Fight Separately\nEach ally picks an enemy.",
-    "Team Command: Pick Same Target\nAllies attack your target.",
-    "Team Command: Go All-Out\nAllies use everything they have.",
-    "Team Command: Step Back\nAllies leave the fight to you.",
+struct PadButton
+{
+    uint32_t byte;
+    uint8_t bit;
+    uint32_t order;
 };
+constexpr PadButton kOrderButtons[] = {{2u, 0x10u, allyorders::logic::kUp},
+                                       {2u, 0x20u, allyorders::logic::kRight},
+                                       {2u, 0x40u, allyorders::logic::kDown},
+                                       {2u, 0x80u, allyorders::logic::kLeft},
+                                       {3u, 0x02u, allyorders::logic::kHeal}};
+constexpr uint8_t kPadR1 = 0x08u; // byte 3
+constexpr int kActiveMembers = 3;
 PS2Runtime::RecompiledFunction g_padRead = nullptr;
 std::atomic<bool> g_canOrder{false};
+std::atomic<bool> g_guardHeld{false};
 
 bool alliesHere(const uint8_t *rdram)
 {
@@ -257,20 +265,31 @@ void padRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     static allyorders::logic::Chord chord;
     const bool here = alliesHere(rdram);
     g_canOrder.store(here, std::memory_order_relaxed);
-    const allyorders::logic::Answer answer = allyorders::logic::press(
-        chord, here, (rdram[data + 3u] & kPadR1) == 0u, (rdram[data + 2u] & kPadDown) == 0u);
-    if (answer.hideDown)
+    const bool guard = (rdram[data + 3u] & kPadR1) == 0u;
+    g_guardHeld.store(guard, std::memory_order_relaxed);
+    uint32_t held = 0u;
+    for (const PadButton &button : kOrderButtons)
     {
-        rdram[data + 2u] = static_cast<uint8_t>(rdram[data + 2u] | kPadDown);
+        held |= (rdram[data + button.byte] & button.bit) == 0u ? button.order : 0u;
+    }
+    const allyorders::logic::Answer answer = allyorders::logic::press(chord, here, guard, held);
+    for (const PadButton &button : kOrderButtons)
+    {
+        if (answer.hide & button.order)
+        {
+            rdram[data + button.byte] = static_cast<uint8_t>(rdram[data + button.byte] | button.bit);
+        }
     }
     uint32_t options = 0u;
-    int16_t mode = 0;
-    if (answer.order && read(rdram, kGameData + kGameDataOptions, options) && options != 0u &&
-        read(rdram, options + kOptionsTacticsMode, mode))
+    if (answer.order == allyorders::logic::kHealUp)
     {
-        mode = static_cast<int16_t>(allyorders::logic::nextOrder(mode));
+        g_healUpUntil = std::chrono::steady_clock::now() + kHealUpFor;
+        std::fprintf(stderr, "[orders] heal up\n");
+    }
+    else if (answer.order >= 0 && read(rdram, kGameData + kGameDataOptions, options) && options != 0u)
+    {
+        const int16_t mode = static_cast<int16_t>(answer.order);
         std::memcpy(rdram + ((options + kOptionsTacticsMode) & 0x1FFFFFFFu), &mode, sizeof(mode));
-        rg::battlehints::say(kOrderTexts[mode]);
         std::fprintf(stderr, "[orders] %d\n", mode);
     }
 }
@@ -280,6 +299,24 @@ void padRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 bool canOrder()
 {
     return g_canOrder.load(std::memory_order_relaxed);
+}
+
+bool ordering()
+{
+    return canOrder() && g_guardHeld.load(std::memory_order_relaxed);
+}
+
+int order(const uint8_t *rdram)
+{
+    uint32_t options = 0u;
+    int16_t mode = -1;
+    const bool known = read(rdram, kGameData + kGameDataOptions, options) && read(rdram, options + kOptionsTacticsMode, mode);
+    return known ? mode : -1;
+}
+
+bool healingUp()
+{
+    return std::chrono::steady_clock::now() < g_healUpUntil;
 }
 
 void install(PS2Runtime &runtime)

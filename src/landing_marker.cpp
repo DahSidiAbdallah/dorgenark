@@ -361,7 +361,11 @@ constexpr const char *kFieldGuide[] = {"(X): Talk",   "(O): Jump", "[r2]: Sprint
                                        "[rs]: Camera", "[r3]: Look", "[l3]: Switch", "[tri]: Map", "(A): Menu", "[sel]: Pause", "[r1]: Travel"};
 constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): Jump", "[r1]: Guard",
                                         "[r2]: Sprint", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Target",
-                                        "[r1][ar-d]: Orders"};
+                                        "[r1] (Hold): Orders"};
+// While Guard is held: what each button orders, the order in force in yellow. The first four
+// are in the Tactics menu's order.
+constexpr const char *kOrderGuide[] = {"[ar-l]: Fight Separate", "[ar-r]: Same Target", "[ar-u]: Go All-Out",
+                                       "[ar-d]: Step Back", "[r2]: Heal Up"};
 constexpr int kGuideLine = 18;
 constexpr int kGuideShadow = 2;
 // From the right edge, at the top: the compass, the minimap and the party's bars are
@@ -432,8 +436,12 @@ void guide(uint8_t *rdram, const View &view, uint32_t mode)
         return;
     }
     const bool battle = mode == kModeBattle;
-    const char *const *lines = battle ? kBattleGuide : kFieldGuide;
-    const int count = battle ? static_cast<int>(std::size(kBattleGuide)) : static_cast<int>(std::size(kFieldGuide));
+    const bool ordering = battle && rg::partytactics::ordering();
+    const char *const *lines = ordering ? kOrderGuide : battle ? kBattleGuide : kFieldGuide;
+    const int count =
+        static_cast<int>(ordering ? std::size(kOrderGuide) : battle ? std::size(kBattleGuide) : std::size(kFieldGuide));
+    const int inForce = ordering ? rg::partytactics::order(rdram) : -1;
+    const int healLine = static_cast<int>(std::size(kOrderGuide)) - 1;
     const int x = static_cast<int>(view.sizeX) - (battle ? kBattleGuideFromRight : kFieldGuideFromRight);
     const int top = battle ? kBattleGuideY : kFieldGuideY;
     for (const int layer : {0, 1})
@@ -451,8 +459,10 @@ void guide(uint8_t *rdram, const View &view, uint32_t mode)
             draw.x = x + shadow;
             draw.y = top + row++ * kGuideLine + shadow;
             draw.r = shade;
-            draw.g = shade;
-            draw.b = shade;
+            const bool lit = layer == 1 && ordering &&
+                             (line == inForce || (line == healLine && rg::partytactics::healingUp()));
+            draw.g = lit ? uint8_t(0xD0u) : shade;
+            draw.b = lit ? uint8_t(0x40u) : shade;
             char text[kTextBytes] = {};
             std::snprintf(text, sizeof(text), "%s", lines[line]);
             std::memcpy(rdram + ((g_texts + static_cast<uint32_t>(g_drawCount) * kTextBytes) & 0x1FFFFFFFu), text,

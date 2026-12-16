@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 class PS2Runtime;
 
 // The party's tactics, made clearer.
@@ -22,7 +24,12 @@ void install(PS2Runtime &runtime);
 
 void setKeepDistance(bool on);
 
-// Whether Guard and Down give the allies a new order now: in battle, with an ally there.
+// Orders from the battlefield: whether there is an ally to give them to, whether Guard is
+// held for one now, the tactic in force (the Tactics menu's number, -1 for not known), and
+// whether the allies are healing up.
 bool canOrder();
+bool ordering();
+int order(const uint8_t *rdram);
+bool healingUp();
 
 } // namespace rg::partytactics

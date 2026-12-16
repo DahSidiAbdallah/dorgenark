@@ -46,6 +46,7 @@
 #include "items_menu.h"
 #include "menu_equip.h"
 #include "mouse_control.h"
+#include "ally_sense.h"
 #include "party_tactics.h"
 #include "pc_saves.h"
 #include "transporter_save.h"
@@ -271,6 +272,7 @@ int run(int argc, char **argv)
     rg::itemsmenu::install(runtime);
     rg::menuequip::install(runtime);
     rg::partytactics::install(runtime);
+    rg::allysense::install(runtime);
     rg::pcsaves::install(runtime);
     rg::transportersave::install(runtime);
     rg::companiontalk::install(runtime);

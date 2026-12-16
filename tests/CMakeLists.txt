@@ -23,6 +23,8 @@ add_executable(rg_tests
     test_button_glyphs.cpp
     test_control_guide.cpp
     test_ally_orders.cpp
+    test_ally_sense.cpp
+    test_attack_momentum.cpp
     test_combo_routes.cpp
     test_fast_travel.cpp
     test_keep_items.cpp

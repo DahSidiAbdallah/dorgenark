@@ -1,69 +1,69 @@
 #pragma once
 
-// The allies' orders from the battlefield and the first battles' tips, on plain values so
-// tests/ runs them.
+// The allies' orders from the battlefield, on plain values so tests/ runs them.
 
 #include <cstdint>
 
 namespace rg::allyorders::logic
 {
 
-// The game's four tactics, in the Tactics menu's order.
-constexpr int kOrders = 4;
+// With Guard held: the four directions give the game's four tactics, in the Tactics menu's
+// numbers, and Sprint's button asks for healing.
+constexpr uint32_t kUp = 1u, kRight = 2u, kDown = 4u, kLeft = 8u, kHeal = 16u;
+constexpr int kSeparately = 0, kSameTarget = 1, kAllOut = 2, kStepBack = 3, kHealUp = 4;
 
-constexpr int nextOrder(int order)
+constexpr int orderFor(uint32_t button)
 {
-    return order < 0 || order >= kOrders ? 0 : (order + 1) % kOrders;
+    switch (button)
+    {
+    case kLeft: return kSeparately;
+    case kRight: return kSameTarget;
+    case kUp: return kAllOut;
+    case kDown: return kStepBack;
+    case kHeal: return kHealUp;
+    default: return -1;
+    }
 }
 
-// Down pressed while Guard is held gives the next order. That Down is kept from the game (it
-// would let go of the lock-on) until it is released, even if Guard is let go first; a Down
-// that began without Guard stays the game's.
+// A button pressed while Guard is held is an order, and is kept from the game until it is
+// released, even if Guard is let go first; one that was down before Guard stays the game's.
 struct Chord
 {
-    bool downBefore = false;
-    bool ours = false;
+    uint32_t before = 0u;
+    uint32_t ours = 0u;
 };
 struct Answer
 {
-    bool order = false;
-    bool hideDown = false;
+    int order = -1;
+    uint32_t hide = 0u;
 };
-inline Answer press(Chord &chord, bool active, bool guard, bool down)
+inline Answer press(Chord &chord, bool active, bool guard, uint32_t held)
 {
     Answer answer;
-    if (!down)
+    chord.ours &= held;
+    const uint32_t fresh = held & ~chord.before;
+    if (active && guard && fresh != 0u)
     {
-        chord.ours = false;
+        chord.ours |= fresh;
+        answer.order = orderFor(fresh & (~fresh + 1u));
     }
-    else if (!chord.downBefore && active && guard)
-    {
-        chord.ours = true;
-        answer.order = true;
-    }
-    chord.downBefore = down;
-    answer.hideDown = chord.ours;
+    chord.before = held;
+    answer.hide = chord.ours;
     return answer;
 }
 
-// The first battles' tips, one a battle, in order, each once ever: the combos', then the
-// orders'. `seen` has a bit for each shown. -1 when there is none to show.
-constexpr int kTips = 5;
-constexpr int kOrderTip = 4;
-constexpr int nextTip(uint32_t seen, bool combos, bool allies)
+// The HP an ally's script is told when it decides about healing: a quarter lower as a rule,
+// so it heals at about 60%. Told to heal up, anyone who has lost over a tenth looks badly
+// hurt, and whoever is nearly full looks whole, so nothing is wasted on them.
+constexpr int toldHp(int hp, int most, bool healUp)
 {
-    for (int tip = 0; tip < kTips; ++tip)
+    if (hp <= 1)
     {
-        if ((seen >> tip) & 1u)
-        {
-            continue;
-        }
-        if (tip == kOrderTip ? allies : combos)
-        {
-            return tip;
-        }
+        return hp;
     }
-    return -1;
+    const bool whole = most > 0 && hp * 10 >= most * 9;
+    const int told = !healUp ? hp * 3 / 4 : whole ? hp : hp * 45 / 100;
+    return told > 1 ? told : 1;
 }
 
 } // namespace rg::allyorders::logic

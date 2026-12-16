@@ -9,9 +9,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 #include "Stubs/Pad.h"
 #include "debug/input_script.h"
+#include "attack_momentum_logic.h"
+#include "lock_on.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -234,10 +237,12 @@ void probe(const uint8_t *rdram)
 }
 
 void jumpFrame(uint8_t *rdram);
+void momentumFrame(uint8_t *rdram);
 
 void control(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_control(rdram, ctx, runtime);
+    momentumFrame(rdram);
     jumpFrame(rdram);
     if (g_probe)
     {
@@ -337,11 +342,110 @@ float motionTime(const uint8_t *rdram, uint32_t chara)
     return time;
 }
 
+// A blow struck on the run: the game stops the leader dead for it (STOP_XZ), which is what
+// made attacking out of a sprint feel heavy. The run is carried into the swing instead and
+// eases out (attack_momentum_logic.h), toward the locked target or the way they face, as
+// part of the motion's own movement, so walls and enemies still stop it; the first swing is
+// quicker by the same speed (attackRush), and the string's next blows step in a little while
+// the stick is held.
+momentum::logic::Carry g_blow;
+float g_blowStep[2] = {}; // this frame's, taken once by addActMove
+float g_blowSwing = 1.0f; // how much quicker this blow swings
+float g_runs[6] = {};     // the last frames' speeds, units a second
+char g_blowName[24] = {};
+
+// A blow on the ground with the first weapon: 攻撃 or 蹴り, not ジャ (the air) nor ため (a charge).
+bool isBlow(const char *name)
+{
+    return (std::strstr(name, "\x8D\x55\x8C\x82") != nullptr || std::strstr(name, "\x8F\x52\x82\xE8") != nullptr) &&
+           std::strstr(name, "\x83\x57\x83\x83") == nullptr && std::strstr(name, "\x82\xBD\x82\xDF") == nullptr &&
+           name[0] == '1';
+}
+
+void momentumFrame(uint8_t *rdram)
+{
+    static float was[3] = {};
+    static bool struck = false;
+    static std::chrono::steady_clock::time_point last;
+    const auto now = std::chrono::steady_clock::now();
+    const float seconds = std::clamp(std::chrono::duration<float>(now - last).count(), 0.004f, 0.05f);
+    last = now;
+    float at[3] = {};
+    uint32_t mode = 0u, name = 0u;
+    g_blowStep[0] = g_blowStep[1] = 0.0f;
+    if (g_leader == 0u || !read(rdram, g_leader + kPos, at))
+    {
+        return;
+    }
+    const float ran = std::hypot(at[0] - was[0], at[2] - was[2]) / seconds;
+    std::memcpy(was, at, sizeof(was));
+    char motion[24] = {};
+    if (!g_snappy.load(std::memory_order_relaxed) || !read(rdram, 0x004B51A0u, mode) || mode != 7u ||
+        !read(rdram, g_leader + kMotionName, name) || !read(rdram, name, motion))
+    {
+        g_blow = momentum::logic::Carry{};
+        g_blowSwing = 1.0f;
+        struck = false;
+        return;
+    }
+    motion[sizeof(motion) - 1u] = '\0';
+    if (!isBlow(motion))
+    {
+        struck = false;
+        g_blow = momentum::logic::Carry{};
+        g_blowSwing = 1.0f;
+        std::memmove(g_runs, g_runs + 1, sizeof(g_runs) - sizeof(float));
+        g_runs[std::size(g_runs) - 1u] = ran < 600.0f ? ran : 0.0f; // not a warp
+        return;
+    }
+    if (!struck || std::strcmp(motion, g_blowName) != 0)
+    {
+        float stick[2] = {};
+        read(rdram, g_leader + kStick, stick);
+        const float running = *std::max_element(std::begin(g_runs), std::end(g_runs));
+        momentum::logic::begin(g_blow, running, !struck, std::hypot(stick[0], stick[1]) > 0.5f);
+        g_blowSwing = struck ? 1.0f : momentum::logic::swing(running);
+        if (g_probe)
+        {
+            std::fprintf(stderr, "[blow] %s at %.0f a second, carry %.0f, swing %.2f\n", struck ? "next" : "first",
+                         static_cast<double>(running), static_cast<double>(g_blow.speed), static_cast<double>(g_blowSwing));
+        }
+        struck = true;
+        std::memcpy(g_blowName, motion, sizeof(g_blowName));
+        std::fill(std::begin(g_runs), std::end(g_runs), 0.0f);
+    }
+    float dir[2] = {}, aim[3] = {}, gap = -1.0f;
+    read(rdram, g_leader + 0x440u, dir[0]);
+    read(rdram, g_leader + 0x448u, dir[1]);
+    if (rg::lockon::reticle(aim))
+    {
+        const float dx = aim[0] - at[0], dz = aim[2] - at[2];
+        const float apart = std::hypot(dx, dz);
+        // Only ahead: a blow the player turns away from the target goes their way.
+        if (apart > 1.0f && dx * dir[0] + dz * dir[1] > 0.5f * apart)
+        {
+            gap = apart;
+            dir[0] = dx / apart;
+            dir[1] = dz / apart;
+        }
+    }
+    const float way = momentum::logic::step(g_blow, seconds, gap);
+    g_blowStep[0] = dir[0] * way;
+    g_blowStep[1] = dir[1] * way;
+}
+
 void addActMove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t chara = getRegU32(ctx, 4);
     const uint32_t at = getRegU32(ctx, 5) & 0x1FFFFFFFu;
     float move[3] = {};
+    if ((g_blowStep[0] != 0.0f || g_blowStep[1] != 0.0f) && chara != 0u && chara == g_leader && read(rdram, at, move))
+    {
+        move[0] += g_blowStep[0];
+        move[2] += g_blowStep[1];
+        std::memcpy(rdram + at, move, sizeof(move));
+        g_blowStep[0] = g_blowStep[1] = 0.0f;
+    }
     if (g_modernJump.load(std::memory_order_relaxed) && chara != 0u && chara == g_leader && read(rdram, at, move) &&
         inJumpStart(rdram, chara))
     {
@@ -529,6 +633,11 @@ void install(PS2Runtime &runtime)
     {
         std::fprintf(stderr, "[rg] smooth movement: hooks missing\n");
     }
+}
+
+float attackRush()
+{
+    return g_blowSwing;
 }
 
 uint32_t leader()
