@@ -51,6 +51,9 @@ SHEETS = [
          ('hb0010', (287, 99, 438, 191))),  # Basic Battle Controls (1): a slash
     ]),
     ('Hit Impact', [
+        ('Attack while you sprint, and|the run carries your blow!',
+         'Hold {R2}, then press {X}: the first swing|comes quicker and closes the distance.',
+         ('hb0010', (287, 99, 438, 191))),  # Basic Battle Controls (1): a slash
         ('Blows now land with weight!',
          'Each hit freezes the fight for a split|second, and the controller rumbles.',
          ('hb0080', (72, 96, 440, 250))),  # The Lock-On Function (1): the blow's flash
@@ -119,8 +122,8 @@ SHEETS = [
         ('Your gun now reloads|by itself, and fast!',
          'It has a gauge of its own: shooting no|longer uses up your Action Gauge.',
          ('hb0150', (72, 166, 440, 278))),  # Gun Attacks
-        ('No damage? The message|window tells you what to try!',
-         'Some enemies must be hit from a jump,|or with a charged attack.',
+        ('Your hits do no damage?|Try another kind of attack!',
+         'A charged attack, a jump attack, or a shot.|Your allies now look for what works, too.',
          ('hb0200', (72, 97, 440, 242))),  # Challenge Battles (1): big enemies
         ('In the air, an arrow shows|where you will land!',
          'It helps with jumps from ledge to ledge,|and when you attack from above.',
@@ -160,11 +163,11 @@ SHEETS = [
          ('hb0210', (72, 97, 196, 190))),  # Insector Traps
     ]),
     ('Ally Orders', [
-        ('In battle, hold {R1} and press|{DOWN} to give your allies orders!',
-         'Each press gives the next order,|and a message tells you which.',
+        ('In battle, hold {R1} to see your|orders, and press one to give it!',
+         '{UP} Go All-Out, {DOWN} Step Back,|{LR} Fight Separately or Pick Same Target.',
          ('hb0060', (72, 97, 440, 240))),  # Instructing Allies (1): the party
-        ('Four orders to choose from!',
-         'Fight Separately, Pick Same Target,|Go All-Out, and Step Back.',
+        ('Someone hurt? Hold {R1} and|press {R2} for Heal Up!',
+         'For a few seconds, your allies heal|anyone who is hurt, if they can.',
          ('hb0061', (246, 128, 440, 246))),  # Instructing Allies (2): the four commands
     ]),
 ]

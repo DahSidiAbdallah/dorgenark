@@ -89,7 +89,8 @@ The numbers are against the game's own, 1.0x.
 | Items never run out | Using an item, in battle, the menus, the Revelation Flow or the Factory, leaves as many as before. Getting items still adds to them; selling keeps them too. |
 | Factory Autobuild | On by default; Square on the Factory's main menu turns it on and off too. With a production plan picked and its materials in the bag, Run succeeds: no parts, routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. Picking a plan also builds its factory on the floor, machines, conveyors, power and materials, in place of what stood there; a table stays empty while its material is missing. |
 | Easy Insector care | On by default. Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up their life; their hungry marker always shows. The game also tells you when a trap has caught something, and why a spot won't take a trap. |
-| Battle hints | On by default. When your attack lands for no damage, the battle's message window says what to try: a Charge Attack or a Jump Attack. |
+| Battle hints | Off by default. When on and your attack lands for no damage, the battle's message window says what to try: a Charge Attack or a Jump Attack. |
+| Ally orders | Always on. In battle, hold Guard: the list at the top right shows the orders. Up Go All-Out, down Step Back, left Fight Separately, right Pick Same Target, Sprint has the allies heal whoever is hurt. |
 | Gun auto-reload | On by default. A gun that runs out reloads three times as fast, with no limit on reloads in a battle. |
 | Separate gun gauge | On by default. Firing a gun no longer uses the Action Gauge. The gun runs on its ammunition and the sword on the gauge, so each runs out on its own. |
 | Landing marker | On by default. While you're in the air, an arrow on the ground shows the spot directly below you. |

@@ -48,7 +48,7 @@ struct Sheet
 // Keep in step with tools/help_sheets/make_sheets.py.
 constexpr Sheet kSheets[] = {
     {5, "HELPSHEET_DATA\t61, 205, 5, 350, 400, \"More Combos\", \"?/hb900%d_?.img\", \"hb900%d\";\r\n"},
-    {1, "HELPSHEET_DATA\t62, 206, 1, 350, 400, \"Hit Impact\", \"?/hb901%d_?.img\", \"hb901%d\";\r\n"},
+    {2, "HELPSHEET_DATA\t62, 206, 2, 350, 400, \"Hit Impact\", \"?/hb901%d_?.img\", \"hb901%d\";\r\n"},
     {2, "HELPSHEET_DATA\t63, 207, 2, 350, 400, \"Lock-On Upgrades\", \"?/hb902%d_?.img\", \"hb902%d\";\r\n"},
     {3, "HELPSHEET_DATA\t64, 501, 3, 350, 400, \"Saving and Fast Travel\", \"?/hb903%d_?.img\", \"hb903%d\";\r\n"},
     {2, "HELPSHEET_DATA\t65, 208, 2, 350, 400, \"Sprinting and Walking\", \"?/hb904%d_?.img\", \"hb904%d\";\r\n"},
