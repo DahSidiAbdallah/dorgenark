@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -107,6 +108,45 @@ std::string g_descOriginal, g_nameShown;
 uint32_t g_descStack = 0u; // the stack the box describes
 uint32_t g_nameLine = 0u, g_nameBuffer = 0u;
 bool g_explaining = false;
+
+// setInfoOverride's, and how far the box's lines stand from where the game has them (its
+// UiSetTextX(list, widget, x, line), the line's x first in what UiGetWidgetText answers).
+constexpr uint32_t kSetTextX = 0x0028F590u, kGetWidgetText = 0x0028F620u;
+bool g_override = false;
+std::string g_overrideName, g_overrideText;
+int g_overrideIndent = 0;
+std::map<uint32_t, int> g_indented; // a line of the box, and its x as the game has it
+
+void placeLine(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t list, uint32_t widget, uint32_t line)
+{
+    const auto moved = g_indented.find(line);
+    if (!g_override && moved == g_indented.end())
+        return;
+    const uint32_t text = callGame(rdram, ctx, runtime, kGetWidgetText, {list, widget, line}) & 0x1FFFFFFFu;
+    if (!text || text + 2u > PS2_RAM_SIZE)
+        return;
+    int16_t x = 0;
+    std::memcpy(&x, rdram + text, sizeof(x));
+    const int own = moved != g_indented.end() ? moved->second : x;
+    if (g_override)
+        g_indented[line] = own;
+    else
+        g_indented.erase(line);
+    callGame(rdram, ctx, runtime, kSetTextX, {list, widget, static_cast<uint32_t>(own + (g_override ? g_overrideIndent : 0)), line});
+}
+
+// The text the game was about to write, ours in its place.
+void putInstead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, const std::string &text, uint32_t &buffer, uint32_t bytes)
+{
+    if (!buffer)
+        buffer = runtime->guestMalloc(bytes, 16u);
+    if (!buffer)
+        return;
+    const size_t length = std::min<size_t>(text.size(), bytes - 1u);
+    std::memcpy(rdram + (buffer & 0x1FFFFFFFu), text.data(), length);
+    rdram[(buffer & 0x1FFFFFFFu) + length] = 0u;
+    ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(buffer)));
+}
 
 const char *explainCommand(const std::string &label)
 {
@@ -254,6 +294,18 @@ void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             g_descStack = getRegU32(ctx, 18);
             g_descOriginal.assign(reinterpret_cast<const char *>(rdram + text),
                                   strnlen(reinterpret_cast<const char *>(rdram + text), kDescriptionBytes - 1u));
+        }
+    }
+    const bool nameLine = returnPc == kNameShownReturn && (getRegU32(ctx, 6) & 0x1FFFFFFFu) == kNameBuffer;
+    if (nameLine || returnPc == kDescriptionReturns[0] || returnPc == kDescriptionReturns[1])
+    {
+        placeLine(rdram, ctx, runtime, getRegU32(ctx, 4), getRegU32(ctx, 5), getRegU32(ctx, 7));
+        if (g_override)
+        {
+            putInstead(rdram, ctx, runtime, nameLine ? g_overrideName : g_overrideText, nameLine ? g_nameBuffer : g_descBuffer,
+                       nameLine ? kNameBytes : kDescriptionBytes);
+            g_setTextString(rdram, ctx, runtime);
+            return;
         }
     }
     if (g_enabled.load(std::memory_order_relaxed) && (returnPc == kTrapHereReturn || returnPc == kTrapElsewhereReturn))
@@ -430,6 +482,19 @@ void install(PS2Runtime &runtime)
 void setEnabled(bool on)
 {
     g_enabled.store(on, std::memory_order_relaxed);
+}
+
+void setInfoOverride(const std::string &name, const std::string &text, int indent)
+{
+    g_override = true;
+    g_overrideName = name;
+    g_overrideText = text;
+    g_overrideIndent = indent;
+}
+
+void clearInfoOverride()
+{
+    g_override = false;
 }
 
 } // namespace rg::itemsmenu
