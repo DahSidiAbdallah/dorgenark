@@ -29,7 +29,7 @@ TEMPLATE = 'hb0080'
 # Each sheet: its title and pages; each page its caption in the oval, the green lines
 # and its scene: a part of one of the game's own sheets that shows the topic, cropped
 # clear of that sheet's words. Lines are parted by |. Buttons are written {X} (Cross),
-# {O} (Circle), {S} (Square), {T} (Triangle), {UP}, {LR} (the d-pad's left and right) and by name ({R2}, {START}), drawn as the game's sheets draw them.
+# {O} (Circle), {S} (Square), {T} (Triangle), {UP}, {DOWN}, {LR} (the d-pad's left and right) and by name ({R2}, {START}), drawn as the game's sheets draw them.
 # A page whose scene is a list is the map marks' legend: a mark, then what it means.
 # Page n of sheet k is the picture hb90kn (k 10 and up: a, b, ...). Keep in step with src/help_sheets.cpp.
 SHEETS = [
@@ -43,6 +43,12 @@ SHEETS = [
         ('Press {O} just as the last hit|of a combo lands!',
          'You launch straight up into your|jumping slashes.',
          ('hb0050', (290, 225, 440, 340))),  # Jumping Slashes: a hit from the air
+        ('After a shot or a kick, push|toward your target and press {X}!',
+         'You dash in with a step-in strike:|start from afar, finish up close.',
+         ('hb0010', (78, 192, 224, 280))),  # Basic Battle Controls (1): the gun
+        ('Dashed in? Pull away from|your target and press {X}!',
+         'The heavy finisher comes at once,|without the rest of the combo.',
+         ('hb0010', (287, 99, 438, 191))),  # Basic Battle Controls (1): a slash
     ]),
     ('Hit Impact', [
         ('Blows now land with weight!',
@@ -152,6 +158,14 @@ SHEETS = [
         ('The game tells you when|a trap has caught something!',
          'And if a spot cannot take a trap,|it tells you why.',
          ('hb0210', (72, 97, 196, 190))),  # Insector Traps
+    ]),
+    ('Ally Orders', [
+        ('In battle, hold {R1} and press|{DOWN} to give your allies orders!',
+         'Each press gives the next order,|and a message tells you which.',
+         ('hb0060', (72, 97, 440, 240))),  # Instructing Allies (1): the party
+        ('Four orders to choose from!',
+         'Fight Separately, Pick Same Target,|Go All-Out, and Step Back.',
+         ('hb0061', (246, 128, 440, 246))),  # Instructing Allies (2): the four commands
     ]),
 ]
 
@@ -268,13 +282,14 @@ def draw_icon(draw, x, y, token):
         draw.rectangle((cx - arm, y - half, cx - half, y + half), fill=lit)
         draw.rectangle((cx + half, y - half, cx + arm, y + half), fill=lit)
         return ICON
-    if token == 'UP':
-        # The directional buttons, the up arm lit.
+    if token in ('UP', 'DOWN'):
+        # The directional buttons, the up or down arm lit.
         cx, arm, half = x + ICON / 2, ICON / 2, 3.5
         grey, lit = (90, 90, 100, 255), (240, 240, 240, 255)
         draw.rectangle((cx - half, y - arm, cx + half, y + arm), fill=grey, outline=(30, 30, 36, 255))
         draw.rectangle((cx - arm, y - half, cx + arm, y + half), fill=grey, outline=(30, 30, 36, 255))
-        draw.rectangle((cx - half, y - arm, cx + half, y - half), fill=lit)
+        draw.rectangle((cx - half, y - arm, cx + half, y - half) if token == 'UP' else
+                       (cx - half, y + half, cx + half, y + arm), fill=lit)
         return ICON
     width = button_width(token)
     draw.rounded_rectangle((x, y - ICON // 2, x + width, y + ICON // 2), radius=5, fill=(40, 40, 48, 255),
@@ -284,7 +299,7 @@ def draw_icon(draw, x, y, token):
 
 
 def button_width(token):
-    return ICON if token in ('X', 'O', 'S', 'T', 'UP', 'LR') else max(ICON + 10, 8 + 7 * len(token))
+    return ICON if token in ('X', 'O', 'S', 'T', 'UP', 'DOWN', 'LR') else max(ICON + 10, 8 + 7 * len(token))
 
 
 def pieces(line):

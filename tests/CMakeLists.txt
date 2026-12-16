@@ -22,6 +22,8 @@ add_executable(rg_tests
     test_bounty.cpp
     test_button_glyphs.cpp
     test_control_guide.cpp
+    test_ally_orders.cpp
+    test_combo_routes.cpp
     test_fast_travel.cpp
     test_keep_items.cpp
     test_lip_sync.cpp

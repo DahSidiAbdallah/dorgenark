@@ -47,7 +47,7 @@ struct Sheet
 };
 // Keep in step with tools/help_sheets/make_sheets.py.
 constexpr Sheet kSheets[] = {
-    {3, "HELPSHEET_DATA\t61, 205, 3, 350, 400, \"More Combos\", \"?/hb900%d_?.img\", \"hb900%d\";\r\n"},
+    {5, "HELPSHEET_DATA\t61, 205, 5, 350, 400, \"More Combos\", \"?/hb900%d_?.img\", \"hb900%d\";\r\n"},
     {1, "HELPSHEET_DATA\t62, 206, 1, 350, 400, \"Hit Impact\", \"?/hb901%d_?.img\", \"hb901%d\";\r\n"},
     {2, "HELPSHEET_DATA\t63, 207, 2, 350, 400, \"Lock-On Upgrades\", \"?/hb902%d_?.img\", \"hb902%d\";\r\n"},
     {3, "HELPSHEET_DATA\t64, 501, 3, 350, 400, \"Saving and Fast Travel\", \"?/hb903%d_?.img\", \"hb903%d\";\r\n"},
@@ -58,6 +58,7 @@ constexpr Sheet kSheets[] = {
     {3, "HELPSHEET_DATA\t69, 508, 3, 350, 400, \"Finding Your Way\", \"?/hb908%d_?.img\", \"hb908%d\";\r\n"},
     {4, "HELPSHEET_DATA\t70, 509, 4, 350, 400, \"Items and Equipment\", \"?/hb909%d_?.img\", \"hb909%d\";\r\n"},
     {2, "HELPSHEET_DATA\t71, 510, 2, 350, 400, \"Easier Insectors\", \"?/hb90a%d_?.img\", \"hb90a%d\";\r\n"},
+    {2, "HELPSHEET_DATA\t72, 210, 2, 350, 400, \"Ally Orders\", \"?/hb90b%d_?.img\", \"hb90b%d\";\r\n"},
 };
 constexpr int kMaxPages = 10;
 

@@ -9,6 +9,8 @@
 
 #include <algorithm>
 
+#include "ally_orders_logic.h"
+#include "battle_hints.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
@@ -210,10 +212,82 @@ void getHp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_getHp(rdram, ctx, runtime);
 }
 
+// Orders without the menu: Guard held and Down pressed goes to the next of the four tactics,
+// in the game's own option, which the allies' scripts ask about all the time; the battle's
+// message window says which. scePadRead (a0 the port, a2 the data: bytes 2 and 3 the buttons,
+// 0 when pressed).
+constexpr uint32_t kScePadRead = 0x0012B800u;
+constexpr uint8_t kPadDown = 0x40u; // byte 2
+constexpr uint8_t kPadR1 = 0x08u;   // byte 3
+constexpr int kActiveMembers = 3;
+constexpr const char *kOrderTexts[allyorders::logic::kOrders] = {
+    "Team Command: Fight Separately\nEach ally picks an enemy.",
+    "Team Command: Pick Same Target\nAllies attack your target.",
+    "Team Command: Go All-Out\nAllies use everything they have.",
+    "Team Command: Step Back\nAllies leave the fight to you.",
+};
+PS2Runtime::RecompiledFunction g_padRead = nullptr;
+std::atomic<bool> g_canOrder{false};
+
+bool alliesHere(const uint8_t *rdram)
+{
+    uint32_t mode = 0u, party = 0u;
+    if (!read(rdram, kGameMode, mode) || mode != kModeBattle || !read(rdram, kParty, party) || party == 0u)
+    {
+        return false;
+    }
+    int members = 0;
+    for (int index = 0; index < kActiveMembers; ++index)
+    {
+        int16_t member = -1;
+        members += read(rdram, party + kPartyMembers + static_cast<uint32_t>(index) * 2u, member) && member > 0 ? 1 : 0;
+    }
+    return members > 1;
+}
+
+void padRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t port = getRegU32(ctx, 4);
+    const uint32_t data = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+    g_padRead(rdram, ctx, runtime);
+    if (port != 0u || data == 0u || data + 8u > PS2_RAM_SIZE)
+    {
+        return;
+    }
+    static allyorders::logic::Chord chord;
+    const bool here = alliesHere(rdram);
+    g_canOrder.store(here, std::memory_order_relaxed);
+    const allyorders::logic::Answer answer = allyorders::logic::press(
+        chord, here, (rdram[data + 3u] & kPadR1) == 0u, (rdram[data + 2u] & kPadDown) == 0u);
+    if (answer.hideDown)
+    {
+        rdram[data + 2u] = static_cast<uint8_t>(rdram[data + 2u] | kPadDown);
+    }
+    uint32_t options = 0u;
+    int16_t mode = 0;
+    if (answer.order && read(rdram, kGameData + kGameDataOptions, options) && options != 0u &&
+        read(rdram, options + kOptionsTacticsMode, mode))
+    {
+        mode = static_cast<int16_t>(allyorders::logic::nextOrder(mode));
+        std::memcpy(rdram + ((options + kOptionsTacticsMode) & 0x1FFFFFFFu), &mode, sizeof(mode));
+        rg::battlehints::say(kOrderTexts[mode]);
+        std::fprintf(stderr, "[orders] %d\n", mode);
+    }
+}
+
 } // namespace
+
+bool canOrder()
+{
+    return g_canOrder.load(std::memory_order_relaxed);
+}
 
 void install(PS2Runtime &runtime)
 {
+    if (!rg::timing::hookFunction(runtime, kScePadRead, &padRead, g_padRead))
+    {
+        std::fprintf(stderr, "[rg] orders in battle: the hook is missing, see above\n");
+    }
     if (const char *value = std::getenv("RG_HEAL_EARLIER"))
     {
         g_healEarlier.store(*value != '0', std::memory_order_relaxed);

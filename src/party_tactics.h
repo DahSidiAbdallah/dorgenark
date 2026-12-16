@@ -22,4 +22,7 @@ void install(PS2Runtime &runtime);
 
 void setKeepDistance(bool on);
 
+// Whether Guard and Down give the allies a new order now: in battle, with an ally there.
+bool canOrder();
+
 } // namespace rg::partytactics

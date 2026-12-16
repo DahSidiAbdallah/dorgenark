@@ -16,10 +16,12 @@
 
 #include "button_art.h"
 #include "ps2_runtime.h"
+#include "return_hook.h"
 #include "scene_timing.h"
 #include "square_minimap.h"
 #include "lock_on.h"
 #include "combo_routes.h"
+#include "party_tactics.h"
 #include "transporter_save.h"
 #include "fast_travel.h"
 #include "travel_window.h"
@@ -358,7 +360,8 @@ guidelogic::Mode guideMode(uint32_t mode)
 constexpr const char *kFieldGuide[] = {"(X): Talk",   "(O): Jump", "[r2]: Sprint", "[l2]: Walk",
                                        "[rs]: Camera", "[r3]: Look", "[l3]: Switch", "[tri]: Map", "(A): Menu", "[sel]: Pause", "[r1]: Travel"};
 constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): Jump", "[r1]: Guard",
-                                        "[r2]: Sprint", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Target"};
+                                        "[r2]: Sprint", "(A): Battle Menu", "[ar-u]: Lock On", "[ar-l][ar-r]: Target",
+                                        "[r1][ar-d]: Orders"};
 constexpr int kGuideLine = 18;
 constexpr int kGuideShadow = 2;
 // From the right edge, at the top: the compass, the minimap and the party's bars are
@@ -383,6 +386,10 @@ bool lineShown(const char *line)
     if (std::strstr(line, ": Dash In") || std::strstr(line, ": Finisher") || std::strstr(line, ": Launch"))
     {
         return rg::comboroutes::enabled();
+    }
+    if (std::strstr(line, ": Orders"))
+    {
+        return rg::partytactics::canOrder();
     }
     if (std::strncmp(line, "[sel]", 5) == 0)
     {
@@ -455,8 +462,22 @@ void guide(uint8_t *rdram, const View &view, uint32_t mode)
     }
 }
 
-// The fast travel's picker, while the full map is open: the game's own window,
-// drawn after the status task.
+// Away from the field the minimap's task may not run: the window is let go here.
+void closeTravelWindow(uint8_t *rdram)
+{
+    uint32_t mode = 0u;
+    if (!rg::fasttravel::list().open || !read(rdram, kGameMode, mode) || mode != kModeField)
+    {
+        rg::travelwindow::close(rdram);
+    }
+}
+
+// The fast travel's picker and the quarries' line, while the full map is open: the game's
+// own window, drawn after the map (MinimapDraw), whose dark sheet covers the whole frame. So
+// the map keeps its full height and the window stands on it, as bright as the map.
+constexpr uint32_t kMinimapDraw = 0x001FFBC0u;
+PS2Runtime::RecompiledFunction g_minimapDraw = nullptr;
+
 void travelWindow(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
 {
     uint32_t mode = 0u;
@@ -475,6 +496,16 @@ void travelWindow(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
     }
 }
 
+void afterMinimap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t)
+{
+    travelWindow(rdram, ctx, runtime);
+}
+
+void minimapDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    rg::hooks::callThen(g_minimapDraw, rdram, ctx, runtime, &afterMinimap, 0u);
+}
+
 void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     View view;
@@ -489,7 +520,7 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (!wanted || !readView(rdram, view))
         {
             g_drawStatus(rdram, ctx, runtime);
-            travelWindow(rdram, ctx, runtime);
+            closeTravelWindow(rdram);
             return;
         }
         g_returnTo = getRegU32(ctx, 31);
@@ -620,7 +651,7 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         std::memcpy(&ctx->r[4], g_arguments, sizeof(g_arguments));
         setRegister(ctx, 31, g_returnTo);
         g_drawStatus(rdram, ctx, runtime);
-        travelWindow(rdram, ctx, runtime);
+        closeTravelWindow(rdram);
         return;
     }
 }
@@ -646,6 +677,7 @@ void install(PS2Runtime &runtime)
     }
     if (g_texts == 0u || g_markers == 0u || g_markerTypes == 0u ||
         !rg::timing::hookFunction(runtime, kCharaSetSpeedScale, &setSpeedScale, g_setSpeedScale) ||
+        !rg::timing::hookFunction(runtime, kMinimapDraw, &minimapDraw, g_minimapDraw) ||
         !rg::timing::hookFunction(runtime, kTaskDrawStatus, &drawStatus, g_drawStatus))
     {
         std::fprintf(stderr, "[rg] no landing or objective markers\n");
