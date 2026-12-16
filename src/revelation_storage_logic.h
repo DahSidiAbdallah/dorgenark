@@ -5,7 +5,9 @@
 // back). No game calls and no framework, so tests/ runs it on a fake memory with fake
 // stacks. revelation_storage.cpp is the game's side: the hooks, the log lines.
 
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -215,6 +217,26 @@ inline void restore(uint8_t *rdram, Borrow &borrowed)
         }
     }
     borrowed = Borrow{};
+}
+
+// The note on a borrowed item's line, in a buffer of `bytes`: in place of its count
+// (items_menu.cpp's "  x1 (+3)"), which says nothing of an item lent for the picking, and
+// no longer than the counts are, so the end of it never goes past the box: a long name
+// takes the short one.
+constexpr size_t kLongName = 10u; // items_menu.cpp's
+inline void noteBorrowed(char *name, size_t bytes)
+{
+    size_t length = strnlen(name, bytes - 1u);
+    for (size_t i = length; i-- > 0u;)
+    {
+        if (i + 3u < length && name[i] == ' ' && name[i + 1u] == ' ' && name[i + 2u] == 'x' && name[i + 3u] >= '0' &&
+            name[i + 3u] <= '9')
+        {
+            length = i;
+            break;
+        }
+    }
+    std::snprintf(name + length, bytes - length, "%s", length > kLongName ? "  stored" : "  from storage");
 }
 
 } // namespace rg::revelationstorage::logic

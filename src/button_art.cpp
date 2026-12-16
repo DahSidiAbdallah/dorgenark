@@ -1,4 +1,5 @@
 #include "button_art.h"
+#include "button_glyphs_logic.h"
 
 #include <algorithm>
 #include <atomic>
@@ -976,7 +977,15 @@ bool drawLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const u
     }
     const View view{rgba, int(width), int(height), cell->x - int(x), cell->y - int(y)};
     out.assign(size_t(width) * scale * height * scale * 4u, 0u);
-    if (const KeyLabel label = keyLabel(size_t(cell - kCells)); label[0] != 0)
+    // A key, or a button of the other shape by its name (LB in a circle), as
+    // button_glyphs.cpp draws the picture itself.
+    KeyLabel label = keyLabel(size_t(cell - kCells));
+    if (const Glyph glyph = promptGlyph(int(cell - kCells));
+        label[0] == 0 && logic::cellLook(glyph, cell->face) == logic::CellLook::Key)
+    {
+        label = logic::glyphName(glyph);
+    }
+    if (label[0] != 0)
     {
         return drawKey(view, cell->face ? kFaceSize : kPlateWidth, cell->face ? kFaceSize : kPlateHeight, label.data(),
                        scale, opaque, out);
@@ -985,9 +994,10 @@ bool drawLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const u
 }
 
 bool drawLoadingLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const uint8_t *rgba,
-                       uint32_t scale, const std::vector<uint8_t> &crossCell, std::vector<uint8_t> &out)
+                       uint32_t scale, int crossX, int crossY, bool panel, const std::vector<uint8_t> &crossCell,
+                       std::vector<uint8_t> &out)
 {
-    const int cellX = kLoadingCrossX - int(x), cellY = kLoadingCrossY - int(y);
+    const int cellX = crossX - int(x), cellY = crossY - int(y);
     const int w = int(width), h = int(height), s = int(scale);
     std::vector<uint8_t> face;
     if (scale < 2u || cellX < 0 || cellY < 0 || cellX + kLoadingCross > w || cellY + kLoadingCross > h ||
@@ -1024,6 +1034,17 @@ bool drawLoadingLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, 
                     const float top = float(a[k]) + (float(b[k]) - float(a[k])) * fu;
                     const float bottom = float(c[k]) + (float(d[k]) - float(c[k])) * fu;
                     pixel[k] = uint8_t(top + (bottom - top) * fv + 0.5f);
+                }
+            }
+            else if (panel)
+            {
+                // The panel behind the circle, from the texels beside it on this row.
+                const int row = int(py);
+                const uint8_t *left = texel(cellX - 1, row), *right = texel(cellX + kLoadingCross, row);
+                const float across = std::clamp((px - float(cellX)) / float(kLoadingCross), 0.0f, 1.0f);
+                for (int k = 0; k < 4; ++k)
+                {
+                    pixel[k] = uint8_t(float(left[k]) + (float(right[k]) - float(left[k])) * across + 0.5f);
                 }
             }
             const int fi = i - faceX, fj = j - faceY;
@@ -1093,6 +1114,12 @@ void setPromptLook(int prompt, Glyph glyph, const KeyLabel &label)
 uint32_t promptLooksVersion()
 {
     return g_promptVersion.load(std::memory_order_relaxed);
+}
+
+Glyph promptGlyph(int prompt)
+{
+    return prompt >= 0 && prompt < kPrompts ? Glyph(g_promptGlyphs[prompt].load(std::memory_order_relaxed))
+                                            : Glyph::PlayStation;
 }
 
 bool promptDrawn(int prompt)

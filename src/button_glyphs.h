@@ -63,11 +63,18 @@ void setGlyphs(const Glyphs &glyphs, const KeyLabels &labels = {});
 constexpr int kLoadingCrossX = 81;
 constexpr int kLoadingCrossY = 42;
 constexpr int kLoadingCross = 20;
-// Its palette as last redrawn, hashed as the renderer hashes a texture's
-// (FNV-1a over CT32, CSM1 and each entry in index order), 0 for none.
-uint64_t loadingPalette();
-// The special characters' Cross cell when it was (22x22 RGBA, alpha as the
-// GS's), the button its cross shows: drawn larger over it.
-std::vector<uint8_t> loadingCrossCell();
+// A picture of the game's with a cross of its own, redrawn (the loading screen's, and
+// Exchange Points' two), by its palette as last redrawn, hashed as the renderer hashes a
+// texture's (FNV-1a over CT32, CSM1 and each entry in index order).
+struct CrossArt
+{
+    int x = 0, y = 0;   // the circle's corner in the picture
+    bool panel = false; // the picture is opaque behind it
+    // The special characters' Cross cell when it was redrawn (22x22 RGBA, alpha as the
+    // GS's), the button its cross shows: drawn larger over it.
+    std::vector<uint8_t> cell;
+};
+bool hasCross(uint64_t palette);
+bool crossArt(uint64_t palette, CrossArt &out);
 
 } // namespace rg::buttons

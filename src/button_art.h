@@ -88,12 +88,14 @@ bool drawLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const u
                 std::vector<uint8_t> &out);
 
 // The region of the loading screen's picture at (x, y) holding its cross
-// (kLoadingCrossX, kLoadingCrossY), `scale` times larger: the picture as the
+// (its 20x20 circle's corner at crossX, crossY), `scale` times larger: the picture as the
 // GS's bilinear filter enlarges it, the circle cleared and the face button
 // of `crossCell` (the special characters' Cross cell, 22x22 RGBA) drawn
-// over it from its shapes, as the text's are. False for any other region.
+// over it from its shapes, as the text's are. `panel`: the picture is opaque there, and
+// what the circle leaves bare shows it. False for any other region.
 bool drawLoadingLarger(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const uint8_t *rgba,
-                       uint32_t scale, const std::vector<uint8_t> &crossCell, std::vector<uint8_t> &out);
+                       uint32_t scale, int crossX, int crossY, bool panel, const std::vector<uint8_t> &crossCell,
+                       std::vector<uint8_t> &out);
 
 // Whole buttons drawn into the game's own pictures of the PlayStation's (the pause's
 // and the battle's, prompt_regions.h): the eight buttons in Glyphs' order, then these.
@@ -141,6 +143,7 @@ void setPromptLook(int prompt, Glyph glyph, const KeyLabel &label);
 // Changes with every look that changes.
 uint32_t promptLooksVersion();
 bool promptDrawn(int prompt);
+Glyph promptGlyph(int prompt);
 // How wide the prompt is drawn at `height` texels; 0 when it isn't.
 float promptWidth(int prompt, float height);
 // The prompt drawn in a box of a region `regionWidth` by `regionHeight` texels (the

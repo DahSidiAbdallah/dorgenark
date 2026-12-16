@@ -168,12 +168,11 @@ void borrow(uint8_t *rdram, uint32_t stack, uint32_t item)
 // the item's name into 0x4DB390 and shows it with UiSetTextString(list, widget, text, 0),
 // returning to 0x2A3590, its s2 the stack (as items_menu.cpp reads it). This hook is
 // installed before items_menu.cpp's, so that one runs first and its count ("  x1") is
-// already on the line: the note goes after it, short, as the counts are.
+// already on the line: the note takes its place (noteBorrowed).
 constexpr uint32_t kSetTextString = 0x0028F510u;
 constexpr uint32_t kNameShownReturn = 0x002A3590u;
 constexpr uint32_t kNameBuffer = 0x004DB390u;
 constexpr uint32_t kNameBytes = 96u;
-constexpr char kBorrowedNote[] = "  from storage";
 PS2Runtime::RecompiledFunction g_setTextString = nullptr;
 
 void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -181,12 +180,7 @@ void setTextString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (g_borrow.stack != 0u && getRegU32(ctx, 31) == kNameShownReturn &&
         (getRegU32(ctx, 6) & 0x1FFFFFFFu) == kNameBuffer && getRegU32(ctx, 18) == g_borrow.stack)
     {
-        char *name = reinterpret_cast<char *>(rdram + kNameBuffer);
-        const size_t length = strnlen(name, kNameBytes - 1u);
-        if (length + sizeof(kBorrowedNote) <= kNameBytes)
-        {
-            std::memcpy(name + length, kBorrowedNote, sizeof(kBorrowedNote));
-        }
+        logic::noteBorrowed(reinterpret_cast<char *>(rdram + kNameBuffer), kNameBytes);
     }
     g_setTextString(rdram, ctx, runtime);
 }

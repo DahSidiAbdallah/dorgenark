@@ -26,6 +26,8 @@ using rg::traveltalk::Hold;
 using rg::traveltalk::Line;
 
 constexpr uint32_t kGetDataMgr = 0x001FEDE0u, kCharaRecordById = 0x003A8C60u, kProgressValueGet = 0x003CD2C0u;
+// InvHasItemInCategory(party, item, kind, 0); the Cancer King's Key Piece, the Leo and Libra Kings' after it.
+constexpr uint32_t kHasItemInCategory = 0x003C7F40u, kFirstKeyPiece = 0x4178u;
 // MesSlot0ShowText: a0 the text, a1 the speaker's name or 0, a2 the frames it stays, f12 f13
 // its place, negative for its own.
 constexpr uint32_t kMesShowText = 0x00278E90u, kMesClose = 0x00278E40u, kMesState = 0x00278DF0u;
@@ -320,6 +322,14 @@ rg::traveltalk::Moment moment(uint8_t *rdram, R5900Context *ctx, PS2Runtime *run
         now.chapter = read<int16_t>(rdram, progress + 8u);
         now.step = static_cast<int32_t>(callGame(rdram, ctx, runtime, kProgressValueGet,
                                                  {progress, static_cast<uint32_t>(now.chapter), 0u}));
+    }
+    // The Key Pieces held (chapter 8), asked for as SaveHeaderBuild does (0x3E5858).
+    if (const uint32_t party = read<uint32_t>(rdram, kPartyAt);
+        party != 0u && now.chapter == rg::traveltalk::kPieceChapter)
+    {
+        for (uint32_t i = 0u; i < 3u; ++i)
+            if (callGame(rdram, ctx, runtime, kHasItemInCategory, {party, kFirstKeyPiece + i, 3u, 0u}) != 0u)
+                now.pieces |= 1 << i;
     }
     // Tests: RG_TALK_AT=chapter,step plays another moment's lines.
     static const char *const at = std::getenv("RG_TALK_AT");

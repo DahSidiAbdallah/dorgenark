@@ -196,3 +196,18 @@ TEST(revelation_no_party_reads_as_nothing)
     CHECK(!logic::stackPlace(empty.data(), 0x00120000u, place));
     CHECK_EQ(logic::stackAt(empty.data(), 0), 0u);
 }
+
+// The note takes the count's place, and a long name the short note: never longer than the
+// counts items_menu.cpp writes there.
+TEST(revelation_storage_note_fits)
+{
+    const auto noted = [](const char *line) {
+        char name[96] = {};
+        std::snprintf(name, sizeof(name), "%s", line);
+        logic::noteBorrowed(name, sizeof(name));
+        return std::string(name);
+    };
+    CHECK_EQ(noted("Potion  x1  +12 stored"), std::string("Potion  from storage"));
+    CHECK_EQ(noted("Potion"), std::string("Potion  from storage"));
+    CHECK_EQ(noted("Star King's Ceremonial Robe  x1 (+3)"), std::string("Star King's Ceremonial Robe  stored"));
+}

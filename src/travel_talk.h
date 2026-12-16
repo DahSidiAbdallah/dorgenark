@@ -25,6 +25,8 @@
 //              only where the story's goal is the ship or another planet; where the game's
 //              recaps can't tell, they say to wait and point nowhere (kNotYet).
 //
+// All of this only where the story is: on a planet that is not the goal's, Travel goes.
+//
 // Aboard the ship (its location group) nobody says "back to the ship".
 
 #include <cstddef>
@@ -51,12 +53,15 @@ struct Facts
     bool teleportLocked = false; // the game's transporters may not teleport now
     bool storyHere = false;      // this step keeps the party on its planet (staysHere)
     bool goalPlanet = false;     // and the party is on that very planet, read (onGoalPlanet)
+    bool otherPlanet = false;    // the goal is on a planet, and the party on another (awayFromGoal)
 };
 
 // The first that applies, in this order. Travel goes ahead only when nothing holds: the
 // guard as before, the game's own teleport lock, and the story's goal on this very planet
 // (Dah, 2026-12-13: on the planet where the quest takes place, Travel should say so, the
-// helm visited or not; the ship still leaves). A reason never lets Travel through;
+// helm visited or not; the ship still leaves). On any other planet the story has nothing
+// to miss, so Travel goes, a step, a flag or a load since the helm or not (Dah, 2026-12-16:
+// the prompt only on the planet of the mission, and there again when he comes back).
 // storyHere alone only says which words, never whether.
 constexpr Hold holdFor(const Facts &facts)
 {
@@ -64,6 +69,8 @@ constexpr Hold holdFor(const Facts &facts)
         return Hold::StayHere;
     if (facts.courseSet)
         return Hold::CourseSet;
+    if (facts.otherPlanet)
+        return Hold::None;
     if (facts.storyMoved)
         return facts.helmHeld || facts.storyHere ? Hold::StayHere : Hold::SeeHelm;
     if (facts.goalPlanet)
@@ -76,6 +83,9 @@ constexpr Hold holdFor(const Facts &facts)
 struct Moment
 {
     int chapter = 0, step = 0;
+    // Chapter 8's Key Pieces held, as the game's own saves note them (SaveHeaderBuild): bit 0
+    // the Cancer King's (Vedan), bit 1 the Leo King's (Juraika), bit 2 the Libra King's (Zerard).
+    int pieces = 0;
 };
 
 // Where the story sends the party at each of its moments, read from the game's own
@@ -108,8 +118,8 @@ struct Place
     int planet = planet::kUnknown; // where a Goal::Here goal is
 };
 constexpr Place kStoryPlaces[] = {
-    {1, 0, 99, Goal::Unknown},  // 1,10-40: Rosa, the beast; the ship not yet theirs
-    {2, 0, 19, Goal::Unknown},  // 2,10: aboard, the first flight
+    {1, 0, 99, Goal::Here, planet::kRosa},        // 1,10-40: Rosa, the beast; the ship hidden in its dunes
+    {2, 0, 19, Goal::Aboard},   // 2,10: aboard, the first flight
     {2, 20, 99, Goal::Here, planet::kJuraika},    // 2,20-40: landed on Juraika, Fire Fruit for booster oil, the Burkaqua
     {3, 10, 99, Goal::Here, planet::kJuraika},    // 3,10-50: Burkaqua Village, Miri, the Star God's altar
     {4, 10, 19, Goal::Aboard},  // 4,10: fly to Zerard to renew the visa
@@ -120,17 +130,18 @@ constexpr Place kStoryPlaces[] = {
     {6, 40, 49, Goal::Here, planet::kVedan},      // 6,40: Gale in the mining town
     {6, 50, 99, Goal::Aboard},  // 6,50: the tablet flown off; after it
     {7, 10, 99, Goal::Here, planet::kRosa},       // 7,10: across the Sylvazard Desert on foot, not by ship
-    {8, -1, 99, Goal::Unknown}, // 8: three Key Pieces on three planets, any order
+    {8, -1, 99, Goal::Aboard},  // 8: three Key Pieces on three planets, any order (pieceAt)
     {9, 10, 29, Goal::Aboard},  // 9,10-20: consult the captain; after Zegram to Rosa's ruins
     {9, 30, 39, Goal::Here, planet::kRosa},       // 9,30: the puzzle and the labyrinth
-    {9, 40, 99, Goal::Unknown}, // 9,40-50: the robot's missing part; the Kuje Desert
-    {10, 10, 19, Goal::Unknown}, // 10,10: Desert Claw explains; into the Kuje Desert
+    {9, 40, 49, Goal::Unknown}, // 9,40: the robot's missing part
+    {9, 50, 99, Goal::Here, planet::kRosa},       // 9,50: the Kuje Desert
+    {10, 10, 19, Goal::Here, planet::kRosa},      // 10,10: Desert Claw explains; into the Kuje Desert
     {10, 20, 29, Goal::Here, planet::kRosa},      // 10,20: the village in the Kuje Desert
     {10, 30, 99, Goal::Aboard}, // 10,30: on to Eden
     {11, 10, 99, Goal::Here, planet::kMariglenn},   // 11,10: Mariglenn and Mother (Dah, 2026-12-13: Eden's forest)
     {12, 10, 99, Goal::Here, planet::kMariglenn},   // 12,10-30: the Drigellums, Gulza Sanctuary
     {13, 10, 19, Goal::Here, planet::kMariglenn},   // 13,10: back to Yuvan at the sanctuary's entrance
-    {13, 20, 99, Goal::Unknown}, // 13,20: Mother's lair
+    {13, 20, 99, Goal::Here, planet::kMariglenn},   // 13,20: Mother's lair
 };
 // Every moment the game has a recap for (chapter, step), in its order: the tests check that
 // each has its place.
@@ -152,6 +163,12 @@ constexpr Goal goalAt(const Moment &moment)
     const Place *place = placeAt(moment);
     return place != nullptr ? place->goal : Goal::Unknown;
 }
+// Chapter 8's goals are the planets whose Key Piece is not found yet; with all three, the ship.
+constexpr int kPieceChapter = 8, kAllPieces = 7;
+constexpr int pieceAt(int on)
+{
+    return on == planet::kVedan ? 1 : on == planet::kJuraika ? 2 : on == planet::kZerard ? 4 : 0;
+}
 // The goal as seen from the planet the party is on: a goal on another planet is Elsewhere.
 // A planet not read (kUnknown) changes nothing.
 constexpr Goal goalFrom(const Moment &moment, int on)
@@ -159,6 +176,8 @@ constexpr Goal goalFrom(const Moment &moment, int on)
     const Place *place = placeAt(moment);
     if (place == nullptr)
         return Goal::Unknown;
+    if (moment.chapter == kPieceChapter && on != planet::kUnknown && moment.pieces != kAllPieces)
+        return (pieceAt(on) & ~moment.pieces) != 0 ? Goal::Here : Goal::Elsewhere;
     if (place->goal == Goal::Here && on != planet::kUnknown && place->planet != planet::kUnknown &&
         on != place->planet)
         return Goal::Elsewhere;
@@ -173,9 +192,12 @@ constexpr bool staysHere(const Moment &moment, bool aboard, int on = planet::kUn
 // Only this holds Travel by itself, so a planet not read never holds more than before.
 constexpr bool onGoalPlanet(const Moment &moment, bool aboard, int on)
 {
-    const Place *place = placeAt(moment);
-    return staysHere(moment, aboard, on) && on != planet::kUnknown && place != nullptr &&
-           place->planet == on;
+    return staysHere(moment, aboard, on) && on != planet::kUnknown;
+}
+// Off the ship, on a planet read, with the goal on another: nothing here to miss.
+constexpr bool awayFromGoal(const Moment &moment, bool aboard, int on)
+{
+    return !aboard && goalFrom(moment, on) == Goal::Elsewhere;
 }
 
 constexpr const char *nameOf(Hold hold)

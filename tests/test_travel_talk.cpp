@@ -405,9 +405,10 @@ TEST(travel_talk_every_moment_has_a_place)
     CHECK_EQ(talk::goalAt({4, 10}), Goal::Aboard); // to Zerard for the visa
     CHECK_EQ(talk::goalAt({6, 20}), Goal::Aboard); // the captain calls to the bridge
     CHECK_EQ(talk::goalAt({7, 10}), Goal::Here);   // the desert on foot
-    CHECK_EQ(talk::goalAt({8, 0}), Goal::Unknown); // three planets, any order
+    CHECK_EQ(talk::goalAt({8, 0}), Goal::Aboard);  // three planets, any order
     CHECK_EQ(talk::goalAt({11, 10}), Goal::Here);  // Dah's Eden forest
-    CHECK_EQ(talk::goalAt({13, 20}), Goal::Unknown);
+    CHECK_EQ(talk::goalAt({13, 20}), Goal::Here);
+    CHECK_EQ(talk::goalAt({9, 40}), Goal::Unknown);
     CHECK_EQ(talk::goalAt({0, 0}), Goal::Unknown);
 }
 
@@ -434,7 +435,8 @@ TEST(travel_talk_never_points_to_the_ship_unless_aboard_is_next)
                 continue;
             for (int step = line.first; step <= line.last; ++step)
             {
-                const bool fits = talk::goalAt({line.chapter, step}) == rule.goal;
+                const bool fits = talk::goalAt({line.chapter, step}) == rule.goal ||
+                                  (line.chapter == talk::kPieceChapter && rule.goal == Goal::Here);
                 CHECK(fits);
                 if (!fits)
                     std::printf("    chapter %d step %d is not this line's goal: \"%s\"\n", line.chapter, step,
@@ -596,14 +598,14 @@ TEST(travel_talk_stay_lines_only_on_their_planet)
     CHECK_EQ(talk::goalFrom(drigellum, planet::kVedan), Goal::Elsewhere);
     CHECK_EQ(talk::goalFrom(drigellum, planet::kUnknown), Goal::Here); // not read: as before
     CHECK_EQ(talk::goalFrom({6, 30}, planet::kVedan), Goal::Aboard);   // other goals don't change
-    CHECK_EQ(talk::goalFrom({8, 0}, planet::kVedan), Goal::Unknown);
+    CHECK_EQ(talk::goalFrom({9, 40}, planet::kVedan), Goal::Unknown);
     CHECK_EQ(talk::goalFrom({6, 40}, planet::kVedan), Goal::Here);     // Gale's town is on Vedan
     CHECK_EQ(talk::goalFrom({6, 40}, planet::kRosa), Goal::Elsewhere);
     CHECK(talk::staysHere(drigellum, false, planet::kMariglenn));
     CHECK(!talk::staysHere(drigellum, false, planet::kVedan));
     CHECK(!talk::staysHere(drigellum, true, planet::kMariglenn));
 
-    // Dah's log on Vedan: the story moved, so Travel waits for the helm, not "stay".
+    // Dah's log on Vedan: never "stay"; told for a party whose planet's goal is not weighed.
     talk::Facts facts;
     facts.storyMoved = true;
     facts.storyHere = talk::staysHere(drigellum, false, planet::kVedan);
@@ -682,12 +684,65 @@ TEST(travel_talk_goal_planet_holds_after_the_helm)
     CHECK(!talk::onGoalPlanet(drigellum, false, planet::kUnknown));
     CHECK(talk::staysHere(drigellum, false, planet::kUnknown)); // its words, as before
     CHECK(!talk::onGoalPlanet({6, 30}, false, planet::kVedan)); // the ship next
-    CHECK(!talk::onGoalPlanet({8, 0}, false, planet::kRosa));   // not known
+    CHECK(!talk::onGoalPlanet({8, 0}, false, planet::kRosa));   // no Key Piece there
+    CHECK(!talk::onGoalPlanet({9, 40}, false, planet::kRosa));  // not known
     // Every planet goal holds only on its own planet.
     for (const talk::Place &place : talk::kStoryPlaces)
         for (int on = planet::kRosa; on <= planet::kMariglenn; ++on)
         {
             const talk::Moment at{place.chapter, place.first};
-            CHECK_EQ(talk::onGoalPlanet(at, false, on), place.goal == Goal::Here && place.planet == on);
+            const bool piece = at.chapter == talk::kPieceChapter && talk::pieceAt(on) != 0;
+            CHECK_EQ(talk::onGoalPlanet(at, false, on), piece || (place.goal == Goal::Here && place.planet == on));
         }
+}
+
+// Dah, 2026-12-16: the prompt only on the planet of the mission, and there again when he
+// comes back, whatever moved since the helm; the same for every moment of the game.
+TEST(travel_talk_prompts_only_on_the_mission_planet)
+{
+    namespace planet = talk::planet;
+    const auto held = [](const talk::Moment &at, int on, bool moved, bool aboard = false) {
+        talk::Facts facts;
+        facts.storyMoved = moved;
+        facts.storyHere = talk::staysHere(at, aboard, on);
+        facts.goalPlanet = talk::onGoalPlanet(at, aboard, on);
+        facts.otherPlanet = talk::awayFromGoal(at, aboard, on);
+        return talk::holdFor(facts);
+    };
+    for (const talk::Moment &at : talk::kRecapMoments)
+    {
+        const talk::Place *place = talk::placeAt(at);
+        CHECK(place != nullptr);
+        if (place == nullptr || place->goal != Goal::Here)
+            continue;
+        for (int on = planet::kRosa; on <= planet::kMariglenn; ++on)
+            for (const bool moved : {false, true})
+                CHECK_EQ(held(at, on, moved), on == place->planet ? Hold::StayHere : Hold::None);
+        CHECK_EQ(held(at, planet::kRosa, true, true), Hold::SeeHelm); // aboard: the helm is at hand
+        CHECK_EQ(held(at, planet::kUnknown, true), Hold::StayHere);   // not read: as before
+    }
+    // A goal aboard waits everywhere for the helm (the scene where Zegram takes the Key
+    // Pieces was skipped once), then goes.
+    for (int on = planet::kRosa; on <= planet::kMariglenn; ++on)
+    {
+        CHECK_EQ(held({9, 10}, on, true), Hold::SeeHelm);
+        CHECK_EQ(held({9, 10}, on, false), Hold::None);
+    }
+    // Chapter 8: the planets whose Key Piece is still to find.
+    for (int pieces = 0; pieces < 7; ++pieces)
+        for (int on = planet::kRosa; on <= planet::kMariglenn; ++on)
+        {
+            const bool here = (on == planet::kVedan && !(pieces & 1)) || (on == planet::kJuraika && !(pieces & 2)) ||
+                              (on == planet::kZerard && !(pieces & 4));
+            for (const bool moved : {false, true})
+                CHECK_EQ(held({8, 0, pieces}, on, moved), here ? Hold::StayHere : Hold::None);
+        }
+    CHECK_EQ(held({8, 0, 7}, planet::kVedan, true), Hold::SeeHelm); // all three: the ship first
+    // The game's own locks still come first.
+    talk::Facts facts;
+    facts.otherPlanet = true;
+    facts.courseSet = true;
+    CHECK_EQ(talk::holdFor(facts), Hold::CourseSet);
+    facts.teleportLocked = true;
+    CHECK_EQ(talk::holdFor(facts), Hold::StayHere);
 }

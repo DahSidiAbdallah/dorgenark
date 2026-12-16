@@ -94,11 +94,12 @@ constexpr CrossPicture kCrossPictures[] = {
 };
 // The end of the PS2's 32 MB: no archive reaches past it.
 constexpr uint32_t kRdramEnd = 0x02000000u;
-// What the larger version takes (loadingPalette, loadingCrossCell), for the
-// renderer's thread and sharp_letters.cpp's.
-std::atomic<uint64_t> g_loadingPalette{0u};
-std::mutex g_loadingMutex;
-std::vector<uint8_t> g_loadingCrossCell;
+// What the larger versions take (crossArt), for the renderer's thread and
+// sharp_letters.cpp's: a palette for each picture, 0 while it is not redrawn.
+constexpr size_t kCrossArts = 1u + std::size(kCrossPictures); // Loading_01, then those
+std::atomic<uint64_t> g_crossPalettes[kCrossArts] = {};
+std::mutex g_crossMutex;
+CrossArt g_crossArts[kCrossArts];
 
 // Special characters added: tags the text can write, each a code past the game's last
 // (0xFD47) with the metrics of a face button's at its cell in the empty part of the
@@ -690,14 +691,65 @@ void drawCross(const Picture &pic, int width, int height, int crossX, int crossY
     put();
 }
 
+// The circle replaced by a key with a name on it: a button of the other shape (LB for Cross).
+void drawCrossKey(const Picture &pic, int width, int crossX, int crossY, const char *label, const CrossCell &cell)
+{
+    const uint8_t outline = nearest(pic, art::kKeyOutline), bevel = nearest(pic, art::kKeyBevel),
+                  face = nearest(pic, art::kKeyFace), edge = nearest(pic, art::kPlateEdge),
+                  letter = nearest(pic, art::kPlateWhite);
+    for (int y = 0; y < kLoadingCross; ++y)
+    {
+        for (int x = 0; x < kLoadingCross; ++x)
+        {
+            uint8_t index = cell[0][0];
+            switch (art::keyPart(label, kLoadingCross, kLoadingCross, float(x) + 0.5f, float(y) + 0.5f))
+            {
+            case art::KeyPart::Outline:
+                index = outline;
+                break;
+            case art::KeyPart::Bevel:
+                index = bevel;
+                break;
+            case art::KeyPart::Face:
+                index = face;
+                break;
+            case art::KeyPart::Edge:
+                index = edge;
+                break;
+            case art::KeyPart::Letter:
+                index = letter;
+                break;
+            default:
+                break;
+            }
+            pic.pixels[swizzled(crossX + x, crossY + y, width)] = index;
+        }
+    }
+}
+
+// A picture's cross as the button bound to Cross shows.
+void redrawCross(const Picture &pic, int width, int height, int crossX, int crossY, Glyph glyph, CrossCell &cell)
+{
+    if (faceGlyph(glyph))
+    {
+        drawCross(pic, width, height, crossX, crossY, glyph, cell);
+    }
+    else
+    {
+        drawCrossKey(pic, width, crossX, crossY, logic::glyphName(glyph).data(), cell);
+    }
+}
+
+void keepCrossArt(uint8_t *rdram, size_t which, const Picture &pic, int crossX, int crossY, bool panel);
+
 // The loading screen's pictures, before they are registered: its cross as
 // the button bound to Cross shows.
 void drawLoadingCross(uint8_t *rdram, uint32_t archive)
 {
-    g_loadingPalette.store(0u, std::memory_order_relaxed);
+    g_crossPalettes[0].store(0u, std::memory_order_relaxed);
     const Glyph glyph = glyphAt(g_wanted.load(std::memory_order_relaxed), 0);
     Picture pic;
-    if (!faceGlyph(glyph) || !loadingPicture(rdram, archive, pic))
+    if (logic::cellLook(glyph, true) == logic::CellLook::Leave || !loadingPicture(rdram, archive, pic))
     {
         return;
     }
@@ -707,10 +759,15 @@ void drawLoadingCross(uint8_t *rdram, uint32_t archive)
         std::fprintf(stderr, "[buttons] the loading screen's cross is not the one expected, left as it is\n");
         return;
     }
-    drawCross(pic, kLoadingWidth, kLoadingHeight, kLoadingCrossX, kLoadingCrossY, glyph, cell);
-    // For the larger version: the special characters' Cross cell with the
-    // same button (the face the text's buttons are drawn from), and the
-    // palette it goes with.
+    redrawCross(pic, kLoadingWidth, kLoadingHeight, kLoadingCrossX, kLoadingCrossY, glyph, cell);
+    keepCrossArt(rdram, 0u, pic, kLoadingCrossX, kLoadingCrossY, false);
+}
+
+// For the larger version: the special characters' Cross cell with the
+// same button (the face the text's buttons are drawn from), and the
+// palette it goes with.
+void keepCrossArt(uint8_t *rdram, size_t which, const Picture &pic, int crossX, int crossY, bool panel)
+{
     Picture gaiji;
     if (!g_loaded || !picture(rdram, gaiji))
     {
@@ -742,12 +799,12 @@ void drawLoadingCross(uint8_t *rdram, uint32_t archive)
     for (int index = 0; index < 256; ++index)
     {
         uint32_t entry = 0u;
-        std::memcpy(&entry, pic.clut + clutEntry(index) * 4, 4);
+        std::memcpy(&entry, pic.clut + clutEntry(index, pic.csm1) * 4, 4);
         palette = step(palette, entry);
     }
-    std::lock_guard<std::mutex> lock(g_loadingMutex);
-    g_loadingCrossCell = std::move(crossCell);
-    g_loadingPalette.store(palette, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(g_crossMutex);
+    g_crossArts[which] = {crossX, crossY, panel, std::move(crossCell)};
+    g_crossPalettes[which].store(palette, std::memory_order_relaxed);
 }
 
 // A colour of the picture: its CLUT entry's red, green and blue.
@@ -776,7 +833,7 @@ void drawArchiveCrosses(uint8_t *rdram, uint32_t archive)
     // An uncached or kernel-segment pointer is the same memory (as art_fixes takes it).
     archive &= 0x1FFFFFFFu;
     const uint8_t *im3 = getConstMemPtr(rdram, archive);
-    if (!faceGlyph(glyph) || !im3 || archive == 0u || archive + 0x10u > kRdramEnd ||
+    if (logic::cellLook(glyph, true) == logic::CellLook::Leave || !im3 || archive == 0u || archive + 0x10u > kRdramEnd ||
         std::memcmp(im3, "IM3", 4) != 0)
     {
         return;
@@ -817,7 +874,9 @@ void drawArchiveCrosses(uint8_t *rdram, uint32_t archive)
                              wanted.name, static_cast<unsigned long long>(hash));
                 continue;
             }
-            drawCross(pic, wanted.width, wanted.height, wanted.crossX, wanted.crossY, glyph, cell);
+            redrawCross(pic, wanted.width, wanted.height, wanted.crossX, wanted.crossY, glyph, cell);
+            keepCrossArt(rdram, 1u + static_cast<size_t>(&wanted - kCrossPictures), pic, wanted.crossX, wanted.crossY,
+                         true);
             std::printf("[buttons] %s's cross redrawn (it was %016llX)\n", wanted.name,
                         static_cast<unsigned long long>(hash));
         }
@@ -938,15 +997,30 @@ void setGlyphs(const Glyphs &glyphs, const KeyLabels &labels)
     }
 }
 
-uint64_t loadingPalette()
+bool hasCross(uint64_t palette)
 {
-    return g_loadingPalette.load(std::memory_order_relaxed);
+    for (const std::atomic<uint64_t> &known : g_crossPalettes)
+    {
+        if (palette != 0u && known.load(std::memory_order_relaxed) == palette)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
-std::vector<uint8_t> loadingCrossCell()
+bool crossArt(uint64_t palette, CrossArt &out)
 {
-    std::lock_guard<std::mutex> lock(g_loadingMutex);
-    return g_loadingCrossCell;
+    std::lock_guard<std::mutex> lock(g_crossMutex);
+    for (size_t i = 0; i < kCrossArts; ++i)
+    {
+        if (palette != 0u && g_crossPalettes[i].load(std::memory_order_relaxed) == palette)
+        {
+            out = g_crossArts[i];
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace rg::buttons

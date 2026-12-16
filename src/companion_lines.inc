@@ -22,6 +22,10 @@
 // on the way there (a scene on the deck, a talk at the helm) plays before the ship flies. Its
 // chapter lines are for the steps whose goal is the ship or another planet (Goal::Aboard).
 constexpr Line kSeeHelm[] = {
+    // 2,10: the first flight.
+    {2, 0, 19, Where::Anywhere, "Simon", "Yer first voyage! Let's see\nthe helm before we go\nanywhere."},
+    {2, 0, 19, Where::Anywhere, "Steve", "Our voyage has only begun.\nShall we see the helm before\nanything else?"},
+    {2, 0, 19, Where::Anywhere, "Kisala", "We've only just set out!\nLet's look in at the helm\nfirst."},
     // 4,10: the ship is fixed; to Zerard and the Galaxy Corporation for the visa.
     {4, 10, 19, Where::Away, "Kisala", "We need that visa, Jaster!\nBack to the ship, and let's\nset course for Zerard."},
     {4, 10, 19, Where::Away, "Kisala", "We need that visa! Back to\nthe ship, and let's set\ncourse for Zerard."},
@@ -62,6 +66,10 @@ constexpr Line kSeeHelm[] = {
     {6, 50, 99, Where::Anywhere, "Jupis", "The tablet is gone, and you\nwant to fly off blind? The\nhelm first. Hmph."},
     {6, 50, 99, Where::Anywhere, "Deego", "They burned Angela's place\nand took the tablet. Let's\nsee the helm, partner."},
     {6, 50, 99, Where::Away, "Lilika", "Those who took the tablet\nwill not wait. Let us return\nto the ship."},
+    // 8: the Key Pieces, on three planets.
+    {8, -1, 99, Where::Anywhere, "Kisala", "The Key Pieces are what we're\nafter. Let's stop at the helm\nbefore we fly."},
+    {8, -1, 99, Where::Anywhere, "Zegram", "Three pieces, three worlds.\nSee the helm before we go."},
+    {8, -1, 99, Where::Anywhere, "Lilika", "The Key Pieces lie far apart.\nLet us visit the helm before\nwe go on."},
     // 9,10: all three Key Pieces; to the captain.
     {9, 10, 19, Where::Anywhere, "Kisala", "We have all three Key Pieces!\nLet's show Papa at the helm."},
     {9, 10, 19, Where::Anywhere, "Zegram", "All three pieces. Good. Let's\ntake them to the helm."},
@@ -106,28 +114,13 @@ constexpr Line kSeeHelm[] = {
     {0, 0, 99, Where::Anywhere, "", "Let's stop by the helm first."},
 };
 
-// The story moved, but its recap doesn't tell where the party goes next (the Key Pieces on
-// three planets, a robot's missing part, Mother's lair...): Travel still waits for the helm,
+// The story moved, but its recap doesn't tell where the party goes next (a robot's missing
+// part): Travel still waits for the helm,
 // but nobody says to go there (Goal::Unknown). No ship, no helm, no bridge in these words.
 constexpr Line kNotYet[] = {
-    {1, 0, 99, Where::Anywhere, "Simon", "Hold your horses! Something's\nstill brewing around here."},
-    {8, -1, 99, Where::Anywhere, "Kisala", "I'm still finding sand in my\nboots! Let's not rush off\njust yet."},
-    {8, -1, 99, Where::Anywhere, "Zegram", "Three pieces, three worlds.\nNo sense rushing off half\nready, kid."},
-    {8, -1, 99, Where::Anywhere, "Zegram", "Three pieces, three worlds.\nNo sense rushing off half\nready."},
-    {8, -1, 99, Where::Anywhere, "Lilika", "The desert tested us all.\nLet us gather ourselves\nbefore we move on."},
     // 9,40: a robot in the labyrinth that knows Kisala.
     {9, 40, 49, Where::Anywhere, "Kisala", "That robot knew my name...\nLet's not leave until we\nknow why."},
     {9, 40, 49, Where::Anywhere, "Steve", "A robot who knows Miss\nKisala? I must know more\nbefore we go."},
-    // 9,50 and 10,10: Father Raul; the Kuje Desert.
-    {9, 50, 99, Where::Anywhere, "Lilika", "Grief is a heavy thing to\ncarry alone. Let us not rush\noff just yet."},
-    {9, 50, 99, Where::Anywhere, "Kisala", "The Kuje Desert sounds scary.\nLet's be ready before we\ngo anywhere."},
-    {9, 50, 99, Where::Anywhere, "Deego", "Nobody walks into the Kuje\nDesert unprepared, partner.\nLet's not rush."},
-    {10, 10, 19, Where::Anywhere, "Lilika", "Grief is a heavy thing to\ncarry alone. Let us not rush\noff just yet."},
-    {10, 10, 19, Where::Anywhere, "Kisala", "The Kuje Desert sounds scary.\nLet's be ready before we\ngo anywhere."},
-    {10, 10, 19, Where::Anywhere, "Deego", "Nobody walks into the Kuje\nDesert unprepared, partner.\nLet's not rush."},
-    // 13,20: the sword forged; the end draws near.
-    {13, 20, 99, Where::Anywhere, "Kisala", "Whatever comes next, we face\nit together. Not yet, though."},
-    {13, 20, 99, Where::Anywhere, "Deego", "We've come a long way,\npartner. One more breath\nbefore the end."},
     // Any time
     {0, 0, 99, Where::Anywhere, "Kisala", "Wait, Jaster! Let's not\nteleport just yet. I don't\nthink we're done."},
     {0, 0, 99, Where::Anywhere, "Kisala", "Wait! Let's not teleport just\nyet. I don't think we're\ndone."},
@@ -206,6 +199,9 @@ constexpr Line kElsewhere[] = {
 // or the story moved at a step whose goal is on this planet (Goal::Here in kStoryPlaces,
 // travel_talk.h). Its chapter lines are for those steps.
 constexpr Line kStayHere[] = {
+    // 1,10-40: the beast in Salgin; the ship out in the dunes.
+    {1, 0, 99, Where::Anywhere, "Simon", "Hold your horses! We've still\ngot business here on Rosa."},
+    {1, 0, 99, Where::Anywhere, "Steve", "If I may, our business here\non Rosa is not yet finished."},
     // 2,20: an emergency landing on Juraika; no booster oil without Fire Fruit.
     {2, 20, 29, Where::Anywhere, "Simon", "The ship's in no shape to fly!\nNo booster oil till we find\nsome Fire Fruit."},
     {2, 20, 29, Where::Anywhere, "Steve", "I regret to say the ship can't\nfly. We need Fire Fruit for\nthe booster oil."},
@@ -284,11 +280,22 @@ constexpr Line kStayHere[] = {
     {7, 10, 99, Where::Anywhere, "Zegram", "No ship can take us there.\nThe desert's on foot."},
     {7, 10, 99, Where::Anywhere, "Jupis", "Ruins in the desert? Hmph.\nWalking it is, then."},
     {7, 10, 99, Where::Anywhere, "Lilika", "The ruins lie across the\nsands. We walk."},
+    // 8: a Key Piece still hidden on this planet.
+    {8, -1, 99, Where::Anywhere, "Kisala", "There's still a Key Piece on\nthis planet! Let's find it\nbefore we go."},
+    {8, -1, 99, Where::Anywhere, "Zegram", "We're not done. This planet\nstill has its Key Piece."},
+    {8, -1, 99, Where::Anywhere, "Lilika", "A Key Piece still lies hidden\non this world. Let us find\nit first."},
     // 9,30: a puzzle seals the way; the labyrinth.
     {9, 30, 39, Where::Anywhere, "Kisala", "There's a puzzle sealing the\nway! Let's work it out\ntogether."},
     {9, 30, 39, Where::Anywhere, "Jupis", "A puzzle? Finally, something\nworthy of my mind. We stay."},
     {9, 30, 39, Where::Anywhere, "Steve", "The labyrinth will not solve\nitself, I'm afraid."},
     {9, 30, 39, Where::Anywhere, "Deego", "Long way down this labyrinth,\npartner. Let's keep going."},
+    // 9,50 and 10,10: the Kuje Desert, on Rosa.
+    {9, 50, 99, Where::Anywhere, "Lilika", "Grief is a heavy thing to\ncarry alone. We stay, and\ncross the desert with him."},
+    {9, 50, 99, Where::Anywhere, "Kisala", "The Kuje Desert sounds scary,\nbut it's here on Rosa that\nwe're needed."},
+    {9, 50, 99, Where::Anywhere, "Deego", "The Kuje Desert's right here\non Rosa, partner. That's\nwhere we're headed."},
+    {10, 10, 19, Where::Anywhere, "Lilika", "Grief is a heavy thing to\ncarry alone. We stay, and\ncross the desert with him."},
+    {10, 10, 19, Where::Anywhere, "Kisala", "The Kuje Desert sounds scary,\nbut it's here on Rosa that\nwe're needed."},
+    {10, 10, 19, Where::Anywhere, "Deego", "The Kuje Desert's right here\non Rosa, partner. That's\nwhere we're headed."},
     // 10,20: a village in the Kuje Desert.
     {10, 20, 29, Where::Anywhere, "Kisala", "A village, out here in the\ndesert? Let's look around!"},
     {10, 20, 29, Where::Anywhere, "Lilika", "This village holds answers.\nWe do not leave yet."},
@@ -331,6 +338,9 @@ constexpr Line kStayHere[] = {
     {13, 10, 19, Where::Anywhere, "Zegram", "Got them all. Yuvan's waiting\nat the entrance."},
     {13, 10, 19, Where::Anywhere, "Jupis", "Every Drigellum, as planned.\nNow to Yuvan."},
     {13, 10, 19, Where::Anywhere, "Deego", "That's all of 'em, partner.\nYuvan's waiting up top."},
+    // 13,20: the sword forged; Mother's lair.
+    {13, 20, 99, Where::Anywhere, "Kisala", "Mother's lair is right here on\nMariglenn. We finish this\ntogether."},
+    {13, 20, 99, Where::Anywhere, "Deego", "We've come a long way,\npartner. Mother's here, and\nso are we."},
     // Any time
     {0, 0, 99, Where::Anywhere, "Kisala", "We can't leave yet, Jaster!\nThere's still something we\nhave to do here."},
     {0, 0, 99, Where::Anywhere, "Kisala", "We can't leave yet! There's\nstill something we have to do\nhere."},

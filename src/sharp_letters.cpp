@@ -157,8 +157,8 @@ constexpr Font kFonts[] = {
 constexpr Font kLoadingFont{0u, Kind::Loading, {}};
 // Larger than a glyph: art that shares a palette with one.
 constexpr uint32_t kLargestGlyph = 32u;
-// The loading picture's "Press X": 128x24.
-constexpr uint32_t kLargestLoading = 128u;
+// The loading picture's "Press X", 128x24; Exchange Points' line, up to 256 wide.
+constexpr uint32_t kLargestLoading = 256u;
 
 const Font *fontOf(uint64_t palette)
 {
@@ -169,7 +169,7 @@ const Font *fontOf(uint64_t palette)
             return &font;
         }
     }
-    if (palette != 0u && palette == rg::buttons::loadingPalette())
+    if (rg::buttons::hasCross(palette))
     {
         return &kLoadingFont;
     }
@@ -182,6 +182,7 @@ struct Job
 {
     uint64_t key;
     const Font *font;
+    uint64_t palette; // as drawn (a Loading picture's is not the font's)
     uint32_t x, y, width, height, scale;
     bool border, shadow, bold;
     std::vector<uint8_t> rgba;
@@ -245,8 +246,10 @@ Result make(const Job &job)
     if (job.font->kind == Kind::Loading)
     {
         Result result;
-        if (rg::buttons::art::drawLoadingLarger(job.x, job.y, w, h, job.rgba.data(), s,
-                                                rg::buttons::loadingCrossCell(), result.rgba))
+        rg::buttons::CrossArt cross;
+        if (rg::buttons::crossArt(job.palette, cross) &&
+            rg::buttons::art::drawLoadingLarger(job.x, job.y, w, h, job.rgba.data(), s, cross.x, cross.y, cross.panel,
+                                                cross.cell, result.rgba))
         {
             result.width = w * s;
             result.height = h * s;
@@ -485,7 +488,7 @@ int lookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &he
     }
     if (g_asked.insert(key).second)
     {
-        Job job{key,   font,           request.x,      request.y,    request.width, request.height,
+        Job job{key,   font,           request.clut, request.x,      request.y,    request.width, request.height,
                 scale, request.border, request.shadow, request.bold, {}};
         job.rgba.assign(request.rgba, request.rgba + size_t(request.width) * request.height * 4u);
         g_queue.push_back(std::move(job));
