@@ -1316,7 +1316,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     rg::menuequip::setQuickItems(true);
     rg::transportersave::setEnabled(true);
     rg::pcsaves::setEnabled(true);
-    rg::battlehints::setEnabled(true);
+    rg::battlehints::setEnabled(false);
     // And these (2026-11-12): the camera as one thing, the maps whole with their chests, the
     // markers, the letters, and items held to 99. The control guide has its own two switches
     // again (View > Control Guide: Explore and Battle, 2026-12-14), on by default.

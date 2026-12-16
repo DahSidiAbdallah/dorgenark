@@ -196,7 +196,7 @@ constexpr int kBoxTextChoice = kBoxChoice + 1;
 constexpr int kBoxLeft = 172;
 constexpr uint32_t kPagesHintBytes = 48u;
 constexpr int kPagesHintX = 332;
-constexpr int kPagesHintY = 18;
+constexpr int kPagesHintY = 22;
 // A widget's flag that centres its texts on their x.
 constexpr int16_t kCentreText = 0x1000;
 

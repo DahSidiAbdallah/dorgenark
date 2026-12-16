@@ -2,7 +2,8 @@
 
 class PS2Runtime;
 
-// Why a hit did nothing (the menu's "Battle Hints").
+// Why a hit did nothing. Off unless asked for (battle_hints=1 in the settings file): nothing
+// should come up over a battle; the Help sheets say it. say() is for the Insectors' messages.
 //
 // When the leader's attack lands for no damage (BattleUnitOnHit, 0x3B2210: no
 // damage and the hit's flag 0x4 at +0x41, which it reports as a no-damage hit),

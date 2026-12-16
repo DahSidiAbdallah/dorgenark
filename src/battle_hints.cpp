@@ -6,13 +6,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 
 #include <smmintrin.h>
 
-#include "ally_orders_logic.h"
-#include "combo_routes.h"
-#include "party_tactics.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -53,7 +49,7 @@ constexpr const char *kHint = "Blocked! Try a Charge Attack or a Jump Attack.";
 
 PS2Runtime::RecompiledFunction g_onHit = nullptr;
 PS2Runtime::RecompiledFunction g_step = nullptr;
-std::atomic<bool> g_enabled{true};
+std::atomic<bool> g_enabled{false}; // off: nothing pops up over a battle unasked
 bool g_log = false;
 uint32_t g_text = 0u;
 
@@ -113,61 +109,8 @@ void onHit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_onHit(rdram, ctx, runtime);
 }
 
-// The first battles teach the added moves, one a battle, each once, and say where Help
-// explains them. Which were shown is kept in a file beside the game's other notes.
-constexpr const char *kTipsFile = "build/battle-tips.txt";
-constexpr auto kTipAfter = std::chrono::seconds(3);
-constexpr const char *kTipTexts[allyorders::logic::kTips] = {
-    "New move: after the 2nd hit, push toward\nthe enemy and press (X) to dash in!",
-    "New move: for the last hit, pull away\nand press (X) for a heavy finisher!",
-    "New move: press (O) as the last hit lands\nto launch into the air!",
-    "New move: after a shot, push toward the enemy\nand press (X) to dash in! See Help: More Combos.",
-    "Hold [r1] and press [ar-d] to give\nyour allies new orders! See Help: Ally Orders.",
-};
-
-void tips(const uint8_t *rdram)
-{
-    static bool loaded = false, inBattle = false, told = false;
-    static uint32_t seen = 0u;
-    static std::chrono::steady_clock::time_point since;
-    uint32_t mode = 0u;
-    if (!read(rdram, kGameMode, mode) || mode != kModeBattle)
-    {
-        inBattle = inBattle && mode != kModeField;
-        return;
-    }
-    const auto now = std::chrono::steady_clock::now();
-    if (!inBattle)
-    {
-        inBattle = true;
-        told = false;
-        since = now;
-    }
-    if (told || g_pending || now - since < kTipAfter || !g_enabled.load(std::memory_order_relaxed))
-    {
-        return;
-    }
-    told = true;
-    if (!loaded)
-    {
-        loaded = true;
-        std::ifstream(kTipsFile) >> seen;
-    }
-    const int tip = allyorders::logic::nextTip(seen, rg::comboroutes::enabled(), rg::partytactics::canOrder());
-    if (tip >= 0)
-    {
-        say(kTipTexts[tip]);
-        seen |= 1u << tip;
-        std::ofstream(kTipsFile, std::ios::trunc) << seen << '\n';
-    }
-}
-
 void objectStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (!g_returning)
-    {
-        tips(rdram);
-    }
     if (g_returning)
     {
         // Back from the window's function: the step as it was entered.
