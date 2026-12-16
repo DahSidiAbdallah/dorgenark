@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.1 (beta)
+
+RecompLauncher support. The game itself is the same as 0.5.0.
+
+You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
+`.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
+
+### Install
+
+1. Download **Dorgenark-0.5.1.zip** below (not "Source code").
+2. Extract it to a short path, such as `C:\`.
+3. Run `Install.bat` and choose your `.iso`.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Run `Dorgenark.exe` to play.
+
+### Update from 0.5.0
+
+Run `Update.bat` in your game folder. It downloads this release and
+rebuilds only what changed. Your saves and settings stay.
+
+### New
+
+- Install and play it with [RecompLauncher](https://recomplauncher.com): it
+  asks for your `.iso`, builds the game the same way, and keeps it up to
+  date. Full Screen, Widescreen, Resolution, 60 FPS and VSync can be set
+  from the launcher.
+- Started from RecompLauncher, the game doesn't look for updates itself and
+  `Update.bat` leaves the copy alone: the launcher updates it.
+
 ## 0.5.0 (beta)
 
 First release of Dorgenark, based on
