@@ -45,8 +45,10 @@ def archive(commit: str, cwd: Path = ROOT) -> bytes:
     machine's autocrlf=true gave it CRLF files, and outside a repository
     `git apply` matched patches/ps2recomp (LF) to them only on a git that
     converts too: with autocrlf=false the first patch failed (2026-10-27).
-    LF files take the patches under any setting."""
-    return git("-c", "core.autocrlf=false", "archive", "--format=tar", commit, cwd=cwd)
+    LF files take the patches under any setting. core.eol too: Dear ImGui's
+    own .gitattributes gave it CRLF on Windows and LF on Linux, so a zip made
+    on the other system had an update write all of it again."""
+    return git("-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", "--format=tar", commit, cwd=cwd)
 
 
 def gitlinks(worktree: bool, ref: str) -> list[tuple[str, str]]:
@@ -99,7 +101,8 @@ def main() -> int:
     else:
         project = git("show", f"{args.ref}:CMakeLists.txt").decode()
     version = re.search(r"project\(Dorgenark\s+VERSION\s+(\d+\.\d+\.\d+)", project).group(1)
-    revision = git("rev-parse", "--short", args.ref).decode().strip()
+    # The version in front: update.ps1 tells by it whether a release is newer.
+    revision = f"v{version}-g" + git("rev-parse", "--short", args.ref).decode().strip()
     dirty = git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty").strip()
     if dirty and not args.worktree and args.ref == "HEAD":
         print("note: the working tree has changes this archive leaves out (HEAD only; --worktree takes them)")
