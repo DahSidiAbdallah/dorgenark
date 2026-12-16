@@ -11,7 +11,8 @@ namespace rg::lockon
 void install(PS2Runtime &runtime);
 // When the locked enemy falls, lock onto the next one (on by default).
 void setAutoRelock(bool on);
-// While locked, a clearly nearer enemy takes the lock (on by default).
+// While locked, a clearly nearer enemy takes the lock (on by default), but never from a
+// target the player went to themselves.
 void setCloserSwitch(bool on);
 // The new reticle in place of the game's spinning lock-on marker (on by default).
 void setReticle(bool on);

@@ -7,12 +7,15 @@
 #include <cstring>
 
 #include "game_call.h"
+#include "lock_on_logic.h"
 #include "ps2_runtime.h"
+#include "return_hook.h"
 #include "scene_timing.h"
 #include "smooth_move.h"
 
 // Battle lock-on: when the locked enemy falls, the lock moves to the nearest one left;
-// while locked, a clearly nearer enemy takes the lock.
+// while locked, a clearly nearer enemy takes the lock, unless the player went to this one
+// themselves (TargetMngCycleAndSetTarget, the battle's two buttons for the next and the last).
 //
 // While locked, BattleModeUpdate checks the target each frame and, when it is gone or
 // down (its vfunc 0xC0), clears the lock through TargetMngClearTargetThunk (0x313A60,
@@ -41,6 +44,7 @@ constexpr uint32_t kLockedId = 0x00482A4Cu; // < 0: no lock
 constexpr uint32_t kGetTargetRef = 0x00320820u;
 constexpr uint32_t kTargetRefGetId = 0x002E7120u;
 constexpr uint32_t kSetTarget = 0x00313AD0u;
+constexpr uint32_t kCycleTarget = 0x00313A10u;
 constexpr uint32_t kUnitBaseUpdate = 0x003B0BF0u;
 constexpr uint32_t kUnitId = 0xCu;
 constexpr uint32_t kParty = 0x00483820u;
@@ -72,6 +76,8 @@ constexpr auto kSwitchGap = std::chrono::milliseconds(2000);
 
 PS2Runtime::RecompiledFunction g_clear = nullptr;
 PS2Runtime::RecompiledFunction g_step = nullptr;
+PS2Runtime::RecompiledFunction g_cycle = nullptr;
+logic::Chosen g_chosen; // the game thread's
 PS2Runtime::RecompiledFunction g_unitUpdate = nullptr;
 std::atomic<bool> g_enabled{true};
 std::atomic<bool> g_closer{true};
@@ -255,6 +261,16 @@ void clearOnLost(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
 }
 
+void afterCycle(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t)
+{
+    g_chosen.picked(lockedId(rdram));
+}
+
+void cycleTarget(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    rg::hooks::callThen(g_cycle, rdram, ctx, runtime, &afterCycle, 0u);
+}
+
 void closerSwitch(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int32_t locked)
 {
     const Clock::time_point now = Clock::now();
@@ -289,16 +305,20 @@ void step(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_reticleId = locked;
     g_reticleKnown = locked >= 0 && g_reticle.load(std::memory_order_relaxed) &&
                      positionOf(rdram, ctx, runtime, locked, g_reticleAt);
+    const bool mayMove = g_chosen.mayMove(locked);
     static int32_t lastLogged = -1;
     if (locked != lastLogged)
     {
         lastLogged = locked;
-        std::fprintf(stderr, "[lockon] locked %d, reticle %s\n", locked, g_reticleKnown ? "placed" : "none");
+        std::fprintf(stderr, "[lockon] locked %d%s, reticle %s\n", locked, locked >= 0 && !mayMove ? " (chosen)" : "",
+                     g_reticleKnown ? "placed" : "none");
     }
     if (locked >= 0 && g_lostId < 0)
     {
         // Checked every sixth step: a handful of game calls per enemy.
-        if (g_closer.load(std::memory_order_relaxed) && frame % 6u == 0u)
+        if (!mayMove)
+            g_closerId = -1;
+        else if (g_closer.load(std::memory_order_relaxed) && frame % 6u == 0u)
             closerSwitch(rdram, ctx, runtime, locked);
         return;
     }
@@ -336,6 +356,7 @@ void install(PS2Runtime &runtime)
 {
     if (!rg::timing::hookFunction(runtime, kClearOnLost, &clearOnLost, g_clear) ||
         !rg::timing::hookFunction(runtime, kTargetMngStep, &step, g_step) ||
+        !rg::timing::hookFunction(runtime, kCycleTarget, &cycleTarget, g_cycle) ||
         !rg::timing::hookFunction(runtime, kUnitBaseUpdate, &unitUpdate, g_unitUpdate) ||
         !rg::timing::hookFunction(runtime, kTargetSlotDraw, &slotDraw, g_slotDraw) ||
         !rg::timing::hookFunction(runtime, kModelSetPos, &modelSetPos, g_modelSetPos))

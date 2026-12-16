@@ -11,10 +11,13 @@
 
 #include <smmintrin.h>
 
+#include "game_call.h"
 #include "overlay/overlay_manager.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
+#include "save_marks_logic.h"
 #include "scene_timing.h"
+#include "square_minimap.h"
 
 namespace rg::pcsaves
 {
@@ -120,6 +123,14 @@ constexpr int16_t kNewFileMade = 2;
 constexpr uint32_t kNormalListEnter = 0x00519D50u;
 constexpr uint32_t kListCursor = 0x12u;
 constexpr uint32_t kListTop = 0x16u;
+// A row chosen in the Save list, and the menus' sounds (PlayMenuSeThunk: 6 says no).
+constexpr uint32_t kNormalListConfirm = 0x00519C60u;
+constexpr uint32_t kPlayMenuSe = 0x00376B20u;
+constexpr uint32_t kRefusedSe = 6u;
+// The manager's mode and its result (SaveGetResultStatus), and the slot it is at.
+constexpr uint32_t kSaveMgrSetMode = 0x0037B9E0u;
+constexpr uint32_t kSaveResult = 0x0037B970u;
+constexpr uint32_t kManagerSlot = 0x4EEu;
 
 struct Message
 {
@@ -157,6 +168,10 @@ PS2Runtime::RecompiledFunction g_titleRefresh = nullptr;
 PS2Runtime::RecompiledFunction g_normalRefresh = nullptr;
 PS2Runtime::RecompiledFunction g_normalNewFileTick = nullptr;
 PS2Runtime::RecompiledFunction g_normalListEnter = nullptr;
+PS2Runtime::RecompiledFunction g_normalListConfirm = nullptr;
+PS2Runtime::RecompiledFunction g_setMode = nullptr;
+PS2Runtime::RecompiledFunction g_saveResult = nullptr;
+savemarks::logic::SaveWatch g_saveWatch; // the game thread's
 
 struct PortOriginals
 {
@@ -589,6 +604,58 @@ void normalListEnter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_normalListEnter(rdram, ctx, runtime);
 }
 
+// a0 the list. The Autosave is the transporters' own: the next one stepped on would write
+// over a save the player put there, so the Save list refuses it as it does a file it can't
+// use (the sound, and 0).
+void normalListConfirm(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t list = getRegU32(ctx, 4) & 0x1FFFFFFFu;
+    if (enabled() && list != 0u && list + kListTop + 2u <= PS2_RAM_SIZE)
+    {
+        int16_t cursor = 0, top = 0;
+        std::memcpy(&cursor, rdram + list + kListCursor, sizeof(cursor));
+        std::memcpy(&top, rdram + list + kListTop, sizeof(top));
+        if (cursor + top == kAutosaveRow)
+        {
+            rg::callGame(rdram, ctx, runtime, kPlayMenuSe, {kRefusedSe});
+            std::fprintf(stderr, "[rg] saving: the Autosave row is the transporters' own\n");
+            setReg(ctx, 2, 0u);
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+    }
+    g_normalListConfirm(rdram, ctx, runtime);
+}
+
+// a0 the mode. The folder is told now: the slot can't change while the mode runs.
+void saveMgrSetMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t manager = readU32(rdram, kSaveManager) & 0x1FFFFFFFu;
+    int16_t slot = -1;
+    if (manager != 0u && manager + kManagerSlot + sizeof(slot) <= PS2_RAM_SIZE)
+        std::memcpy(&slot, rdram + manager + kManagerSlot, sizeof(slot));
+    const bool known = slot >= 0 && slot < kSlots;
+    g_saveWatch.modeSet(known ? static_cast<int>(getRegU32(ctx, 4)) : -1, enabled() ? folderOf(slot) : slot);
+    g_setMode(rdram, ctx, runtime);
+}
+
+void saveResult(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_saveResult(rdram, ctx, runtime);
+    int folder = -1;
+    switch (g_saveWatch.result(static_cast<int>(getRegU32(ctx, 2)), folder))
+    {
+    case savemarks::logic::Event::Saved:
+        rg::squareminimap::gameSaved(folder);
+        break;
+    case savemarks::logic::Event::Loaded:
+        rg::squareminimap::gameLoaded(folder);
+        break;
+    case savemarks::logic::Event::None:
+        break;
+    }
+}
+
 void hideTabs(uint8_t *rdram, R5900Context *ctx, uint32_t tabs, uint32_t frame)
 {
     const uint32_t layout = readU32(rdram, kSaveLayout);
@@ -775,6 +842,11 @@ void install(PS2Runtime &runtime)
     {
         setEnabled(*value != '0');
     }
+    if (!rg::timing::hookFunction(runtime, kSaveMgrSetMode, &saveMgrSetMode, g_setMode) ||
+        !rg::timing::hookFunction(runtime, kSaveResult, &saveResult, g_saveResult))
+    {
+        std::fprintf(stderr, "[rg] saves: the maps' marks can't follow their save\n");
+    }
     if (!rg::timing::hookFunction(runtime, kSaveModeDispatch, &dispatch, g_dispatch) ||
         !rg::timing::hookFunction(runtime, kSaveMsgBoxShow, &show, g_show) ||
         !rg::timing::hookFunction(runtime, kSaveMenuMsgLookup, &lookup, g_lookup) ||
@@ -790,6 +862,7 @@ void install(PS2Runtime &runtime)
     if (!hookFunction(kTitle.overlay, kTitleRefresh, &titleRefresh, g_titleRefresh) ||
         !hookFunction(kNormal.overlay, kNormalRefresh, &normalRefresh, g_normalRefresh) ||
         !hookFunction(kNormal.overlay, kNormalNewFileTick, &normalNewFileTick, g_normalNewFileTick) ||
+        !hookFunction(kNormal.overlay, kNormalListConfirm, &normalListConfirm, g_normalListConfirm) ||
         !hookFunction(kNormal.overlay, kNormalListEnter, &normalListEnter, g_normalListEnter) ||
         !hookFunction(kTitle.overlay, kTitleLoadConfirm, &loadConfirm, g_loadConfirm) ||
         !hookFunction(kTitle.overlay, kTitlePortDraw, &titlePortDraw, g_titlePortDraw) ||

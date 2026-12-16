@@ -25,6 +25,8 @@
 #include "game_call.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
+#include "loading_screen.h"
+#include "save_marks_logic.h"
 #include "scene_timing.h"
 #include "square_minimap_logic.h"
 #include "transporter_reward.h"
@@ -739,7 +741,8 @@ uint32_t nextOrbPerson(const uint8_t *rdram)
 // map covers several districts (Zerard's: Main Street 410, the Starship Factory 450), but the
 // game loads the people and chests of the party's own only, so the rest of the map had none.
 // The district's whole lists are copied while the party is in it, each with the name of the
-// map its block is drawn on, and kept beside the memory card (map-marks.txt). A map's passes
+// map its block is drawn on, and kept beside the memory card, a file for each save
+// (map-marks-NN.txt, NN the save's folder; map-marks.txt was every save's, until 2026-12-16). A map's passes
 // are handed the copies of the same name after their own lists; whether the cell is
 // explored, the floor's heights and whether a chest is opened stay the game's own tests.
 constexpr uint32_t kPersonBytes = 0x58u, kSnapStride = 0x60u;
@@ -753,8 +756,8 @@ using logic::Mark;
 static_assert(logic::kMarkBytes == kPersonBytes && logic::kMapNameBytes == kMapNameBytes, "a mark's sizes");
 static_assert(logic::kPersonKindAt == kPersonKind, "a person's kind");
 std::vector<Mark> g_marks;                    // the game thread's
-bool g_marksLoaded = false, g_marksDirty = false;
-std::chrono::steady_clock::time_point g_marksTaken{}, g_marksWritten{};
+rg::savemarks::logic::SessionWatch g_sessionWatch;
+std::chrono::steady_clock::time_point g_marksTaken{};
 uint32_t g_markPool = 0u;                     // kMarkPool records, then a scratch one: guest memory
 size_t g_markNext[2] = {}, g_markSlot[2] = {}; // of the people's pass and the chests'
 int32_t g_passMarkBlock = -1;                 // the block of the copy the people's pass is on
@@ -770,7 +773,12 @@ uint32_t guestWord(const uint8_t *rdram, uint32_t address)
     return value;
 }
 
-std::filesystem::path marksFile()
+std::filesystem::path marksFile(int folder)
+{
+    return PS2Runtime::getIoPaths().mcRoot / rg::savemarks::logic::marksName(folder);
+}
+// Every save's, from before each had its own: read for a save that has none yet.
+std::filesystem::path oldMarksFile()
 {
     return PS2Runtime::getIoPaths().mcRoot / "map-marks.txt";
 }
@@ -810,18 +818,36 @@ void saveOrbStatus()
         std::fprintf(stderr, "[orbs] could not write %s\n", orbStatusFile().string().c_str());
 }
 
-void loadMarks()
+void loadMarks(int folder)
 {
-    g_marksLoaded = true;
-    std::ifstream in(marksFile());
+    g_marks.clear();
+    std::ifstream in(marksFile(folder));
+    const bool own = in.is_open();
+    if (!own)
+        in.open(oldMarksFile());
     logic::readMarks(in, g_marks, kMarksMax);
+    std::fprintf(stderr, "[minimap] save %02d loaded: %zu marks, %s\n", folder, g_marks.size(),
+                 own ? "its own" : "from before saves had their own");
 }
 
-void saveMarks()
+// Marks are the save's from its loading on; a new game has none.
+void marksForSession()
 {
-    g_marksDirty = false;
-    std::ofstream out(marksFile(), std::ios::trunc);
+    if (!g_sessionWatch.newGame(rg::loading::sessions()))
+        return;
+    std::fprintf(stderr, "[minimap] a new game: no marks yet\n");
+    g_marks.clear();
+}
+
+void saveMarks(int folder)
+{
+    std::ofstream out(marksFile(folder), std::ios::trunc);
     logic::writeMarks(out, g_marks);
+    out.flush();
+    if (!out)
+        std::fprintf(stderr, "[minimap] could not write %s\n", marksFile(folder).string().c_str());
+    else
+        std::fprintf(stderr, "[minimap] save %02d written: %zu marks with it\n", folder, g_marks.size());
 }
 
 // The party's area, the game's coarse location id (the Factory 450): the party's
@@ -1261,13 +1287,7 @@ void watchFieldFlags(const uint8_t *rdram, uint32_t mode)
 void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
 {
     const auto now = std::chrono::steady_clock::now();
-    if (!g_marksLoaded)
-        loadMarks();
-    if (g_marksDirty && now - g_marksWritten > std::chrono::seconds(15))
-    {
-        g_marksWritten = now;
-        saveMarks();
-    }
+    marksForSession();
     const int32_t area = partyArea(rdram);
     if (!g_inField || runtime == nullptr || area < 0 || now - g_marksTaken < std::chrono::seconds(3))
         return;
@@ -1376,7 +1396,6 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         });
         if (twice != 0u)
         {
-            g_marksDirty = true;
             std::fprintf(stderr, "[minimap] area %d: %zu doubled people kept under another area dropped\n", area, twice);
         }
     }
@@ -1392,7 +1411,6 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
             g_marks, [&](int32_t block) { return !mapOfBlock(rdram, ctx, runtime, block).empty(); });
         if (dropped != 0u)
         {
-            g_marksDirty = true;
             std::fprintf(stderr, "[minimap] area %d: %zu kept \"?\" circles of the maps here dropped\n", area, dropped);
         }
         for (const rg::bountyplaces::Spot &spot : rg::fasttravel::bountySpots())
@@ -1416,7 +1434,6 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
                       });
     if (!same)
     {
-        g_marksDirty = true;
         if (before.size() != taken.size())
             std::fprintf(stderr, "[minimap] area %d: %zu people and chests remembered\n", area, taken.size());
     }
@@ -2709,6 +2726,18 @@ void setStairs(bool)
 void setRelief(bool on)
 {
     g_relief.store(on, std::memory_order_relaxed);
+}
+
+void gameSaved(int folder)
+{
+    marksForSession();
+    saveMarks(folder);
+}
+
+void gameLoaded(int folder)
+{
+    g_sessionWatch.loaded();
+    loadMarks(folder);
 }
 
 void setEnabled(bool on)

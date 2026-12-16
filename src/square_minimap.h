@@ -25,6 +25,11 @@ void install(PS2Runtime &runtime);
 
 void setEnabled(bool on);
 
+// A save in this folder of the card was written, or read (the game's thread): what the maps
+// remember of other districts is kept with it.
+void gameSaved(int folder);
+void gameLoaded(int folder);
+
 // "Reveal Maps": the maps show whole, walked or not (MinimapIsCellExplored answers yes).
 void setReveal(bool on);
 

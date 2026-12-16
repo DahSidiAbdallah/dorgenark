@@ -104,7 +104,7 @@ constexpr Row kControls[] = {
 };
 constexpr Row kFeel[] = {
     toggle("auto_relock", "Next Lock-On", "After a kill, lock on to the next enemy."),
-    toggle("closer_switch", "Nearer Lock-On", "Locked on, a clearly nearer enemy takes over."),
+    toggle("closer_switch", "Nearer Lock-On", "A clearly nearer enemy takes over, unless you chose this one."),
     toggle("lock_reticle", "Lock-On Marker", "A red ring marks the enemy you lock on to."),
     toggle("more_combos", "More Combos", "Quicker attacks, plus dash-ins and finishers."),
     toggle("sword_gun_chain", "Sword into Gun", "Shoot in the middle of a sword swing."),

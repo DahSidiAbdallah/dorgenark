@@ -28,6 +28,7 @@ add_executable(rg_tests
     test_menu_equip.cpp
     test_recomplauncher.cpp
     test_revelation_storage.cpp
+    test_save_marks.cpp
     test_square_minimap.cpp
     test_transporter_reward.cpp
     test_travel_talk.cpp
