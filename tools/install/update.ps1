@@ -13,8 +13,7 @@
 #   Update.bat                          (or drop a downloaded Dorgenark-*.zip onto it)
 #   Update.bat -Yes                     (no questions; the game is not started)
 #
-# Update.bat runs a copy of itself from the temp folder and passes the game's
-# folder as -Root, since the update replaces the one in the folder.
+# -Root is the game's folder: Update.bat gives it, so that a dropped zip is -Zip.
 # -NoBuild stops after the files are replaced (tests).
 # Windows PowerShell 5.1, so no newer syntax; plain ASCII.
 
@@ -77,9 +76,11 @@ function Confirm-Step([string]$Question) {
     return ($answer -eq "" -or $answer -match "^(y|yes|s|sim)$")
 }
 
-# "v0.2.0", "0.2.0" and "v0.1.0-12-gabcdef0" alike: the numbers in front.
+# "v0.2.0", "0.2.0" and "v0.1.0-12-gabcdef0" alike: the numbers in front. Not a
+# commit's name alone: 0.5.0's REVISION is "91b2fe1" and was read as version 91,
+# newer than any release, so Update.bat always said there was nothing to update.
 function Get-VersionNumbers([string]$Version) {
-    $m = [regex]::Match($Version, "^[vV]?(\d+(\.\d+)*)")
+    $m = [regex]::Match($Version, "^[vV]?(\d+(\.\d+)+)")
     if (-not $m.Success) { return @() }
     return @($m.Groups[1].Value.Split(".") | ForEach-Object { [int]$_ })
 }
@@ -365,6 +366,12 @@ function Main {
     $revisionFile = Join-Path $Root "REVISION"
     if (Test-Path -LiteralPath $revisionFile) {
         $current = ([string](Get-Content -LiteralPath $revisionFile -TotalCount 1)).Trim()
+    }
+    # A REVISION that names only a commit: the version the build files give.
+    if ((Get-VersionNumbers $current).Count -eq 0) {
+        $m = [regex]::Match([string](Get-Content -LiteralPath (Join-Path $Root "CMakeLists.txt") -Raw),
+            "project\(Dorgenark\s+VERSION\s+(\d+(\.\d+)+)")
+        if ($m.Success) { $current = $m.Groups[1].Value }
     }
     Write-Host "  this folder: $current"
 

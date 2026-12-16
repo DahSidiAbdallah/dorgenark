@@ -4,15 +4,8 @@ rem rebuilds what changed. Double-click it, or drop a downloaded
 rem Dorgenark-<version>.zip onto it. The work is done by
 rem tools\install\update.ps1, which says more.
 rem
-rem A copy of this file runs from the temp folder, with the game's folder as
-rem its argument: the update replaces the one in the folder while it runs.
-if /i not "%~1"=="--from-temp" (
-    copy /y "%~f0" "%TEMP%\DorgenarkUpdate.bat" >nul
-    "%TEMP%\DorgenarkUpdate.bat" --from-temp "%~dp0" %*
-    exit /b
-)
-set "RG_ROOT=%~2"
-if "%RG_ROOT:~-1%"=="\" set "RG_ROOT=%RG_ROOT:~0,-1%"
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%RG_ROOT%\tools\install\update.ps1" -Root "%RG_ROOT%" %3 %4 %5 %6
-echo.
-pause
+rem The update may replace this file while it runs. Windows reads a line whole
+rem before it starts, and the last one ends the script itself, so nothing is
+rem read from the new file. Keep it one line.
+set "RG_UPDATE=%~dp0tools\install\update.ps1"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%RG_UPDATE%" -Root "%~dp0." %* & echo. & pause & exit /b

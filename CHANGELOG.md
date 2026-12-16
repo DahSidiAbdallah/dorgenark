@@ -16,11 +16,13 @@ You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
 4. Wait for it to finish. It can take from 20 minutes to an hour.
 5. Run `Dorgenark.exe` to play.
 
-### Update from 0.5.0 or 0.5.1
+### Update from 0.5.x
 
-Run `Update.bat` in your game folder. It downloads this release and
-rebuilds only what changed. Your saves and settings stay. With
-[RecompLauncher](https://recomplauncher.com), the launcher updates it.
+From 0.5.2, double-click `Update.bat` in your game folder: it downloads this
+release. From 0.5.0 or 0.5.1, download **Dorgenark-0.6.0.zip** below and
+drop it onto `Update.bat`. It rebuilds only what changed. Your saves and
+settings stay. With [RecompLauncher](https://recomplauncher.com), the
+launcher updates it.
 
 ### New
 
@@ -100,6 +102,36 @@ rebuilds only what changed. Your saves and settings stay. With
 - Some areas run slowly, especially at 5x resolution and above.
 - The game hasn't been tested from start to finish yet.
 - Roaming Battles is experimental and off by default.
+
+## 0.5.2 (beta)
+
+Fixes a false virus alarm. The game itself is the same as 0.5.1.
+
+You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
+`.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
+
+### Install
+
+1. Download **Dorgenark-0.5.2.zip** below (not "Source code").
+2. Extract it to a short path, such as `C:\`.
+3. Run `Install.bat` and choose your `.iso`.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Run `Dorgenark.exe` to play.
+
+### Update from 0.5.0 or 0.5.1
+
+1. Download **Dorgenark-0.5.2.zip** below.
+2. Drop it onto `Update.bat` in your game folder.
+
+It rebuilds only what changed. Your saves and settings stay. Double-clicking
+`Update.bat` works again from this version on. With
+[RecompLauncher](https://recomplauncher.com), the launcher updates it.
+
+### Fixed
+
+- Some antivirus programs flagged `Update.bat` because it ran a copy of
+  itself from the temp folder. It no longer makes that copy.
+- `Update.bat` always said there was nothing to update.
 
 ## 0.5.1 (beta)
 
