@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/logo.png" width="180" alt="Dorgenark"></p>
 
+<p align="center"><a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
+
 # Dorgenark
 
 Dorgenark is an unofficial PC port of **Rogue Galaxy**, the PlayStation 2 RPG
@@ -97,6 +99,9 @@ Then:
 
 To update, run `Update.bat`. To copy the game to another PC, run
 `Make-Portable.bat`.
+
+Or install it with [RecompLauncher](https://recomplauncher.com): it asks for
+your `.iso`, builds the game the same way, and keeps it up to date.
 
 The [install guide](docs/INSTALL.md) covers everything else, including
 Japanese voices and moving your saves from PCSX2.

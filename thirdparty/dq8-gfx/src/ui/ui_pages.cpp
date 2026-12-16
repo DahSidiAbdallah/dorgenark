@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cstdlib>
 #include <cmath>
 #include <map>
 #include <cstring>
@@ -1183,6 +1184,9 @@ void Overlay::drawAbout() {
     const auto newer = m_host.newerRelease ? m_host.newerRelease() : std::pair<std::string, std::string>{};
     if (!newer.first.empty())
         ImGui::TextColored(color(palette::kGold), "Version %s is out", newer.first.c_str());
+    // Started by RecompLauncher, which installs every release: the game's own check is off then.
+    if (const char *launcher = std::getenv("RECOMPLAUNCHER"); launcher && std::strcmp(launcher, "1") == 0)
+        mutedText("%s", "RecompLauncher keeps this up to date");
     ImGui::EndGroup();
     ImGui::Dummy(ImVec2(0.0f, em(0.3f)));
     ImGui::PushTextWrapPos(0.0f);

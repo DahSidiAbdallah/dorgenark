@@ -1,4 +1,5 @@
 #include "update_check.h"
+#include "recomplauncher.h"
 
 #include <algorithm>
 #include <atomic>
@@ -164,6 +165,12 @@ bool isNewer(const std::string &tag, const std::string &current)
 
 void start(const char *current)
 {
+    // RecompLauncher installs every release itself: nothing is asked of GitHub.
+    if (rg::recomplauncher::started())
+    {
+        std::fprintf(stderr, "[updates] started by RecompLauncher, which keeps the game up to date: no check\n");
+        return;
+    }
     // RG_UPDATE_AS=VERSION checks as that version, to see the notice.
     if (const char *as = std::getenv("RG_UPDATE_AS"); as && *as)
     {
