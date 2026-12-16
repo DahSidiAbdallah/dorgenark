@@ -1,6 +1,5 @@
 #include "draw_distance.h"
 
-#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -26,10 +25,11 @@ PS2Runtime::RecompiledFunction g_mapModelCfgFarClip = nullptr;
 PS2Runtime::RecompiledFunction g_mapSceneCfgFog = nullptr;
 PS2Runtime::RecompiledFunction g_chestDist = nullptr;
 
-// The people: the NPC table (0x4E72B0) loads those within its range (+0x210, 700 set
-// by NpcObjTableInit), 30 at most; scaled with the rest, from the next map's load.
-constexpr uint32_t kNpcRange = 0x004E74C0u;
-constexpr float kGameNpcRange = 700.0f;
+// The people keep the game's own range. Their table (0x4E72B0) has 30 places, given in the
+// map's order, not the nearest first, to those within +0x210 (700), and a person's model
+// loads within +0x214 (500) whatever the range. Widened to 1400 (2026-11-11 to 2026-12-16),
+// Salgin's far people took all 30: the item shop stood empty, no shopkeeper and no Dorban,
+// and nobody showed any farther for it.
 
 // The chests: TreasureBoxUpdateDist (0x33AE40, a0 the chest, a1 the point it measures
 // to) shows a chest within 1000 of it, a number in its code. Past the interaction
@@ -116,10 +116,6 @@ void chestDist(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void mapSceneCfgFog(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_mapSceneCfgFog(rdram, ctx, runtime);
-    {
-        const float range = kGameNpcRange * float(std::max(g_percent.load(std::memory_order_relaxed), 100)) / 100.0f;
-        std::memcpy(rdram + kNpcRange, &range, sizeof(range));
-    }
     if (const uint32_t config = pointerAt(rdram, kSceneConfig))
     {
         scale(rdram, config + 0x1A4u, 2u);
