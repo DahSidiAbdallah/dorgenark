@@ -405,8 +405,8 @@ private:
     float drawLine(const Canvas &c, float x, float middle, const std::string &line, ImU32 colour, float size, bool draw);
     void drawChip(const Canvas &c, const gfx::PadBinding &binding, SDL_GamepadType type, ImVec2 min, float height) const;
     void drawRows(const Canvas &c, float width);
-    // Its logo as a texture; false without one.
-    bool logoTexture(ImTextureRef &texture) const;
+    // Its logo as a texture, and its size; false without one.
+    bool logoTexture(ImTextureRef &texture, ImVec2 &size) const;
     void drawHand(const Canvas &c, float x, float y) const;
     void drawPorthole(const Canvas &c, float left);
     void drawKeys(const Canvas &c, float left, float right);

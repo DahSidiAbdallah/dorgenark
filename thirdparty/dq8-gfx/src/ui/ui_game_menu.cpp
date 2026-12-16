@@ -865,12 +865,7 @@ void Overlay::drawPorthole(const Canvas &c, float left) {
         c.list->AddEllipse(centre, {rx, ry}, kGoldEdge, 0.0f, 64, 6.0f * c.sy);
     }
 
-    const float py = y + h + 18.0f, ph = 74.0f, px = left + 4.0f, pw = room - 8.0f;
-    c.box(px + 3.0f, py + 4.0f, pw, ph, IM_COL32(20, 14, 10, 80), 4.0f);
-    c.box(px, py, pw, ph, kNavy, 4.0f);
-    const ImVec2 min = c.at(px, py), max = c.at(px + pw, py + ph);
-    c.list->AddRect(min, max, IM_COL32(60, 40, 24, 255), 4.0f * c.sy, 3.4f * c.sy);
-    c.list->AddRect(min, max, kGoldEdge, 4.0f * c.sy, 1.8f * c.sy);
+    const float py = y + h + 18.0f, px = left + 4.0f, pw = room - 8.0f;
     const auto controllers = m_backend.padInput().controllers();
     const auto active = std::find_if(controllers.begin(), controllers.end(),
                                      [](const gfx::ControllerInfo &info) { return info.active; });
@@ -881,25 +876,30 @@ void Overlay::drawPorthole(const Canvas &c, float left) {
     else if (active != controllers.end() && active->power == SDL_POWERSTATE_ON_BATTERY && active->batteryPercent >= 0 &&
              active->batteryPercent <= 20)
         note = "Controller battery low: " + std::to_string(active->batteryPercent) + "%";
+    // The logo, as wide as the round window, with the note under it.
     ImTextureRef logo;
-    float indent = 10.0f;
-    if (logoTexture(logo)) {
-        const float side = 62.0f, across = side * c.sy / c.sx;
-        c.list->AddImage(logo, c.at(px + 8.0f, py + (ph - side) * 0.5f), c.at(px + 8.0f + across, py + (ph + side) * 0.5f));
-        indent = across + 16.0f;
+    ImVec2 logoSize;
+    if (logoTexture(logo, logoSize) && logoSize.x > 0.0f) {
+        const float high = pw * c.sx / c.sy * logoSize.y / logoSize.x;
+        c.list->AddImage(logo, c.at(px, py - 4.0f), c.at(px + pw, py - 4.0f + high));
+        if (!note.empty()) {
+            const float wide = c.textWidth(note.c_str(), 17.0f), size = wide > pw ? 17.0f * pw / wide : 17.0f;
+            c.text(px + (pw - std::min(wide, pw)) * 0.5f, py + high + 10.0f, note.c_str(), kLetter, size);
+        }
+        return;
     }
+    // Without one, its name in a box.
+    const float ph = 74.0f;
+    c.box(px + 3.0f, py + 4.0f, pw, ph, IM_COL32(20, 14, 10, 80), 4.0f);
+    c.box(px, py, pw, ph, kNavy, 4.0f);
+    const ImVec2 min = c.at(px, py), max = c.at(px + pw, py + ph);
+    c.list->AddRect(min, max, IM_COL32(60, 40, 24, 255), 4.0f * c.sy, 3.4f * c.sy);
+    c.list->AddRect(min, max, kGoldEdge, 4.0f * c.sy, 1.8f * c.sy);
     const auto fitted = [&](float ty, const std::string &text, ImU32 colour, float size) {
-        const float wide = c.textWidth(text.c_str(), size), space = pw - indent - 8.0f;
-        c.text(px + indent, ty, text.c_str(), colour, wide > space ? size * space / wide : size);
+        const float wide = c.textWidth(text.c_str(), size), space = pw - 18.0f;
+        c.text(px + 10.0f, ty, text.c_str(), colour, wide > space ? size * space / wide : size);
     };
-    // The name, a word a line.
-    const size_t gap = m_host.name.find(' ');
-    const std::string first = m_host.name.substr(0, gap), second = gap == std::string::npos ? "" : m_host.name.substr(gap + 1);
-    const ImU32 gold = IM_COL32(248, 206, 112, 255);
-    const float up = note.empty() ? 0.0f : 8.0f, size = note.empty() ? 27.0f : 23.0f;
-    fitted(py + (second.empty() ? 37.0f : 24.0f) - up, first, gold, size);
-    if (!second.empty())
-        fitted(py + 50.0f - up * 1.5f, second, gold, size);
+    fitted(py + (note.empty() ? 37.0f : 29.0f), m_host.name, IM_COL32(248, 206, 112, 255), 25.0f);
     if (!note.empty())
         fitted(py + 60.0f, note, kLetter, 15.0f);
 }

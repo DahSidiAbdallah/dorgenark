@@ -1156,8 +1156,7 @@ void Overlay::drawBestiaryPage() {
     }
 }
 
-bool Overlay::logoTexture(ImTextureRef &texture) const {
-    ImVec2 size;
+bool Overlay::logoTexture(ImTextureRef &texture, ImVec2 &size) const {
     if (rgbaTexture("logo", 0, 0, nullptr, texture, size))
         return true;
     int width = 0, height = 0, channels = 0;
@@ -1172,14 +1171,18 @@ bool Overlay::logoTexture(ImTextureRef &texture) const {
 
 void Overlay::drawAbout() {
     ImTextureRef logo;
-    if (logoTexture(logo)) {
-        ImGui::Image(logo, ImVec2(em(4.6f), em(4.6f)));
+    ImVec2 logoSize;
+    const bool hasLogo = logoTexture(logo, logoSize) && logoSize.y > 0.0f;
+    if (hasLogo) {
+        ImGui::Image(logo, ImVec2(em(5.6f) * logoSize.x / logoSize.y, em(5.6f)));
         ImGui::SameLine(0.0f, em(0.9f));
     }
     ImGui::BeginGroup();
-    ImGui::PushFont(nullptr, ImGui::GetFontSize() / ImGui::GetStyle().FontScaleMain * 1.9f);
-    ImGui::TextColored(color(palette::kGold), "%s", m_host.name.c_str());
-    ImGui::PopFont();
+    if (!hasLogo) { // the logo says the name
+        ImGui::PushFont(nullptr, ImGui::GetFontSize() / ImGui::GetStyle().FontScaleMain * 1.9f);
+        ImGui::TextColored(color(palette::kGold), "%s", m_host.name.c_str());
+        ImGui::PopFont();
+    }
     mutedText("%s", "An unofficial PC port of Rogue Galaxy");
     const auto newer = m_host.newerRelease ? m_host.newerRelease() : std::pair<std::string, std::string>{};
     if (!newer.first.empty())

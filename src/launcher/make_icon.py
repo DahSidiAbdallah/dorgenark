@@ -1,5 +1,6 @@
-"""Draws the logo: the programs' icon, dorgenark.ico, docs/logo.png, and src/logo_data.h
-(the launcher's, a PNG as bytes).
+"""Draws the logo: the programs' icon, dorgenark.ico, and docs/logo.png; and writes the
+launcher's, wordmark.png beside this (Dah's own picture), into src/logo_data.h as bytes.
+With --launcher, only that.
 
 The Dorgenark in ink over a blue brushed swirl, on rough paper: brush strokes laid down
 bristle by bristle, so the edges are dry and uneven as a hand's. Drawn from nothing (no game
@@ -11,6 +12,7 @@ art). Needs Pillow:
 import io
 import math
 import random
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
@@ -19,6 +21,8 @@ SIZE = 1024
 C = SIZE / 2
 HERE = Path(__file__).resolve()
 ICON = HERE.with_name("dorgenark.ico")
+WORDMARK = HERE.with_name("wordmark.png")
+WORDMARK_WIDTH = 868  # twice what it takes on a 1080-line screen
 HEADER = HERE.parents[1] / "logo_data.h"
 LOGO = HERE.parents[2] / "docs" / "logo.png"
 INK = (18, 16, 20)
@@ -249,20 +253,29 @@ def drawing(small: bool) -> Image.Image:
     return picture.filter(ImageFilter.GaussianBlur(0.8))
 
 
+def launcher_logo() -> None:
+    picture = Image.open(WORDMARK).convert("RGBA")
+    height = round(picture.height * WORDMARK_WIDTH / picture.width)
+    png = io.BytesIO()
+    picture.resize((WORDMARK_WIDTH, height), Image.LANCZOS).save(png, "PNG", optimize=True)
+    data = png.getvalue()
+    rows = ["    " + ",".join(str(b) for b in data[at : at + 32]) + "," for at in range(0, len(data), 32)]
+    HEADER.write_text(
+        "#pragma once\n\n// The launcher's logo as a PNG: written by src/launcher/make_icon.py.\nnamespace rg\n{\n"
+        "inline constexpr unsigned char kLogoPng[] = {\n" + "\n".join(rows) + "\n};\n} // namespace rg\n",
+        encoding="ascii", newline="\n")
+    print(f"wrote {HEADER}, {len(data)} bytes of picture")
+
+
 def main() -> None:
+    launcher_logo()
+    if "--launcher" in sys.argv:
+        return
     big, small = drawing(False), drawing(True)
     sizes = (256, 128, 64, 48, 32, 24, 16)
     frames = [(small if size <= 32 else big).resize((size, size), Image.LANCZOS) for size in sizes]
     frames[0].save(ICON, sizes=[(size, size) for size in sizes], append_images=frames[1:])
     big.resize((512, 512), Image.LANCZOS).save(LOGO)
-    png = io.BytesIO()
-    big.resize((192, 192), Image.LANCZOS).save(png, "PNG", optimize=True)
-    data = png.getvalue()
-    rows = ["    " + ",".join(str(b) for b in data[at : at + 32]) + "," for at in range(0, len(data), 32)]
-    HEADER.write_text(
-        "#pragma once\n\n// The logo as a PNG: written by src/launcher/make_icon.py.\nnamespace rg\n{\n"
-        "inline constexpr unsigned char kLogoPng[] = {\n" + "\n".join(rows) + "\n};\n} // namespace rg\n",
-        encoding="ascii", newline="\n")
     print(f"wrote {ICON} and {LOGO}")
 
 
