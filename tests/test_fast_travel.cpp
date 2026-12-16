@@ -14,13 +14,3 @@ TEST(fast_travel_picker_needs_option_and_transporter)
     CHECK(!logic::pickerOpens(false, 0));
     CHECK(!logic::pickerOpens(false, -1));
 }
-
-// With fast travel off, the map still makes room for the quarries' line where there are
-// quarries, and is the game's own elsewhere.
-TEST(fast_travel_off_still_leaves_room_for_quarries)
-{
-    CHECK(logic::shortenFullMap(true, false));
-    CHECK(logic::shortenFullMap(true, true));
-    CHECK(logic::shortenFullMap(false, true));
-    CHECK(!logic::shortenFullMap(false, false));
-}

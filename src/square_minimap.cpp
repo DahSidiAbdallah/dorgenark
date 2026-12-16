@@ -1898,34 +1898,6 @@ void slotUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
 }
 
-// The full map's dark sheet (MinimapDrawEntry's backdrop: a black sprite from the
-// window's corner at +0xFC/+0xFE, GsPktSetXYZPixel's second corner returning to
-// 0x327C8C) covers the whole frame after everything else is drawn, the transporter
-// picker's window and prompt with it (Dah, 2026-12-11: "greyed out"). While the picker
-// is open it ends above them, so they stay as bright as the map.
-constexpr uint32_t kSetXYZPixel = 0x0013F110u;
-constexpr uint32_t kBackdropCornerReturn = 0x00327C8Cu;
-constexpr int32_t kBackdropBottomWithPicker = 302;
-// Without it, above the line of quarries when there is one, and the compass.
-constexpr int32_t kBackdropBottomWithBounties = 342;
-PS2Runtime::RecompiledFunction g_setXYZPixel = nullptr;
-
-void setXYZPixel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-{
-    if (getRegU32(ctx, 31) == kBackdropCornerReturn && !g_active &&
-        (rg::fasttravel::pickerOpen() || rg::fasttravel::bountyLineShown()))
-    {
-        const int32_t bottom = static_cast<int32_t>(getRegU32(ctx, 6));
-        static int logged = 0;
-        if (logged++ < 2)
-            std::fprintf(stderr, "[minimap] backdrop corner %d,%d\n", static_cast<int32_t>(getRegU32(ctx, 5)), bottom);
-        const int32_t most = rg::fasttravel::pickerOpen() ? kBackdropBottomWithPicker : kBackdropBottomWithBounties;
-        if (bottom > most)
-            ctx->r[6] = _mm_set_epi64x(0, most);
-    }
-    g_setXYZPixel(rdram, ctx, runtime);
-}
-
 // The full map's colour (MinimapSetFullView gives black at 0x40, half seen through):
 // with the maps redrawn, more solid, so the rooms read over a busy scene.
 // MinimapSetColor(minimap, r, g, b, t0 alpha).
@@ -2035,11 +2007,6 @@ void mesWinBg(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // a1 and a2 the window's size.
 void setWinSize(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    // The full map's (MinimapSetFullView), shortened for the fast travel's window.
-    if (int32_t(getRegU32(ctx, 5)) == kFullWidth && int32_t(getRegU32(ctx, 6)) == kFullHeight)
-    {
-        ctx->r[6] = _mm_set_epi64x(0, rg::travelwindow::fullMapHeight(kFullHeight));
-    }
     if (g_enabled.load(std::memory_order_relaxed) && int32_t(getRegU32(ctx, 5)) == kNormalWidth &&
         int32_t(getRegU32(ctx, 6)) == kNormalHeight)
     {
@@ -2642,7 +2609,6 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
                           rg::timing::hookFunction(runtime, kSlotUpdate, &slotUpdate, g_slotUpdate) &&
                           rg::timing::hookFunction(runtime, kSetColor, &setColor, g_setColor) &&
-                          rg::timing::hookFunction(runtime, kSetXYZPixel, &setXYZPixel, g_setXYZPixel) &&
                           rg::timing::hookFunction(runtime, kMesWinBg, &mesWinBg, g_mesWinBg) &&
                           rg::timing::hookFunction(runtime, kMesWinCalcPos, &mesWinCalcPos, g_mesWinCalcPos) &&
                           rg::timing::hookFunction(runtime, kSetAnchor, &setAnchor, g_setAnchor) &&

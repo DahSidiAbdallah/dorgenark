@@ -64,15 +64,12 @@ constexpr int kShadow = 2;
 constexpr int32_t kOneRowFrame = 0x715E;
 constexpr int kOneRowHeight = 0x24;
 constexpr int kScreenW = 512;
-constexpr int kListTop = 344;
+constexpr int kListTop = 364;
+// The quarries' line, over the map: the strip there has nothing else.
+constexpr int kQuarryTop = 18;
 constexpr int kTextLeft = 116; // clear of the compass
 // The title fits itself centred at line 164; moved to sit over the list.
 constexpr int kTitleShift = kListTop - 26 - 164;
-// The full map's window (MinimapSetFullView: from line 32, 384 high) ends over the
-// title: the map is put on the frame after everything else is drawn, and would
-// cover the window.
-constexpr int kFullMapTop = 32;
-constexpr int kFullMapHeight = kListTop - 26 - 13 - 5 - kFullMapTop;
 constexpr int kMinWidth = 0x60;
 constexpr int kLeftClear = 128;
 constexpr int kMaxWidth = 440;
@@ -340,7 +337,7 @@ void drawBounties(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, 
 {
     g_runtime = runtime;
     if (!bounties.empty())
-        drawPrompt(rdram, ctx, "Quarry: " + bounties, kListTop + kOneRowHeight + 26,
+        drawPrompt(rdram, ctx, "Quarry: " + bounties, kQuarryTop,
                    kScreenW / 2 + (picker ? g_titleShiftX : 0), 0x80, 0x68, 0x58);
 }
 
@@ -351,13 +348,6 @@ void close(uint8_t *rdram)
         hideSwitch(rdram);
         g_open = false;
     }
-}
-
-int fullMapHeight(int gameHeight)
-{
-    return rg::fasttravel::logic::shortenFullMap(rg::fasttravel::enabled(), !rg::fasttravel::bountySpots().empty())
-               ? kFullMapHeight
-               : gameHeight;
 }
 
 void install(PS2Runtime &runtime)
