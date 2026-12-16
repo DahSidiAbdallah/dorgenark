@@ -434,12 +434,12 @@ TEST(minimap_owned_reward_nommid_hint_off_every_map)
 
 TEST(minimap_owned_reward_unknown_orb_stays)
 {
-    // An orange orb whose hint is not in the table (flag 6E2, "Factory 03" here) stays on the
+    // An orange orb whose hint is not in the table (flag 6F6, "Factory 23", which nobody holds) stays on the
     // maps while the game offers it, whatever the save holds, and its line says the reward is
     // not known; another person's reward being owned never hides it.
     FakeRam ram;
-    makePerson(ram, 0x1 | 0x2, {0x6E2, 0, 0, 0});
-    setSaveFlag(ram, 0x6E2);
+    makePerson(ram, 0x1 | 0x2, {0x6F6, 0, 0, 0});
+    setSaveFlag(ram, 0x6F6);
     for (const logic::OrbReward &reward : logic::kOrbRewards)
         setSaveFlag(ram, reward.ownedFlag);
     for (int32_t hint = 1100; hint < 1172; ++hint) // every "Obtained Factory Hint" flag
@@ -449,7 +449,7 @@ TEST(minimap_owned_reward_unknown_orb_stays)
     CHECK_EQ(logic::ownedOrbs(ram.data(), person), 0);
     CHECK_EQ(logic::orbsOnMaps(ram.data(), person, none), 0x1 | 0x2);
     CHECK(logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, none), 0, false, false));
-    CHECK_EQ(logic::rewardReport(ram.data(), person), std::string("orb flag 6E2: reward not known yet"));
+    CHECK_EQ(logic::rewardReport(ram.data(), person), std::string("orb flag 6F6: reward not known yet"));
 }
 
 TEST(minimap_owned_reward_dorban_leaves_on_first_reward)
@@ -487,14 +487,14 @@ TEST(minimap_rewards_known_only_when_every_offered_orb_is)
     makePerson(ulbor, 0x1 | 0x4, {0, 0x712, 0, 0});
     CHECK(logic::rewardsKnown(ulbor.data() + kPerson));
     FakeRam unknown;
-    makePerson(unknown, 0x1 | 0x2, {0x6E2, 0, 0, 0});
+    makePerson(unknown, 0x1 | 0x2, {0x6F6, 0, 0, 0});
     CHECK(!logic::rewardsKnown(unknown.data() + kPerson));
     // One known and one not, both offered: not known; the unknown one not offered: known.
     FakeRam mixed;
-    makePerson(mixed, 0x1 | 0x2 | 0x4, {0x6E2, 0x71A, 0, 0});
+    makePerson(mixed, 0x1 | 0x2 | 0x4, {0x6F6, 0x71A, 0, 0});
     CHECK(!logic::rewardsKnown(mixed.data() + kPerson));
     FakeRam offeredOne;
-    makePerson(offeredOne, 0x1 | 0x4, {0x6E2, 0x71A, 0, 0});
+    makePerson(offeredOne, 0x1 | 0x4, {0x6F6, 0x71A, 0, 0});
     CHECK(logic::rewardsKnown(offeredOne.data() + kPerson));
     // No orb offered: nothing to know.
     FakeRam plain;
@@ -526,15 +526,15 @@ TEST(minimap_owned_reward_new_person_leaves_on_first_reward)
         CHECK(!logic::keptForOtherMaps(logic::orbsOnMaps(ram.data(), person, none), 0, true, true));
         CHECK_EQ(logic::orbsLeft(person), 0x1 | 0x4);
     }
-    // An orb given in another slot is matched by its own flag, slot by slot (6E2, an orange
+    // An orb given in another slot is matched by its own flag, slot by slot (6F6, an orange
     // orb whose hint is not in the table, beside it).
     FakeRam two;
-    makePerson(two, 0x1 | 0x2 | 0x4, {0x6E2, 0x71A, 0, 0});
+    makePerson(two, 0x1 | 0x2 | 0x4, {0x6F6, 0x71A, 0, 0});
     setSaveFlag(two, 1453);
     CHECK_EQ(logic::ownedOrbs(two.data(), two.data() + kPerson), 0x4);
     CHECK_EQ(logic::orbsOnMaps(two.data(), two.data() + kPerson, {}), 0x1 | 0x2);
     CHECK_EQ(logic::rewardReport(two.data(), two.data() + kPerson),
-             std::string("orb flag 6E2: reward not known yet; reward Info Edge memo \"The Sword Whisperer 2\" "
+             std::string("orb flag 6F6: reward not known yet; reward Info Edge memo \"The Sword Whisperer 2\" "
                          "(flag 5AD on): owned, off our maps"));
     // No save loaded: nothing is owned.
     FakeRam unloaded;
@@ -550,7 +550,9 @@ TEST(minimap_owned_reward_table_is_sound)
     for (size_t i = 0; i < std::size(logic::kOrbRewards); ++i)
     {
         const logic::OrbReward &reward = logic::kOrbRewards[i];
-        CHECK(reward.orbFlag >= 1760 && reward.orbFlag <= 1829);
+        CHECK((reward.orbFlag >= 1760 && reward.orbFlag <= 1829) || // NPC Essential Info
+              (reward.orbFlag >= 1351 && reward.orbFlag <= 1370) || // "Talk to ..."
+              reward.orbFlag == 1693);                              // Ikarot
         CHECK((reward.ownedFlag >= 1410 && reward.ownedFlag <= 1485) ||
               (reward.ownedFlag >= 1100 && reward.ownedFlag <= 1171));
         CHECK(reward.name != nullptr && reward.name[0] != '\0');
@@ -561,7 +563,7 @@ TEST(minimap_owned_reward_table_is_sound)
             CHECK(logic::kOrbRewards[j].ownedFlag != reward.ownedFlag);
         }
     }
-    CHECK(logic::rewardOf(0x6E2) == nullptr);
+    CHECK(logic::rewardOf(0x6F6) == nullptr);
     CHECK(logic::rewardOf(0) == nullptr);
     FakeRam ram;
     makePerson(ram, 0x1, {-1, 0, 0x800, 0});
@@ -728,7 +730,7 @@ TEST(minimap_orb_status_unknown_reward_is_never_guessed)
     // A person not in our tables: no name, the reward unknown, both orbs told; one not
     // offered now; a person without orbs has no line.
     FakeRam ram;
-    makePerson(ram, 0x1 | 0x2, {0x6E2, 0x712, 0, 0});
+    makePerson(ram, 0x1 | 0x2, {0x6F6, 0x712, 0, 0});
     ram.put<int16_t>(kPerson, 100);
     setSaveFlag(ram, 1441);
     const std::vector<logic::TakenOrb> none;
@@ -995,4 +997,23 @@ TEST(minimap_marks_added_with_room)
     logic::addMarks(marks, {mark('Q', 2, 2, "B", 0)}, 4096);
     CHECK_EQ(marks.size(), size_t(2));
     CHECK(marks[1].quarry);
+}
+
+TEST(minimap_owned_reward_shared_blueprint_is_each_ones_own_hint)
+{
+    // Alban and Mukajiri (Rosa) speak of the same plan but each gives its own hint: having
+    // one's takes only that one off the maps. Balmon gives two memos and stays until the last.
+    const std::vector<logic::TakenOrb> none;
+    FakeRam alban, mukajiri, balmon;
+    makePerson(alban, 0x1 | 0x2, {0x6E2, 0, 0, 0});
+    makePerson(mukajiri, 0x1 | 0x2, {0x6E4, 0, 0, 0});
+    setSaveFlag(alban, 1117);
+    setSaveFlag(mukajiri, 1117);
+    CHECK_EQ(logic::orbsOnMaps(alban.data(), alban.data() + kPerson, none), 0x1);
+    CHECK_EQ(logic::orbsOnMaps(mukajiri.data(), mukajiri.data() + kPerson, none), 0x1 | 0x2);
+    makePerson(balmon, 0x1 | 0x4, {0, 0x725, 0, 0});
+    setSaveFlag(balmon, 1425);
+    CHECK_EQ(logic::orbsOnMaps(balmon.data(), balmon.data() + kPerson, none), 0x1 | 0x4);
+    setSaveFlag(balmon, 1426);
+    CHECK_EQ(logic::orbsOnMaps(balmon.data(), balmon.data() + kPerson, none), 0x1);
 }

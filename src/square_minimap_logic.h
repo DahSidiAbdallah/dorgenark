@@ -192,6 +192,60 @@ constexpr OrbReward kOrbRewards[] = {
     // "Has a creature's name" (Chameleon Particulate) and "Something sharp" (Queen Bee
     // Stinger) vague. Its flag: 1108.
     {0x6E1, 1108, "factory hint for \"Devil Forks\""},
+    // The others, read from the people's own talk scripts (ZONE_STEPnpct.cfg.bin, the last
+    // value of a person's row), which name the flag they turn on; the five above read the
+    // same way give the flags already here. Someone with two rewards has the last one's, so
+    // they stay until nothing is left. Elderly Man (548h) and Tiko (720h) have no such script.
+    {0x547, 1411, "Info Edge memo \"The Ancient Sword in the Labyrinth 2\""}, // Strange Animal
+    {0x54A, 1456, "Info Edge memo \"The Hunter Lost in the Labyrinth 2\""}, // Blaster J
+    {0x557, 1421, "Info Edge memo \"The Smile of a Stolen Doll 2\""}, // Louick
+    {0x55A, 1415, "Info Edge memo \"The Lepognon Mammoth's Scattered Bones 2\""}, // Linda
+    {0x69D, 1423, "Info Edge memo \"The Smile of a Stolen Doll 4\""}, // Ikarot
+    {0x6E2, 1117, "factory hint 1117"}, // Alban
+    {0x6E3, 1102, "factory hint 1102"}, // Yorkman
+    {0x6E4, 1116, "factory hint 1116"}, // Mukajiri
+    {0x6E5, 1122, "factory hint 1122"}, // Pedock
+    {0x6E6, 1118, "factory hint 1118"}, // Anideba
+    {0x6E7, 1106, "factory hint 1106"}, // Lark
+    {0x6E8, 1123, "factory hint 1123"}, // Chad
+    {0x6E9, 1109, "factory hint 1109"}, // Duella
+    {0x6EA, 1120, "factory hint 1120"}, // Ricarn
+    {0x6EB, 1152, "factory hint 1152"}, // Maddox
+    {0x6EC, 1135, "factory hint 1135"}, // Elbim
+    {0x6ED, 1164, "factory hint 1164"}, // Kabter
+    {0x6EE, 1162, "factory hint 1162"}, // Osmond
+    {0x6EF, 1100, "factory hint 1100"}, // Sando
+    {0x6F0, 1124, "factory hint 1124"}, // Sulman
+    {0x6F1, 1148, "factory hint 1148"}, // Museen
+    {0x6F2, 1119, "factory hint 1119"}, // Masculine
+    {0x6F3, 1150, "factory hint 1150"}, // Eman
+    {0x6F4, 1114, "factory hint 1114"}, // Kobitt
+    {0x6F5, 1110, "factory hint 1110"}, // Rumar
+    {0x6F7, 1126, "factory hint 1126"}, // Korbo
+    {0x6F8, 1125, "factory hint 1125"}, // Slumba
+    {0x6F9, 1103, "factory hint 1103"}, // Lugei
+    {0x6FA, 1160, "factory hint 1160"}, // Minth
+    {0x6FB, 1130, "factory hint 1130"}, // Likiuli
+    {0x6FC, 1158, "factory hint 1158"}, // Trimble
+    {0x6FD, 1128, "factory hint 1128"}, // Suraia
+    {0x6FE, 1156, "factory hint 1156"}, // Drapp
+    {0x6FF, 1111, "factory hint 1111"}, // Jobman
+    {0x700, 1154, "factory hint 1154"}, // Shukowa
+    {0x713, 1443, "Info Edge memo \"The Sword of Nightmares 1\""}, // Palao
+    {0x714, 1445, "Info Edge memo \"Shisa and Caesar 1\""}, // Rodullier
+    {0x715, 1447, "Info Edge memo \"Where's That Seven-Star Sword Now? 1-A\""}, // Nico
+    {0x716, 1448, "Info Edge memo \"Where's That Seven-Star Sword Now? 1-B\""}, // Mesod
+    {0x717, 1449, "Info Edge memo \"Where's That Seven-Star Sword Now? 1-C\""}, // Silma
+    {0x718, 1452, "Info Edge memo \"The Sword Whisperer 1\""}, // Agassimo
+    {0x719, 1455, "Info Edge memo \"The Hunter Lost in the Labyrinth 1\""}, // Kyralil Bell
+    {0x71D, 1412, "Info Edge memo \"The Beautiful Hidden Necklace 1\""}, // Rydel
+    {0x71E, 1414, "Info Edge memo \"The Lepognon Mammoth's Scattered Bones 1\""}, // Watclos
+    {0x71F, 1418, "Info Edge memo \"The Mirror of Truth 2\""}, // Gyzer
+    {0x721, 1420, "Info Edge memo \"The Smile of a Stolen Doll 1\""}, // Oakton
+    {0x722, 1424, "Info Edge memo \"The Hand-Me-Down Chalice 1\""}, // Souie
+    {0x723, 1427, "Info Edge memo \"The Demon Heart 1\""}, // Minty
+    {0x724, 1429, "Info Edge memo \"Leave It To the Maid Robot! 1\""}, // Louin
+    {0x725, 1426, "Info Edge memo \"The Hand-Me-Down Chalice 3\""}, // Balmon
 };
 
 inline const OrbReward *rewardOf(int16_t orbFlag)
@@ -668,6 +722,60 @@ struct OrbPersonName
 };
 constexpr OrbPersonName kOrbPersonNames[] = {
     {22234, "Ulbor"}, {22210, "Misanna"}, {22236, "Muskul"}, {25233, "Nommid"}, {22212, "Dorban"},
+    {22213, "Alban"},
+    {22215, "Yorkman"},
+    {22216, "Mukajiri"},
+    {22217, "Pedock"},
+    {22235, "Agassimo"},
+    {22237, "Elderly Man"},
+    {22238, "Kyralil Bell"},
+    {22239, "Blaster J"},
+    {22240, "Blaster J"},
+    {22241, "Blaster J"},
+    {22242, "Strange Animal"},
+    {22243, "Rydel"},
+    {23144, "Osmond"},
+    {23145, "Anideba"},
+    {23157, "Souie"},
+    {23158, "Balmon"},
+    {23160, "Mesod"},
+    {24223, "Linda"},
+    {24258, "Lark"},
+    {24259, "Chad"},
+    {24260, "Duella"},
+    {24262, "Ricarn"},
+    {24263, "Maddox"},
+    {24264, "Elbim"},
+    {24265, "Kabter"},
+    {24266, "Sando"},
+    {24267, "Sulman"},
+    {24268, "Museen"},
+    {24269, "Masculine"},
+    {24270, "Eman"},
+    {24271, "Kobitt"},
+    {24272, "Rumar"},
+    {24273, "Louin"},
+    {24274, "Korbo"},
+    {24287, "Oakton"},
+    {24288, "Louick"},
+    {24289, "Ikarot"},
+    {24290, "Watclos"},
+    {24291, "Silma"},
+    {25202, "Tiko"},
+    {25224, "Slumba"},
+    {25225, "Lugei"},
+    {25226, "Minth"},
+    {25227, "Likiuli"},
+    {25228, "Trimble"},
+    {25229, "Suraia"},
+    {25230, "Drapp"},
+    {25231, "Jobman"},
+    {25232, "Shukowa"},
+    {25245, "Gyzer"},
+    {25246, "Rodullier"},
+    {25247, "Minty"},
+    {25248, "Nico"},
+    {26092, "Palao"},
 };
 inline const char *orbPersonName(int16_t person)
 {
