@@ -736,7 +736,9 @@ void redrawCross(const Picture &pic, int width, int height, int crossX, int cros
     }
     else
     {
-        drawCrossKey(pic, width, crossX, crossY, logic::glyphName(glyph).data(), cell);
+        // A key's own label (a blank key without it), or a button of the other shape by its name.
+        const KeyLabel label = glyph == Glyph::Key ? art::keyLabel(0) : logic::glyphName(glyph);
+        drawCrossKey(pic, width, crossX, crossY, label.data(), cell);
     }
 }
 

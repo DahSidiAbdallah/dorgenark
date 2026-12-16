@@ -459,7 +459,8 @@ int lookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &he
     const uint32_t scale = std::min(request.scale, 8u);
     // A special character is what its place says as much as its texels.
     const uint64_t place = font->kind == Kind::Icons || font->kind == Kind::Loading
-                               ? uint64_t(request.x) << 32u | request.y
+                               ? (uint64_t(request.x) << 32u | request.y) ^
+                                     (uint64_t(rg::buttons::art::promptLooksVersion()) << 12u)
                                : 0u;
     uint64_t key = 1469598103934665603ull;
     for (const uint64_t value : {request.texels, request.clut, uint64_t(request.width) << 32u | request.height,

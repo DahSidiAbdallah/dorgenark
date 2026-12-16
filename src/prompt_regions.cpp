@@ -744,11 +744,21 @@ void update(dq8::gfx::SdlGpuBackend &backend)
 {
     static uint32_t seen = art::promptLooksVersion();
     const uint32_t now = art::promptLooksVersion();
+    // The game's own picture of the buttons takes the new labels a frame or two later: what was
+    // enlarged in between had the old texels and the new label, and stayed under the old ones
+    // (a menu's Triangle came back as the field's Enter). So once more when that has settled.
+    constexpr int kSettleFrames = 12;
+    static int settle = 0;
     if (now == seen)
     {
+        if (settle > 0 && --settle == 0)
+        {
+            backend.invalidateRegionReplacements();
+        }
         return;
     }
     seen = now;
+    settle = kSettleFrames;
     // Only what was drawn needs drawing again; the larger art of everything else goes
     // with it, so not for nothing.
     const bool drawn = art::takePromptDrawn();
