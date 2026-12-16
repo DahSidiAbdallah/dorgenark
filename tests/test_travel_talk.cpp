@@ -656,7 +656,7 @@ TEST(travel_talk_every_planet_goal_has_its_planet)
 
 // Dah, 2026-12-13: after the helm, he went to the planet where the quest takes place and
 // Travel let him go without a word. On the goal's very planet Travel now stays, helm
-// visited or not, with the step's own words; on any other planet, after the helm, it goes.
+// visited or not, with the step's own words.
 TEST(travel_talk_goal_planet_holds_after_the_helm)
 {
     namespace planet = talk::planet;
@@ -670,14 +670,15 @@ TEST(travel_talk_goal_planet_holds_after_the_helm)
     const talk::Line *deego = talk::lineFor(talk::tableFor(Hold::StayHere), "Deego", said.chapter, said.step, false, false);
     CHECK(deego != nullptr && deego->chapter == 12 && std::strstr(deego->text, "Drigellum") != nullptr);
 
-    // Another planet, after the helm: Travel goes.
+    // Another planet, after the helm: not held as the goal's.
     for (const int on : {planet::kRosa, planet::kVedan, planet::kJuraika})
     {
         talk::Facts elsewhere;
         elsewhere.storyHere = talk::staysHere(drigellum, false, on);
         elsewhere.goalPlanet = talk::onGoalPlanet(drigellum, false, on);
+        elsewhere.otherPlanet = talk::awayFromGoal(drigellum, false, on);
         CHECK(!elsewhere.goalPlanet);
-        CHECK_EQ(talk::holdFor(elsewhere), Hold::None);
+        CHECK_EQ(talk::holdFor(elsewhere), Hold::SeeHelm); // and says where (2026-12-16)
     }
     // Aboard, a planet not read, or a goal not on a planet: never held by this alone.
     CHECK(!talk::onGoalPlanet(drigellum, true, planet::kMariglenn));
@@ -696,48 +697,51 @@ TEST(travel_talk_goal_planet_holds_after_the_helm)
         }
 }
 
-// Dah, 2026-12-16: the prompt only on the planet of the mission, and there again when he
-// comes back, whatever moved since the helm; the same for every moment of the game.
-TEST(travel_talk_prompts_only_on_the_mission_planet)
+// Dah, 2026-12-16: off the ship they stop him on every planet, before and after the helm:
+// on the mission's to stay, on any other with the words of where to go. The same for every
+// moment of the game.
+TEST(travel_talk_reminds_on_every_planet)
 {
     namespace planet = talk::planet;
-    const auto held = [](const talk::Moment &at, int on, bool moved, bool aboard = false) {
+    const auto held = [](const talk::Moment &at, int on, bool moved, bool aboard = false, bool helmHeld = false) {
         talk::Facts facts;
         facts.storyMoved = moved;
+        facts.helmHeld = helmHeld;
         facts.storyHere = talk::staysHere(at, aboard, on);
         facts.goalPlanet = talk::onGoalPlanet(at, aboard, on);
         facts.otherPlanet = talk::awayFromGoal(at, aboard, on);
+        facts.storyAhead = talk::storyAhead(at, aboard);
         return talk::holdFor(facts);
     };
     for (const talk::Moment &at : talk::kRecapMoments)
     {
         const talk::Place *place = talk::placeAt(at);
         CHECK(place != nullptr);
-        if (place == nullptr || place->goal != Goal::Here)
-            continue;
         for (int on = planet::kRosa; on <= planet::kMariglenn; ++on)
             for (const bool moved : {false, true})
-                CHECK_EQ(held(at, on, moved), on == place->planet ? Hold::StayHere : Hold::None);
-        CHECK_EQ(held(at, planet::kRosa, true, true), Hold::SeeHelm); // aboard: the helm is at hand
-        CHECK_EQ(held(at, planet::kUnknown, true), Hold::StayHere);   // not read: as before
+            {
+                const Goal goal = talk::goalFrom(at, on);
+                CHECK_EQ(held(at, on, moved), goal == Goal::Here ? Hold::StayHere : Hold::SeeHelm);
+                if (goal == Goal::Elsewhere) // never "stay" there, whatever the helm answered
+                    CHECK_EQ(held(at, on, moved, false, true), Hold::SeeHelm);
+                CHECK_EQ(held(at, on, moved, true), moved ? Hold::SeeHelm : Hold::None); // aboard
+            }
+        // On another planet at least two of the party say where to go (before chapter 4 the
+        // ship can't fly, and from its prison nobody leaves).
+        if (place != nullptr && place->goal == Goal::Here && at.chapter >= 4 && !(at.chapter == 4 && at.step == 20))
+            CHECK(speakersAt(talk::tableFor(Hold::SeeHelm, Goal::Elsewhere), at, false) >= 2u);
     }
-    // A goal aboard waits everywhere for the helm (the scene where Zegram takes the Key
-    // Pieces was skipped once), then goes.
-    for (int on = planet::kRosa; on <= planet::kMariglenn; ++on)
-    {
-        CHECK_EQ(held({9, 10}, on, true), Hold::SeeHelm);
-        CHECK_EQ(held({9, 10}, on, false), Hold::None);
-    }
-    // Chapter 8: the planets whose Key Piece is still to find.
+    CHECK(speakersAt(talk::tableFor(Hold::SeeHelm, Goal::Elsewhere), {8, 0}, false) >= 2u);
+    // Chapter 8: the planets whose Key Piece is still to find say to stay, the others to go on.
     for (int pieces = 0; pieces < 7; ++pieces)
         for (int on = planet::kRosa; on <= planet::kMariglenn; ++on)
         {
             const bool here = (on == planet::kVedan && !(pieces & 1)) || (on == planet::kJuraika && !(pieces & 2)) ||
                               (on == planet::kZerard && !(pieces & 4));
-            for (const bool moved : {false, true})
-                CHECK_EQ(held({8, 0, pieces}, on, moved), here ? Hold::StayHere : Hold::None);
+            CHECK_EQ(talk::goalFrom({8, 0, pieces}, on), here ? Goal::Here : Goal::Elsewhere);
+            CHECK_EQ(held({8, 0, pieces}, on, false), here ? Hold::StayHere : Hold::SeeHelm);
         }
-    CHECK_EQ(held({8, 0, 7}, planet::kVedan, true), Hold::SeeHelm); // all three: the ship first
+    CHECK_EQ(talk::goalFrom({8, 0, 7}, planet::kVedan), Goal::Aboard); // all three: the ship
     // The game's own locks still come first.
     talk::Facts facts;
     facts.otherPlanet = true;

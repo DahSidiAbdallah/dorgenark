@@ -454,10 +454,8 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 facts.storyHere = rg::traveltalk::staysHere(moment, g_aboard, g_planet);
                 facts.goalPlanet = rg::traveltalk::onGoalPlanet(moment, g_aboard, g_planet);
                 facts.otherPlanet = rg::traveltalk::awayFromGoal(moment, g_aboard, g_planet);
+                facts.storyAhead = rg::traveltalk::storyAhead(moment, g_aboard);
                 hold = rg::traveltalk::holdFor(facts);
-                if (facts.otherPlanet && hold == rg::traveltalk::Hold::None)
-                    std::fprintf(stderr, "[story] Travel goes: the story's goal is not on planet %d (chapter %d step %d)\n",
-                                 g_planet, moment.chapter, moment.step);
             }
             if (here && pressed && hold != rg::traveltalk::Hold::None)
             {

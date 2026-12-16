@@ -25,7 +25,8 @@
 //              only where the story's goal is the ship or another planet; where the game's
 //              recaps can't tell, they say to wait and point nowhere (kNotYet).
 //
-// All of this only where the story is: on a planet that is not the goal's, Travel goes.
+// Off the ship they say it on every planet, before and after the helm, so it also reminds
+// the player where the story goes next.
 //
 // Aboard the ship (its location group) nobody says "back to the ship".
 
@@ -54,14 +55,16 @@ struct Facts
     bool storyHere = false;      // this step keeps the party on its planet (staysHere)
     bool goalPlanet = false;     // and the party is on that very planet, read (onGoalPlanet)
     bool otherPlanet = false;    // the goal is on a planet, and the party on another (awayFromGoal)
+    bool storyAhead = false;     // off the ship, at a moment the story has a next step for (storyAhead)
 };
 
 // The first that applies, in this order. Travel goes ahead only when nothing holds: the
 // guard as before, the game's own teleport lock, and the story's goal on this very planet
 // (Dah, 2026-12-13: on the planet where the quest takes place, Travel should say so, the
-// helm visited or not; the ship still leaves). On any other planet the story has nothing
-// to miss, so Travel goes, a step, a flag or a load since the helm or not (Dah, 2026-12-16:
-// the prompt only on the planet of the mission, and there again when he comes back).
+// helm visited or not; the ship still leaves). On any other planet they stop him too, before
+// and after the helm, and say where the story goes next (Dah, 2026-12-16: flying straight
+// from a transporter could skip the story there as well, and after hours of grinding it
+// reminds him of what he was doing). Aboard the ship, the helm visited, Travel goes.
 // storyHere alone only says which words, never whether.
 constexpr Hold holdFor(const Facts &facts)
 {
@@ -70,11 +73,13 @@ constexpr Hold holdFor(const Facts &facts)
     if (facts.courseSet)
         return Hold::CourseSet;
     if (facts.otherPlanet)
-        return Hold::None;
+        return Hold::SeeHelm; // the goal's own planet named (kElsewhere), never "stay here"
     if (facts.storyMoved)
         return facts.helmHeld || facts.storyHere ? Hold::StayHere : Hold::SeeHelm;
     if (facts.goalPlanet)
         return Hold::StayHere;
+    if (facts.storyAhead)
+        return Hold::SeeHelm;
     return Hold::None;
 }
 
@@ -194,7 +199,12 @@ constexpr bool onGoalPlanet(const Moment &moment, bool aboard, int on)
 {
     return staysHere(moment, aboard, on) && on != planet::kUnknown;
 }
-// Off the ship, on a planet read, with the goal on another: nothing here to miss.
+// Off the ship, at a moment the story has a place for: there is something to be reminded of.
+constexpr bool storyAhead(const Moment &moment, bool aboard)
+{
+    return !aboard && placeAt(moment) != nullptr;
+}
+// Off the ship, on a planet read, with the goal on another.
 constexpr bool awayFromGoal(const Moment &moment, bool aboard, int on)
 {
     return !aboard && goalFrom(moment, on) == Goal::Elsewhere;

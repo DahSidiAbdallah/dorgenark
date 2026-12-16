@@ -139,14 +139,33 @@ constexpr Line kNotYet[] = {
 // 2026-12-13: on Vedan with the Drigellum on Mariglenn): only the helm gets there. Its
 // chapter lines are for steps whose goal is on a planet (Goal::Here), and name it.
 constexpr Line kElsewhere[] = {
+    // 4,30 and 5,10-20: the Galaxy Corporation, then the factory, on Zerard.
+    {4, 30, 99, Where::Anywhere, "Kisala", "The Galaxy Corporation is on\nZerard. Let's set course\nthere from the helm."},
+    {4, 30, 99, Where::Anywhere, "Steve", "If I may, the Galaxy\nCorporation is on Zerard.\nThe helm will take us."},
+    {5, 10, 19, Where::Anywhere, "Kisala", "The Galaxy Corporation is on\nZerard. Let's set course\nthere from the helm."},
+    {5, 10, 19, Where::Anywhere, "Steve", "If I may, the Galaxy\nCorporation is on Zerard.\nThe helm will take us."},
+    {5, 20, 29, Where::Anywhere, "Kisala", "That factory is on Zerard.\nLet's set course there from\nthe helm."},
+    {5, 20, 29, Where::Anywhere, "Simon", "The factory's on Zerard! To\nthe helm, and off we go!"},
+    // 6,40: Gale in the mining town, on Vedan.
+    {6, 40, 49, Where::Anywhere, "Kisala", "We should see Gale on Vedan.\nLet's set course from the\nhelm."},
+    {6, 40, 49, Where::Anywhere, "Jupis", "That miner, Gale, is on Vedan.\nNot here. The helm. Hmph."},
     // 7,10: the tablet in Rosa's desert ruins.
     {7, 10, 99, Where::Anywhere, "Kisala", "The Great Tablet is on Rosa.\nLet's set course there from\nthe helm."},
     {7, 10, 99, Where::Away, "Zegram", "Wrong planet, kid. Back to\nthe ship. Rosa's desert waits."},
     {7, 10, 99, Where::Away, "Zegram", "Wrong planet. Back to the\nship. Rosa's desert waits."},
     {7, 10, 99, Where::Anywhere, "Jupis", "The ruins are on Rosa, not\nhere. The helm, then. Hmph."},
+    // 8: no Key Piece left on this planet.
+    {8, -1, 99, Where::Anywhere, "Kisala", "There's no Key Piece for us\nhere. Let's pick another\nplanet at the helm."},
+    {8, -1, 99, Where::Anywhere, "Zegram", "No Key Piece here. The helm,\nand on to the next ruins."},
+    {8, -1, 99, Where::Anywhere, "Lilika", "This world holds no Key Piece\nfor us now. Let the helm show\nus the next."},
     // 9,30: the puzzle and the labyrinth on Rosa.
     {9, 30, 39, Where::Anywhere, "Kisala", "The way to Eden is sealed on\nRosa. Let's head there from\nthe helm."},
     {9, 30, 39, Where::Anywhere, "Jupis", "The puzzle is on Rosa, not\nhere. The helm. Now."},
+    // 9,50 and 10,10: the Kuje Desert, on Rosa.
+    {9, 50, 99, Where::Anywhere, "Kisala", "The Kuje Desert is on Rosa.\nLet's set course there from\nthe helm."},
+    {9, 50, 99, Where::Anywhere, "Deego", "The Kuje Desert's on Rosa,\npartner. Helm first, then\nthe sand."},
+    {10, 10, 19, Where::Anywhere, "Kisala", "The Kuje Desert is on Rosa.\nLet's set course there from\nthe helm."},
+    {10, 10, 19, Where::Anywhere, "Deego", "The Kuje Desert's on Rosa,\npartner. Helm first, then\nthe sand."},
     // 10,20: the village in the Kuje Desert, on Rosa.
     {10, 20, 29, Where::Anywhere, "Kisala", "That village is out in the\nKuje Desert. Let's fly to\nRosa from the helm."},
     {10, 20, 29, Where::Anywhere, "Deego", "The Kuje village is on Rosa,\npartner. Helm first."},
@@ -170,6 +189,9 @@ constexpr Line kElsewhere[] = {
     // 13,10: Yuvan at the sanctuary's entrance.
     {13, 10, 19, Where::Anywhere, "Kisala", "Yuvan's waiting at Gulza\nSanctuary. Let's go from the\nhelm!"},
     {13, 10, 19, Where::Anywhere, "Zegram", "Yuvan's not here. The helm,\nand on to Mariglenn."},
+    // 13,20: Mother's lair, on Mariglenn.
+    {13, 20, 99, Where::Anywhere, "Kisala", "Mother's lair is on Mariglenn.\nLet's set course from the\nhelm, all together."},
+    {13, 20, 99, Where::Anywhere, "Deego", "The last fight's on Mariglenn,\npartner. The helm, when\nyou're ready."},
     // Any time: away from the ship first, then the ones said aboard too.
     {0, 0, 99, Where::Away, "Kisala", "Jaster, what we need isn't on\nthis planet. Back to the ship!"},
     {0, 0, 99, Where::Away, "Kisala", "What we need isn't on this\nplanet! Back to the ship."},
