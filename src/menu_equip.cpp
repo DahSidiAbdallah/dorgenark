@@ -234,14 +234,15 @@ constexpr HintCell kHintCells[] = {
     {0, 0, "(#)"},
     {0, kHintLine, "Select"},
     {0, kItemHintGap, "[l2]"},
-    {0, kItemHintGap + kHintLine, "Arrange"},
+    {0, kItemHintGap + kHintLine, "Sort"},
     {0, 2 * kItemHintGap, "[r2]"},
-    {0, 2 * kItemHintGap + kHintLine, "Equipment"},
+    {0, 2 * kItemHintGap + kHintLine, "Show"},
+    {0, 2 * kItemHintGap + kHintLine + 18, "Equipment"}, // the filter's word is written here
     // With the red overflow page up.
     {0, 0, "(#)"},
     {0, kHintLine, "Select"},
     {0, kItemHintGap, "[r2]"},
-    {0, kItemHintGap + kHintLine, "All to"},
+    {0, kItemHintGap + kHintLine, "All in"},
     {0, kItemHintGap + 2 * kHintLine, "Storage"},
     // With items marked.
     {0, 0, "(X)"},
@@ -270,18 +271,18 @@ constexpr int kSlotsCount = 2;
 constexpr int kAlliesFirst = 2;
 constexpr int kAlliesCount = 4;
 constexpr int kItemsFirst = 6;
-constexpr int kItemsCount = 6;
-constexpr int kFilterCell = 11;
-constexpr int kItemsOverflowFirst = 12;
+constexpr int kItemsCount = 7;
+constexpr int kFilterCell = 12;
+constexpr int kItemsOverflowFirst = 13;
 constexpr int kItemsOverflowCount = 5;
-constexpr int kItemsMarkedFirst = 17;
+constexpr int kItemsMarkedFirst = 18;
 constexpr int kItemsMarkedCount = 6;
-constexpr int kItemsMarkedOverflowFirst = 23;
-constexpr int kTacticsMemberFirst = 27;
+constexpr int kItemsMarkedOverflowFirst = 24;
+constexpr int kTacticsMemberFirst = 28;
 constexpr int kTacticsMemberCount = 2;
-constexpr int kTacticsCommandFirst = 29;
+constexpr int kTacticsCommandFirst = 30;
 constexpr int kTacticsCommandCount = 2;
-constexpr int kTacticsAbilityFirst = 31;
+constexpr int kTacticsAbilityFirst = 32;
 constexpr int kTacticsAbilityCount = 3;
 constexpr int kItemsMarkedOverflowCount = 4;
 // The hints stand in the free space left of the grid, on the screen, as extra lines
@@ -304,7 +305,7 @@ constexpr uint32_t kL2 = 0x1u;
 // The filter: what shows, by the kind of the item (its record's +2). A sprite has no colour
 // of its own, so the rest go as an empty cell's do (MenuItemGridCellSetEmpty): no size. Their
 // counts, the digits of widget 0x67, go by where they stand.
-constexpr const char *kFilterNames[] = {"All", "Equipment", "Usable", "Materials", "Other"};
+constexpr const char *kFilterNames[] = {"All", "Gear", "Usable", "Parts", "Other"};
 constexpr int kFilterCount = 5;
 constexpr uint16_t kItemCounts = 0x77u;
 constexpr uint16_t kItemMarks = 0x74u;
@@ -313,7 +314,7 @@ constexpr uint32_t kDefKind = 0x2u;
 [[maybe_unused]] constexpr uint32_t kDefName = 0xCu;
 constexpr uint32_t kDefSellPrice = 0x1Cu;
 // The price, in the free column under the hints; which plans use it, on the name's line.
-constexpr int kPriceY = 274;
+constexpr int kPriceY = 290;
 // The page's category, in the free space over the first hint.
 constexpr int kPageY = kItemHintY - 28;
 constexpr int kPlansX = 264;
@@ -1234,16 +1235,16 @@ const char *kindWord(int8_t kind)
 {
     switch (kind)
     {
-    case 4: return "Recovery";
+    case 4: return "Heals";
     case 5: case 7: return "Battle";
-    case 0: return "Weapons";
-    case 1: return "Sub-wpn";
-    case 2: return "Clothes";
-    case 3: return "Shields";
-    case 11: return "Material";
+    case 0: return "Weapon";
+    case 1: return "Sub";
+    case 2: return "Outfit";
+    case 3: return "Shield";
+    case 11: return "Parts";
     case 10: return "Relics";
     case 21: return "Foods";
-    case 12: case 13: return "Insectr";
+    case 12: case 13: return "Insect";
     default: return "Other";
     }
 }
@@ -1588,7 +1589,7 @@ void showItemHints(uint8_t *rdram)
     {
         eachStack(rdram, [&](uint32_t stack) {
             const int32_t place = stackPlace(rdram, stack);
-            if (place < first || place > last || place - first >= kBagPageSlots || count >= kItemNameLines + kItemsMarkedCount + kBagPageSlots + 3 ||
+            if (place < first || place > last || place - first >= kBagPageSlots || count >= kItemNameLines + kItemsCount + kBagPageSlots + 3 ||
                 g_newStacks.count(stackKey(rdram, stack)) == 0u)
             {
                 return;
@@ -2397,7 +2398,7 @@ void install(PS2Runtime &runtime)
         g_hintStrings[index] = guestText(runtime, kHintCells[index].text);
     }
     g_hintList = runtime.guestCalloc(kAlliesCount + 1, kTextBytes);
-    g_itemHintList = runtime.guestCalloc(kItemNameLines + kItemsMarkedCount + kBagPageSlots + 4, kTextBytes);
+    g_itemHintList = runtime.guestCalloc(kItemNameLines + kItemsCount + kBagPageSlots + 4, kTextBytes);
     g_pageText = runtime.guestCalloc(1, kDetailBytes);
     g_detailText = runtime.guestCalloc(1, kDetailBytes);
     g_priceText = runtime.guestCalloc(1, kDetailBytes);
