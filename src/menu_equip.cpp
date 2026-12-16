@@ -219,6 +219,11 @@ struct HintCell
 constexpr int16_t kHintLine = 22;
 constexpr int16_t kHintColumn = 140;
 constexpr int16_t kItemHintGap = 58;
+constexpr int16_t kSidesX = 14;
+constexpr int16_t kSideBelowY = 114;
+constexpr int16_t kStorageButtonX = -26;
+constexpr int16_t kStorageRowY = 160;
+constexpr int16_t kStorageRow = 24;
 constexpr HintCell kHintCells[] = {
     // The slots.
     {0, 0, "(#): Equip strongest"},
@@ -264,6 +269,35 @@ constexpr HintCell kHintCells[] = {
     {0, 0, "(X): Suggest On/Off"},
     {kHintColumn, 0, "(A): Description"},
     {0, kHintLine, "(O): Back"},
+    // Item Storage: L2 and R2 over and under the two sides' tabs, in place of the game's
+    // pictures of them, so they look as every other hint; then each button beside its word,
+    // under the tabs. Nothing marked:
+    {kSidesX, 0, "[l2]"},
+    {kSidesX, kSideBelowY, "[r2]"},
+    {kStorageButtonX, kStorageRowY, "(#)"},
+    {0, kStorageRowY, "Select"},
+    {kStorageButtonX, kStorageRowY + kStorageRow, "[sel]"},
+    {0, kStorageRowY + kStorageRow, "Sort"},
+    {kStorageButtonX, kStorageRowY + 2 * kStorageRow, "[r3]"},
+    {0, kStorageRowY + 2 * kStorageRow, "Equipment"}, // the filter's word is written here
+    // Marked, the bag on show.
+    {kSidesX, 0, "[l2]"},
+    {kSidesX, kSideBelowY, "[r2]"},
+    {kStorageButtonX, kStorageRowY, "(X)"},
+    {0, kStorageRowY, "Place"},
+    {kStorageButtonX, kStorageRowY + kStorageRow, "(A)"},
+    {0, kStorageRowY + kStorageRow, "Store"},
+    {kStorageButtonX, kStorageRowY + 2 * kStorageRow, "(O)"},
+    {0, kStorageRowY + 2 * kStorageRow, "Clear"},
+    // Marked, the storage on show.
+    {kSidesX, 0, "[l2]"},
+    {kSidesX, kSideBelowY, "[r2]"},
+    {kStorageButtonX, kStorageRowY, "(X)"},
+    {0, kStorageRowY, "Place"},
+    {kStorageButtonX, kStorageRowY + kStorageRow, "(A)"},
+    {0, kStorageRowY + kStorageRow, "Take"},
+    {kStorageButtonX, kStorageRowY + 2 * kStorageRow, "(O)"},
+    {0, kStorageRowY + 2 * kStorageRow, "Clear"},
 };
 constexpr int kHintCellCount = static_cast<int>(std::size(kHintCells));
 constexpr int kSlotsFirst = 0;
@@ -285,9 +319,28 @@ constexpr int kTacticsCommandCount = 2;
 constexpr int kTacticsAbilityFirst = 32;
 constexpr int kTacticsAbilityCount = 3;
 constexpr int kItemsMarkedOverflowCount = 4;
+constexpr int kStorageHints = 35;
+constexpr int kStorageFilterCell = 42;
+constexpr int kStorageMarkedBag = 43;
+constexpr int kStorageMarkedStorage = 51;
+constexpr int kStorageHintCount = 8;
+constexpr int kStorageSideCount = 2;
+constexpr int kMostItemHints = 8;
+static_assert(kHintCellCount == kStorageMarkedStorage + kStorageHintCount);
 // The hints stand in the free space left of the grid, on the screen, as extra lines
 // of the selected item's name: the Items screen draws that, and not the hint widget.
 constexpr uint16_t kItemNameWidget = 0x1AAu;
+// Item Storage: the states of the transporter's menu (normal.bin's table: 0x20 the grid,
+// 0x25 a message, 0x37 an item in hand), its widgets, and what draws its page again.
+constexpr uint32_t kStorageGridState = 0x0037FB00u;
+constexpr uint32_t kStorageStates = 0x0048470Cu;
+constexpr uint32_t kStorageStateClose = 0x21u;
+constexpr uint32_t kStorageStateNotice = 0x25u;
+constexpr uint32_t kStorageStateInHand = 0x37u;
+constexpr uint16_t kStorageNoticeWidget = 0x764Eu;
+constexpr uint32_t kShowItemCounts = 0x002A32D0u; // a0 the grid, a1 and a2 its widgets
+constexpr uint32_t kModeStorage = 1u;
+constexpr uint32_t kR3 = 0x400u;
 constexpr int kItemHintX = 54;
 constexpr int kItemHintY = 100;
 constexpr int kItemNameLines = 4;
@@ -347,6 +400,8 @@ constexpr uint32_t kTacticsMemberState = 0x003552F0u;
 constexpr uint32_t kTacticsCommandState = 0x003546E0u;
 constexpr uint32_t kTacticsAbilityState = 0x00353E30u;
 constexpr uint32_t kTextBytes = 0x10u;
+constexpr uint32_t kTextStyle = 0x00020000u; // as the name's own line
+constexpr uint32_t kTextColour = 0xFF303030u;
 constexpr uint32_t kSpriteBytes = 0x20u;
 constexpr float kHintXSlots = 332.0f;
 // Well inside the screen: a line reaching its right edge costs the scene its depth buffer.
@@ -393,6 +448,7 @@ PS2Runtime::RecompiledFunction g_visibleById = nullptr;
 PS2Runtime::RecompiledFunction g_visible = nullptr;
 PS2Runtime::RecompiledFunction g_fadeSequence = nullptr;
 PS2Runtime::RecompiledFunction g_itemGrid = nullptr;
+PS2Runtime::RecompiledFunction g_storageGrid = nullptr;
 
 std::atomic<bool> g_quick{true};
 std::atomic<bool> g_fast{true};
@@ -418,6 +474,25 @@ enum class ItemStep
     Noticed,
 };
 ItemStep g_itemStep = ItemStep::Idle;
+// The two screens with the bag's grid: the main menu's Items, and the transporter's Item
+// Storage, which shows the bag or the storage with widgets and lists of its own.
+struct ItemScreen
+{
+    uint32_t layout, grids, grid; // where the game keeps each
+    uint32_t gridState;
+    uint16_t gridTag, name, icons, marks, counts;
+    int pageY;
+    bool storage;
+};
+constexpr ItemScreen kItemsScreen{kMenuLayout, kMenuGrids, kMenuItemGrid, kStateItemGrid, kItemGridTag,
+                                  kItemNameWidget, kItemIcons, kItemMarks, kItemCounts, kPageY, false};
+constexpr ItemScreen kStorageScreen{0x00484710u, 0x00484720u, 0x00484740u, 0x20u, 0xBu,
+                                    0x762Eu, 0x7602u, 0x7600u, 0x7603u, 64, true};
+const ItemScreen *g_screen = &kItemsScreen;
+// Item Storage's message: the window's own text, put back as it closes.
+bool g_storageNotice = false;
+bool g_storageNoticeNext = false;
+uint32_t g_storageNoticeText = 0u;
 std::vector<uint32_t> g_marks;
 std::vector<uint32_t> g_job;
 size_t g_jobIndex = 0u;
@@ -451,6 +526,9 @@ std::set<uint64_t> g_newStacks;
 PS2Runtime::RecompiledFunction g_saveSetLastSlot = nullptr;
 // The name's list with the hints added, and its own, while they show.
 uint32_t g_itemHintList = 0u;
+// The buttons' own list, on the icons, which are up whatever the cursor is on: the name is
+// hidden over an empty cell, just where marked items are often put.
+uint32_t g_itemButtonList = 0u;
 uint32_t g_itemNameTexts = 0u;
 uint32_t g_itemNameWidget = 0u;
 uint32_t g_savedItemRa = 0u;
@@ -524,9 +602,9 @@ bool inMainMenu(const uint8_t *rdram)
     return readU32(rdram, kGameMode) == kModeMainMenu;
 }
 
-uint32_t findWidget(const uint8_t *rdram, uint16_t id)
+uint32_t findWidgetIn(const uint8_t *rdram, uint32_t layout, uint16_t id)
 {
-    uint32_t node = readU32(rdram, readU32(rdram, kMenuLayout));
+    uint32_t node = readU32(rdram, readU32(rdram, layout));
     for (int guard = 0; node != 0u && guard < 4096; ++guard)
     {
         const uint32_t widget = readU32(rdram, node);
@@ -544,11 +622,22 @@ uint32_t findWidget(const uint8_t *rdram, uint16_t id)
     return 0u;
 }
 
+uint32_t findWidget(const uint8_t *rdram, uint16_t id)
+{
+    return findWidgetIn(rdram, kMenuLayout, id);
+}
+
+// On the screen with the bag's grid that is up.
+uint32_t findItemWidget(const uint8_t *rdram, uint16_t id)
+{
+    return findWidgetIn(rdram, g_screen->layout, id);
+}
+
 // As UiEntryListFindByTag: entries of 0x20 bytes, each starting with a pointer to
 // something whose first halfword is the tag.
-uint32_t findEntry(const uint8_t *rdram, uint16_t tag)
+uint32_t findEntryIn(const uint8_t *rdram, uint32_t grids, uint16_t tag)
 {
-    uint32_t entry = readU32(rdram, readU32(rdram, kMenuGrids) + 4u);
+    uint32_t entry = readU32(rdram, readU32(rdram, grids) + 4u);
     for (int guard = 0; entry != 0u && guard < 256; ++guard, entry += 0x20u)
     {
         const uint32_t pointer = readU32(rdram, entry);
@@ -563,6 +652,11 @@ uint32_t findEntry(const uint8_t *rdram, uint16_t tag)
         }
     }
     return 0u;
+}
+
+uint32_t findEntry(const uint8_t *rdram, uint16_t tag)
+{
+    return findEntryIn(rdram, kMenuGrids, tag);
 }
 
 // How strong an item is, as the screens compare it: a weapon's power (its data's
@@ -650,6 +744,7 @@ void sortCandidates(uint8_t *rdram)
 
 void setHint(uint8_t *rdram, bool show);
 void hideItemHints(uint8_t *rdram);
+void showStorageSides(uint8_t *rdram);
 bool shownPlaces(const uint8_t *rdram, int32_t &first, int32_t &last, bool &overflow);
 int16_t stackPlace(const uint8_t *rdram, uint32_t stack);
 template <typename Visit>
@@ -743,7 +838,7 @@ void setState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_tacticsHint = false;
         setHint(rdram, false);
     }
-    if (g_itemHint && state != kStateItemGrid)
+    if (g_itemHint && state != g_screen->gridState)
     {
         g_itemHint = false;
         const int filterWas = g_filter;
@@ -752,7 +847,27 @@ void setState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_filter = filterWas;
         g_detailDef = 0xFFFFFFFFu;
         hideItemHints(rdram);
+        if (g_screen->storage)
+        {
+            showStorageSides(rdram);
+        }
         clearItemMarks(rdram);
+    }
+    // Item Storage's message closes to the game's "item in hand" state: there is none, so back
+    // to the grid.
+    if (g_storageNotice && state != kStorageStateNotice)
+    {
+        g_storageNotice = false;
+        const uint32_t notice = findWidgetIn(rdram, kStorageScreen.layout, kStorageNoticeWidget);
+        const uint32_t texts = notice != 0u ? readU32(rdram, notice + kWidgetTexts) : 0u;
+        if (texts != 0u)
+        {
+            write<uint32_t>(rdram, texts + kTextString, g_storageNoticeText);
+        }
+        if (state == kStorageStateInHand)
+        {
+            setReg(ctx, 5, kStorageScreen.gridState);
+        }
     }
     if ((ra == kFromSlotToChoice && state == kStateChoiceOpen) || (ra == kFromSlotBack && state == kStateSlotsClose))
     {
@@ -1110,7 +1225,7 @@ bool filterShows(int kind)
 
 void applyFilter(uint8_t *rdram)
 {
-    const uint32_t widget = findWidget(rdram, kItemIcons);
+    const uint32_t widget = findItemWidget(rdram, g_screen->icons);
     const uint32_t sprites = widget != 0u ? readU32(rdram, widget + kWidgetSprites) : 0u;
     int32_t first = 0, last = -1;
     bool overflow = false;
@@ -1148,7 +1263,7 @@ void applyFilter(uint8_t *rdram)
         }
         keptFirst = first;
     }
-    const uint32_t markWidget = findWidget(rdram, kItemMarks);
+    const uint32_t markWidget = findItemWidget(rdram, g_screen->marks);
     const uint32_t marks = markWidget != 0u ? readU32(rdram, markWidget + kWidgetSprites) : 0u;
     const auto sizes = [&](uint32_t sprite, int16_t (&out)[4]) {
         read(rdram, sprite + 4u, out[0]);
@@ -1207,7 +1322,7 @@ void applyFilter(uint8_t *rdram)
         std::memset(sized, 0, sizeof(sized));
         savedFirst = first;
     }
-    const uint32_t countWidget = findWidget(rdram, kItemCounts);
+    const uint32_t countWidget = findItemWidget(rdram, g_screen->counts);
     const uint32_t counts = countWidget != 0u ? readU32(rdram, countWidget + kWidgetSubItems) : 0u;
     for (int cell = 0; counts != 0u && cell < kBagPageSlots; ++cell)
     {
@@ -1297,7 +1412,7 @@ void writeDetail(uint8_t *rdram)
 {
     int32_t first = 0, last = -1;
     bool overflow = false;
-    const uint32_t entry = findEntry(rdram, kItemGridTag);
+    const uint32_t entry = findEntryIn(rdram, g_screen->grids, g_screen->gridTag);
     int16_t column = 0, row = 0;
     read(rdram, entry + 0x14u, column);
     read(rdram, entry + 0x16u, row);
@@ -1480,15 +1595,94 @@ void hideItemHints(uint8_t *rdram)
     if (g_itemNameWidget != 0u && g_itemNameTexts != 0u &&
         readU32(rdram, g_itemNameWidget + kWidgetTexts) == g_itemHintList)
     {
+        // With the lines as the game has them now: it wrote them in ours meanwhile.
+        for (uint32_t line = 0u; line < static_cast<uint32_t>(kItemNameLines); ++line)
+        {
+            int16_t x = -1;
+            uint8_t entry[kTextBytes] = {};
+            read(rdram, g_itemNameTexts + line * kTextBytes, x);
+            if (x == -1 || !read(rdram, g_itemHintList + line * kTextBytes, entry))
+            {
+                break;
+            }
+            std::memcpy(rdram + ((g_itemNameTexts + line * kTextBytes) & 0x1FFFFFFFu), entry, sizeof(entry));
+        }
         write<uint32_t>(rdram, g_itemNameWidget + kWidgetTexts, g_itemNameTexts);
     }
     g_itemNameWidget = 0u;
     g_itemNameTexts = 0u;
+    const uint32_t icons = findItemWidget(rdram, g_screen->icons);
+    if (icons != 0u && readU32(rdram, icons + kWidgetTexts) == g_itemButtonList)
+    {
+        write<uint32_t>(rdram, icons + kWidgetTexts, 0u);
+    }
+}
+
+// Where a widget is on the screen, through its parents.
+void widgetAt(const uint8_t *rdram, uint32_t widget, float &atX, float &atY)
+{
+    atX = atY = 0.0f;
+    for (int guard = 0; widget != 0u && guard < 16; ++guard)
+    {
+        float x = 0.0f, y = 0.0f;
+        uint16_t parent = 0u;
+        read(rdram, widget + kWidgetX, x);
+        read(rdram, widget + kWidgetY, y);
+        read(rdram, widget + kWidgetParent, parent);
+        atX += x;
+        atY += y;
+        widget = parent != 0u ? findItemWidget(rdram, parent) : 0u;
+    }
+}
+
+// The hints from g_hintFirst on, and with page the page's category.
+void showItemButtons(uint8_t *rdram, bool page)
+{
+    const uint32_t icons = findItemWidget(rdram, g_screen->icons);
+    if (icons == 0u || g_itemButtonList == 0u)
+    {
+        return;
+    }
+    const uint32_t texts = readU32(rdram, icons + kWidgetTexts);
+    if (texts != 0u && texts != g_itemButtonList)
+    {
+        return;
+    }
+    float atX = 0.0f, atY = 0.0f;
+    widgetAt(rdram, icons, atX, atY);
+    int count = 0;
+    const auto add = [&](int x, int y, uint32_t text, uint32_t colour) {
+        const uint32_t entry = g_itemButtonList + static_cast<uint32_t>(count++) * kTextBytes;
+        write<int16_t>(rdram, entry, static_cast<int16_t>(x - static_cast<int>(atX)));
+        write<int16_t>(rdram, entry + 2u, static_cast<int16_t>(y - static_cast<int>(atY)));
+        write<uint32_t>(rdram, entry + kTextString, text);
+        write<uint32_t>(rdram, entry + 8u, kTextStyle);
+        write<uint32_t>(rdram, entry + 0xCu, colour);
+    };
+    for (int index = g_hintFirst; index < g_hintFirst + g_hintCount; ++index)
+    {
+        add(kItemHintX + kHintCells[index].x, kItemHintY + kHintCells[index].y, g_hintStrings[index], kTextColour);
+    }
+    if (page && g_pageText != 0u)
+    {
+        add(kItemHintX, g_screen->pageY, g_pageText, kDetailColour);
+    }
+    write<int16_t>(rdram, g_itemButtonList + static_cast<uint32_t>(count) * kTextBytes, -1);
+    write<uint32_t>(rdram, icons + kWidgetTexts, g_itemButtonList);
 }
 
 void showItemHints(uint8_t *rdram)
 {
-    const uint32_t widget = findWidget(rdram, kItemNameWidget);
+    // The filter's word, and the items it dims.
+    std::snprintf(reinterpret_cast<char *>(rdram + (g_hintStrings[kFilterCell] & 0x1FFFFFFFu)), 10u, "%s", kFilterNames[g_filter]);
+    std::snprintf(reinterpret_cast<char *>(rdram + (g_hintStrings[kStorageFilterCell] & 0x1FFFFFFFu)), 10u, "%s", g_filter == 0 ? "Show" : kFilterNames[g_filter]);
+    applyFilter(rdram);
+    if (g_pageText != 0u)
+    {
+        writePage(rdram);
+    }
+    showItemButtons(rdram, true);
+    const uint32_t widget = findItemWidget(rdram, g_screen->name);
     if (widget == 0u || g_itemHintList == 0u)
     {
         return;
@@ -1528,38 +1722,11 @@ void showItemHints(uint8_t *rdram)
                     static_cast<size_t>(lines) * kTextBytes);
         write<uint32_t>(rdram, widget + kWidgetTexts, g_itemHintList);
     }
-    // Where the widget is on the screen, through its parents.
     float atX = 0.0f, atY = 0.0f;
-    uint32_t walk = widget;
-    for (int guard = 0; walk != 0u && guard < 16; ++guard)
-    {
-        float x = 0.0f, y = 0.0f;
-        uint16_t parent = 0u;
-        read(rdram, walk + kWidgetX, x);
-        read(rdram, walk + kWidgetY, y);
-        read(rdram, walk + kWidgetParent, parent);
-        atX += x;
-        atY += y;
-        walk = parent != 0u ? findWidget(rdram, parent) : 0u;
-    }
+    widgetAt(rdram, widget, atX, atY);
     uint8_t entry[kTextBytes] = {};
     read(rdram, g_itemNameTexts, entry);
-    for (int index = 0; index < g_hintCount; ++index)
-    {
-        const HintCell &cell = kHintCells[g_hintFirst + index];
-        const int16_t x = static_cast<int16_t>(kItemHintX + cell.x - static_cast<int>(atX));
-        const int16_t y = static_cast<int16_t>(kItemHintY + cell.y - static_cast<int>(atY));
-        const uint32_t string = g_hintStrings[g_hintFirst + index];
-        std::memcpy(entry, &x, sizeof(x));
-        std::memcpy(entry + 2, &y, sizeof(y));
-        std::memcpy(entry + kTextString, &string, sizeof(string));
-        std::memcpy(rdram + ((g_itemHintList + static_cast<uint32_t>(lines + index) * kTextBytes) & 0x1FFFFFFFu), entry,
-                    sizeof(entry));
-    }
-    // The filter's word, and the items it dims.
-    std::snprintf(reinterpret_cast<char *>(rdram + (g_hintStrings[kFilterCell] & 0x1FFFFFFFu)), 10u, "%s", kFilterNames[g_filter]);
-    applyFilter(rdram);
-    int count = lines + g_hintCount;
+    int count = lines;
     // The selected item's details.
     if (g_detailText != 0u && g_priceText != 0u)
     {
@@ -1568,10 +1735,13 @@ void showItemHints(uint8_t *rdram)
         {
             int x, y;
             uint32_t text;
-        } lines2[] = {{kItemHintX, kPriceY, g_priceText}, {kPlansX, kPlansY, g_detailText}, {kItemHintX, kPageY, g_pageText}};
-        writePage(rdram);
+        } lines2[] = {{kPlansX, kPlansY, g_detailText}, {kItemHintX, kPriceY, g_priceText}};
         for (const auto &line : lines2)
         {
+            if (g_screen->storage && line.text == g_priceText)
+            {
+                continue; // the buttons stand there
+            }
             const int16_t x = static_cast<int16_t>(line.x - static_cast<int>(atX));
             const int16_t y = static_cast<int16_t>(line.y - static_cast<int>(atY));
             std::memcpy(entry, &x, sizeof(x));
@@ -1585,11 +1755,11 @@ void showItemHints(uint8_t *rdram)
     // What's new on this page.
     int32_t first = 0, last = -1;
     bool overflow = false;
-    if (g_newWord != 0u && shownPlaces(rdram, first, last, overflow))
+    if (g_newWord != 0u && !g_screen->storage && shownPlaces(rdram, first, last, overflow))
     {
         eachStack(rdram, [&](uint32_t stack) {
             const int32_t place = stackPlace(rdram, stack);
-            if (place < first || place > last || place - first >= kBagPageSlots || count >= kItemNameLines + kItemsCount + kBagPageSlots + 3 ||
+            if (place < first || place > last || place - first >= kBagPageSlots || count >= kItemNameLines + kMostItemHints + kBagPageSlots + 3 ||
                 g_newStacks.count(stackKey(rdram, stack)) == 0u)
             {
                 return;
@@ -1966,7 +2136,7 @@ int16_t stackPlace(const uint8_t *rdram, uint32_t stack)
 // The first and last places of the grid on show; false for what isn't bag or overflow.
 bool shownPlaces(const uint8_t *rdram, int32_t &first, int32_t &last, bool &overflow)
 {
-    const uint32_t grid = readU32(rdram, kMenuItemGrid);
+    const uint32_t grid = readU32(rdram, g_screen->grid);
     const uint32_t mode = readU32(rdram, grid + kGridMode);
     int8_t tab = 0;
     read(rdram, grid + kGridTab, tab);
@@ -1976,6 +2146,12 @@ bool shownPlaces(const uint8_t *rdram, int32_t &first, int32_t &last, bool &over
         first = readS32(rdram, kOverflowFirst);
         last = readS32(rdram, kOverflowLast);
         return true;
+    }
+    if (g_screen->storage && mode == kModeStorage)
+    {
+        first = readS32(rdram, kStorageFirst) + tab * kBagPageSlots;
+        last = first + kBagPageSlots - 1;
+        return first <= readS32(rdram, kStorageLast);
     }
     if (mode != kModeBag)
     {
@@ -1988,7 +2164,7 @@ bool shownPlaces(const uint8_t *rdram, int32_t &first, int32_t &last, bool &over
 
 void setCellY(uint8_t *rdram, int cell, int offset)
 {
-    const uint32_t widget = findWidget(rdram, kItemIcons);
+    const uint32_t widget = findItemWidget(rdram, g_screen->icons);
     const uint32_t sprites = widget != 0u ? readU32(rdram, widget + kWidgetSprites) : 0u;
     if (sprites != 0u && cell >= 0 && cell < kBagPageSlots)
     {
@@ -2192,6 +2368,173 @@ void startJob(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, std::vecto
     nextMove(rdram, ctx, runtime);
 }
 
+// The screen that is up. Each starts with everything shown and nothing marked.
+void useScreen(const ItemScreen &screen)
+{
+    if (g_screen != &screen)
+    {
+        g_screen = &screen;
+        g_filter = 0;
+        g_marks.clear();
+        g_detailDef = 0xFFFFFFFFu;
+    }
+}
+
+// Item Storage's L2 and R2 alone: they stay up under the game's own windows, and with the
+// option off, as its pictures of them did.
+void showStorageSides(uint8_t *rdram)
+{
+    g_hintFirst = kStorageHints;
+    g_hintCount = kStorageSideCount;
+    showItemButtons(rdram, false);
+}
+
+// ---- The transporter's Item Storage: the same, on its two sides ----
+//
+// Square marks, on either side and across the pages; with some marked, Cross puts them where
+// the cursor is, on the side on show, Triangle sends them to the other side (one already there
+// stays), and Circle lets them go. R3 turns the filter. Select stays the game's own Arrange,
+// and L2 and R2 its change of side. The moves are the Items screen's (nextPlace, InvMoveItem),
+// made at once, then the message window says how many.
+void moveMarked(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool toStorage, int32_t from)
+{
+    const int32_t first = readS32(rdram, toStorage ? kStorageFirst : kBagFirst);
+    const int32_t last = readS32(rdram, toStorage ? kStorageLast : kBagLast);
+    const bool across = from < 0;
+    const std::vector<uint32_t> stacks = g_marks;
+    if (across && std::all_of(stacks.begin(), stacks.end(), [&](uint32_t stack) {
+            const int32_t at = stackPlace(rdram, stack);
+            return at >= first && at <= last;
+        }))
+    {
+        return; // all there already: they stay marked, for Cross
+    }
+    clearMarks(rdram);
+    int moved = 0, failed = 0;
+    for (const uint32_t stack : stacks)
+    {
+        const int32_t at = stackPlace(rdram, stack);
+        if (across && at >= first && at <= last)
+        {
+            continue;
+        }
+        const int32_t place = nextPlace(rdram, ctx, runtime, stack, first, last, across ? first : from, !toStorage);
+        const bool done = place >= 0 && rg::callGame(rdram, ctx, runtime, kInvMoveItem,
+                                                     {readU32(rdram, kGameData + kGameDataParty), stack,
+                                                      static_cast<uint32_t>(place), 0xFFFFFFFFu, 0u, 0u, 0u, 0u}) != 0u;
+        ++(done ? moved : failed);
+    }
+    rg::callGame(rdram, ctx, runtime, kShowItemCounts, {readU32(rdram, g_screen->grid), 0x754Au, 0x7549u});
+    char words[kItemNoticeBytes] = {};
+    const int length = std::snprintf(words, sizeof(words), "Moved %d %s to %s.", moved, moved == 1 ? "item" : "items",
+                                     toStorage ? "storage" : "your bag");
+    if (failed > 0 && length > 0 && length < static_cast<int>(sizeof(words)))
+    {
+        std::snprintf(words + length, sizeof(words) - static_cast<size_t>(length), "\n%d couldn't be moved.", failed);
+    }
+    std::memcpy(rdram + (g_itemNotice & 0x1FFFFFFFu), words, sizeof(words));
+    // The grid's state from its start draws the page again; then the message.
+    g_storageNoticeNext = true;
+    rg::callGame(rdram, ctx, runtime, kStateMachineSetState, {readU32(rdram, kStorageStates), g_screen->gridState, 0u});
+}
+
+void showStorageNotice(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t notice = findItemWidget(rdram, kStorageNoticeWidget);
+    const uint32_t texts = notice != 0u ? readU32(rdram, notice + kWidgetTexts) : 0u;
+    if (texts == 0u)
+    {
+        return;
+    }
+    g_storageNoticeText = readU32(rdram, texts + kTextString);
+    write<uint32_t>(rdram, texts + kTextString, g_itemNotice);
+    g_storageNotice = true;
+    rg::callGame(rdram, ctx, runtime, kStateMachineSetState, {readU32(rdram, kStorageStates), kStorageStateNotice, 0u});
+}
+
+// a0 the state machine, a1 whether the state has just begun.
+void storageGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    hideHeldButtons(rdram);
+    useScreen(kStorageScreen);
+    int32_t first = 0, last = -1;
+    bool overflow = false;
+    if (!g_quickItems.load(std::memory_order_relaxed) || g_itemNotice == 0u || !shownPlaces(rdram, first, last, overflow))
+    {
+        showStorageSides(rdram);
+        g_storageGrid(rdram, ctx, runtime);
+        return;
+    }
+    const bool stored = first >= readS32(rdram, kStorageFirst) && first <= readS32(rdram, kStorageLast);
+    g_hintFirst = g_marks.empty() ? kStorageHints : stored ? kStorageMarkedStorage : kStorageMarkedBag;
+    g_hintCount = kStorageHintCount;
+    showItemHints(rdram);
+    g_itemHint = true;
+    bobMarks(rdram);
+    if (getRegU32(ctx, 5) == 0u && g_storageNoticeNext)
+    {
+        g_storageNoticeNext = false;
+        showStorageNotice(rdram, ctx, runtime);
+        setReturnS32(ctx, 1);
+        ctx->pc = getRegU32(ctx, 31);
+        return;
+    }
+    if (getRegU32(ctx, 5) == 0u)
+    {
+        const uint32_t entry = findEntryIn(rdram, g_screen->grids, g_screen->gridTag);
+        int16_t column = 0, row = 0;
+        read(rdram, entry + 0x14u, column);
+        read(rdram, entry + 0x16u, row);
+        const int32_t cursor = first + row * 8 + column;
+        if (pressed(rdram, kSquare))
+        {
+            stripButtons(rdram, kSquare);
+            uint32_t found = 0u;
+            eachStack(rdram, [&](uint32_t stack) {
+                if (stackPlace(rdram, stack) == cursor)
+                {
+                    found = stack;
+                }
+            });
+            const auto at = std::find(g_marks.begin(), g_marks.end(), found);
+            if (at != g_marks.end())
+            {
+                setCellY(rdram, cursor - first, 0);
+                g_marks.erase(at);
+            }
+            else if (found != 0u)
+            {
+                g_marks.push_back(found);
+            }
+            if (found != 0u)
+            {
+                rg::callGame(rdram, ctx, runtime, kPlayMenuSe, {kSoundSelect});
+            }
+        }
+        else if (pressed(rdram, kR3))
+        {
+            stripButtons(rdram, kR3);
+            g_filter = (g_filter + 1) % kFilterCount;
+            rg::callGame(rdram, ctx, runtime, kPlayMenuSe, {kSoundSelect});
+        }
+        else if (!g_marks.empty() && pressed(rdram, kCircle))
+        {
+            stripButtons(rdram, kCircle);
+            clearMarks(rdram);
+        }
+        else if (!g_marks.empty() && pressed(rdram, kCross | kTriangle))
+        {
+            const bool here = pressed(rdram, kCross);
+            stripButtons(rdram, here ? kCross : kTriangle);
+            moveMarked(rdram, ctx, runtime, here == stored, here ? cursor : -1);
+            setReturnS32(ctx, 1);
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+    }
+    g_storageGrid(rdram, ctx, runtime);
+}
+
 // a0 the state machine, a1 whether the state has just begun.
 void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -2258,6 +2601,7 @@ void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     int16_t baiting = 0;
     read(rdram, kItemCombining, combining);
     read(rdram, kItemBaiting, baiting);
+    useScreen(kItemsScreen);
     int32_t first = 0, last = -1;
     bool overflow = false;
     if (!g_quickItems.load(std::memory_order_relaxed) || combining != 0u || baiting != 0 || !inMainMenu(rdram) ||
@@ -2398,7 +2742,8 @@ void install(PS2Runtime &runtime)
         g_hintStrings[index] = guestText(runtime, kHintCells[index].text);
     }
     g_hintList = runtime.guestCalloc(kAlliesCount + 1, kTextBytes);
-    g_itemHintList = runtime.guestCalloc(kItemNameLines + kItemsCount + kBagPageSlots + 4, kTextBytes);
+    g_itemButtonList = runtime.guestCalloc(kMostItemHints + 2, kTextBytes);
+    g_itemHintList = runtime.guestCalloc(kItemNameLines + kMostItemHints + kBagPageSlots + 4, kTextBytes);
     g_pageText = runtime.guestCalloc(1, kDetailBytes);
     g_detailText = runtime.guestCalloc(1, kDetailBytes);
     g_priceText = runtime.guestCalloc(1, kDetailBytes);
@@ -2436,6 +2781,7 @@ void install(PS2Runtime &runtime)
         !rg::timing::hookFunction(runtime, kSetWidgetVisible, &visible, g_visible) ||
         !rg::timing::hookFunction(runtime, kFadeSequenceStep, &fadeSequence, g_fadeSequence) ||
         !rg::timing::hookFunction(runtime, kItemGridState, &itemGrid, g_itemGrid) ||
+        !rg::timing::hookFunction(runtime, kStorageGridState, &storageGrid, g_storageGrid) ||
         !rg::timing::hookFunction(runtime, kSaveSetLastSlot, &saveSetLastSlot, g_saveSetLastSlot) ||
         !rg::timing::hookFunction(runtime, kTacticsMemberState, &tacticsMember, g_tacticsMember) ||
         !rg::timing::hookFunction(runtime, kTacticsCommandState, &tacticsCommand, g_tacticsCommand) ||

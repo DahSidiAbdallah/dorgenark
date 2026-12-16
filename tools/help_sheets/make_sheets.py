@@ -147,6 +147,9 @@ SHEETS = [
         ('In Items, mark several|at once with {S}!',
          '{X} puts them where the cursor is;|{R2} sends them to the Item Storage.',
          ('hb0131', (72, 97, 440, 250))),
+        ('Mark several in a transporter\'s|Item Storage too, with {S}!',
+         '{T} moves them between your bag and the|storage; {X} puts them where you point.',
+         ('hb0131', (72, 97, 440, 250))),
         ("Press {T} on Toady's screen|to open the Almanac!",
          'It shows every weapon you can make.|{X} on one picks its two weapons for you.',
          ('hb0120', (78, 99, 186, 222))),  # Weapon Synthesis (1): Toady

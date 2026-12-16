@@ -115,7 +115,8 @@ namespace
 // loaded there; issue #103). So:
 //   0x00020000..0x00070000  the transporters' autosave's heap (transporter_save.cpp)
 //   0x00070000..0x00076000  a talk's wall test (companion_talk.cpp)
-//   0x00080000..0x000CF000  runtime heap (EE kernel space, unused here)
+//   0x00082000..0x00082028  the game's own alarm patch, copied there as it starts
+//   0x00082040..0x000CF000  runtime heap (EE kernel space, unused here)
 //   0x000CF000..0x00100000  runtime pools (kRpcPacketPoolBase and the rest)
 //   0x00528200..0x01F80000  game heap (EndOfHeap returns the end)
 //   0x01F80000..0x01FD0000  runtime callback stacks (20 of them)
@@ -131,7 +132,10 @@ namespace
 // with "EE invocation stack space exhausted" instead.
 constexpr uint32_t kMainStackBottom = 0x01FD0000u;
 constexpr uint32_t kGuestHeapEnd = 0x01F80000u;
-constexpr uint32_t kRuntimeHeapBase = 0x00080000u;
+// Not from 0x80000: at its start the game copies a kernel patch of its own to 0x80082000
+// (InitAlarm, 0x120E68: 0x28 bytes), over whatever had been given that memory (three of the
+// Items screen's hints went blank so, 2026-12-16).
+constexpr uint32_t kRuntimeHeapBase = 0x00082040u;
 constexpr uint32_t kRuntimeHeapEnd = 0x000CF000u; // the runtime pools sit above it (patch 0045)
 
 bool configureMemory(PS2Runtime &runtime)

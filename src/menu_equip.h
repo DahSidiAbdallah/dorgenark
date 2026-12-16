@@ -23,7 +23,8 @@ class PS2Runtime;
 //
 // "Item Selection": on the Items screen, Square marks items across the pages, Cross
 // puts the marked ones where the cursor is, and R2 sends them, or with none marked on
-// the overflow's page all of it, to the transporter's storage.
+// the overflow's page all of it, to the transporter's storage. The transporter's Item
+// Storage has the same, with Triangle to send them to its other side.
 //
 // "Faster Menus": in the main menu, fades and slides run at twice the speed.
 namespace rg::menuequip

@@ -168,10 +168,11 @@ constexpr Known kKnown[] = {
     {0x7B29A044332F48BAull, kPausePalette, 22, 22, Fit::Whole, 3},
     // The battle menu's "Triangle Help" plate.
     {0xBF3ED7673A16D010ull, kPausePalette, 102, 30, Fit::Over, 3, 4, 3, 22},
-    // The item pages' tabs: Item Storage's L2 and R2, and the L1 and R1 (an arrow under
+    // The item pages' tabs: Item Storage's L2 and R2 (cleared: menu_equip.cpp writes them there
+    // as the other hints are), and the L1 and R1 (an arrow under
     // each) of the page that asks for an item. From build/prompt-samples, 2026-11-11.
-    {0xA9B05AE3D88ABB4Full, kMenuTabPalette, 32, 20, Fit::Whole, 6},
-    {0x5D0F9F105A73C16Full, kMenuTabPalette, 32, 20, Fit::Whole, 7},
+    {0xA9B05AE3D88ABB4Full, kMenuTabPalette, 32, 20, Fit::Blank, 6},
+    {0x5D0F9F105A73C16Full, kMenuTabPalette, 32, 20, Fit::Blank, 7},
     {0x4EBE2397D7BFD525ull, kItemAskPalette, 32, 28, Fit::Top, 4, 0, 0, 20},
     {0x0285CD2C546B21A2ull, kItemAskPalette, 32, 28, Fit::Top, 5, 0, 0, 20},
 };
