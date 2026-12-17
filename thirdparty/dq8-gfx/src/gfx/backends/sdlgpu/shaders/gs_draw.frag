@@ -73,6 +73,7 @@ const uint FLAG_ROUNDED_ALPHA = 1u << 9u;
 const uint FLAG_ANISO = 1u << 10u;
 const uint FLAG_MAP_RELIEF = 1u << 11u;
 const uint FLAG_MAP_PANEL = 1u << 12u;
+const uint FLAG_WHOLE_STEPS = 1u << 13u;
 
 const uint WRAP_REPEAT = 0u;
 const uint WRAP_CLAMP = 1u;
@@ -328,6 +329,9 @@ vec4 applyTextureFunction(vec4 texel, vec4 vertexColor) {
         result.a = useTextureAlpha ? texel.a : vertexColor.a;
     } else {
         result.rgb = texel.rgb * vertexColor.rgb * TFX_SCALE;
+        // Ct * Cv >> 7 as it is, for a target drawn over itself many times.
+        if ((params.control.x & FLAG_WHOLE_STEPS) != 0u)
+            result.rgb = floor(round(texel.rgb * 255.0) * round(vertexColor.rgb * 255.0) / 128.0) / 255.0;
         // The alpha on integers as the GS has it, At * Av >> 7: rounded, a
         // faint texel under a faint vertex alpha came out 1 instead of 0 and
         // passed an alpha test of A >= 1, writing depth where nothing shows
@@ -349,8 +353,13 @@ bool alphaTestPasses(float alpha) {
     if ((params.control.x & FLAG_ATE) == 0u)
         return true;
 
-    // Compared as the GS does, on 0..255 integers.
-    const int value = int(round(alpha * 255.0));
+    // Compared as the GS does, on 0..255 integers. Its texture function cuts
+    // the fraction off (Ct * Cv >> 7), so a texel of 127 under a vertex
+    // alpha of 1 is 0 and fails "at least 1": rounded up, a transporter's
+    // beam wrote its depth and hid the railing behind it (Rogue Galaxy:
+    // changed). 1/512 covers the float's error and is under the product's
+    // step, 1/128.
+    const int value = int(floor(alpha * 255.0 + 1.0 / 512.0));
     const int reference = int(round(params.fog.w * 255.0));
     switch (params.control.y) {
     case ATST_NEVER: return false;
