@@ -1,5 +1,7 @@
 ﻿#include "menu_equip.h"
 
+#include "alchemax_almanac.h"
+
 #include <fstream>
 #include <map>
 #include "overlay/overlay_manager.h"
@@ -1682,7 +1684,7 @@ void showItemHints(uint8_t *rdram)
     {
         writePage(rdram);
     }
-    if (!g_hintsShown.load(std::memory_order_relaxed))
+    if (!g_hintsShown.load(std::memory_order_relaxed) || rg::alchemaxalmanac::visiting())
     {
         hideItemHints(rdram);
         return;

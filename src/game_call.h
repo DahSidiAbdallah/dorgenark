@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <cstdint>
 #include <cstring>
@@ -7,6 +7,7 @@
 #include <smmintrin.h>
 
 #include "ps2_runtime.h"
+#include "runtime/ee_scheduler.h"
 
 namespace rg
 {
@@ -17,6 +18,33 @@ inline uint32_t callScratch(const R5900Context *ctx)
 {
     return ((getRegU32(ctx, 29) - 0x400u) & ~0xFu) + 0x100u;
 }
+
+// While it lives the guest's clock stands: what we ask the game is no work of the PS2's. Counted,
+// a hundred questions in one frame put the clock a second ahead, and the game then waited that
+// second out with its sound stopped (opening Toady's page, Dah 2026-12-17); and past the next
+// deadline every turn of a loop went back to the scheduler.
+class ClockStands
+{
+public:
+    explicit ClockStands(PS2Runtime *runtime)
+        // The scheduler keeps its safe points' state as a private base: only a C-style cast
+        // goes there.
+        : m_state((EeSafePointState &)(runtime->eeScheduler())), m_call(m_state.m_chargeCall), m_backEdge(m_state.m_chargeBackEdge)
+    {
+        m_state.m_chargeCall = m_state.m_chargeBackEdge = 0u;
+    }
+    ~ClockStands()
+    {
+        m_state.m_chargeCall = m_call;
+        m_state.m_chargeBackEdge = m_backEdge;
+    }
+    ClockStands(const ClockStands &) = delete;
+    ClockStands &operator=(const ClockStands &) = delete;
+
+private:
+    EeSafePointState &m_state;
+    uint64_t m_call, m_backEdge;
+};
 
 // Runs a game function to its end from a hook, on a copy of the hook's context, as the
 // game's own run loop would: an indirect call (jalr) or a scheduler checkpoint inside it
@@ -49,6 +77,7 @@ inline uint32_t callGame(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *ru
     set(29, sp);
     set(31, 0u);
     local.pc = function;
+    const ClockStands still(runtime);
     for (int step = 0; step < 10000000 && local.pc != 0u; ++step)
     {
         if (!runtime->hasFunction(local.pc))

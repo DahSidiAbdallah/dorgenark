@@ -78,6 +78,7 @@ class ToadyPage final : public Page
         m_view.tabs = {"Ready", "Almost Ready", "Almanac", "Tracked", "Guide"};
         m_known = false;
         m_charas.fill(0u);
+        rg::alchemaxalmanac::pageStarts();
         readTracked();
         // Whose each weapon is, from one of theirs: ItemFindOwnerChara, and its own name.
         for (const uint32_t stack : game.stacks())
@@ -394,6 +395,7 @@ class ToadyPage final : public Page
                     all = game.toBag(p->stack) && all;
             say(all ? "It is in your bag now." : "Your bag is full.", all ? Tone::Good : Tone::Bad);
             m_known = false;
+            rg::alchemaxalmanac::pageStarts();
             learn(game);
         }
     }
@@ -407,7 +409,7 @@ class ToadyPage final : public Page
         }
         game.sound(kSoundYes);
         rg::alchemaxalmanac::visitFromMenu(a, b);
-        leaveFor(Exit::Items, a ? "Toady opens wide..." : "Calling Toady...");
+        leaveFor(Exit::Items);
         m_done = true;
     }
 };

@@ -39,7 +39,6 @@ struct GamePage {
     std::vector<GamePageItem> parts; // two and what they make, or one
     std::vector<GamePageLine> lines;
     bool closing = false; // on its way out: it slides away
-    bool covering = false; // it stays over the way to another screen, the buttons' column too
     // A question over it all.
     std::string ask;
     std::vector<std::string> answers;

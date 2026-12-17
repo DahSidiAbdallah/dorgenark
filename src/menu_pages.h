@@ -49,7 +49,5 @@ void frame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 // For the overlay, on its thread.
 std::shared_ptr<const dq8::ui::GamePage> page();
 void pointed(dq8::ui::GamePagePart part, int index);
-// Toady's screen is up: the page that stayed over the way there goes (alchemax_almanac.cpp).
-void endNote();
 
 } // namespace rg::menupages

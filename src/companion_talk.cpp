@@ -72,6 +72,11 @@ constexpr float kNear = 90.0f;
 constexpr uint32_t kTextBytes = 256u, kBlockBytes = kTextBytes + 0xC0u;
 constexpr uint32_t kRecordAt = kTextBytes, kTalkAt = kTextBytes + 0x20u, kStandAt = kTextBytes + 0x30u,
                    kDirAt = kTextBytes + 0x40u, kRayAt = kTextBytes + 0x60u;
+// Further than this from the leader they may still be walking up; standing is so many frames in
+// one place, waited for no longer than this.
+constexpr float kWalkingUp = 30.0f, kStandsWithin = 0.12f;
+constexpr int kStandsFrames = 5;
+constexpr auto kWalkMost = std::chrono::milliseconds(2500);
 constexpr auto kBlendIn = std::chrono::milliseconds(150);
 constexpr auto kLeast = std::chrono::milliseconds(500);
 constexpr auto kUntyped = std::chrono::milliseconds(2500);
@@ -94,7 +99,24 @@ float g_played = 0.0f;
 bool g_begun = false, g_said = false;
 float g_face = kFace;
 Clock::time_point g_closed;
-PS2Runtime::RecompiledFunction g_twoFollow = nullptr, g_compassDraw = nullptr;
+// The shot follows them: the side of the leader it is from, how far back it may go, and where the
+// speaker stood when the walls were last looked at.
+float g_side = kShotAngle, g_reach = kShotFar;
+Vec g_lookedAt{};
+// The speaker still on the way to us: the talk's pose waits until they stand.
+bool g_walking = false;
+Vec g_stoodAt{};
+int g_still = 0;
+// What others would show in the box or close while we talk: the last shown, for afterwards.
+struct Shown
+{
+    bool up = false;
+    uint32_t text = 0u, name = 0u, frames = 0u;
+    float x = -1.0f, y = -1.0f;
+};
+Shown g_theirs;
+bool g_ours = false; // our own use of the box
+PS2Runtime::RecompiledFunction g_twoFollow = nullptr, g_compassDraw = nullptr, g_showText = nullptr, g_closeText = nullptr;
 bool g_on = false;
 bool g_posed = false;
 uint32_t g_leader = 0u, g_speaker = 0u;
@@ -207,12 +229,85 @@ void frameShot(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, const std
         {
             best = score;
             g_toEye = eye;
+            g_side = side;
+            g_reach = reach;
         }
     }
     g_toAt = {who.x, who.y - kAimDown, who.z, 1.0f};
+    g_lookedAt = who;
     g_cut = std::fabs(std::remainder(std::atan2(g_toEye.x - by.x, g_toEye.z - by.z) -
                                          std::atan2(g_fromEye.x - by.x, g_fromEye.z - by.z),
                                      6.2831853f)) > kMostSwing;
+}
+
+// The speaker or the leader has moved since: the same shot from where they are now, eased.
+void keepFramed(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, float seconds)
+{
+    Vec who = read<Vec>(rdram, g_speaker + kCharaFocus);
+    who.y += g_face;
+    const Vec by = read<Vec>(rdram, g_leader + kCharaFocus);
+    const float angle = std::atan2(by.x - who.x, by.z - who.z) + g_side;
+    if (std::hypot(who.x - g_lookedAt.x, who.z - g_lookedAt.z) > 6.0f)
+    {
+        const Vec far{who.x + std::sin(angle) * kShotFar, who.y + kShotUp, who.z + std::cos(angle) * kShotFar, 1.0f};
+        const float share = clearShare(rdram, ctx, runtime, who, far);
+        g_reach = share < 1.0f ? std::max(share * kShotFar - kWallGap, kShotNearest) : kShotFar;
+        g_lookedAt = who;
+    }
+    const float by1 = 1.0f - std::exp(-9.0f * seconds);
+    const auto near = [by1](float &value, float to) { value += (to - value) * by1; };
+    near(g_toEye.x, who.x + std::sin(angle) * g_reach);
+    near(g_toEye.y, who.y + kShotUp);
+    near(g_toEye.z, who.z + std::cos(angle) * g_reach);
+    near(g_toAt.x, who.x);
+    near(g_toAt.y, who.y - kAimDown);
+    near(g_toAt.z, who.z);
+}
+
+// MesSlot0ShowText and MesSlot0Close: the field's prompts ("Use transporter") use the same box,
+// and one raised as we spoke took the words' place. They wait until we are done.
+void showText(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (!g_ours)
+    {
+        g_theirs = {true, getRegU32(ctx, 4), getRegU32(ctx, 5), getRegU32(ctx, 6), ctx->f[12], ctx->f[13]};
+        if (g_on)
+        {
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+    }
+    g_showText(rdram, ctx, runtime);
+}
+void closeText(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (!g_ours)
+    {
+        g_theirs.up = false;
+        if (g_on)
+        {
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+    }
+    g_closeText(rdram, ctx, runtime);
+}
+void closeBox(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_ours = true;
+    callGame(rdram, ctx, runtime, kMesClose, {});
+    g_ours = false;
+}
+void openBox(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, const Shown &what)
+{
+    const float x = ctx->f[12], y = ctx->f[13];
+    ctx->f[12] = what.x;
+    ctx->f[13] = what.y;
+    g_ours = true;
+    callGame(rdram, ctx, runtime, kMesShowText, {what.text, what.name, what.frames});
+    g_ours = false;
+    ctx->f[12] = x;
+    ctx->f[13] = y;
 }
 
 // CameraTwoTargetFollow: ours while we talk.
@@ -275,7 +370,9 @@ void end(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool here)
     g_speaker = 0u;
     g_seen.store(0, std::memory_order_relaxed);
     if (!here)
-        callGame(rdram, ctx, runtime, kMesClose, {});
+        closeBox(rdram, ctx, runtime);
+    else if (g_theirs.up)
+        openBox(rdram, ctx, runtime, g_theirs); // the prompt that waited
     if (g_posed)
     {
         const uint32_t now = camera(rdram, ctx, runtime);
@@ -285,10 +382,11 @@ void end(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool here)
                 aim(rdram, g_camera, g_fromAt, g_fromEye);
             callGame(rdram, ctx, runtime, kCameraPop, {});
         }
-        if (here)
+        if (here && !g_walking)
             play(rdram, ctx, runtime, speaker, g_block + kStandAt);
     }
     g_posed = false;
+    g_walking = false;
     std::fprintf(stderr, "[story] talk over after %.1f s%s\n",
                  std::chrono::duration<float>(Clock::now() - g_since).count(), here ? "" : " (the field was left)");
 }
@@ -306,6 +404,11 @@ void install(PS2Runtime &runtime)
     uint8_t *const rdram = runtime.memory().getRDRAM();
     write(rdram, g_block + kTalkAt, kTalkMotion);
     write(rdram, g_block + kStandAt, kStandMotion);
+    if (!rg::timing::hookFunction(runtime, kMesShowText, &showText, g_showText) ||
+        !rg::timing::hookFunction(runtime, kMesClose, &closeText, g_closeText))
+    {
+        std::fprintf(stderr, "[rg] the field's prompts may take a companion's place in the box\n");
+    }
     if (!rg::timing::hookFunction(runtime, kTwoFollow, &twoFollow, g_twoFollow) ||
         !rg::timing::hookFunction(runtime, kCompassDraw, &compassDraw, g_compassDraw))
     {
@@ -408,8 +511,12 @@ bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Hold hold, bo
         const int16_t record[16] = {read<int16_t>(rdram, g_leader + kCharaUnit),
                                     read<int16_t>(rdram, g_speaker + kCharaUnit)};
         write(rdram, g_block + kRecordAt, record);
+        g_walking = apart > kWalkingUp;
+        g_stoodAt = read<Vec>(rdram, g_speaker + kCharaPos);
+        g_still = 0;
         face(rdram, ctx, runtime, g_leader, g_speaker);
-        face(rdram, ctx, runtime, g_speaker, g_leader);
+        if (!g_walking)
+            face(rdram, ctx, runtime, g_speaker, g_leader);
         g_fromAt = read<Vec>(rdram, g_camera + kCameraAt);
         g_fromEye = read<Vec>(rdram, g_camera + kCameraEye);
         std::vector<uint32_t> others;
@@ -422,13 +529,10 @@ bool start(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Hold hold, bo
                 g_face = one.face;
         frameShot(rdram, ctx, runtime, others);
         callGame(rdram, ctx, runtime, kCameraPushTwo, {g_block + kRecordAt});
-        play(rdram, ctx, runtime, g_speaker, g_block + kTalkAt);
+        if (!g_walking)
+            play(rdram, ctx, runtime, g_speaker, g_block + kTalkAt);
     }
-    const float x = ctx->f[12], y = ctx->f[13];
-    ctx->f[12] = ctx->f[13] = -1.0f;
-    callGame(rdram, ctx, runtime, kMesShowText, {g_block, voice.name, 3600u});
-    ctx->f[12] = x;
-    ctx->f[13] = y;
+    openBox(rdram, ctx, runtime, {true, g_block, voice.name, 3600u, -1.0f, -1.0f});
 
     g_played = 0.0f;
     g_begun = g_said = false;
@@ -455,14 +559,30 @@ void frame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_hold = false;
         return;
     }
+    const float seconds = std::chrono::duration<float>(now - g_lastFrame).count();
     g_lastFrame = now;
     g_seen.store(now.time_since_epoch().count(), std::memory_order_relaxed);
+    if (g_posed && g_walking)
+    {
+        // Standing now, or long enough waited: they turn to us and talk.
+        const Vec at = read<Vec>(rdram, g_speaker + kCharaPos);
+        g_still = std::hypot(at.x - g_stoodAt.x, at.z - g_stoodAt.z) < kStandsWithin ? g_still + 1 : 0;
+        g_stoodAt = at;
+        if (g_still >= kStandsFrames || now - g_since > kWalkMost)
+        {
+            g_walking = false;
+            play(rdram, ctx, runtime, g_speaker, g_block + kTalkAt);
+        }
+    }
     if (g_posed)
     {
+        if (!g_closing)
+            keepFramed(rdram, ctx, runtime, seconds);
         face(rdram, ctx, runtime, g_leader, g_speaker);
-        face(rdram, ctx, runtime, g_speaker, g_leader);
+        if (!g_walking)
+            face(rdram, ctx, runtime, g_speaker, g_leader);
     }
-    if (g_posed && !g_said)
+    if (g_posed && !g_walking && !g_said)
     {
         const float played = read<float>(rdram, g_speaker + kCharaPlayed);
         g_begun = g_begun || (played > 0.1f && played < 0.6f && g_played <= played && now - g_since > kBlendIn);
@@ -490,7 +610,7 @@ void frame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             g_closing = true;
             g_closed = now;
-            callGame(rdram, ctx, runtime, kMesClose, {});
+            closeBox(rdram, ctx, runtime);
         }
     }
     if (g_closing && (!g_posed || g_cut || now - g_closed > std::chrono::duration<float>(kGlideOut)))
@@ -524,14 +644,14 @@ void holdPad(uint8_t *report)
 
 uint32_t motion(uint32_t chara, uint32_t name)
 {
-    return g_on && g_posed && chara == g_speaker && talking() ? g_block + (g_said ? kStandAt : kTalkAt) : name;
+    return g_on && g_posed && !g_walking && chara == g_speaker && talking() ? g_block + (g_said ? kStandAt : kTalkAt) : name;
 }
 
 bool motionHeld(const uint8_t *rdram, uint32_t chara)
 {
     const uint32_t name = (chara & 0x1FFFFFFFu) + kCharaMotion;
     const char *const held = g_said ? kStandMotion : kTalkMotion;
-    return g_on && g_posed && chara == g_speaker && talking() && name + sizeof(kTalkMotion) <= PS2_RAM_SIZE &&
+    return g_on && g_posed && !g_walking && chara == g_speaker && talking() && name + sizeof(kTalkMotion) <= PS2_RAM_SIZE &&
            std::memcmp(rdram + name, held, sizeof(kTalkMotion)) == 0;
 }
 

@@ -229,8 +229,8 @@ private:
     std::chrono::steady_clock::time_point m_saidUntil{};
 };
 
-// Before a page is done: where the menu goes then, and what is said on the way to Items.
-void leaveFor(Exit where, const char *note = "");
+// Before a page is done: where the menu goes then.
+void leaveFor(Exit where);
 
 std::unique_ptr<Page> makeInsectronPage();
 std::unique_ptr<Page> makeToadyPage();

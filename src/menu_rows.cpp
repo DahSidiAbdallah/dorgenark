@@ -1,5 +1,7 @@
 #include "menu_rows.h"
 
+#include "alchemax_almanac.h"
+
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -329,6 +331,16 @@ void rearrange(uint8_t *rdram, int row, Undo &undo)
     for (uint32_t i = kFactory - 3u; i <= uint32_t(kFactory); ++i)
         if (int(i) != row && (int(plain) == row || get<float>(rdram, g_widgets[kPlate + i] + kX) < get<float>(rdram, g_widgets[kPlate + plain] + kX)))
             plain = i;
+    // On the way to Toady's screen the game has its rows come in and go again, for Items: they
+    // stay away.
+    constexpr float kAway = -200.0f;
+    const bool away = rg::alchemaxalmanac::visiting();
+    if (away)
+        for (uint32_t i = 0u; i < uint32_t(kGameRows); ++i)
+        {
+            undo.number(g_widgets[kPlate + i] + kX, kAway);
+            undo.number(g_widgets[kShadow + i] + kX, kAway);
+        }
     const float plainX = get<float>(rdram, g_widgets[kPlate + plain] + kX);
     const float plainShadowX = get<float>(rdram, g_widgets[kShadow + plain] + kX);
     const bool onTop = g_top > 0 && g_opened == kNone;
@@ -455,7 +467,7 @@ void drawWidgets(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     if (g_top > 0)
         --g_top;
-    else if (g_opened != kNone && rg::menupages::page() == nullptr)
+    else if (g_opened != kNone && rg::menupages::page() == nullptr && !rg::alchemaxalmanac::visiting())
         g_opened = kNone; // the menu has gone on to another screen, and the page with it
     ctx->pc = getRegU32(ctx, 31);
 }

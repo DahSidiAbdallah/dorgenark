@@ -27,7 +27,6 @@ Exit g_exit = Exit::None;
 bool g_letGo = false; // the button that closed a page is still down: not the menu's
 uint32_t g_before = 0u, g_heldMask = 0u;
 std::chrono::steady_clock::time_point g_again;
-std::string g_note;
 std::vector<Hint> g_hints;
 // The mouse, from the overlay's thread.
 std::atomic<uint32_t> g_pointMoves{0u};
@@ -308,14 +307,7 @@ void frame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_hints.clear();
         GamePage last = page.view();
         last.ask.clear();
-        if (g_exit == Exit::Items)
-        {
-            last.covering = true;
-            last.said = g_note;
-            last.saidTone = Tone::Gold;
-        }
-        else
-            last.closing = true;
+        last.closing = true;
         publish(std::make_shared<const GamePage>(std::move(last)));
         if (g_exit == Exit::None)
         {
@@ -336,16 +328,10 @@ std::shared_ptr<const GamePage> page()
     return g_shown;
 }
 
-void leaveFor(Exit where, const char *note)
+void leaveFor(Exit where)
 {
     g_exit = where;
     g_came = where == Exit::Items ? 1 : 0; // the row to be back on
-    g_note = note;
-}
-void endNote()
-{
-    if (g_open < 0)
-        publish(nullptr);
 }
 
 } // namespace rg::menupages

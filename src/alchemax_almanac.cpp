@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,7 +16,6 @@
 
 #include "game_call.h"
 #include "items_menu.h"
-#include "menu_pages.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -34,6 +34,7 @@ constexpr uint32_t kCombineState = 0x92u;
 // The main menu's Toady page (toady_page.cpp) goes the same way: Items, then his screen, where
 // the two weapons it chose, if any, are fed to him.
 int g_visitFrames = -1;
+bool g_visiting = false;
 bool g_visitFuses = false, g_visitModel = false;
 uint16_t g_visitA = 0u, g_visitB = 0u;
 PS2Runtime::RecompiledFunction g_itemGrid = nullptr;
@@ -874,7 +875,7 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t menu = getRegU32(ctx, 4) & 0x1FFFFFFFu;
     const uint8_t step = menu && menu + kMenuStep < PS2_RAM_SIZE ? rdram[menu + kMenuStep] : 0u;
     const bool picking = step == 1u || step == 2u;
-    rg::menupages::endNote(); // he is here: the page that stayed over the way goes
+    g_visiting = false; // he is here
     readButtons(rdram);
     g_held &= g_buttons;
     if (g_held)
@@ -1231,7 +1232,7 @@ void visit(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
     {
         g_visitFrames = -1;
         g_visitFuses = false;
-        rg::menupages::endNote();
+        g_visiting = false;
         return;
     }
     if (g_visitFrames < kSettled || (callGame(rdram, ctx, runtime, kNonePending, {kWorldData}) & 0xFFu) == 0u)
@@ -1294,6 +1295,10 @@ void visit(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
 
 void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    if (g_visitFrames >= 0)
+    {
+        strip(rdram, 0xFFFFu); // the bag is only on the way to him
+    }
     g_itemGrid(rdram, ctx, runtime);
     if (g_visitFrames >= 0)
     {
@@ -1337,49 +1342,77 @@ void install(PS2Runtime &runtime)
     }
 }
 
+// One of the player's weapons, for the page, and the work of asking about them all.
+struct Held
+{
+    uint32_t stack = 0u;
+    bool bag = false;
+    int seasoned = 0, answer = 0;
+};
+struct PageWork
+{
+    bool going = false;
+    std::vector<uint32_t> stacks;
+    size_t next = 0u;
+    std::map<uint16_t, std::vector<Held>> held;
+};
+PageWork g_pageWork;
+
+void pageStarts() { g_pageWork = {}; }
+
 bool pageEntries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, std::vector<PageEntry> &out)
 {
-    out.clear();
     const std::map<uint16_t, uint32_t> defs = itemDefinitions(rdram, ctx, runtime);
     if (!g_recipesKnown)
     {
         workOutRecipes(rdram, ctx, runtime, defs);
     }
-    // The player's weapons from the pool of stacks itself, in one walk: asking the game for
-    // each weapon in turn took seconds.
-    struct Held
+    // The player's weapons, from the pool of stacks itself in one walk. What Toady says to
+    // each takes most of a millisecond, so they are asked a few a frame.
+    PageWork &work = g_pageWork;
+    if (!work.going)
     {
-        uint32_t stack = 0u;
-        bool bag = false;
-        int seasoned = 0, answer = 0;
-    };
-    std::map<uint16_t, std::vector<Held>> held;
-    const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
-    const uint32_t pool = readWord(rdram, party + 0x168u), elements = readWord(rdram, pool + 8u);
-    const uint32_t stride = readWord(rdram, pool + 0x10u), size = readWord(rdram, pool + 0x14u), used = readWord(rdram, pool + 0x20u);
-    const int32_t first = static_cast<int32_t>(readWord(rdram, 0x00465A08u)), last = static_cast<int32_t>(readWord(rdram, 0x00465A10u));
-    for (uint32_t i = 0u; pool && i < size && i < 4096u; ++i)
-    {
-        if (!(readWord(rdram, used + (i >> 5u) * 4u) & (1u << (i & 31u))))
+        work = {};
+        work.going = true;
+        const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
+        const uint32_t pool = readWord(rdram, party + 0x168u), elements = readWord(rdram, pool + 8u);
+        const uint32_t stride = readWord(rdram, pool + 0x10u), size = readWord(rdram, pool + 0x14u), used = readWord(rdram, pool + 0x20u);
+        for (uint32_t i = 0u; pool && i < size && i < 4096u; ++i)
         {
-            continue;
+            const uint32_t stack = elements + stride * i;
+            if (!(readWord(rdram, used + (i >> 5u) * 4u) & (1u << (i & 31u))))
+            {
+                continue;
+            }
+            const uint32_t def = readWord(rdram, stack + 0x10u) & 0x1FFFFFFFu;
+            if (def && def + 0x30u <= PS2_RAM_SIZE && (rdram[def + kDefKind] == 0u || rdram[def + kDefKind] == 1u))
+            {
+                work.stacks.push_back(stack);
+            }
         }
-        const uint32_t stack = elements + stride * i, def = readWord(rdram, stack + 0x10u) & 0x1FFFFFFFu;
-        if (!def || def + 0x30u > PS2_RAM_SIZE || (rdram[def + kDefKind] != 0u && rdram[def + kDefKind] != 1u))
+    }
+    constexpr auto kAFrame = std::chrono::milliseconds(5);
+    const int32_t first = static_cast<int32_t>(readWord(rdram, 0x00465A08u)), last = static_cast<int32_t>(readWord(rdram, 0x00465A10u));
+    for (const auto from = std::chrono::steady_clock::now(); work.next < work.stacks.size();)
+    {
+        if (std::chrono::steady_clock::now() - from > kAFrame)
         {
-            continue;
+            return false;
         }
         Held one;
-        one.stack = stack;
-        const int32_t place = readHalf(rdram, stack + 6u);
+        one.stack = work.stacks[work.next++];
+        const int32_t place = readHalf(rdram, one.stack + 6u);
         one.bag = place >= first && place <= last;
         if (one.bag)
         {
-            one.answer = feedAnswer(rdram, ctx, runtime, stack);
-            one.seasoned = one.answer > 0 ? 100 : seasoned(rdram, ctx, runtime, stack);
+            one.answer = feedAnswer(rdram, ctx, runtime, one.stack);
+            one.seasoned = one.answer > 0 ? 100 : seasoned(rdram, ctx, runtime, one.stack);
         }
-        held[idOf(rdram, def)].push_back(one);
+        work.held[idOf(rdram, readWord(rdram, one.stack + 0x10u) & 0x1FFFFFFFu)].push_back(one);
     }
+    work.going = false;
+    out.clear();
+    std::map<uint16_t, std::vector<Held>> &held = work.held;
     for (auto &[id, all] : held)
     {
         std::stable_sort(all.begin(), all.end(), [](const Held &x, const Held &y) {
@@ -1481,6 +1514,11 @@ void visitFromMenu(uint16_t a, uint16_t b)
     g_visitFuses = a != 0u && b != 0u;
     g_visitFrames = 0;
     g_visitModel = false;
+    g_visiting = true;
+}
+bool visiting()
+{
+    return g_visiting;
 }
 
 bool isOpen()

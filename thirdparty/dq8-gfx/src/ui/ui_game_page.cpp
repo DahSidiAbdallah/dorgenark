@@ -141,12 +141,6 @@ void Overlay::drawGamePage() {
     };
     std::vector<Hit> hits;
 
-    // The way to Toady's screen goes through Items: its hints' column stays covered.
-    if (p.covering) {
-        c.tile("back_01", 52.0f, 20.0f, 460.0f, 428.0f, 40.0f, 60.0f, 120.0f, 120.0f, 2.0f);
-        c.box(52.0f, 20.0f, 460.0f, 428.0f, IM_COL32(22, 17, 40, 60));
-    }
-
     // The tabs, as the bag's stand on its panel.
     if (!p.tabs.empty()) {
         const float gap = 3.0f, pad = 9.0f, room = kPanelWidth - 26.0f;

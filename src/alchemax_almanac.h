@@ -46,11 +46,15 @@ struct PageEntry
     bool subWeapon = false;
     bool ready = false; // he takes both as they are
 };
-// Asks the game about every weapon: for when the page opens, not for every frame. False while
-// the recipes aren't known (the game's fusion data not loaded yet).
+// Asks the game about every weapon, a few a frame: false until all are done (and while the
+// recipes aren't known, the game's fusion data not loaded yet), then `out` is filled.
+// pageStarts before the first.
+void pageStarts();
 bool pageEntries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, std::vector<PageEntry> &out);
 // Once Items stands: to Toady's screen, and these two fed to him (0, 0: nothing fed).
 void visitFromMenu(uint16_t a, uint16_t b);
+// From there until he is on the screen (game thread).
+bool visiting();
 // Whether one of these results could be made now, by the weapons' use alone: quick enough for
 // the main menu's opening, without the fusion data.
 bool anyReady(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const std::set<uint16_t> &results);
