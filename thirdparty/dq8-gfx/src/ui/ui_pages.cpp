@@ -2,6 +2,7 @@
 #include "ui/ui_overlay.h"
 
 #include "gfx/backends/sdlgpu/sdlgpu_input.h"
+#include "ui/ui_canvas.h"
 #include "ui/ui_style.h"
 #include "ui/ui_widgets.h"
 
@@ -459,6 +460,31 @@ void Overlay::drawAchievementsPage() {
     }
 }
 
+bool Overlay::drawModelIcon(const Canvas &c, const std::string &model, float x, float y, float size, ImU32 tint) {
+    if (model.empty() || !m_host.bestiaryMonsterIcon)
+        return false;
+    auto it = m_bestiaryMonsterIcons.find(model);
+    if (it == m_bestiaryMonsterIcons.end()) {
+        static int madeAt = -1;
+        if (madeAt == ImGui::GetFrameCount())
+            return false;
+        madeAt = ImGui::GetFrameCount();
+        MonsterIconCache entry;
+        const BestiaryAtlas picture = m_host.bestiaryMonsterIcon(model);
+        if (picture.width > 0 && picture.height > 0 && !picture.rgba.empty()) {
+            ImVec2 shape{};
+            entry.ready = rgbaTexture(("bestiary_mon_" + model).c_str(), picture.width, picture.height, picture.rgba.data(),
+                                      entry.tex, shape);
+        }
+        it = m_bestiaryMonsterIcons.emplace(model, entry).first;
+    }
+    if (!it->second.ready)
+        return false;
+    const ImVec2 min = c.at(x, y);
+    c.list->AddImage(it->second.tex, min, {min.x + size * c.sy, min.y + size * c.sy}, {0.0f, 0.0f}, {1.0f, 1.0f}, tint);
+    return true;
+}
+
 void Overlay::loadItemIcons() {
     if (!m_bestiaryAtlasTried && m_host.bestiaryIcons) {
         m_bestiaryAtlasTried = true;
@@ -504,11 +530,11 @@ void Overlay::drawBestiaryPage() {
     ImGui::Dummy(ImVec2(0.0f, em(0.3f)));
 
     static constexpr const char *kCharaNames[] = {
-        "Jaster", "Kisala", "Zegram", "Lilika", "Steve", "Simon", "Jupis", "Deego",
+        "Jaster", "Deego", "Simon", "Kisala", "Steve", "Lilika", "Jupis", "Zegram",
     };
     // Horizontal offset (u) of each 54x64 portrait in Pty_01 (512x64):
-    // Jaster, Kisala, Zegram, Lilika, Steve, Simon, Jupis, Deego.
-    static constexpr float kPortraitU[8] = {0.0f, 162.0f, 378.0f, 270.0f, 216.0f, 108.0f, 324.0f, 54.0f};
+    // in the characters' own order.
+    static constexpr float kPortraitU[8] = {0.0f, 54.0f, 108.0f, 162.0f, 216.0f, 270.0f, 324.0f, 378.0f};
     const auto drawCharaPortrait = [&](ImDrawList *dl, int charaIndex, ImVec2 pos, float h) -> float {
         if (!m_bestiaryPortraitsReady || charaIndex < 0 || charaIndex >= 8 || m_bestiaryPortraitsSize.x <= 0.0f ||
             m_bestiaryPortraitsSize.y <= 0.0f)

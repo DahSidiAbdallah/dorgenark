@@ -1,5 +1,7 @@
 #include "mouse_control.h"
 
+#include "menu_rows.h"
+
 #include <SDL3/SDL.h>
 
 #include <atomic>
@@ -178,7 +180,12 @@ void gridInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             const int row = cellH > 0 ? (y + cellH / 2 + cellH * 64) / cellH - 64 : 0;
             const int atColumn = readS16(rdram, entry + 0x14u), atRow = readS16(rdram, entry + 0x16u);
             uint32_t press = 0u;
-            if (column >= 0 && column <= lastColumn && row >= 0 && row <= lastRow)
+            int step = 0;
+            if (tag == 0x1u && rg::menurows::pointerStep(g_pointerY.load(std::memory_order_relaxed), atRow, step))
+            {
+                press = step < 0 ? kPadUp : step > 0 ? kPadDown : 0u;
+            }
+            else if (column >= 0 && column <= lastColumn && row >= 0 && row <= lastRow)
             {
                 press = row < atRow ? kPadUp : row > atRow ? kPadDown : column < atColumn ? kPadLeft
                         : column > atColumn ? kPadRight : 0u;

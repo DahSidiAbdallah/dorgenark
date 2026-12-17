@@ -1392,6 +1392,7 @@ bool pageEntries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, s
         p.name = nameOf(rdram, def);
         p.icon = readHalf(rdram, def + 0x2Cu);
         p.attack = readHalf(rdram, readWord(rdram, def + 0x20u) + 6u) & 0x3FF;
+        p.level = readHalf(rdram, readWord(rdram, def + 0x20u) + 4u) & 0xFF;
         const auto it = held.find(id);
         if (it != held.end() && nth < it->second.size())
         {
@@ -1435,6 +1436,42 @@ bool pageEntries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, s
     }
     std::stable_sort(out.begin(), out.end(), [](const PageEntry &x, const PageEntry &y) { return x.owner < y.owner; });
     return g_recipesKnown;
+}
+
+bool anyReady(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const std::set<uint16_t> &results)
+{
+    std::map<uint16_t, int> wanted; // how many of each are ready in the bag
+    for (const Recipe &recipe : g_recipes)
+    {
+        if (results.count(recipe.result))
+        {
+            wanted[recipe.a] = wanted[recipe.b] = 0;
+        }
+    }
+    if (wanted.empty())
+    {
+        return false;
+    }
+    const uint32_t pool = readWord(rdram, readWord(rdram, kGameData + kGameDataParty) + 0x168u);
+    const uint32_t elements = readWord(rdram, pool + 8u), stride = readWord(rdram, pool + 0x10u);
+    const uint32_t size = readWord(rdram, pool + 0x14u), used = readWord(rdram, pool + 0x20u);
+    const int32_t first = static_cast<int32_t>(readWord(rdram, 0x00465A08u)), last = static_cast<int32_t>(readWord(rdram, 0x00465A10u));
+    for (uint32_t i = 0u; pool && i < size && i < 4096u; ++i)
+    {
+        const uint32_t stack = elements + stride * i;
+        if (!(readWord(rdram, used + (i >> 5u) * 4u) & (1u << (i & 31u))) || readHalf(rdram, stack + 6u) < first || readHalf(rdram, stack + 6u) > last)
+        {
+            continue;
+        }
+        const auto it = wanted.find(idOf(rdram, readWord(rdram, stack + 0x10u) & 0x1FFFFFFFu));
+        if (it != wanted.end() && seasoned(rdram, ctx, runtime, stack) >= 100)
+        {
+            ++it->second;
+        }
+    }
+    return std::any_of(g_recipes.begin(), g_recipes.end(), [&](const Recipe &recipe) {
+        return results.count(recipe.result) && wanted[recipe.a] > 0 && wanted[recipe.b] > (recipe.a == recipe.b ? 1 : 0);
+    });
 }
 
 void visitFromMenu(uint16_t a, uint16_t b)

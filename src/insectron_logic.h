@@ -46,4 +46,54 @@ inline int bestFood(const std::vector<Kind> &kinds, const std::vector<uint16_t> 
     return best;
 }
 
+// My Insectors' order and which are shown (L2 and R2 turn through them).
+enum class Sort : int
+{
+    Cage,
+    Level,
+    Hp,
+    Attack,
+    Name,
+    Count
+};
+constexpr const char *kSortNames[] = {"Cage", "Level", "HP", "Attack", "Name"};
+enum class Show : int
+{
+    All,
+    Adults,
+    Larvae,
+    Males,
+    Females,
+    Count
+};
+constexpr const char *kShowNames[] = {"All", "Adults", "Larvae", "Males", "Females"};
+constexpr bool shows(Show what, bool adult, bool female)
+{
+    switch (what)
+    {
+    case Show::Adults: return adult;
+    case Show::Larvae: return !adult;
+    case Show::Males: return !female;
+    case Show::Females: return female;
+    default: return true;
+    }
+}
+// The Insectors of a place or of the whole collection.
+enum class Had : int
+{
+    All,
+    New, // not caught yet
+    Caught,
+    Count
+};
+constexpr const char *kHadNames[] = {"All", "New", "Caught"};
+constexpr bool shows(Had what, bool known)
+{
+    return what == Had::All || (what == Had::Caught) == known;
+}
+template <class Enum> constexpr Enum next(Enum value)
+{
+    return static_cast<Enum>((static_cast<int>(value) + 1) % static_cast<int>(Enum::Count));
+}
+
 } // namespace rg::insectron::logic

@@ -93,3 +93,52 @@ TEST(toady_nearest_first)
     CHECK(ready > nearly && nearly > away && away > one && one > 0);
     CHECK(toady::nearness({none, none, false}) == 0);
 }
+
+TEST(menu_rows_the_mouse_reaches_every_row)
+{
+    // From any row to any other, a press at a time, as the pointer walks the cursor.
+    for (int slot = 0; slot < rows::kRows; ++slot)
+        for (int from : {0, rows::kFactory, rows::kSystem})
+        {
+            rows::Cursor at{from, rows::kNone};
+            const int y = rows::newY(slot) + 14;
+            int presses = 0;
+            for (int by = 0; (by = rows::towardsPointer(y, at)) != 0 && presses < 20; ++presses)
+                at = at.extra != rows::kNone ? rows::step(at, by) : rows::afterGame(at, at.row + by);
+            CHECK(presses < 20);
+            CHECK((at.extra != rows::kNone ? rows::slotOfExtra(at.extra) : rows::slotOf(at.row)) == slot);
+        }
+    CHECK(rows::towardsPointer(20, {3, rows::kNone}) == 0);
+    CHECK(rows::towardsPointer(447, {3, rows::kNone}) == 0);
+}
+
+TEST(menu_rows_letters_keep_only_their_own_strokes)
+{
+    // A letter of two columns, its edge, and a brighter bit of the next one beyond a gap.
+    const int wide = 8;
+    const std::vector<uint8_t> cell = {
+        0, 2, 7, 7, 2, 0, 7, 7, //
+        0, 2, 7, 7, 2, 0, 0, 0, //
+        0, 2, 7, 7, 2, 0, 0, 0, //
+    };
+    const std::vector<bool> own = art::strokes(cell, wide);
+    CHECK(own[2] && own[3] && own[18] && own[19]);
+    CHECK(!own[1] && !own[6] && !own[7]);
+}
+
+TEST(insectron_shows_by_kind)
+{
+    using insects::Had;
+    using insects::Show;
+    CHECK(insects::shows(Show::All, true, true) && insects::shows(Show::All, false, false));
+    CHECK(insects::shows(Show::Larvae, false, true) && !insects::shows(Show::Larvae, true, true));
+    CHECK(insects::shows(Show::Males, true, false) && !insects::shows(Show::Males, true, true));
+    CHECK(insects::shows(Had::New, false) && !insects::shows(Had::New, true) && insects::shows(Had::Caught, true));
+    // Round and back again.
+    Show at = Show::All;
+    for (int i = 0; i < static_cast<int>(Show::Count); ++i)
+        at = insects::next(at);
+    CHECK(at == Show::All);
+    CHECK(std::size(insects::kShowNames) == size_t(Show::Count) && std::size(insects::kSortNames) == size_t(insects::Sort::Count));
+    CHECK(std::size(toady::kSortNames) == size_t(toady::Sort::Count));
+}

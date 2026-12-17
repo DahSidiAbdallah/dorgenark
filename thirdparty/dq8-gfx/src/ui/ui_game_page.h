@@ -24,6 +24,7 @@ struct GamePageItem {
     std::string note;
     Tone tone = Tone::Plain; // the note's
     float meter = -1.0f;
+    std::string model = {}; // a creature's, drawn instead of an item's picture (bestiaryMonsterIcon)
 };
 struct GamePage {
     std::string title;
@@ -37,7 +38,8 @@ struct GamePage {
     std::string heading;
     std::vector<GamePageItem> parts; // two and what they make, or one
     std::vector<GamePageLine> lines;
-    std::string keys; // the buttons, along the foot
+    bool closing = false; // on its way out: it slides away
+    bool covering = false; // it stays over the way to another screen, the buttons' column too
     // A question over it all.
     std::string ask;
     std::vector<std::string> answers;
@@ -45,5 +47,8 @@ struct GamePage {
     std::string said; // what just happened
     Tone saidTone = Tone::Good;
 };
+
+// What of a page the mouse is on.
+enum class GamePagePart : unsigned char { None, Tab, Row, Answer };
 
 } // namespace dq8::ui

@@ -36,7 +36,9 @@ class ToadyPage final : public Page
     std::set<uint16_t> m_tracked; // by what they become, kept beside the memory card
     bool m_trackedRead = false, m_known = false;
     std::array<std::string, kOwnerCount> m_names; // the party's, as the game has them
-    int m_owner = -1; // whose weapons the Almanac shows; -1 everyone's
+    std::array<uint32_t, kOwnerCount> m_charas{};
+    int m_owner = -1; // whose weapons are shown; -1 everyone's
+    rg::toady::logic::Sort m_sort = rg::toady::logic::Sort::Gain;
 
     static std::filesystem::path trackedFile() { return PS2Runtime::getIoPaths().mcRoot / "toady-tracked.txt"; }
     void readTracked()
@@ -73,19 +75,22 @@ class ToadyPage final : public Page
     {
         m_view.title = "Toady";
         m_view.picture = 1;
-        m_view.tabs = {"Ready", "Almost Ready", "Almanac", "Tracked", "How It Works"};
+        m_view.tabs = {"Ready", "Almost Ready", "Almanac", "Tracked", "Guide"};
         m_known = false;
-        m_owner = -1;
+        m_charas.fill(0u);
         readTracked();
         // Whose each weapon is, from one of theirs: ItemFindOwnerChara, and its own name.
         for (const uint32_t stack : game.stacks())
         {
             const uint32_t def = game.word(stack + 0x10u);
             const int kind = game.get<int8_t>(def + 2u), n = game.get<int16_t>(def + 8u) - 0x2AF9;
-            if (!def || (kind != 0 && kind != 1) || n < 0 || n >= kOwnerCount || !m_names[static_cast<size_t>(n)].empty())
+            if (!def || (kind != 0 && kind != 1) || n < 0 || n >= kOwnerCount || m_charas[static_cast<size_t>(n)])
                 continue;
             if (const uint32_t chara = game.call(0x003D4D80u, {stack, 0u}))
+            {
+                m_charas[static_cast<size_t>(n)] = chara;
                 m_names[static_cast<size_t>(n)] = game.text(game.ask(chara, 0x60u), 16u);
+            }
         }
         for (size_t n = 0; n < m_names.size(); ++n)
             if (m_names[n].empty())
@@ -119,16 +124,29 @@ class ToadyPage final : public Page
         for (size_t i = 0; i < m_entries.size(); ++i)
         {
             const PageEntry &e = m_entries[i];
+            if (m_owner >= 0 && e.owner != m_owner)
+                continue;
             const int near = nearness(fusion(e));
             if ((m_view.tab == kReadyTab && e.ready) || (m_view.tab == kAlmostTab && !e.ready && near >= kMissingOne) ||
-                (m_view.tab == kAllTab && (m_owner < 0 || e.owner == m_owner)) || (m_view.tab == kTrackedTab && m_tracked.count(e.result.id)))
+                m_view.tab == kAllTab || (m_view.tab == kTrackedTab && m_tracked.count(e.result.id)))
                 m_shown.push_back(i);
         }
-        if (m_view.tab != kAllTab)
+        // By name, what is still a secret comes last.
+        std::stable_sort(m_shown.begin(), m_shown.end(), [&](size_t x, size_t y) {
+            const PageEntry &a = m_entries[x], &b = m_entries[y];
+            switch (m_sort)
+            {
+            case Sort::Attack: return a.result.attack > b.result.attack;
+            case Sort::Level: return a.result.level < b.result.level;
+            case Sort::Name: return named(a) != named(b) ? named(a) : named(a) && a.result.name < b.result.name;
+            default: return gain(a) > gain(b);
+            }
+        });
+        // What can be done soonest stays on top where that is what the tab is for.
+        if (m_view.tab == kAlmostTab || m_view.tab == kTrackedTab)
             std::stable_sort(m_shown.begin(), m_shown.end(), [&](size_t x, size_t y) {
-                const PageEntry &a = m_entries[x], &b = m_entries[y];
-                const int nearA = nearness(fusion(a)), nearB = nearness(fusion(b));
-                return nearA != nearB ? nearA > nearB : gain(a) > gain(b);
+                const auto band = [](int near) { return near >= kReadyNow ? 2 : near >= kOwnBoth ? 1 : 0; };
+                return band(nearness(fusion(m_entries[x]))) > band(nearness(fusion(m_entries[y])));
             });
         for (const size_t i : m_shown)
         {
@@ -167,9 +185,11 @@ class ToadyPage final : public Page
         else if (m_view.tab == kAlmostTab)
             m_view.empty = {{"You need at least one of a fusion's two weapons."}, {"The Almanac has them all.", Tone::Dim}};
         else if (m_view.tab == kTrackedTab)
-            m_view.empty = {{"You track no weapon yet."}, {"Press (#) on any weapon in the other tabs, and its steps stay here.", Tone::Dim}};
+            m_view.empty = {{"You track no weapon yet."}, {"Choose Track on any weapon in the other tabs, and its steps stay here.", Tone::Dim}};
         else
             m_view.empty = {{"Nothing here."}};
+        if (m_known && m_owner >= 0)
+            m_view.empty.insert(m_view.empty.begin(), {"Showing " + m_names[static_cast<size_t>(m_owner)] + " only."});
     }
 
     const PageEntry *maker(uint16_t result) const
@@ -198,20 +218,42 @@ class ToadyPage final : public Page
         }
         return item;
     }
-    void beside(const Game &) override
+    // The weapon its owner has in hand now, for something to hold the new one against.
+    void worn(const Game &game, const PageEntry &e)
+    {
+        const uint32_t chara = e.owner >= 0 && e.owner < kOwnerCount ? m_charas[static_cast<size_t>(e.owner)] : 0u;
+        const uint32_t stack = chara ? game.ask(chara, e.subWeapon ? 0x38Cu : 0x388u) : 0u;
+        const uint32_t def = stack ? game.word(stack + 0x10u) : 0u;
+        if (!def)
+            return;
+        const int attack = game.get<uint16_t>(game.word(def + 0x20u) + 6u) & 0x3FF, by = e.result.attack - attack;
+        m_view.lines.push_back({owner(e) + " has " + game.name(def) + ", attack " + std::to_string(attack) +
+                                    (by ? std::string(" (") + (by > 0 ? "+" : "") + std::to_string(by) + ")" : ""),
+                                by > 0 ? Tone::Good : by < 0 ? Tone::Bad : Tone::Plain});
+    }
+    void beside(const Game &game) override
     {
         const size_t row = static_cast<size_t>(m_view.row);
         if (m_view.tab == kGuideTab)
         {
+            m_keys = {{"(A)", "Visit"}};
             guide(row);
             return;
         }
-        m_view.keys = m_view.tab == kAllTab ? "(A) " + (m_owner < 0 ? std::string("Everyone") : m_names[static_cast<size_t>(m_owner)]) + "   (O) Back" : "(A) Visit Toady   (O) Back";
-        if (row >= m_shown.size())
-            return;
-        const PageEntry &e = m_entries[m_shown[row]];
-        m_view.keys = std::string(e.ready ? "(X) Fuse   " : stored(e) ? "(X) Take out of storage   " : "") + (m_tracked.count(e.result.id) ? "(#) Stop tracking   " : "(#) Track   ") + m_view.keys;
-        m_view.heading = owner(e) + (e.subWeapon ? "'s second weapon" : "'s weapon");
+        const PageEntry *e = row < m_shown.size() ? &m_entries[m_shown[row]] : nullptr;
+        if (e && (e->ready || stored(*e)))
+            m_keys.push_back({"(X)", e->ready ? "Fuse" : "Fetch"});
+        if (e)
+            m_keys.push_back({"(#)", m_tracked.count(e->result.id) ? "Untrack" : "Track"});
+        m_keys.push_back({"(A)", "Visit"});
+        m_keys.push_back({"[l2]", "Sort", rg::toady::logic::kSortNames[static_cast<int>(m_sort)]});
+        m_keys.push_back({"[r2]", "Show", m_owner < 0 ? std::string("All") : m_names[static_cast<size_t>(m_owner)]});
+        if (e)
+            about(game, *e);
+    }
+    void about(const Game &game, const PageEntry &e)
+    {
+        m_view.heading = owner(e) + (e.subWeapon ? "'s second weapon" : "'s weapon") + ", level " + std::to_string(e.result.level);
         GamePageItem result{e.result.icon, !named(e), named(e) ? e.result.name : "? ? ?", "", Tone::Good, -1.0f};
         if (named(e))
             result.note = "Attack " + std::to_string(e.result.attack);
@@ -221,16 +263,15 @@ class ToadyPage final : public Page
         {
             const int by = gain(e);
             lines.push_back({"Attack " + std::to_string(e.a.attack) + " and " + std::to_string(e.b.attack) + " become " +
-                                 std::to_string(e.result.attack) + (by ? std::string("  (") + (by > 0 ? "+" : "") + std::to_string(by) + ")" : ""),
+                                 std::to_string(e.result.attack) + (by ? std::string(" (") + (by > 0 ? "+" : "") + std::to_string(by) + ")" : ""),
                              by > 0 ? Tone::Good : by < 0 ? Tone::Bad : Tone::Plain});
-            if (by < 0)
-                lines.push_back({"Weaker at first than the one you give up. Fuse it only if you want this weapon.", Tone::Dim});
+            worn(game, e);
+            if (const std::string about = game.about(game.definition(e.result.id)); !about.empty())
+                lines.push_back({about, Tone::Dim});
         }
+        lines.push_back({""});
         if (e.ready)
-        {
-            lines.push_back({"Both are seasoned. Press (X) and Toady eats them."});
-            lines.push_back({"The two weapons are gone afterwards.", Tone::Dim});
-        }
+            lines.push_back({"Both are seasoned. Toady eats them, and they are gone.", Tone::Gold});
         else
         {
             lines.push_back({"Still to do:", Tone::Dim});
@@ -264,15 +305,15 @@ class ToadyPage final : public Page
     {
         static const std::vector<std::vector<GamePageLine>> kPages = {
             {{"Toady eats two weapons and gives you a new one."},
-             {"Ready lists what he can make with what you carry. Press (X) and it is done."},
+             {"Ready lists what he can make with what you carry. Choose Fuse and it is done."},
              {"Both weapons are gone afterwards, so look at what you gain first.", Tone::Gold},
              {"He only takes weapons from your bag, not from storage."}},
             {{"He wants weapons seasoned by well-use: fight with them until their bar is full."},
              {"Some weapons are too rich for him. His big brother takes those."}},
-            {{"Press (#) on any weapon to track it. Tracked shows each step: what to find, what to season."},
+            {{"Choose Track on any weapon. Tracked shows each step: what to find, what to season."},
              {"When something it needs can be fused too, it says from what."},
+             {"The main menu marks Toady as New once a tracked weapon is ready."},
              {"The Almanac has every weapon he can make. What you can't make yet stays ? ? ?.", Tone::Gold}}};
-        m_view.keys = "(A) Visit Toady   (O) Back";
         if (row < kPages.size())
         {
             m_view.heading = kGuideNames[row];
@@ -283,7 +324,16 @@ class ToadyPage final : public Page
     void press(const Game &game, const Buttons &pressed) override
     {
         const size_t row = static_cast<size_t>(m_view.row);
-        if (pressed.triangle && m_view.tab == kAllTab)
+        if (m_view.tab != kGuideTab && pressed.l2)
+        {
+            game.sound(kSoundMove);
+            using rg::toady::logic::Sort;
+            m_sort = static_cast<Sort>((static_cast<int>(m_sort) + 1) % static_cast<int>(Sort::Count));
+            m_view.row = 0;
+            renew(game);
+            return;
+        }
+        if (m_view.tab != kGuideTab && pressed.r2)
         {
             game.sound(kSoundMove);
             do
@@ -363,6 +413,16 @@ class ToadyPage final : public Page
 };
 
 } // namespace
+
+bool toadyNews(const Game &game)
+{
+    std::set<uint16_t> tracked;
+    std::ifstream in(PS2Runtime::getIoPaths().mcRoot / "toady-tracked.txt");
+    unsigned id = 0u;
+    while (in >> std::hex >> id)
+        tracked.insert(static_cast<uint16_t>(id));
+    return !tracked.empty() && rg::alchemaxalmanac::anyReady(game.rdram, game.ctx, game.runtime, tracked);
+}
 
 std::unique_ptr<Page> makeToadyPage() { return std::make_unique<ToadyPage>(); }
 

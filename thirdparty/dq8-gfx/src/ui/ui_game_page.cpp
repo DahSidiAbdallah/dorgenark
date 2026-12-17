@@ -1,9 +1,11 @@
-// The game's main menu's Insectron and Toady pages (ui_game_page.h): the launcher's map and
-// panel, with the main menu's own rail of ten beside them, tabs, a list, and what the selected
-// row is about next to it (Rogue Galaxy: added). Nothing here takes a button: the game side
-// reads them as the game does and hands over the page as it stands.
+// The game's main menu's Insectron and Toady pages (ui_game_page.h) (Rogue Galaxy: added): a
+// panel with tabs, a list, and what the selected row is about next to it, over the game's own
+// menu, whose map, rail, title and button hints go on under it (menu_rows.cpp). So it is drawn
+// as the game draws its menus: in 512 by 448, stretched over the whole picture. Nothing here
+// takes a button: the game side reads them as the game does and hands over the page as it stands.
 #include "ui/ui_canvas.h"
 #include "ui/ui_style.h"
+#include "ui/ui_widgets.h"
 
 #include <imgui_internal.h>
 
@@ -20,13 +22,11 @@ constexpr ImU32 kGold = IM_COL32(248, 206, 112, 255);
 constexpr ImU32 kGood = IM_COL32(142, 214, 150, 255);
 constexpr ImU32 kBad = IM_COL32(240, 138, 116, 255);
 constexpr ImU32 kNavy = IM_COL32(27, 33, 51, 255);
-constexpr ImU32 kShape = IM_COL32(62, 78, 116, 255); // dark and blue, hardly its colours
+constexpr ImU32 kShape = IM_COL32(40, 52, 80, 255); // dark and blue, hardly its colours
 
-constexpr float kPanelX = 64.0f, kPanelY = 62.0f, kPanelHeight = 358.0f;
+constexpr float kPanelX = 103.0f, kPanelY = 74.0f, kPanelWidth = 398.0f, kPanelHeight = 362.0f;
 constexpr float kIn = 31.0f; // the panel's frame
-constexpr float kRow = 36.0f;
-constexpr int kRows = 10; // of the rail
-constexpr float kRailTop = 74.0f, kRailPitch = 35.0f;
+constexpr float kRow = 37.0f;
 
 ImU32 toneColour(Tone tone) {
     switch (tone) {
@@ -94,98 +94,116 @@ void Overlay::drawGamePage() {
     }
     if (!m_gamePage) {
         m_gamePageAt = now();
+        m_gamePageLeaving = -1.0;
         m_gameRowShown = -1.0f;
         m_gameTabShown = -1;
+        m_gameMouse = ImGui::GetIO().MousePos;
+        m_gameMouseUsed = false;
     }
     m_gamePage = page;
+    const GamePage &p = *page;
+    if (p.closing && m_gamePageLeaving < 0.0)
+        m_gamePageLeaving = now();
+    else if (!p.closing)
+        m_gamePageLeaving = -1.0;
     loadItemIcons();
+
+    // Over the game's picture, in its own units; everything is drawn at a television's shape,
+    // then pulled as wide as the game's menus are.
+    ImVec2 pictureMin, pictureMax;
+    pictureBounds(pictureMin, pictureMax);
     Canvas c = screenCanvas();
     c.list = ImGui::GetBackgroundDrawList();
-    const GamePage &p = *page;
-    drawMap(c);
+    c.sy = (pictureMax.y - pictureMin.y) / 448.0f;
+    c.sx = c.sy * (4.0f / 3.0f) / (512.0f / 448.0f);
+    c.ox = 0.0f;
+    c.oy = pictureMin.y;
+    c.wide = 512.0f;
+    const float stretch = (pictureMax.x - pictureMin.x) / (512.0f * c.sx);
+    const int firstVertex = c.list->VtxBuffer.Size;
 
-    // The rail, as the main menu has it with its ten rows.
-    const float foot = 448.0f, end = kRailTop + kRailPitch * kRows;
-    c.box(4.0f, 0.0f, 44.0f, foot, IM_COL32(14, 18, 32, 255));
-    if (c.texture("topmenu_01")) {
-        for (float x = 105.0f; x < c.wide; x += 64.0f)
-            c.piece("topmenu_01", x, -1.0f, std::min(64.0f, c.wide - x), 20.0f, 107.0f, 0.0f, 64.0f, 20.0f);
-        c.piece("topmenu_01", 0.0f, -1.0f, 106.0f, 75.0f, 1.0f, 0.0f, 106.0f, 75.0f);
-        for (int slot = 0; slot < kRows; ++slot)
-            c.piece("topmenu_01", 0.0f, kRailTop + kRailPitch * slot, 56.0f, kRailPitch, 1.0f, 75.0f, 56.0f, 35.0f);
-        c.piece("topmenu_01", 0.0f, end, 56.0f, foot - end + 1.0f, 1.0f, 112.0f, 56.0f, foot - end + 1.0f);
-    } else {
-        c.box(0.0f, 0.0f, 50.0f, foot, IM_COL32(106, 46, 22, 255));
-        c.box(0.0f, 0.0f, c.wide, 14.0f, IM_COL32(106, 46, 22, 255));
-    }
-    const int chosen = 7 + p.picture;
-    for (int slot = 0; slot < kRows; ++slot) {
-        if (slot == chosen)
-            continue;
-        const float y = kRailTop + 2.0f + kRailPitch * slot;
-        if (slot == 7 || slot == 8)
-            c.piece("menu_rows", 9.0f, y, 31.0f, 31.0f, (slot - 7) * 64.0f + 32.0f, 0.0f, 31.0f, 31.0f);
-        else {
-            const int icon = slot == 9 ? 7 : slot;
-            c.piece("topmenu_01", 9.0f, y, 31.0f, 31.0f, (icon / 2) * 64.0f + 32.0f, 193.0f + (icon % 2) * 32.0f, 31.0f, 31.0f);
-        }
-    }
-    const float pop = 38.0f * (1.0f + 0.16f * std::max(0.0f, 1.0f - static_cast<float>(now() - m_gamePageAt) / 0.18f));
-    c.box(51.0f, 16.0f, 36.0f, 36.0f, kNavy, 18.0f);
-    c.piece("menu_rows", 69.0f - pop * 0.5f, 34.0f - pop * 0.5f, pop, pop, p.picture * 64.0f, 0.0f, 31.0f, 31.0f);
+    // In from the right once the map is on its way, and out again.
+    constexpr float kWait = 0.0f, kSlide = 0.26f;
+    const auto ease = [](float t) {
+        t = 1.0f - std::clamp(t, 0.0f, 1.0f);
+        return 1.0f - t * t * t;
+    };
+    float away = 1.0f - ease((static_cast<float>(now() - m_gamePageAt) - kWait) / kSlide);
+    if (m_gamePageLeaving >= 0.0)
+        away = std::max(away, ease(static_cast<float>(now() - m_gamePageLeaving) / kSlide));
+    const float shift = away * 430.0f;
+    const float panelX = kPanelX + shift, right = panelX + kPanelWidth;
 
-    // Its name, then the tabs between the buttons that turn them.
-    const float plate = std::max(c.textWidth(p.title.c_str()) + 34.0f, 96.0f);
-    c.box(103.0f, 15.0f, plate - 10.0f, 25.0f, kNavy, 4.0f);
-    c.piece("topmenu_01", 103.0f, 12.0f, plate - 14.0f, 31.0f, 76.0f, 119.0f, 8.0f, 32.0f);
-    c.piece("topmenu_01", 89.0f + plate, 12.0f, 14.0f, 31.0f, 84.0f, 119.0f, 15.0f, 32.0f);
-    c.text(110.0f, 27.0f, p.title.c_str(), kLetter);
-    const float right = c.wide - 14.0f;
+    struct Hit {
+        GamePagePart part;
+        int index;
+        float x, y, w, h;
+    };
+    std::vector<Hit> hits;
+
+    // The way to Toady's screen goes through Items: its hints' column stays covered.
+    if (p.covering) {
+        c.tile("back_01", 52.0f, 20.0f, 460.0f, 428.0f, 40.0f, 60.0f, 120.0f, 120.0f, 2.0f);
+        c.box(52.0f, 20.0f, 460.0f, 428.0f, IM_COL32(22, 17, 40, 60));
+    }
+
+    // The tabs, as the bag's stand on its panel.
     if (!p.tabs.empty()) {
-        const float from = 103.0f + plate + 8.0f;
+        const float gap = 3.0f, pad = 9.0f, room = kPanelWidth - 26.0f;
         float size = 17.0f, total = 0.0f;
         const auto measure = [&] {
-            total = drawLine(c, 0.0f, 0.0f, "[l1][r1]", kLetter, 20.0f, false) + 12.0f;
+            total = -gap;
             for (const std::string &tab : p.tabs)
-                total += c.textWidth(tab.c_str(), size) + 13.0f;
+                total += c.textWidth(tab.c_str(), size) + pad * 2.0f + gap;
         };
         measure();
-        if (total > right - from) {
-            size *= std::max(0.6f, (right - from - 60.0f) / (total - 60.0f));
+        while (total > room && size > 10.0f) {
+            size -= 0.5f;
             measure();
         }
-        float x = std::max(from, right - total);
-        x += drawLine(c, x, 32.0f, "[l1]", kLetter, 20.0f, true) + 6.0f;
+        float x = panelX + 14.0f;
+        const float spread = std::min(8.0f, (room - total) / static_cast<float>(p.tabs.size()));
         for (size_t i = 0; i < p.tabs.size(); ++i) {
-            const float wide = c.textWidth(p.tabs[i].c_str(), size);
             const bool on = static_cast<int>(i) == p.tab;
-            c.box(x, 21.0f, wide + 10.0f, 22.0f, on ? IM_COL32(44, 104, 168, 255) : IM_COL32(27, 33, 51, 225), 4.0f);
-            if (on)
-                c.box(x + 2.0f, 41.0f, wide + 6.0f, 2.0f, kGold, 1.0f);
-            c.text(x + 5.0f, 31.5f, p.tabs[i].c_str(), on ? kLetter : kFaint, size);
-            x += wide + 13.0f;
+            const float wide = c.textWidth(p.tabs[i].c_str(), size) + pad * 2.0f, top = on ? 48.0f : 52.0f, foot = kPanelY + 14.0f;
+            const auto shape = [&](float in, ImU32 colour) {
+                const ImVec2 a = c.at(x + in, top + in), b = c.at(x + wide - in, foot);
+                c.list->AddRectFilled(a, b, colour, 8.0f * c.sy, ImDrawFlags_RoundCornersTop);
+            };
+            shape(-1.6f, IM_COL32(40, 28, 20, 255));
+            shape(0.0f, on ? IM_COL32(204, 182, 138, 255) : IM_COL32(150, 134, 104, 255));
+            shape(2.2f, on ? IM_COL32(112, 50, 24, 255) : IM_COL32(44, 40, 44, 255));
+            shape(on ? 5.0f : 3.6f, on ? IM_COL32(62, 76, 92, 255) : IM_COL32(38, 46, 62, 255));
+            c.text(x + pad, 64.0f, p.tabs[i].c_str(), on ? kLetter : kFaint, size);
+            hits.push_back({GamePagePart::Tab, static_cast<int>(i), x, top, wide, 24.0f});
+            x += wide + gap + spread;
         }
-        drawLine(c, x + 2.0f, 32.0f, "[r1]", kLetter, 20.0f, true);
     }
 
-    const float width = right - kPanelX;
-    drawPanel(c, kPanelX, kPanelY, width, kPanelHeight);
-    const float left = kPanelX + kIn, inner = width - kIn * 2.0f, top = kPanelY + 30.0f, bottom = kPanelY + kPanelHeight - 31.0f;
-    const float listWide = std::floor(inner * 0.47f), side = left + listWide + 14.0f, sideWide = left + inner - side;
-    c.box(left + listWide + 6.0f, top + 2.0f, 1.2f, bottom - top - 4.0f, IM_COL32(22, 28, 40, 255));
-    c.box(left + listWide + 7.2f, top + 2.0f, 0.8f, bottom - top - 4.0f, IM_COL32(98, 110, 124, 160));
+    drawPanel(c, panelX, kPanelY, kPanelWidth, kPanelHeight);
+    const float left = panelX + kIn, inner = kPanelWidth - kIn * 2.0f, top = kPanelY + 30.0f, bottom = kPanelY + kPanelHeight - 31.0f;
+    const float listWide = std::floor(inner * 0.46f), side = left + listWide + 12.0f, sideWide = left + inner - side;
+    c.box(left + listWide + 5.0f, top + 2.0f, 1.2f, bottom - top - 4.0f, IM_COL32(22, 28, 40, 255));
+    c.box(left + listWide + 6.2f, top + 2.0f, 0.8f, bottom - top - 4.0f, IM_COL32(98, 110, 124, 160));
 
     const auto fitted = [&](float x, float y, const std::string &text, ImU32 colour, float size, float room) {
-        const float wide = drawLine(c, 0.0f, 0.0f, text, colour, size, false);
-        drawLine(c, x, y, text, colour, wide > room ? size * room / wide : size, true);
+        const float wide = c.textWidth(text.c_str(), size);
+        c.text(x, y, text.c_str(), colour, wide > room ? size * room / wide : size);
     };
     const auto picture = [&](const GamePageItem &item, float x, float y, float size) {
         const float wide = size * c.sy / c.sx;
         c.box(x, y, wide, size, IM_COL32(18, 24, 38, 210), 4.0f);
-        drawItemIcon(c, item.icon, x, y, size, item.shadow ? kShape : IM_COL32_WHITE);
-        if (item.icon == -3 && !item.shadow)
+        const ImU32 tint = item.shadow ? kShape : IM_COL32_WHITE;
+        bool drawn = false;
+        if (!item.model.empty())
+            drawn = drawModelIcon(c, item.model, x, y, size, tint);
+        else if (item.icon >= 0)
+            drawn = drawItemIcon(c, item.icon, x, y, size, tint);
+        // The beetle stands for one whose model can't be drawn, not for one still to come.
+        const bool coming = !item.model.empty() && m_bestiaryMonsterIcons.find(item.model) == m_bestiaryMonsterIcons.end();
+        if (item.icon == -3 && !drawn && !coming && !item.shadow)
             c.piece("menu_rows", x + 1.0f, y + 1.0f, wide - 2.0f, size - 2.0f, 0.0f, 0.0f, 31.0f, 31.0f);
-        else if (item.shadow ? item.name == "? ? ?" : item.icon < 0) {
+        if (item.shadow ? item.name == "? ? ?" : item.icon == -1) {
             const float mark = c.textWidth("?", size * 0.7f);
             c.text(x + (wide - mark) * 0.5f, y + size * 0.5f, "?", item.shadow ? kLetter : kFaint, size * 0.7f);
         }
@@ -195,9 +213,9 @@ void Overlay::drawGamePage() {
     const auto wrapped = [&](float x, float y, const GamePageLine &line, float size, float room) {
         const ImU32 colour = toneColour(line.tone);
         if (line.meter >= 0.0f) {
-            const float meterWide = 62.0f;
-            fitted(x, y, line.text, colour, size, room - meterWide - 8.0f);
-            bar(c.list, c.at(x + room - meterWide, y - 4.0f), c.at(x + room, y + 4.0f), line.meter,
+            const float meterWide = 46.0f;
+            fitted(x, y, line.text, colour, size, room - meterWide - 6.0f);
+            bar(c.list, c.at(x + room - meterWide, y - 3.5f), c.at(x + room, y + 3.5f), line.meter,
                 line.meter >= 1.0f ? kGood : IM_COL32(86, 160, 216, 255));
             return y + size + 4.0f;
         }
@@ -207,9 +225,9 @@ void Overlay::drawGamePage() {
             const size_t space = line.text.find(' ', at);
             const std::string word = line.text.substr(at, space == std::string::npos ? std::string::npos : space - at);
             const std::string next = run.empty() ? word : run + " " + word;
-            if (!run.empty() && drawLine(c, 0.0f, 0.0f, next, colour, size, false) > room) {
-                drawLine(c, x, y, run, colour, size, true);
-                y += size + 1.0f;
+            if (!run.empty() && c.textWidth(next.c_str(), size) > room) {
+                c.text(x, y, run.c_str(), colour, size);
+                y += size;
                 run = word;
             } else
                 run = next;
@@ -217,7 +235,7 @@ void Overlay::drawGamePage() {
         }
         if (!run.empty())
             fitted(x, y, run, colour, size, room);
-        return y + size + 4.0f;
+        return y + size + 3.5f;
     };
 
     // The list.
@@ -233,7 +251,7 @@ void Overlay::drawGamePage() {
         m_gameScroll = std::clamp(std::clamp(m_gameScroll, row - visible + 1, row), 0, std::max(0, count - visible));
         const float target = static_cast<float>(row - m_gameScroll);
         m_gameRowShown = m_gameRowShown < 0.0f ? target : toward(m_gameRowShown, target, 28.0f);
-        const float listRoom = listWide - (count > visible ? 8.0f : 0.0f);
+        const float listRoom = listWide - (count > visible ? 7.0f : 0.0f);
         const float glow = 0.86f + 0.14f * std::sin(static_cast<float>(now()) * 4.0f);
         const float barY = top + kRow * m_gameRowShown;
         if (!c.piece("topmenu_05a", left, barY, listRoom, kRow - 2.0f, 53.0f, 31.0f, 74.0f, 22.0f,
@@ -241,123 +259,154 @@ void Overlay::drawGamePage() {
             c.box(left, barY, listRoom, kRow - 2.0f, IM_COL32(70, 130, 190, static_cast<int>(200.0f * glow)));
         for (int i = 0; i < visible && i + m_gameScroll < count; ++i) {
             const GamePageItem &item = p.rows[static_cast<size_t>(i + m_gameScroll)];
-            const float y = top + kRow * i;
+            const float y = top + kRow * static_cast<float>(i);
             // A row of words alone (-2) has no picture.
-            const float wide = item.icon == -2 ? 0.0f : picture(item, left + 3.0f, y + 2.0f, 30.0f);
-            const float x = left + wide + 9.0f, room = left + listRoom - x - 4.0f;
+            const float wide = item.icon == -2 ? 0.0f : picture(item, left + 2.0f, y + 2.5f, 30.0f);
+            const float x = left + wide + 6.0f, room = left + listRoom - x - 3.0f;
             const bool two = !item.note.empty() || item.meter >= 0.0f;
-            fitted(x, y + (two ? 11.0f : 17.0f), item.name, item.shadow ? kFaint : kLetter, 18.0f, room);
+            fitted(x, y + (two ? 11.5f : 17.5f), item.name, item.shadow ? kFaint : kLetter, 17.0f, room);
             if (item.meter >= 0.0f) {
-                bar(c.list, c.at(x, y + 22.0f), c.at(x + 46.0f, y + 29.0f), item.meter,
+                bar(c.list, c.at(x, y + 23.5f), c.at(x + 30.0f, y + 29.5f), item.meter,
                     item.meter >= 1.0f ? kGood : IM_COL32(86, 160, 216, 255));
-                fitted(x + 51.0f, y + 26.0f, item.note, toneColour(item.tone), 14.0f, room - 51.0f);
+                fitted(x + 34.0f, y + 26.5f, item.note, toneColour(item.tone), 13.5f, room - 34.0f);
             } else if (two)
-                fitted(x, y + 26.0f, item.note, toneColour(item.tone), 14.0f, room);
+                fitted(x, y + 26.5f, item.note, toneColour(item.tone), 13.5f, room);
             if (i + 1 < visible && i + 1 + m_gameScroll < count)
                 c.box(left + 2.0f, y + kRow - 1.5f, listRoom - 4.0f, 1.0f, IM_COL32(24, 32, 44, 200));
+            hits.push_back({GamePagePart::Row, i + m_gameScroll, left, y, listRoom, kRow});
         }
         if (count > visible) {
             const float x = left + listWide - 4.0f, tall = bottom - top;
             c.box(x, top, 3.0f, tall, IM_COL32(18, 24, 38, 255), 1.5f);
-            c.box(x, top + tall * m_gameScroll / count, 3.0f, tall * visible / count, IM_COL32(196, 172, 128, 255), 1.5f);
+            c.box(x, top + tall * static_cast<float>(m_gameScroll) / static_cast<float>(count), 3.0f,
+                  tall * static_cast<float>(visible) / static_cast<float>(count), IM_COL32(196, 172, 128, 255), 1.5f);
         }
-        if (m_gameRowShown >= 0.0f && p.ask.empty())
-            drawHand(c, left - 16.0f, barY + 12.0f);
+        if (p.ask.empty() && !m_gameMouseUsed)
+            drawHand(c, left - 17.0f, barY + 12.0f);
     } else {
         float y = top + 14.0f;
         for (const GamePageLine &line : p.empty)
-            y = wrapped(left + 4.0f, y, line, 17.0f, listWide - 10.0f);
+            y = wrapped(left + 3.0f, y, line, 16.0f, listWide - 8.0f);
     }
 
     // What it is about.
-    float y = top + 10.0f;
+    float y = top + 9.0f;
     if (!p.heading.empty()) {
-        fitted(side, y, p.heading, kCaption, 17.0f, sideWide);
-        y += 18.0f;
+        fitted(side, y, p.heading, kCaption, 15.5f, sideWide);
+        y += 16.0f;
     }
     if (p.parts.size() >= 3u) {
         // The two weapons, and what they become.
-        const float size = 44.0f, wide = size * c.sy / c.sx, column = sideWide / 3.0f;
+        const float size = 42.0f, wide = size * c.sy / c.sx, column = sideWide / 3.0f;
         const char *between[] = {"+", "="};
         for (size_t i = 0; i < 3u; ++i) {
             const GamePageItem &item = p.parts[i];
-            const float x = side + column * i, middle = x + (column - 8.0f) * 0.5f;
+            const float x = side + column * static_cast<float>(i), middle = x + (column - 6.0f) * 0.5f;
             if (i == 2u)
                 c.box(x - 1.0f, y - 2.0f, column, 92.0f, IM_COL32(44, 104, 168, 90), 5.0f);
-            picture(item, middle - wide * 0.5f, y + 3.0f, size);
+            picture(item, middle - wide * 0.5f, y + 2.0f, size);
             if (i < 2u) {
-                const float mark = c.textWidth(between[i], 22.0f);
-                c.text(x + column - 4.0f - mark * 0.5f, y + 25.0f, between[i], kGold, 22.0f);
+                const float mark = c.textWidth(between[i], 20.0f);
+                c.text(x + column - 3.0f - mark * 0.5f, y + 23.0f, between[i], kGold, 20.0f);
             }
             const auto centred = [&](const std::string &text, float ty, ImU32 colour, float fontSize) {
-                const float natural = c.textWidth(text.c_str(), fontSize), room = column - 8.0f;
+                const float natural = c.textWidth(text.c_str(), fontSize), room = column - 5.0f;
                 const float shown = natural > room ? fontSize * room / natural : fontSize;
                 c.text(middle - std::min(natural, room) * 0.5f, ty, text.c_str(), colour, shown);
             };
-            centred(item.name, y + 57.0f, item.shadow ? kFaint : kLetter, 15.0f);
+            // A long name on two lines.
+            const ImU32 nameColour = item.shadow ? kFaint : kLetter;
+            size_t split = std::string::npos;
+            if (c.textWidth(item.name.c_str(), 14.0f) > column - 5.0f)
+                for (size_t at = item.name.find(' '); at != std::string::npos; at = item.name.find(' ', at + 1u))
+                    if (split == std::string::npos || std::max(at, item.name.size() - at) < std::max(split, item.name.size() - split))
+                        split = at;
+            if (split == std::string::npos)
+                centred(item.name, y + 54.0f, nameColour, 14.0f);
+            else {
+                centred(item.name.substr(0, split), y + 50.0f, nameColour, 13.0f);
+                centred(item.name.substr(split + 1u), y + 61.0f, nameColour, 13.0f);
+            }
             if (item.meter >= 0.0f)
-                bar(c.list, c.at(middle - 24.0f, y + 66.0f), c.at(middle + 24.0f, y + 72.0f), item.meter,
+                bar(c.list, c.at(middle - 20.0f, y + 69.0f), c.at(middle + 20.0f, y + 75.0f), item.meter,
                     item.meter >= 1.0f ? kGood : IM_COL32(86, 160, 216, 255));
-            centred(item.note, y + 80.0f, toneColour(item.tone), 13.0f);
+            centred(item.note, y + 82.0f, toneColour(item.tone), 13.0f);
         }
-        y += 104.0f;
+        y += 102.0f;
     } else if (!p.parts.empty()) {
         const GamePageItem &item = p.parts.front();
-        const float wide = picture(item, side, y - 4.0f, 44.0f), x = side + wide + 8.0f;
-        fitted(x, y + 8.0f, item.name, item.shadow ? kFaint : kLetter, 20.0f, side + sideWide - x);
-        fitted(x, y + 27.0f, item.note, toneColour(item.tone), 15.0f, side + sideWide - x);
-        y += 54.0f;
+        const float size = item.model.empty() ? 44.0f : 64.0f;
+        const float wide = picture(item, side, y - 4.0f, size), x = side + wide + 7.0f;
+        fitted(x, y + size * 0.5f - 13.0f, item.name, item.shadow ? kFaint : kLetter, 18.0f, side + sideWide - x);
+        wrapped(x, y + size * 0.5f + 4.0f, {item.note, item.tone, -1.0f}, 13.5f, side + sideWide - x);
+        y += size + 10.0f;
     }
     for (const GamePageLine &line : p.lines) {
-        if (y > bottom - 6.0f)
+        if (y > bottom - 5.0f)
             break;
         if (line.text.empty()) {
-            y += 7.0f;
+            y += 6.0f;
             continue;
         }
-        y = wrapped(side, y, line, 16.0f, sideWide);
+        y = wrapped(side, y, line, 14.5f, sideWide);
     }
 
-    // The foot: what just happened, and the buttons.
-    const float keysWide = drawLine(c, 0.0f, 0.0f, p.keys, kLetter, 16.0f, false);
-    const float keysRoom = right - kPanelX - 8.0f;
-    const float keysSize = keysWide > keysRoom ? 16.0f * keysRoom / keysWide : 16.0f;
-    drawLine(c, right - std::min(keysWide, keysRoom), 433.0f, p.keys, kLetter, keysSize, true);
+    // What just happened.
     if (!p.said.empty()) {
-        const float wide = std::min(drawLine(c, 0.0f, 0.0f, p.said, kLetter, 18.0f, false) + 44.0f, width - 20.0f);
-        const float x = kPanelX + (width - wide) * 0.5f, py = kPanelY + kPanelHeight - 50.0f;
+        const float wide = std::min(c.textWidth(p.said.c_str(), 17.0f) + 44.0f, kPanelWidth - 20.0f);
+        const float x = panelX + (kPanelWidth - wide) * 0.5f, py = kPanelY + kPanelHeight - 50.0f;
         drawPlate(c, x, py, wide, 25.0f, true, true, 1.0f);
-        fitted(x + 22.0f, py + 12.5f, p.said, toneColour(p.saidTone), 18.0f, wide - 44.0f);
+        fitted(x + 22.0f, py + 12.5f, p.said, toneColour(p.saidTone), 17.0f, wide - 44.0f);
     }
 
     if (!p.ask.empty()) {
-        c.list->AddRectFilled({0.0f, 0.0f}, ImGui::GetMainViewport()->Size, IM_COL32(8, 10, 20, 120));
+        hits.clear();
+        c.box(0.0f, 0.0f, 512.0f, 448.0f, IM_COL32(8, 10, 20, 120));
         const float lineTall = 27.0f;
-        float wide = drawLine(c, 0.0f, 0.0f, p.ask, kLetter, 18.0f, false);
+        float wide = c.textWidth(p.ask.c_str(), 17.0f);
         for (const std::string &answer : p.answers)
-            wide = std::max(wide, c.textWidth(answer.c_str(), 20.0f) + 34.0f);
-        wide = std::min(wide + 28.0f, width - 20.0f);
+            wide = std::max(wide, c.textWidth(answer.c_str(), 19.0f) + 34.0f);
+        wide = std::min(wide + 28.0f, kPanelWidth - 20.0f);
         const float tall = 40.0f + lineTall * static_cast<float>(p.answers.size());
-        const float x = kPanelX + (width - wide) * 0.5f, py = 224.0f - tall * 0.5f;
+        const float x = panelX + (kPanelWidth - wide) * 0.5f, py = 232.0f - tall * 0.5f;
         c.box(x + 3.0f, py + 4.0f, wide, tall, IM_COL32(6, 8, 14, 120), 6.0f);
         c.box(x, py, wide, tall, kNavy, 6.0f);
         c.list->AddRect(c.at(x, py), c.at(x + wide, py + tall), IM_COL32(60, 40, 24, 255), 6.0f * c.sy, 3.6f * c.sy);
         c.list->AddRect(c.at(x, py), c.at(x + wide, py + tall), IM_COL32(196, 172, 128, 255), 6.0f * c.sy, 1.8f * c.sy);
-        fitted(x + 14.0f, py + 18.0f, p.ask, kCaption, 18.0f, wide - 28.0f);
+        fitted(x + 14.0f, py + 18.0f, p.ask, kCaption, 17.0f, wide - 28.0f);
         for (size_t i = 0; i < p.answers.size(); ++i) {
             const float ay = py + 32.0f + lineTall * static_cast<float>(i);
             const bool on = static_cast<int>(i) == p.answer;
             if (on && !c.piece("topmenu_05a", x + 8.0f, ay, wide - 16.0f, lineTall - 2.0f, 53.0f, 31.0f, 74.0f, 22.0f))
                 c.box(x + 8.0f, ay, wide - 16.0f, lineTall - 2.0f, IM_COL32(70, 130, 190, 220), 3.0f);
-            fitted(x + 26.0f, ay + lineTall * 0.5f - 1.0f, p.answers[i], on ? kLetter : kFaint, 20.0f, wide - 36.0f);
-            if (on)
+            fitted(x + 26.0f, ay + lineTall * 0.5f - 1.0f, p.answers[i], on ? kLetter : kFaint, 19.0f, wide - 36.0f);
+            if (on && !m_gameMouseUsed)
                 drawHand(c, x - 6.0f, ay + 8.0f);
+            hits.push_back({GamePagePart::Answer, static_cast<int>(i), x, ay, wide, lineTall});
         }
     }
-    // In from dark, as the game's pages are.
-    const float fade = 1.0f - std::min(static_cast<float>(now() - m_gamePageAt) / 0.16f, 1.0f);
-    if (fade > 0.0f)
-        c.list->AddRectFilled({0.0f, 0.0f}, ImGui::GetMainViewport()->Size, IM_COL32(0, 0, 0, static_cast<int>(255.0f * fade)));
+
+    for (int i = firstVertex; i < c.list->VtxBuffer.Size; ++i)
+        c.list->VtxBuffer[i].pos.x = pictureMin.x + c.list->VtxBuffer[i].pos.x * stretch;
+
+    // The mouse: the part it has moved onto goes to the game side, which moves the cursor there.
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    if (mouse.x != m_gameMouse.x || mouse.y != m_gameMouse.y) {
+        m_gameMouse = mouse;
+        const float mx = (mouse.x - pictureMin.x) / (stretch * c.sx), my = (mouse.y - c.oy) / c.sy;
+        GamePagePart part = GamePagePart::None;
+        int index = -1;
+        for (const Hit &hit : hits)
+            if (mx >= hit.x && mx < hit.x + hit.w && my >= hit.y && my < hit.y + hit.h) {
+                part = hit.part;
+                index = hit.index;
+            }
+        m_gameMouseUsed = true;
+        if (m_host.gamePagePointed)
+            m_host.gamePagePointed(part, index);
+    }
+    if (ImGui::GetIO().MouseDelta.x == 0.0f && m_lastInputPad)
+        m_gameMouseUsed = false;
 }
 
 } // namespace dq8::ui

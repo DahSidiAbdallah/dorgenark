@@ -18,4 +18,9 @@ void install(PS2Runtime &runtime);
 void setEnabled(bool on);
 bool enabled();
 
+// The mouse over the main menu's rows (mouse_control.cpp): the press that brings the cursor
+// nearer the one at height `y` of 448, with the game's own cursor on `row`. False while the
+// menu is the game's eight rows, or a page is up.
+bool pointerStep(int y, int row, int &step);
+
 } // namespace rg::menurows

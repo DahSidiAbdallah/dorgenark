@@ -1409,6 +1409,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     }
     host.menuFont = [] { return rg::menuart::font(); };
     host.gamePage = [] { return rg::menupages::page(); };
+    host.gamePagePointed = [](dq8::ui::GamePagePart part, int index) { rg::menupages::pointed(part, index); };
     host.menuPictures = [](std::vector<dq8::ui::MenuPicture> &out) {
         std::vector<rg::menuart::Picture> pictures;
         if (!rg::menuart::pictures(pictures))

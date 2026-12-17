@@ -57,9 +57,9 @@ constexpr Sheet kSheets[] = {
     {3, "HELPSHEET_DATA\t68, 209, 3, 350, 400, \"Battle Helpers\", \"?/hb907%d_?.img\", \"hb907%d\";\r\n"},
     {3, "HELPSHEET_DATA\t69, 508, 3, 350, 400, \"Finding Your Way\", \"?/hb908%d_?.img\", \"hb908%d\";\r\n"},
     {5, "HELPSHEET_DATA\t70, 509, 5, 350, 400, \"Items and Equipment\", \"?/hb909%d_?.img\", \"hb909%d\";\r\n"},
-    {5, "HELPSHEET_DATA\t71, 510, 5, 350, 400, \"Insectron\", \"?/hb90a%d_?.img\", \"hb90a%d\";\r\n"},
+    {6, "HELPSHEET_DATA\t71, 510, 6, 350, 400, \"Insectron\", \"?/hb90a%d_?.img\", \"hb90a%d\";\r\n"},
     {2, "HELPSHEET_DATA\t72, 210, 2, 350, 400, \"Ally Orders\", \"?/hb90b%d_?.img\", \"hb90b%d\";\r\n"},
-    {3, "HELPSHEET_DATA\t73, 511, 3, 350, 400, \"Fusing with Toady\", \"?/hb90c%d_?.img\", \"hb90c%d\";\r\n"},
+    {4, "HELPSHEET_DATA\t73, 511, 4, 350, 400, \"Fusing with Toady\", \"?/hb90c%d_?.img\", \"hb90c%d\";\r\n"},
 };
 constexpr int kMaxPages = 10;
 

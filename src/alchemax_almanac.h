@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -31,7 +32,7 @@ struct PagePart
 {
     uint16_t id = 0;
     std::string name;
-    int icon = -1, attack = 0;
+    int icon = -1, attack = 0, level = 0; // the level it takes to wear it
     bool owned = false, inBag = false;
     int seasoned = 0; // in a hundred, of the one in the bag
     bool tooRich = false;
@@ -50,5 +51,8 @@ struct PageEntry
 bool pageEntries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, std::vector<PageEntry> &out);
 // Once Items stands: to Toady's screen, and these two fed to him (0, 0: nothing fed).
 void visitFromMenu(uint16_t a, uint16_t b);
+// Whether one of these results could be made now, by the weapons' use alone: quick enough for
+// the main menu's opening, without the fusion data.
+bool anyReady(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, const std::set<uint16_t> &results);
 
 } // namespace rg::alchemaxalmanac

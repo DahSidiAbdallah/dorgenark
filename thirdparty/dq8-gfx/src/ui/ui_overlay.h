@@ -208,6 +208,8 @@ struct HostServices {
     std::function<std::vector<uint8_t>()> menuFont;
     // The page the game's main menu has open, if any (Rogue Galaxy: added).
     std::function<std::shared_ptr<const GamePage>()> gamePage;
+    // The mouse has moved onto a part of it.
+    std::function<void(GamePagePart part, int index)> gamePagePointed;
     // The commit it was built from, beside the version in the About window
     // (Rogue Galaxy: added).
     std::string revision;
@@ -406,6 +408,8 @@ private:
     void drawGamePage();
     void drawMap(const Canvas &c) const;
     void loadItemIcons();
+    // A creature's picture from its model: one is made a frame, the rest wait.
+    bool drawModelIcon(const Canvas &c, const std::string &model, float x, float y, float size, ImU32 tint);
     bool drawItemIcon(const Canvas &c, int icon, float x, float y, float size, ImU32 tint) const;
     void drawBackdrop(const Canvas &c, const char *title);
     void drawPanel(const Canvas &c, float x, float y, float w, float h) const;
@@ -524,6 +528,9 @@ private:
     double m_gamePageAt = 0.0;
     float m_gameRowShown = -1.0f;
     int m_gameTabShown = -1, m_gameScroll = 0;
+    double m_gamePageLeaving = -1.0;
+    ImVec2 m_gameMouse{-1.0f, -1.0f};
+    bool m_gameMouseUsed = false;
     bool m_bestiaryAtlasTried = false;
     bool m_bestiaryAtlasReady = false;
     ImTextureRef m_bestiaryAtlasTex{};

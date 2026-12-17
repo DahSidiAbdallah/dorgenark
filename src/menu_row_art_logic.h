@@ -181,17 +181,63 @@ struct Letter
 };
 constexpr int kLetterUp = 14, kLetterDown = 4; // above the line it stands on, and below
 constexpr Letter kInsectron[] = {
-    {0, 60, 6, 0}, {63, 120, 9, 0}, {31, 60, 8, 1}, {11, 60, 8, 0}, {102, 98, 8, 0},
-    {110, 98, 6, 0}, {123, 98, 6, 0}, {115, 98, 8, 1}, {63, 120, 9, 0},
+    {0, 60, 6, 0}, {63, 120, 9, 0}, {31, 60, 8, 1}, {11, 60, 8, 1}, {102, 98, 8, 1},
+    {110, 98, 5, 0}, {124, 98, 5, 0}, {115, 98, 8, 0}, {63, 120, 9, 0},
 };
 constexpr Letter kToady[] = {
-    {-1, 0, 10, 0}, {115, 98, 8, 1}, {94, 98, 9, 0}, {102, 98, 6, 0}, {33, 120, 5, 1}, {129, 98, 9, 0},
+    {-1, 0, 10, 0}, {115, 98, 8, 1}, {94, 98, 9, 0}, {102, 98, 6, 1}, {33, 120, 5, 1}, {129, 98, 9, 0},
 };
 // No row of the menu has a T, so it is drawn like the others.
 constexpr const char *kLetterT[] = {
     "1222222221", "2555555552", "3677777763", "3677777763", "1344774431", "..257752..", "..257752..", "..257752..",
     "..257752..", "..257752..", "..257752..", "..257752..", "..257752..", "..367763..", "..124421..",
 };
+
+// The texels of a letter's own strokes in its cell: the largest piece of those bright enough,
+// joined side to side.
+constexpr uint8_t kStroke = 5u;
+inline std::vector<bool> strokes(const std::vector<uint8_t> &cell, int wide)
+{
+    std::vector<int> piece(cell.size(), -1);
+    int best = -1;
+    size_t most = 0u;
+    for (size_t from = 0; from < cell.size(); ++from)
+    {
+        // Not in the two columns outside: what is bright there is another's.
+        const auto inside = [&](size_t at) { return int(at) % wide > 0 && int(at) % wide < wide - 1; };
+        if (cell[from] < kStroke || piece[from] >= 0 || !inside(from))
+            continue;
+        std::vector<size_t> todo{from};
+        piece[from] = int(from);
+        size_t count = 0u;
+        while (!todo.empty())
+        {
+            const size_t at = todo.back();
+            todo.pop_back();
+            ++count;
+            const int x = int(at) % wide;
+            const std::array<std::pair<bool, size_t>, 4> next{{{x > 0, at - 1u},
+                                                               {x + 1 < wide, at + 1u},
+                                                               {at >= size_t(wide), at - size_t(wide)},
+                                                               {at + size_t(wide) < cell.size(), at + size_t(wide)}}};
+            for (const auto &[there, to] : next)
+                if (there && inside(to) && cell[to] >= kStroke && piece[to] < 0)
+                {
+                    piece[to] = int(from);
+                    todo.push_back(to);
+                }
+        }
+        if (count > most)
+        {
+            most = count;
+            best = int(from);
+        }
+    }
+    std::vector<bool> own(cell.size(), false);
+    for (size_t at = 0; at < cell.size(); ++at)
+        own[at] = best >= 0 && piece[at] == best;
+    return own;
+}
 
 template <class Index> // Index(x, y): the texel of topmenu_02a
 Image word(const Letter *letters, size_t count, int width, const std::array<Colour, 16> &palette, Index &&index)
@@ -203,18 +249,38 @@ Image word(const Letter *letters, size_t count, int width, const std::array<Colo
     {
         const Letter &letter = letters[i];
         x -= letter.back;
+        // Letters stand so close in the picture that a cell holds bits of the next ones: only
+        // its own strokes are kept (the largest piece of bright texels), with the dark edge
+        // round them, which may lie a texel outside.
+        const int wide = letter.width + 2;
+        std::vector<uint8_t> cell(size_t(wide) * size_t(kWordHeight), 0u);
         for (int dy = 0; dy < kWordHeight; ++dy)
-            for (int dx = 0; dx < letter.width; ++dx)
+            for (int dx = 0; dx < wide; ++dx)
             {
-                if (x + dx < 0 || x + dx >= width)
-                    continue;
+                const int from = dx - 1;
                 int value = 0;
                 if (letter.x >= 0)
-                    value = index(letter.x + dx, letter.base - kLetterUp + dy);
-                else if (dy < int(std::size(kLetterT)))
-                    value = kLetterT[dy][dx] == '.' ? 0 : kLetterT[dy][dx] - '0';
-                uint8_t &at = put[size_t(dy) * size_t(width) + size_t(x + dx)];
-                at = std::max(at, uint8_t(value));
+                    value = letter.x + from < 0 ? 0 : index(letter.x + from, letter.base - kLetterUp + dy);
+                else if (dy < int(std::size(kLetterT)) && from >= 0 && from < letter.width)
+                    value = kLetterT[dy][from] == '.' ? 0 : kLetterT[dy][from] - '0';
+                cell[size_t(dy) * size_t(wide) + size_t(dx)] = uint8_t(value);
+            }
+        const std::vector<bool> own = strokes(cell, wide);
+        for (int dy = 0; dy < kWordHeight; ++dy)
+            for (int dx = 0; dx < wide; ++dx)
+            {
+                const int to = x + dx - 1;
+                const uint8_t value = cell[size_t(dy) * size_t(wide) + size_t(dx)];
+                bool near = false;
+                for (int k = 0; k < 9 && !near; ++k)
+                {
+                    const int nx = dx + k % 3 - 1, ny = dy + k / 3 - 1;
+                    near = nx >= 0 && ny >= 0 && nx < wide && ny < kWordHeight && own[size_t(ny) * size_t(wide) + size_t(nx)];
+                }
+                if (to < 0 || to >= width || !near || (value >= kStroke && !own[size_t(dy) * size_t(wide) + size_t(dx)]))
+                    continue;
+                uint8_t &at = put[size_t(dy) * size_t(width) + size_t(to)];
+                at = std::max(at, value);
             }
         x += letter.width;
     }

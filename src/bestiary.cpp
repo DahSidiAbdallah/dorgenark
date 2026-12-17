@@ -1,6 +1,12 @@
 #include "bestiary.h"
 
+#include "menu_row_art_logic.h"
+
 #include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <set>
+#include <map>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -869,9 +875,9 @@ DiscCache &discCache()
             {
                 c = (c == '/') ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             }
-            if ((name.rfind("chara\\mob\\", 0) == 0 && name.size() > 4 &&
+            if (((name.rfind("chara\\mob\\", 0) == 0 || name.rfind("insect\\chara\\", 0) == 0) && name.size() > 4 &&
                  name.compare(name.size() - 4, 4, ".chr") == 0) ||
-                name == "menu\\rc\\menu_static_img_en.pac" ||
+                name == "menu\\rc\\insect_box_rc_en.pac" || name == "menu\\rc\\menu_static_img_en.pac" ||
                 name == "menu\\rc\\menu_static_img2_en.pac" || name == "menu\\rc\\main_menu_img2_en.pac" ||
                 name == "meswin\\fontset_main_en.pak" ||
                 name == "rc\\param\\purpose\\btl_recorder_2_en.pac" || name == "rc\\param\\param_2_en.pac" ||
@@ -1120,6 +1126,20 @@ bool decodeTim2(const uint8_t *buf, size_t len, size_t tim2, SoftTex &out)
     const uint8_t clutFmt = ctype & 0x3Fu;
     const bool csm2 = (ctype & 0x80u) != 0u;
     const size_t pixCount = static_cast<size_t>(w) * static_cast<size_t>(h);
+    // A model's 8-bit pixels are in the PS2's own order.
+    const bool swizzled = imgFmt == 5u;
+    if (imgFmt == 2u && imgOff + pixCount * 3u <= len)
+    {
+        out.w = w;
+        out.h = h;
+        out.rgba.resize(pixCount * 4u);
+        for (size_t i = 0; i < pixCount; ++i)
+        {
+            std::memcpy(out.rgba.data() + i * 4u, buf + imgOff + i * 3u, 3u);
+            out.rgba[i * 4u + 3u] = 255u;
+        }
+        return true;
+    }
 
     auto readClutEntry = [&](int idx, uint8_t rgba[4]) {
         if (clutFmt == 3u)
@@ -1160,7 +1180,7 @@ bool decodeTim2(const uint8_t *buf, size_t len, size_t tim2, SoftTex &out)
         }
         for (size_t i = 0; i < pixCount; ++i)
         {
-            std::memcpy(out.rgba.data() + i * 4u, pal[buf[imgOff + i]], 4);
+            std::memcpy(out.rgba.data() + i * 4u, pal[buf[imgOff + (swizzled ? rg::menurowart::swizzled(static_cast<int>(i % w), static_cast<int>(i / w), w) % pixCount : i)]], 4);
         }
         return true;
     }
@@ -1213,18 +1233,107 @@ struct Tri
     Vec3 v0, v1, v2;
     Vec2 u0, u1, u2;
     const SoftTex *tex = nullptr;
+    Vec3 colour{1.0f, 1.0f, 1.0f};
 };
+
+// The colours an Insector of a family can have: nine patterns of three, as the cages' own
+// table has them (isc_dat.prm, text: CID family, PTRN n, COL r,g,b,a). False without one.
+bool insectColour(int family, int pattern, int which, Vec3 &out)
+{
+    static const std::map<int, std::vector<std::array<int, 3>>> table = [] {
+        std::map<int, std::vector<std::array<int, 3>>> all;
+        const std::vector<uint8_t> file = readDiscFile("menu\\rc\\insect_box_rc_en.pac");
+        const std::string text(file.begin(), file.end());
+        size_t at = text.find("\nCID");
+        std::vector<std::array<int, 3>> *colours = nullptr;
+        while (at != std::string::npos && at < text.size())
+        {
+            const size_t end = text.find('\n', at + 1u);
+            const std::string line = text.substr(at + 1u, end == std::string::npos ? std::string::npos : end - at - 1u);
+            int id = 0;
+            std::array<int, 3> rgb{};
+            if (std::sscanf(line.c_str(), " CID %d", &id) == 1)
+            {
+                colours = &all[id];
+            }
+            else if (colours && std::sscanf(line.c_str(), " COL %d , %d , %d", &rgb[0], &rgb[1], &rgb[2]) == 3)
+            {
+                colours->push_back(rgb);
+            }
+            else if (line.find('\0') != std::string::npos)
+            {
+                break; // past the table
+            }
+            at = end;
+        }
+        return all;
+    }();
+    const auto found = table.find(family);
+    const size_t index = static_cast<size_t>(pattern) * 3u + static_cast<size_t>(which);
+    if (found == table.end() || pattern < 0 || which < 0 || which > 2 || index >= found->second.size())
+    {
+        return false;
+    }
+    const std::array<int, 3> &c = found->second[index];
+    out = {static_cast<float>(c[0]) / 255.0f, static_cast<float>(c[1]) / 255.0f, static_cast<float>(c[2]) / 255.0f};
+    return true;
+}
+
+// An Insector's model holds the horns, wings and faces of all its family's ranks, numbered
+// (kiba, kiba1 to kiba7); the game's pose for a rank shows its own. Which meshes to leave out.
+std::set<uint32_t> otherRanks(const std::vector<std::pair<std::string, uint32_t>> &meshes, int rank)
+{
+    std::set<uint32_t> out;
+    std::map<std::string, std::vector<std::pair<int, uint32_t>>> parts;
+    for (const auto &[name, mesh] : meshes)
+    {
+        // Its reflections' surroundings, and the snail's own helpers.
+        if (name.rfind("kankyo", 0) == 0 || name == "_grid" || name == "_fire")
+        {
+            out.insert(mesh);
+        }
+        size_t digits = name.size();
+        while (digits > 0u && std::isdigit(static_cast<unsigned char>(name[digits - 1u])))
+        {
+            --digits;
+        }
+        parts[name.substr(0, digits)].push_back({digits < name.size() ? std::atoi(name.c_str() + digits) : 0, mesh});
+    }
+    for (const auto &[name, numbered] : parts)
+    {
+        // Two or three of a name are a pair of eyes or the like.
+        if (numbered.size() < 4u)
+        {
+            continue;
+        }
+        const bool fromZero = std::any_of(numbered.begin(), numbered.end(), [](const auto &one) { return one.first == 0; });
+        for (const auto &[number, mesh] : numbered)
+        {
+            if (number - (fromZero ? 0 : 1) != rank)
+            {
+                out.insert(mesh);
+            }
+        }
+    }
+    return out;
+}
 
 } // namespace
 
-IconAtlas renderMonsterIcon(const std::string &modelName)
+IconAtlas renderMonsterIcon(const std::string &modelWanted)
 {
+    // An Insector's has its rank, family and colour after it (insectron_page.cpp).
+    const std::string modelName = modelWanted.substr(0, modelWanted.find('#'));
+    int rank = 0, family = 0, colour = 0;
+    const bool insect = modelWanted.size() > modelName.size() &&
+                        std::sscanf(modelWanted.c_str() + modelName.size(), "#%d#%d#%d", &rank, &family, &colour) == 3;
     IconAtlas out;
     if (modelName.empty())
     {
         return out;
     }
-    std::string key = "chara\\mob\\" + modelName;
+    // A monster's by its name; an Insector's by its whole path.
+    std::string key = modelName.find('\\') == std::string::npos ? "chara\\mob\\" + modelName : modelName;
     if (key.size() < 4u || key.compare(key.size() - 4u, 4u, ".chr") != 0)
     {
         key += ".chr";
@@ -1361,13 +1470,32 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
     const uint32_t matOff = rdU32(mds, 0x34u);
     const uint32_t strtab = rdU32(mds, 0x38u);
 
+    const auto nameAt = [&](uint32_t from) {
+        std::string out;
+        for (size_t at = static_cast<size_t>(strtab) + from; at < mdsLen && mds[at] != 0u && out.size() < 64u; ++at)
+        {
+            out += static_cast<char>(mds[at]);
+        }
+        return out;
+    };
     std::vector<const SoftTex *> matTex(matCnt, nullptr);
+    std::vector<Vec3> matColour(matCnt, Vec3{1.0f, 1.0f, 1.0f});
     for (uint32_t i = 0; i < matCnt && matSz >= 0x38u; ++i)
     {
         const size_t mo = static_cast<size_t>(matOff) + static_cast<size_t>(i) * matSz;
         if (mo + 0x38u > mdsLen)
         {
             break;
+        }
+        matColour[i] = {rdF32(mds, mo), rdF32(mds, mo + 4u), rdF32(mds, mo + 8u)};
+        if (const std::string name = insect ? nameAt(rdU32(mds, mo + 0x30u)) : std::string(); name.rfind("DefaultLib.ICO", 0) == 0)
+        {
+            // What its own colours paint; black is only a place for them.
+            const bool bare = matColour[i].x + matColour[i].y + matColour[i].z <= 0.0f;
+            if (colour > 0 || bare)
+            {
+                insectColour(family, std::max(0, colour - 1), std::atoi(name.c_str() + 14), matColour[i]);
+            }
         }
         const uint32_t rel = rdU32(mds, mo + 0x34u);
         if (rel != 0u && strtab + rel < mdsLen)
@@ -1388,6 +1516,60 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
             }
         }
     }
+
+    // The joints: each a mesh (or none), its parent, and where it stands from there. A mesh's
+    // points go through its joint's and its parents'.
+    using Matrix = std::array<float, 16>;
+    constexpr Matrix kStill{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const uint32_t jointOff = rdU32(mds, 0x08u), jointCnt = std::min(rdU32(mds, 0x0Cu), 1024u), jointSz = rdU32(mds, 0x14u);
+    std::vector<Matrix> joints;
+    std::vector<std::pair<std::string, uint32_t>> named;
+    std::vector<Matrix> meshAt(std::min(mdtCnt, 4096u), kStill);
+    for (uint32_t i = 0; i < jointCnt && jointSz >= 0x60u; ++i)
+    {
+        const size_t at = static_cast<size_t>(jointOff) + static_cast<size_t>(i) * jointSz;
+        if (at + 0x60u > mdsLen)
+        {
+            break;
+        }
+        Matrix own{};
+        for (size_t k = 0; k < own.size(); ++k)
+        {
+            own[k] = rdF32(mds, at + 0x20u + k * 4u);
+        }
+        const uint32_t mesh = rdU32(mds, at + 0x0Cu), parent = rdU32(mds, at + 0x10u);
+        if (parent < joints.size())
+        {
+            const Matrix &up = joints[parent];
+            Matrix both{};
+            for (size_t row = 0; row < 4u; ++row)
+            {
+                for (size_t column = 0; column < 4u; ++column)
+                {
+                    for (size_t k = 0; k < 4u; ++k)
+                    {
+                        both[row * 4u + column] += own[row * 4u + k] * up[k * 4u + column];
+                    }
+                }
+            }
+            own = both;
+        }
+        joints.push_back(own);
+        if (mesh < meshAt.size())
+        {
+            meshAt[mesh] = own;
+            std::string name = insect ? nameAt(rdU32(mds, at)) : std::string();
+            for (char &c : name)
+            {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            if (!name.empty())
+            {
+                named.push_back({std::move(name), mesh});
+            }
+        }
+    }
+    const std::set<uint32_t> leftOut = otherRanks(named, rank);
 
     // Parse MDTs and rotate vertices into 3/4 view.
     const float yaw = 0.4363323f;   // 25 deg
@@ -1433,7 +1615,7 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
         const uint32_t vOff = rdU32(mds, subHdr + 0x04u);
         const uint32_t uvCnt = rdU32(mds, subHdr + 0x10u);
         const uint32_t uvOff = rdU32(mds, subHdr + 0x14u);
-        if (vCnt == 0u || vCnt > 32768u || subHdr + vOff + static_cast<size_t>(vCnt) * 6u > mdsLen)
+        if (leftOut.count(m) || vCnt == 0u || vCnt > 32768u || subHdr + vOff + static_cast<size_t>(vCnt) * 6u > mdsLen)
         {
             cur += blkSz;
             continue;
@@ -1442,16 +1624,31 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
         for (uint32_t vi = 0; vi < vCnt; ++vi)
         {
             const size_t vo = subHdr + vOff + static_cast<size_t>(vi) * 6u;
-            verts[vi] = rotV({rdS16(mds, vo) * sx + ox, rdS16(mds, vo + 2u) * sy + oy, rdS16(mds, vo + 4u) * sz + oz});
+            const Vec3 v{rdS16(mds, vo) * sx + ox, rdS16(mds, vo + 2u) * sy + oy, rdS16(mds, vo + 4u) * sz + oz};
+            const Matrix &at = m < meshAt.size() ? meshAt[m] : kStill;
+            verts[vi] = rotV({v.x * at[0] + v.y * at[4] + v.z * at[8] + at[12], v.x * at[1] + v.y * at[5] + v.z * at[9] + at[13],
+                              v.x * at[2] + v.y * at[6] + v.z * at[10] + at[14]});
         }
+        // A byte each way, or two, by the room they have before what comes next.
         std::vector<Vec2> uvs;
-        if (uvCnt > 0u && uvCnt <= 32768u && subHdr + uvOff + static_cast<size_t>(uvCnt) * 4u <= mdsLen)
+        size_t uvRoom = cur + primOff > subHdr + uvOff ? cur + primOff - (subHdr + uvOff) : 0u;
+        for (const uint32_t field : {0x1Cu, 0x24u})
+        {
+            if (const uint32_t next = rdU32(mds, subHdr + field); next > uvOff)
+            {
+                uvRoom = std::min<size_t>(uvRoom, next - uvOff);
+            }
+        }
+        const size_t uvNeed = static_cast<size_t>(uvCnt) * 2u;
+        const bool wideUv = uvRoom >= uvNeed * 2u && uvRoom >= uvNeed + 16u;
+        if (uvCnt > 0u && uvCnt <= 32768u && subHdr + uvOff + uvNeed * (wideUv ? 2u : 1u) <= mdsLen)
         {
             uvs.resize(uvCnt);
             for (uint32_t ui = 0; ui < uvCnt; ++ui)
             {
-                const size_t uo = subHdr + uvOff + static_cast<size_t>(ui) * 4u;
-                uvs[ui] = {rdU16(mds, uo) * us, rdU16(mds, uo + 2u) * vs};
+                const size_t uo = subHdr + uvOff + static_cast<size_t>(ui) * (wideUv ? 4u : 2u);
+                uvs[ui] = wideUv ? Vec2{rdU16(mds, uo) * us, rdU16(mds, uo + 2u) * vs}
+                                 : Vec2{static_cast<float>(mds[uo]) * us * 256.0f, static_cast<float>(mds[uo + 1u]) * vs * 256.0f};
             }
         }
 
@@ -1461,7 +1658,7 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
             const uint32_t pSz = rdU32(mds, po + 0x00u);
             const uint16_t pType = rdU16(mds, po + 0x04u);
             const uint16_t idxCnt = rdU16(mds, po + 0x06u);
-            const uint16_t matId = rdU16(mds, po + 0x0Au);
+            const uint32_t matId = rdU32(mds, po + 0x20u);
             const uint32_t pIdxOff = rdU32(mds, po + 0x10u);
             const uint32_t uvIdxOff = rdU32(mds, po + 0x24u);
             const SoftTex *tex = (matId < matTex.size()) ? matTex[matId] : nullptr;
@@ -1490,7 +1687,7 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
                     maxX = std::max({maxX, a.x, b.x, c.x});
                     minY = std::min({minY, a.y, b.y, c.y});
                     maxY = std::max({maxY, a.y, b.y, c.y});
-                    tris.push_back({a, b, c, t0, t1, t2, tex});
+                    tris.push_back({a, b, c, t0, t1, t2, tex, matId < matColour.size() ? matColour[matId] : Vec3{1.0f, 1.0f, 1.0f}});
                 };
                 if (pType == 4u)
                 {
@@ -1527,16 +1724,16 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
         return out;
     }
 
-    // Software rasterize at 64x64 with transparent background, then 2x2 downsample to 32x32.
-    constexpr int kW = 64;
-    constexpr int kH = 64;
+    // Drawn at 256 by 256 over nothing, then halved.
+    constexpr int kW = 256;
+    constexpr int kH = 256;
     const float cx = (minX + maxX) * 0.5f;
     const float cy = (minY + maxY) * 0.5f;
     const float span = std::max({maxX - minX, maxY - minY, 1e-3f});
     const float sc = (kW * 0.88f) / span;
 
-    std::vector<uint8_t> fb(kW * kH * 4u, 0u);
-    std::vector<float> zb(kW * kH, -1e9f);
+    std::vector<uint8_t> fb(static_cast<size_t>(kW) * static_cast<size_t>(kH) * 4u, 0u);
+    std::vector<float> zb(static_cast<size_t>(kW) * static_cast<size_t>(kH), -1e9f);
 
     for (const Tri &tr : tris)
     {
@@ -1557,8 +1754,10 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
         const float bx = tr.v2.x - tr.v0.x, by = tr.v2.y - tr.v0.y, bz = tr.v2.z - tr.v0.z;
         const float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
         const float nl = std::sqrt(nx * nx + ny * ny + nz * nz) + 1e-6f;
-        const float ndotl = std::max(0.0f, (nx * 0.25f + ny * 0.55f + nz * 0.80f) / nl);
-        const float light = 1.15f + 0.65f * ndotl;
+        // Lit from the side that is seen.
+        const float facing = nz < 0.0f ? -1.0f : 1.0f;
+        const float ndotl = std::max(0.0f, facing * (nx * 0.25f + ny * 0.55f + nz * 0.80f) / nl);
+        const float light = 0.72f + 0.58f * ndotl;
 
         const int x0 = std::max(0, static_cast<int>(std::floor(std::min({p0x, p1x, p2x}))));
         const int x1 = std::min(kW - 1, static_cast<int>(std::ceil(std::max({p0x, p1x, p2x}))));
@@ -1584,7 +1783,7 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
                 {
                     continue;
                 }
-                int r = 185, g = 190, b = 200;
+                int r = 220, g = 220, b = 220;
                 if (tr.tex && tr.tex->w > 0 && tr.tex->h > 0)
                 {
                     const float u = w0 * tr.u0.u + w1 * tr.u1.u + w2 * tr.u2.u;
@@ -1602,6 +1801,9 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
                     g = tr.tex->rgba[tp + 1u];
                     b = tr.tex->rgba[tp + 2u];
                 }
+                r = static_cast<int>(static_cast<float>(r) * tr.colour.x);
+                g = static_cast<int>(static_cast<float>(g) * tr.colour.y);
+                b = static_cast<int>(static_cast<float>(b) * tr.colour.z);
                 zb[idx] = z;
                 fb[idx * 4u + 0u] = static_cast<uint8_t>(std::min(255, static_cast<int>(r * light)));
                 fb[idx * 4u + 1u] = static_cast<uint8_t>(std::min(255, static_cast<int>(g * light)));
@@ -1611,7 +1813,7 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
         }
     }
 
-    // Tight-crop to rendered pixels and resample into 32x32 so wide/thin models
+    // Tight-crop to rendered pixels and resample so wide/thin models
     // fill the icon cleanly.
     int bx0 = kW, by0 = kH, bx1 = -1, by1 = -1;
     for (int y = 0; y < kH; ++y)
@@ -1638,11 +1840,11 @@ IconAtlas renderMonsterIcon(const std::string &modelName)
     const float bcx = (bx0 + bx1 + 1) * 0.5f;
     const float bcy = (by0 + by1 + 1) * 0.5f;
 
-    constexpr int kOutW = 32;
-    constexpr int kOutH = 32;
+    constexpr int kOutW = 128;
+    constexpr int kOutH = 128;
     out.width = kOutW;
     out.height = kOutH;
-    out.rgba.resize(kOutW * kOutH * 4u, 0u);
+    out.rgba.resize(static_cast<size_t>(kOutW) * static_cast<size_t>(kOutH) * 4u, 0u);
     for (int y = 0; y < kOutH; ++y)
     {
         for (int x = 0; x < kOutW; ++x)

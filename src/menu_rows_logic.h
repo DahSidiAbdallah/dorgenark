@@ -56,6 +56,16 @@ constexpr Cursor step(Cursor from, int by)
     return {kSystem, to};
 }
 
+// The way the mouse at height `y` takes the cursor: a press down (1) or up (-1), or none.
+constexpr int towardsPointer(int y, Cursor at)
+{
+    const int here = at.extra != kNone ? slotOfExtra(at.extra) : slotOf(at.row);
+    const int there = y < kTop - 2 ? -1 : (y - (kTop - 2)) / kPitch;
+    if (there < 0 || there >= kRows || there == here)
+        return 0;
+    return there > here ? 1 : -1;
+}
+
 // A height in the old menu where a row's icon flies from its row to the top (0): the same way
 // from the new row.
 constexpr float flight(float y, int row)

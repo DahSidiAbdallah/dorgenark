@@ -74,6 +74,15 @@ struct Game
         const uint32_t method = table ? word(word(table) + 0x70u) : 0u;
         return method && id ? call(method, {table, id}) & 0x1FFFFFFFu : 0u;
     }
+    // A description: in the game's memory its line breaks are a \ and an n.
+    std::string about(uint32_t def) const
+    {
+        std::string out = def ? text(word(def + 0x30u), 220u) : std::string();
+        for (size_t at; (at = out.find("\\n")) != std::string::npos;)
+            out.replace(at, 2u, " ");
+        std::replace(out.begin(), out.end(), '\n', ' ');
+        return out;
+    }
     std::string name(uint32_t def) const { return def ? text(word(def + 0xCu)) : std::string(); }
     int icon(uint32_t def) const { return def ? get<int16_t>(def + 0x2Cu) : -1; }
     uint16_t id(uint32_t def) const { return def ? get<uint16_t>(def) : 0u; }
@@ -143,7 +152,11 @@ constexpr uint32_t kSoundMove = 4u, kSoundYes = 5u, kSoundNo = 6u;
 struct Buttons
 {
     bool up = false, down = false, cross = false, circle = false, square = false, triangle = false;
-    bool l1 = false, r1 = false;
+    bool l1 = false, r1 = false, l2 = false, r2 = false;
+    // The mouse, when it has moved since the last time: what it is on.
+    bool moved = false;
+    dq8::ui::GamePagePart part = dq8::ui::GamePagePart::None;
+    int index = -1;
 };
 
 class Page
@@ -161,6 +174,13 @@ public:
     void step(const Game &game, const Buttons &pressed);
     bool done() const { return m_done; }
     const GamePage &view() const { return m_view; }
+    // Each button with what it does: a word, and for what it turns through, what that is at.
+    struct Key
+    {
+        const char *button;
+        std::string word, at = {};
+    };
+    const std::vector<Key> &keys() const { return m_keys; }
 
 protected:
     virtual void begin(const Game &game) = 0;
@@ -197,10 +217,15 @@ protected:
     }
 
     GamePage m_view;
+    std::vector<Key> m_keys;
     bool m_done = false;
 
 private:
     std::vector<int> m_answers;
+    // The mouse's part since it last moved, until a button moves the cursor.
+    bool m_mouse = false;
+    dq8::ui::GamePagePart m_part = dq8::ui::GamePagePart::None;
+    int m_partIndex = -1;
     std::chrono::steady_clock::time_point m_saidUntil{};
 };
 
@@ -209,5 +234,8 @@ void leaveFor(Exit where, const char *note = "");
 
 std::unique_ptr<Page> makeInsectronPage();
 std::unique_ptr<Page> makeToadyPage();
+// Something to see there, for the main menu's row.
+bool insectronNews(const Game &game);
+bool toadyNews(const Game &game);
 
 } // namespace rg::menupages

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,9 +39,20 @@ constexpr uint32_t kLayout = 0x004DB1B0u, kEntries = 0x004DB1F0u;
 constexpr uint32_t kEntryData = 4u, kEntryRow = 0x16u;
 constexpr uint32_t kSavedRow = 0x00482344u;
 constexpr uint32_t kRegisterPictures = 0x001594D0u;
+// What the game's own rows do when they open: the rows slide off (TopMenuLayoutRows), the map
+// under it all moves (widget 1), the hand goes; and back.
+constexpr uint32_t kRowsAway = 0x00296790u, kMoveWidget = 0x00290E00u, kIsMoving = 0x00290D30u, kFadeAlpha = 0x00290690u;
+constexpr uint32_t kSetState = 0x0028EDE0u, kMenuMachine = 0x00482350u, kTopState = 2u, kMap = 1u;
+constexpr uint32_t kMapTime = 0x0047D5E4u, kHandTime = 0x0047D7BCu;
+// Where the map goes: Insectron's where the Factory's does, Toady's where Items' does, as his
+// screen is reached through Items.
+constexpr int kMapHome = -64;
+constexpr int kMapTo[kExtras][2] = {{0, -512}, {-576, 0}};
 
 constexpr uint32_t kNodeNext = 8u, kNodeBytes = 0x10u, kWidgetBytes = 0xA0u, kSpriteBytes = 0x20u;
 constexpr uint32_t kParentId = 2u, kName = 4u, kX = 0x14u, kY = 0x18u, kFlags = 0x1Cu, kSprites = 0x20u, kParent = 0x84u;
+constexpr uint32_t kSubItems = 0x24u, kTexts = 0x28u, kRed = 0x30u, kAlpha = 0x3Cu, kTextBytes = 0x10u;
+constexpr uint32_t kHintStyle = 0x00020000u, kHintColour = 0xFF303030u; // as the Items screen's hints
 // A sprite: x, y, width, height, its corner in the picture and its size there.
 constexpr uint32_t kSpriteY = 2u, kSpriteH = 6u, kSpriteU = 8u, kSpriteV = 10u, kSpriteVh = 14u;
 constexpr uint32_t kSpriteRepeatY = 0x14u, kSpriteStepY = 0x1Au;
@@ -54,6 +66,7 @@ enum Id : uint32_t
     kPlate = 0x16u,
     kWord = 0x1Eu,
     kFlash = 0x27u,
+    kFlown = 0x41u, // the chosen row's icon, up in the round frame
     kHoles = 0x28u,
     kIcon = 0x39u,
     kRailSlots = 0x42u,
@@ -72,6 +85,13 @@ bool g_painted = false; // the rows' icons and words are in the game's picture
 std::array<bool, kExtras> g_has{};
 std::array<float, kExtras + 1> g_out{}; // how far out each of ours, and System, stands
 float g_handY = -1.0f;
+bool g_systemOurs = false; // where System stands is ours to say
+int g_opened = kNone;      // whose page is up
+bool g_leaving = false;    // the map on its way back
+float g_shown = 0.0f;      // how far its title and icon have come
+std::array<bool, kExtras> g_news{};
+uint32_t g_frames = 0u;
+std::map<std::string, uint32_t> g_strings; // the hints' texts, each kept: the game knows them by address
 std::array<uint32_t, kMost> g_widgets{}, g_nodes{};
 uint32_t g_block = 0u;
 
@@ -118,13 +138,17 @@ struct Undo
     }
 };
 
-// The block our widgets live in: eight of them with their nodes and a few sprites each, then
-// the rail's own longer lists.
-constexpr uint32_t kOurWidgets = 8u, kOurSprites = 8u, kRailSprites = 14u;
+// The block our widgets live in: four for each row (its shadow, plate, word and icon), then an
+// open page's title, icon and hints and the rows' "New", with their nodes and a few sprites
+// each; then the rail's own longer lists and the hints' texts.
+constexpr uint32_t kTitleWidget = 8u, kTitleWordWidget = 9u, kFlownWidget = 10u, kHintsWidget = 11u, kNewWidget = 12u;
+constexpr uint32_t kMostHints = 24u;
+constexpr uint32_t kOurWidgets = 14u, kOurSprites = 8u, kRailSprites = 14u;
 constexpr uint32_t kWidgetsAt = kOurWidgets * kNodeBytes, kSpritesAt = kWidgetsAt + kOurWidgets * kWidgetBytes;
 constexpr uint32_t kHolesAt = kSpritesAt + kOurWidgets * kOurSprites * kSpriteBytes;
 constexpr uint32_t kSlotsAt = kHolesAt + kRailSprites * kSpriteBytes;
-constexpr uint32_t kBlockBytes = kSlotsAt + kRailSprites * kSpriteBytes;
+constexpr uint32_t kTextsAt = kSlotsAt + kRailSprites * kSpriteBytes;
+constexpr uint32_t kBlockBytes = kTextsAt + (kMostHints + 1u) * kTextBytes;
 
 uint32_t copySprites(uint8_t *rdram, uint32_t from, uint32_t to, uint32_t most)
 {
@@ -204,6 +228,57 @@ int gameRow(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
     return entry ? get<int16_t>(rdram, entry + kEntryRow) : 0;
 }
 
+// An open page's part of the menu: its name on a plate, its icon in the round frame, and what
+// the buttons do, in the column beside the rail, as the Items screen has them.
+void openPage(uint8_t *rdram, uint32_t plain, Undo &undo)
+{
+    using namespace rg::menurowart;
+    g_shown += ((g_leaving ? 0.0f : 1.0f) - g_shown) * 0.16f;
+    const uint32_t last = g_nodes[kRailEnds];
+    // The last put in is the first drawn: the hints, then the word over its plate.
+    uint32_t widget = copyWidget(rdram, kHintsWidget, g_widgets[kPlate + plain], last, undo);
+    put<uint16_t>(rdram, widget + kParentId, uint16_t(0u));
+    put(rdram, widget + kParent, 0u);
+    put(rdram, widget + kX, 0.0f);
+    put(rdram, widget + kY, 0.0f);
+    put<int16_t>(rdram, get<uint32_t>(rdram, widget + kSprites), -1);
+    const uint32_t texts = g_block + kTextsAt;
+    uint32_t count = 0u;
+    if (g_shown > 0.9f)
+        for (const rg::menupages::Hint &hint : rg::menupages::hints())
+        {
+            const auto kept = g_strings.find(hint.text);
+            if (kept == g_strings.end() || count >= kMostHints)
+                continue;
+            const uint32_t at = texts + count++ * kTextBytes;
+            put<int16_t>(rdram, at, int16_t(hint.x));
+            put<int16_t>(rdram, at + 2u, int16_t(hint.y));
+            put(rdram, at + 4u, kept->second);
+            put(rdram, at + 8u, kHintStyle);
+            put(rdram, at + 12u, kHintColour);
+        }
+    put<int16_t>(rdram, texts + count * kTextBytes, -1);
+    put(rdram, widget + kTexts, texts);
+
+    widget = copyWidget(rdram, kTitleWordWidget, g_widgets[kWord + plain], last, undo);
+    put<uint16_t>(rdram, widget + kParentId, uint16_t(kOurs + kTitleWidget));
+    put(rdram, widget + kParent, g_block + kWidgetsAt + kTitleWidget * kWidgetBytes);
+    put(rdram, widget + kX, 12.0f);
+    put(rdram, widget + kY, 6.0f);
+    setName(rdram, widget, "Itm_05");
+    const bool insects = g_opened == kInsectron;
+    oneSprite(rdram, widget, 0, 0, insects ? kInsectWidth : kToadyWidth, kWordHeight, kSheetLeft + (insects ? kInsectX : kToadyX), kWordTop,
+              insects ? kInsectWidth : kToadyWidth, kWordHeight);
+    widget = copyWidget(rdram, kTitleWidget, g_widgets[kPlate + plain], last, undo);
+    put(rdram, widget + kX, 90.0f);
+    put(rdram, widget + kY, -42.0f + 49.0f * g_shown);
+
+    widget = copyWidget(rdram, kFlownWidget, g_widgets[kIcon + 1u], g_nodes[kFlown], undo);
+    setName(rdram, widget, "Itm_05");
+    oneSprite(rdram, widget, 0x30, 0xF, 40, 40, kSheetLeft + g_opened * 2 * rg::menurowart::kIcon, kSheetTop, 31, 31);
+    put(rdram, widget + kAlpha, g_shown);
+}
+
 void rearrange(uint8_t *rdram, int row, Undo &undo)
 {
     const auto sprites = [&](uint32_t id) { return get<uint32_t>(rdram, g_widgets[id] + kSprites); };
@@ -248,11 +323,15 @@ void rearrange(uint8_t *rdram, int row, Undo &undo)
     }
     undo.number(g_widgets[kFlash] + kY, flight(y(kFlash), std::clamp<int>(get<int16_t>(rdram, kSavedRow), 0, kGameRows - 1)));
 
-    // A row that isn't chosen, to copy; the Factory's, or Allies' when that is.
-    const uint32_t plain = row == kFactory ? 1u : uint32_t(kFactory);
+    // A row at rest to copy: of those above, the one furthest in, as one or two may still be
+    // sliding out or back (copied, ours would sway with them).
+    uint32_t plain = kFactory;
+    for (uint32_t i = kFactory - 3u; i <= uint32_t(kFactory); ++i)
+        if (int(i) != row && (int(plain) == row || get<float>(rdram, g_widgets[kPlate + i] + kX) < get<float>(rdram, g_widgets[kPlate + plain] + kX)))
+            plain = i;
     const float plainX = get<float>(rdram, g_widgets[kPlate + plain] + kX);
     const float plainShadowX = get<float>(rdram, g_widgets[kShadow + plain] + kX);
-    const bool onTop = g_top > 0;
+    const bool onTop = g_top > 0 && g_opened == kNone;
     for (int i = 0; i <= kExtras; ++i)
     {
         const bool chosen = onTop && (i < kExtras ? g_extra == i : row == kSystem && g_extra == kNone);
@@ -301,6 +380,22 @@ void rearrange(uint8_t *rdram, int row, Undo &undo)
         const int wordX = !has ? kLockedX : i == kInsectron ? kInsectX : kToadyX;
         const int wordW = !has ? kLockedWidth : i == kInsectron ? kInsectWidth : kToadyWidth;
         oneSprite(rdram, widget, 0, 0, wordW, kWordHeight, kSheetLeft + wordX, has ? kWordTop : kLockedTop, wordW, kWordHeight);
+        if (g_news[size_t(i)] && has && g_opened == kNone)
+        {
+            // Something to see there: the word swells as Revelation's does, and the game's "New".
+            const float beat = 0.5f + 0.5f * std::sin(float(g_frames) * 0.1f);
+            for (uint32_t channel = 0u; channel < 3u; ++channel)
+                put(rdram, widget + kRed + channel * 4u, 1.0f + 0.5f * beat);
+            const uint32_t mark = copyWidget(rdram, kNewWidget + uint32_t(i), g_widgets[kWord + plain], g_nodes[kIcon + system], undo);
+            put<uint16_t>(rdram, mark + kParentId, uint16_t(kOurs + n + 1u));
+            put(rdram, mark + kParent, plate);
+            put(rdram, mark + kX, 88.0f);
+            put(rdram, mark + kY, -3.0f);
+            setName(rdram, mark, "topmenu_01");
+            oneSprite(rdram, mark, 0, 0, 26, 12, 143, 36, 26, 12);
+        }
+        if (g_opened == i)
+            continue; // its icon is up in the round frame
         widget = copyWidget(rdram, n + 3u, g_widgets[kIcon + 1u], g_nodes[kIcon + system], undo);
         if (has)
         {
@@ -313,14 +408,25 @@ void rearrange(uint8_t *rdram, int row, Undo &undo)
             oneSprite(rdram, widget, 9, top - 2, 32, 32, 0x60, 0x60, 32, 32);
         }
     }
-    if (row == kSystem && g_extra != kNone)
+    // While ours are chosen, and until System has come to rest after them, where it stands is
+    // ours: the game takes it for chosen all along.
+    const float gameX = get<float>(rdram, openPlate + kX), out = g_out[kExtras];
+    if (g_extra != kNone && row == kSystem)
+        g_systemOurs = true;
+    else if (!onTop || (row == kSystem ? out >= 10.0f : std::fabs(gameX - plainX) < 0.01f))
+        g_systemOurs = false;
+    if (g_systemOurs)
     {
-        // The game has System chosen under ours: drawn as one that isn't.
-        undo.word(openPlate + kSprites, get<uint32_t>(rdram, g_widgets[kPlate + plain] + kSprites));
-        undo.number(openPlate + kX, plainX + g_out[kExtras]);
-        undo.number(g_widgets[kShadow + system] + kX, plainShadowX + g_out[kExtras]);
-        undo.half(sprites(kIcon + system) + kSpriteU, 224);
+        undo.number(openPlate + kX, plainX + out);
+        undo.number(g_widgets[kShadow + system] + kX, plainShadowX + out);
+        if (g_extra != kNone)
+        {
+            undo.word(openPlate + kSprites, get<uint32_t>(rdram, g_widgets[kPlate + plain] + kSprites));
+            undo.half(sprites(kIcon + system) + kSpriteU, 224);
+        }
     }
+    if (g_opened != kNone)
+        openPage(rdram, plain, undo);
 }
 
 void drawWidgets(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -338,6 +444,7 @@ void drawWidgets(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     }
     const int row = gameRow(rdram, ctx, runtime);
+    ++g_frames;
     R5900Context call = *ctx;
     {
         Undo undo{rdram, {}};
@@ -348,13 +455,78 @@ void drawWidgets(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     if (g_top > 0)
         --g_top;
+    else if (g_opened != kNone && rg::menupages::page() == nullptr)
+        g_opened = kNone; // the menu has gone on to another screen, and the page with it
     ctx->pc = getRegU32(ctx, 31);
+}
+
+// A widget moved over time: the time goes in a float register, as the game hands it.
+void moveMap(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, int x, int y)
+{
+    R5900Context call = *ctx;
+    call.f[12] = get<float>(rdram, kMapTime);
+    call.f[13] = 0.0f;
+    callGame(rdram, &call, runtime, kMoveWidget, {kLayout, kMap, uint32_t(x), uint32_t(y), 3u});
+}
+
+// The page that has just opened, or is closing: what the game does for its own.
+void followPage(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    const int page = rg::menupages::shown();
+    if (page != kNone && g_opened == kNone)
+    {
+        g_opened = page;
+        g_leaving = false;
+        g_shown = 0.0f;
+        callGame(rdram, ctx, runtime, kRowsAway, {});
+        moveMap(rdram, ctx, runtime, kMapTo[page][0], kMapTo[page][1]);
+        R5900Context call = *ctx;
+        call.f[12] = 0.0f;
+        call.f[13] = get<float>(rdram, kHandTime);
+        call.f[14] = -1.0f;
+        callGame(rdram, &call, runtime, kFadeAlpha, {kLayout, kHand});
+    }
+    if (g_opened != kNone && !g_leaving && rg::menupages::closing())
+    {
+        g_leaving = true;
+        moveMap(rdram, ctx, runtime, kMapHome, kMapHome);
+    }
+    for (const rg::menupages::Hint &hint : rg::menupages::hints())
+    {
+        uint32_t &kept = g_strings[hint.text];
+        if (!kept && (kept = runtime->guestCalloc(1u, uint32_t(hint.text.size() + 1u))) != 0u)
+            std::memcpy(rdram + (kept & 0x1FFFFFFFu), hint.text.c_str(), hint.text.size() + 1u);
+    }
+    static const bool log = std::getenv("RG_MENU_ROWS_LOG") != nullptr;
+    if (log && g_opened != kNone)
+        std::fprintf(stderr, "[rows] page %d leaving %d map %g,%g to %g,%g\n", page, int(g_leaving), double(get<float>(rdram, g_widgets[kMap] + kX)), double(get<float>(rdram, g_widgets[kMap] + kY)), double(get<float>(rdram, g_widgets[kMap] + 0x60u)), double(get<float>(rdram, g_widgets[kMap] + 0x64u)));
+    if (g_leaving && page == kNone && callGame(rdram, ctx, runtime, kIsMoving, {kLayout, kMap}) == 0u)
+    {
+        // The menu's top again, from its start: its rows come back in.
+        g_opened = kNone;
+        g_leaving = false;
+        callGame(rdram, ctx, runtime, kSetState, {kMenuMachine, kTopState, 1u});
+    }
+}
+
+// Which of ours the player has, and where there is something to see.
+void askOwned(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    for (int i = 0; i < kExtras; ++i)
+    {
+        g_has[size_t(i)] = rg::menupages::unlocked(rdram, ctx, runtime, i);
+        g_news[size_t(i)] = g_has[size_t(i)] && rg::menupages::news(rdram, ctx, runtime, i);
+    }
 }
 
 void topOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (getRegU32(ctx, 5) != 0u)
+    {
         g_extra = kNone;
+        g_opened = kNone;
+        askOwned(rdram, ctx, runtime);
+    }
     g_topOpen(rdram, ctx, runtime);
 }
 
@@ -367,12 +539,15 @@ void topSelect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const R5900Context look = *ctx;
         if (const uint32_t entry = g_extra != kNone ? callGame(rdram, &look, runtime, kFindEntry, {kEntries, 1u}) : 0u)
             put<int16_t>(rdram, entry + kEntryRow, int16_t(kSystem));
-        for (int i = 0; i < kExtras; ++i)
-            g_has[size_t(i)] = rg::menupages::unlocked(rdram, ctx, runtime, i);
+        askOwned(rdram, ctx, runtime);
+        g_opened = kNone;
+        g_leaving = false;
     }
     g_top = 2;
     rg::menupages::frame(rdram, ctx, runtime);
+    const R5900Context look = *ctx;
     g_topSelect(rdram, ctx, runtime);
+    followPage(rdram, &look, runtime);
 }
 
 void topClose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -408,7 +583,7 @@ void cursorInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ctx->pc = back;
         return;
     }
-    if (rg::menupages::open())
+    if (rg::menupages::open() || g_opened != kNone)
     {
         ctx->r[2] = _mm_setzero_si128(); // nothing pressed
         ctx->pc = back;
@@ -564,6 +739,13 @@ void setEnabled(bool on)
 bool enabled()
 {
     return g_enabled.load(std::memory_order_relaxed);
+}
+bool pointerStep(int y, int row, int &step)
+{
+    if (!enabled() || !g_painted)
+        return false;
+    step = g_opened != kNone ? 0 : towardsPointer(y, {row, g_extra});
+    return true;
 }
 
 } // namespace rg::menurows
