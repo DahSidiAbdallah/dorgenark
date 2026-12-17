@@ -166,6 +166,9 @@ constexpr uint32_t kChestIterReturn = 0x00326B88u;
 
 // The game thread's: the corner map is being drawn now, and the window's alpha.
 bool g_active = false;
+// The game's own corner map is being drawn ("New Maps" off): only its shape is kept, on a
+// frame shown wider than 4:3.
+bool g_plain = false;
 // The people's part (orb people and their dots): the corner map and the full-screen one.
 bool g_people = false;
 // Exploring now: only then do the orb people seen go stale (in a menu the world, and
@@ -332,6 +335,24 @@ void getScaledXZ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     std::memcpy(rdram + z, &down, sizeof(down));
 }
 
+// The game sets the corner map's window and place as an area loads (MinimapSetNormalView). With
+// "New Maps" changed since, they are set again: the original map kept the new one's larger
+// window, and hung off the frame's edge (Dah, 2026-12-17).
+void followSwitch(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t minimap)
+{
+    if (minimap == 0u || minimap + kWinWidth + 4u > PS2_RAM_SIZE)
+        return;
+    int16_t size[2] = {0, 0};
+    std::memcpy(size, rdram + minimap + kWinWidth, sizeof(size));
+    const bool games = size[0] == kNormalWidth && size[1] == kNormalHeight;
+    const bool ours = size[0] == size[1] && size[0] >= kWindow;
+    if (!(g_enabled.load(std::memory_order_relaxed) ? games : ours))
+        return;
+    // Through setWinSize and setAnchor below, which put ours in their place when on.
+    rg::callGame(rdram, ctx, runtime, kSetAnchor, {minimap, 0xFFFFFFFFu, 0xFFFFFFFFu});
+    rg::callGame(rdram, ctx, runtime, kSetWinSize, {minimap, uint32_t(kNormalWidth), uint32_t(kNormalHeight)});
+}
+
 void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     uint8_t view = 0xFFu;
@@ -355,12 +376,15 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     // place, centre right, as the menu closed.
     g_active = g_enabled.load(std::memory_order_relaxed) && view == 0u &&
                (mode == kModeField || mode == kModeMenu);
+    g_plain = !g_enabled.load(std::memory_order_relaxed) && view == 0u && (mode == kModeField || mode == kModeMenu);
+    if (view == 0u)
+        followSwitch(rdram, ctx, runtime, minimap);
     // The people and orbs on every map but the battle's: the corner's, the whole map's
     // and the transporter's (its menu runs in another game mode).
     g_people = g_enabled.load(std::memory_order_relaxed) && mode != kModeBattle;
     g_inField = mode == kModeField;
     watchFieldFlags(rdram, mode);
-    if (g_active)
+    if (g_active || g_plain)
     {
         // Square on screen: on a frame shown wider than 4:3 a frame pixel is wider than
         // tall, so the composite narrows by as much toward its right edge (setXYZf), its
@@ -412,6 +436,11 @@ float narrowed(float x)
 {
     const float right = float(kSourceX) + g_window;
     return float(kFrameWidth) - float(kRightMargin) / g_widen - (right - x) * shrink() / g_widen;
+}
+// The original map on a wider frame: as wide for its height as at 4:3, against the right edge.
+float unstretched(float x)
+{
+    return float(kFrameWidth) - (float(kFrameWidth) - x) / g_widen;
 }
 float lowered(float y)
 {
@@ -495,6 +524,34 @@ void emitQuadTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             g_emitQuadTris(rdram, ctx, runtime);
             for (int i = 0; i < 4; ++i)
                 std::memcpy(rdram + at[i], kept[i], sizeof(kept[i]));
+            return;
+        }
+    }
+    if (g_plain && getRegU32(ctx, 31) > kCompositeLast + 8u && getRegU32(ctx, 31) < kDrawEntry + 0x4000u)
+    {
+        // The original's arrow, straight on the frame: moved and narrowed with the map.
+        const float x = unstretched(float(int32_t(getRegU32(ctx, 10)))), whole = std::round(x);
+        uint32_t at[4];
+        float kept[4];
+        bool readable = true;
+        for (int i = 0; i < 4; ++i)
+        {
+            at[i] = getRegU32(ctx, 6 + i) & 0x1FFFFFFFu;
+            readable = readable && at[i] != 0u && at[i] + 8u <= PS2_RAM_SIZE;
+        }
+        if (readable)
+        {
+            for (int i = 0; i < 4; ++i)
+                std::memcpy(&kept[i], rdram + at[i], sizeof(float));
+            for (int i = 0; i < 4; ++i)
+            {
+                const float corner = kept[i] / g_widen + (x - whole);
+                std::memcpy(rdram + at[i], &corner, sizeof(corner));
+            }
+            ctx->r[10] = _mm_set_epi64x(0, int64_t(int32_t(whole)));
+            g_emitQuadTris(rdram, ctx, runtime);
+            for (int i = 0; i < 4; ++i)
+                std::memcpy(rdram + at[i], &kept[i], sizeof(float));
             return;
         }
     }
@@ -707,6 +764,8 @@ void setXYZf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         g_mapTop = std::min(g_mapTop, ctx->f[13]);
         g_mapPlaced = now;
     }
+    else if (g_plain && inComposite(getRegU32(ctx, 31)))
+        ctx->f[12] = unstretched(ctx->f[12]);
     g_setXYZf(rdram, ctx, runtime);
 }
 
