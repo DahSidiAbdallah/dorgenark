@@ -7,8 +7,16 @@
 // The launcher's look, taken from the player's own disc at run time: the pictures the
 // game's main menu is made of (its star map, wood, gold edges, buttons and cursor) and its
 // letters. Nothing of the game's is in this program or beside it.
+namespace rg::menurowart
+{
+struct Image;
+}
+
 namespace rg::menuart
 {
+// Toady's item picture (menu_row_art_logic.h's kFace square), read once; null without a disc.
+const rg::menurowart::Image *toady();
+
 
 struct Picture
 {

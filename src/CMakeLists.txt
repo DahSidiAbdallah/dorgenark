@@ -121,6 +121,10 @@ add_executable(roguegalaxy
     alchemax_preview.cpp
     alchemax_almanac.cpp
     items_menu.cpp
+    menu_rows.cpp
+    menu_pages.cpp
+    insectron_page.cpp
+    toady_page.cpp
     menu_art.cpp
     menu_equip.cpp
     mouse_control.cpp

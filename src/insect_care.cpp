@@ -1,4 +1,4 @@
-﻿#include "insect_care.h"
+#include "insect_care.h"
 
 #include <atomic>
 #include <cstdio>
@@ -14,6 +14,7 @@
 
 #include "battle_hints.h"
 #include "game_call.h"
+#include "menu_rows.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -53,6 +54,7 @@ std::atomic<bool> g_enabled{true};
 // The places traps were set, by their record's pair (the game thread's alone).
 std::map<uint32_t, std::string> g_places;
 bool g_placesLoaded = false;
+std::string g_menuPlace; // the last the menu showed, for a trap set from it
 
 uint32_t readWord(const uint8_t *rdram, uint32_t address)
 {
@@ -121,7 +123,7 @@ std::string placeOf(const uint8_t *rdram, uint32_t data)
 }
 
 // The place the menu shows now, as plain text.
-std::string currentPlace(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+std::string currentPlace(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
     int16_t message = -1;
@@ -235,7 +237,12 @@ void setPlacement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (g_enabled.load(std::memory_order_relaxed))
     {
         loadPlaces();
-        const std::string place = currentPlace(rdram, ctx, runtime);
+        std::string place = currentPlace(rdram, ctx, runtime);
+        if (place.empty())
+        {
+            place = g_menuPlace;
+        }
+        g_menuPlace.clear();
         const uint32_t key = placeKey(static_cast<uint16_t>(getRegU32(ctx, 5)), static_cast<uint16_t>(getRegU32(ctx, 6)));
         if (!place.empty())
         {
@@ -244,7 +251,8 @@ void setPlacement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         }
         // The trap counts as out once the game has placed it: one more than now.
         const size_t out = trapsOut(rdram, ctx, runtime).size() + 1u;
-        std::string text = place.empty() ? "Trap set" : "Trap set at " + place;
+        // Lines of some 36 letters: longer ones run off the window's left edge.
+        std::string text = place.empty() ? "Trap set" : "Trap set at\n" + place;
         text += " (" + std::to_string(out) + " out).";
         // What can come here, by the game's own catch rules (the party stands on the trap).
         R5900Context call = *ctx;
@@ -253,7 +261,7 @@ void setPlacement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             text += "\n" + line;
         }
-        text += "\nThe Info Edge alarm tells you of a catch.";
+        text += "\nThe Info Edge tells you of a catch.";
         rg::battlehints::say(text.c_str());
     }
     g_setPlacement(rdram, ctx, runtime);
@@ -308,13 +316,17 @@ void trapTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (seen != g_trapCaught.end() && !seen->second && caught > 0 && g_enabled.load(std::memory_order_relaxed))
         {
             const std::string place = placeOf(rdram, data);
-            const std::string text = place.empty() ? "An Insector is in your trap!\nCollect it from Items."
+            const std::string how = rg::menurows::enabled() ? "Collect it under Insectron." : "Collect it from Items.";
+            const std::string text = place.empty() ? "An Insector is in your trap!\n" + how
                                                    : "An Insector is in your trap at\n" + place +
-                                                         "! Collect it from Items.";
+                                                         "!\n" + how;
             rg::battlehints::say(text.c_str());
         }
         g_trapCaught[record] = caught > 0;
     }
+    // RG_TRAP_FAST: so many times as fast, for the test runs.
+    static const float fast = std::getenv("RG_TRAP_FAST") ? static_cast<float>(std::atof(std::getenv("RG_TRAP_FAST"))) : 1.0f;
+    ctx->f[12] *= fast;
     g_trapTick(rdram, ctx, runtime);
 }
 
@@ -368,16 +380,11 @@ std::string defName(const uint8_t *rdram, uint32_t def)
     return std::string(reinterpret_cast<const char *>(rdram + text), strnlen(reinterpret_cast<const char *>(rdram + text), 40u));
 }
 
-struct Visitor
-{
-    uint16_t id = 0;
-    int chance = 0;         // with this trap
-    uint16_t foods[3] = {}; // favourite, liked, liked
-};
+} // namespace
 
 // The Insectors that can come to a trap set here; false when none can.
 bool visitorsHere(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t trapDef, uint16_t food,
-                  std::vector<Visitor> &out, bool *listed = nullptr)
+                  std::vector<Visitor> &out, bool *listed)
 {
     if (listed)
         *listed = false;
@@ -461,6 +468,9 @@ bool visitorsHere(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, 
     }
     return !out.empty();
 }
+
+namespace
+{
 // One line for the trap-set message: how many kinds of Insector can come to this spot and how
 // many this trap can catch; "Nothing seems to live here." when the area has no spawn list.
 std::string catchLine(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t record)
@@ -481,7 +491,7 @@ std::string catchLine(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runti
     for (const Visitor &v : visitors)
         catchable += v.chance > 0;
     char line[80];
-    std::snprintf(line, sizeof(line), "Insectors here: %d kind%s, this trap catches %d.", static_cast<int>(visitors.size()),
+    std::snprintf(line, sizeof(line), "%d kind%s here, this trap holds %d.", static_cast<int>(visitors.size()),
                   visitors.size() == 1u ? "" : "s", catchable);
     return line;
 }
@@ -620,6 +630,11 @@ void logVisitors(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
                      defName(rdram, itemDef(rdram, ctx, runtime, v.foods[2])).c_str());
     }
     std::fflush(stderr);
+}
+
+void rememberPlace(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    g_menuPlace = currentPlace(rdram, ctx, runtime);
 }
 
 std::string trapPlace(const uint8_t *rdram, uint32_t record)

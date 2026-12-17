@@ -1,0 +1,791 @@
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <set>
+
+#include "insect_care.h"
+#include "insectron_logic.h"
+#include "menu_page_base.h"
+
+// Insectron: the traps wherever they are, what lives where the party stands, and the Insectors
+// in the cages. What it does is done by the functions the game's own screens use for it.
+namespace rg::menupages
+{
+namespace
+{
+
+constexpr uint32_t kPlaces = 5u;                         // a cage holds five
+constexpr uint32_t kDefinition = 0x10u, kRecord = 0x18u; // of any item object
+constexpr uint32_t kTrapFood = 2u, kTrapCaught = 4u, kTrapPlaced = 0x7ECu;
+constexpr uint32_t kCageRoom = 0x003D0210u, kCageItem = 0x003CFB30u;
+constexpr uint32_t kUnplace = 0x003D0A70u, kRecall = 0x003D0A20u, kClearCatch = 0x003D0960u;
+constexpr uint32_t kClearFood = 0x003D0C00u, kSetFood = 0x003D0C30u;
+constexpr uint32_t kTakeCatch = 0x003CFEA0u; // (cage, trap): the Insector, in the cage
+constexpr uint32_t kIsFood = 0x003D45B0u, kRollCatches = 0x003E8510u;
+constexpr uint32_t kInsectData = 0x0040E0B0u, kApplyItem = 0x003CF310u;
+constexpr uint32_t kStackCount = 0x14u;
+// An Insector's virtuals.
+constexpr uint32_t kGetName = 0x118u, kLifeMost = 0x138u, kLifeLeft = 0x13Cu, kHpMost = 0x154u, kSatiety = 0x164u,
+                   kAttack = 0x170u, kDefense = 0x17Cu, kSex = 0x19Cu, kAdult = 0x1A0u, kLevel = 0x1A4u,
+                   kNextExp = 0x1ACu, kExp = 0x1B4u, kMaxLevel = 0x1C0u;
+constexpr uint32_t kSatietyMost = 0x00465D80u;
+// Setting a trap, as Items' Setup does it (MenuItemCommandSelectState): the item and a mark in
+// the item grid's record, then the menu closes into the placing.
+constexpr uint32_t kGrid = 0x00482374u, kGridItem = 0x6Cu, kGridPlacing = 0x70u;
+constexpr uint32_t kLocationGroup = 0x003CB150u, kStandsStill = 0x002F5270u, kRoomForTrap = 0x002B0990u;
+constexpr int kBeetle = -3; // the overlay's beetle: Insectors have no item picture
+constexpr uint16_t kPicky = 0x424Au, kLure = 0x410Du;
+
+enum Answer : int
+{
+    kNo = 0,
+    kCollect,
+    kAskPickUp,
+    kPickUp,
+    kPlace,
+    kPlaceHere,
+    kFood,
+    kAskEmpty,
+    kEmpty,
+    kAskLetGo
+};
+
+class InsectronPage final : public Page
+{
+    enum Tab
+    {
+        kTrapsTab,
+        kHereTab,
+        kMineTab,
+        kGuideTab
+    };
+    enum Choosing
+    {
+        kNothing,
+        kForTrap,
+        kForInsector
+    };
+    struct Insector
+    {
+        uint32_t object = 0, cage = 0;
+        int cageNumber = 0;
+    };
+    struct Food
+    {
+        uint32_t stack = 0;
+        uint16_t id = 0;
+        int count = 0;
+    };
+    std::vector<uint32_t> m_traps, m_cages;
+    std::vector<Insector> m_mine;
+    std::vector<rg::insectcare::Visitor> m_here;
+    std::vector<Food> m_foods;
+    std::set<uint16_t> m_had; // every kind the player has had, kept beside the memory card
+    bool m_hadRead = false, m_ready = false;
+    int m_compare = -1; // an Insector to compare the others with
+    Choosing m_choosing = kNothing;
+    uint32_t m_bestTrap = 0u;
+    size_t m_target = 0u; // the trap or the Insector the question or the food is for
+
+    static std::filesystem::path hadFile() { return PS2Runtime::getIoPaths().mcRoot / "insectors-had.txt"; }
+    void had(uint16_t id)
+    {
+        if (!m_hadRead)
+        {
+            m_hadRead = true;
+            std::ifstream in(hadFile());
+            unsigned known = 0u;
+            while (in >> std::hex >> known)
+                m_had.insert(static_cast<uint16_t>(known));
+        }
+        if (id != 0u && m_had.insert(id).second)
+            std::ofstream(hadFile(), std::ios::app) << std::hex << id << '\n';
+    }
+    bool known(uint16_t id) const { return m_had.count(id) != 0u; }
+
+    static uint32_t def(const Game &game, uint32_t object) { return game.word(object + kDefinition) & 0x1FFFFFFFu; }
+    static uint32_t record(const Game &game, uint32_t object) { return game.word(object + kRecord) & 0x1FFFFFFFu; }
+    static bool placed(const Game &game, uint32_t trap)
+    {
+        return game.get<float>(record(game, trap) + kTrapPlaced) >= 0.0f;
+    }
+    static uint16_t held(const Game &game, uint32_t trap, uint32_t field)
+    {
+        return static_cast<uint16_t>(std::max<int>(0, game.get<int16_t>(record(game, trap) + field)));
+    }
+    static uint16_t caught(const Game &game, uint32_t trap) { return held(game, trap, kTrapCaught); }
+    static uint16_t food(const Game &game, uint32_t trap) { return held(game, trap, kTrapFood); }
+    static std::string place(const Game &game, uint32_t trap)
+    {
+        const std::string at = rg::insectcare::trapPlace(game.rdram, record(game, trap));
+        return at.empty() ? "set out earlier" : at;
+    }
+    static std::array<uint16_t, 3> likes(const Game &game, uint32_t insectorDef)
+    {
+        const uint32_t data = insectorDef ? game.call(kInsectData, {insectorDef}) : 0u;
+        return {game.get<uint16_t>(data + 0x2Au), game.get<uint16_t>(data + 0x26u), game.get<uint16_t>(data + 0x28u)};
+    }
+    static std::string itemName(const Game &game, uint16_t id) { return game.name(game.definition(id)); }
+    static int number(const Game &game, uint32_t object, uint32_t slot)
+    {
+        return static_cast<int32_t>(game.ask(object, slot));
+    }
+    static std::string nameOf(const Game &game, uint32_t insector)
+    {
+        const uint32_t to = callScratch(game.ctx);
+        std::memset(game.rdram + (to & 0x1FFFFFFFu), 0, 32u);
+        game.ask(insector, kGetName, {to});
+        return game.text(to, 16u);
+    }
+
+    void gather(const Game &game)
+    {
+        m_traps = game.gear(kCastTrap);
+        m_cages = game.gear(kCastCage);
+        m_mine.clear();
+        for (size_t n = 0; n < m_cages.size(); ++n)
+        {
+            const uint32_t cage = m_cages[n];
+            for (uint32_t at = 0; at < kPlaces; ++at)
+                if (const uint32_t object = game.call(kCageItem, {cage, at}))
+                {
+                    m_mine.push_back({object, cage, static_cast<int>(n) + 1});
+                    had(game.id(def(game, object)));
+                }
+        }
+        m_foods.clear();
+        for (const uint32_t stack : game.stacks())
+            if (game.call(kIsFood, {stack}) & 0xFFu)
+            {
+                const uint16_t id = game.id(def(game, stack));
+                const int count = std::max<int>(1, game.get<int16_t>(stack + kStackCount));
+                const auto same = std::find_if(m_foods.begin(), m_foods.end(), [&](const Food &f) { return f.id == id; });
+                if (same == m_foods.end())
+                    m_foods.push_back({stack, id, count});
+                else
+                    same->count += count;
+            }
+    }
+    uint32_t freeCage(const Game &game) const
+    {
+        for (const uint32_t cage : m_cages)
+            if (static_cast<int32_t>(game.call(kCageRoom, {cage})) >= 0)
+                return cage;
+        return 0u;
+    }
+
+    void begin(const Game &game) override
+    {
+        m_view.title = "Insectron";
+        m_view.picture = 0;
+        m_view.tabs = {"Traps", "This Place", "My Insectors", "How It Works"};
+        m_compare = -1;
+        m_choosing = kNothing;
+        had(0u);
+        gather(game);
+        findHere(game);
+    }
+    void turned() override { m_choosing = kNothing; }
+    // The area's list, or what each food does, comes from the disc.
+    int needs() const { return m_view.tab == kMineTab ? 5 : 4; }
+    bool changed(const Game &game) override
+    {
+        const bool ready = game.loaded(needs());
+        return std::exchange(m_ready, ready) != ready;
+    }
+
+    // --- The lists.
+
+    void list(const Game &game) override
+    {
+        m_ready = game.loaded(needs());
+        gather(game);
+        if (m_view.tab != kMineTab)
+            findHere(game);
+        if (m_choosing != kNothing)
+            listFoods(game);
+        else if (m_view.tab == kTrapsTab)
+            listTraps(game);
+        else if (m_view.tab == kHereTab)
+            listHere(game);
+        else if (m_view.tab == kMineTab)
+            listMine(game);
+        else
+            for (const char *name : kGuideNames)
+                m_view.rows.push_back({-2, false, name, "", Tone::Dim, -1.0f});
+    }
+    void listTraps(const Game &game)
+    {
+        for (const uint32_t trap : m_traps)
+        {
+            GamePageItem row;
+            row.icon = game.icon(def(game, trap));
+            row.name = game.name(def(game, trap));
+            const bool out = placed(game, trap);
+            row.tone = Tone::Dim;
+            if (caught(game, trap))
+            {
+                row.note = "Caught one!" + (out ? " " + place(game, trap) : std::string());
+                row.tone = Tone::Gold;
+            }
+            else if (!out)
+                row.note = std::string(game.inBag(trap) ? "In your bag" : "In storage") + (food(game, trap) ? ", ready to set" : "");
+            else if (food(game, trap))
+                row.note = "Waiting: " + place(game, trap);
+            else
+            {
+                row.note = "Bait eaten: " + place(game, trap);
+                row.tone = Tone::Bad;
+            }
+            m_view.rows.push_back(std::move(row));
+        }
+        m_view.empty = {{"You have no traps."}};
+    }
+    bool m_listed = false;
+    void findHere(const Game &game)
+    {
+        m_here.clear();
+        m_listed = false;
+        m_bestTrap = 0u;
+        int most = -1;
+        for (const uint32_t trap : m_traps)
+        {
+            std::vector<rg::insectcare::Visitor> kinds;
+            rg::insectcare::visitorsHere(game.rdram, game.ctx, game.runtime, def(game, trap), kLure, kinds, &m_listed);
+            int sum = 0;
+            for (const auto &kind : kinds)
+                sum += std::max(0, kind.chance);
+            if (sum > most)
+            {
+                most = sum;
+                m_bestTrap = trap;
+                m_here = std::move(kinds);
+            }
+        }
+    }
+    void listHere(const Game &game)
+    {
+        for (const auto &kind : m_here)
+        {
+            const uint32_t d = game.definition(kind.id);
+            GamePageItem row{kBeetle, !known(kind.id), known(kind.id) ? game.name(d) : "? ? ?", "", Tone::Dim, -1.0f};
+            if (kind.chance <= 0)
+                row.note = "Slips out of all your traps";
+            else if (known(kind.id))
+                row.note = "You have had this one";
+            else
+            {
+                row.note = "Not caught yet";
+                row.tone = Tone::Gold;
+            }
+            m_view.rows.push_back(std::move(row));
+        }
+        if (!m_ready)
+            m_view.empty = {{"Looking around...", Tone::Dim}};
+        else if (!m_listed)
+            m_view.empty = {{"No Insectors live in this area."}, {"Try a planet's fields, forests and ruins.", Tone::Dim}};
+        else
+            m_view.empty = {{"Nothing lives right here."},
+                            {"Walk a little further and look again: each spot has its own.", Tone::Dim}};
+    }
+    void listMine(const Game &game)
+    {
+        for (const Insector &one : m_mine)
+        {
+            const uint32_t d = def(game, one.object);
+            m_view.rows.push_back({kBeetle, false, nameOf(game, one.object),
+                                   game.name(d) + ", level " + std::to_string(number(game, one.object, kLevel)), Tone::Dim, -1.0f});
+        }
+        m_view.empty = {{"Your cages are empty."},
+                        {"Catch Insectors with your traps: This Place shows what lives where you stand.", Tone::Dim}};
+    }
+    void listFoods(const Game &game)
+    {
+        for (const Food &one : m_foods)
+        {
+            const uint32_t d = game.definition(one.id);
+            GamePageItem row{game.icon(d), false, game.name(d), "You have " + std::to_string(one.count), Tone::Dim, -1.0f};
+            if (m_choosing == kForInsector && m_target < m_mine.size())
+            {
+                const auto like = likes(game, def(game, m_mine[m_target].object));
+                if (one.id == like[0])
+                {
+                    row.note = "Its favourite!";
+                    row.tone = Tone::Gold;
+                }
+                else if (one.id == like[1] || one.id == like[2])
+                {
+                    row.note = "It likes this";
+                    row.tone = Tone::Good;
+                }
+            }
+            m_view.rows.push_back(std::move(row));
+        }
+        m_view.empty = {{"You have no Insector food."}};
+    }
+
+    // --- The chances.
+
+    int chance(const rg::insectcare::Visitor &one, uint16_t with) const
+    {
+        // The rare lure is sure for all, unless the one Insector that only comes to it is here.
+        if (with == kLure && one.chance > 0 &&
+            std::none_of(m_here.begin(), m_here.end(), [](const auto &v) { return v.id == kPicky; }))
+            return 100;
+        return rg::insectron::logic::chance(one.chance, {one.foods[0], one.foods[1], one.foods[2]}, with);
+    }
+    int bestFood() const
+    {
+        std::vector<rg::insectron::logic::Kind> kinds;
+        for (const auto &one : m_here)
+            kinds.push_back({one.chance, {one.foods[0], one.foods[1], one.foods[2]}, known(one.id)});
+        std::vector<uint16_t> foods;
+        for (const Food &one : m_foods)
+            foods.push_back(one.id);
+        return rg::insectron::logic::bestFood(kinds, foods);
+    }
+    bool trapToSet(const Game &game) const
+    {
+        return std::any_of(m_traps.begin(), m_traps.end(),
+                           [&](uint32_t trap) { return !placed(game, trap) && !caught(game, trap); });
+    }
+
+    // --- Beside the list.
+
+    void beside(const Game &game) override
+    {
+        const size_t row = static_cast<size_t>(m_view.row);
+        m_view.keys = "(O) Back";
+        if (m_choosing != kNothing)
+            besideFood(game, row);
+        else if (m_view.tab == kTrapsTab && row < m_traps.size())
+            besideTrap(game, m_traps[row]);
+        else if (m_view.tab == kHereTab && row < m_here.size())
+            besideKind(game, m_here[row]);
+        else if (m_view.tab == kMineTab && row < m_mine.size())
+            besideMine(game, m_mine[row], row);
+        else if (m_view.tab == kGuideTab)
+            guide(row);
+    }
+    void besideTrap(const Game &game, uint32_t trap)
+    {
+        const bool out = placed(game, trap);
+        const uint16_t in = caught(game, trap), with = food(game, trap);
+        m_view.heading = out ? place(game, trap) : game.inBag(trap) ? "In your bag" : "In storage: it comes to your bag when you set it";
+        auto &lines = m_view.lines;
+        if (in)
+        {
+            const uint32_t d = game.definition(in);
+            m_view.parts = {{kBeetle, false, game.name(d), known(in) ? "Waiting in the trap" : "New: you have not had one!",
+                             Tone::Gold, -1.0f}};
+            lines.push_back({"Collect it from here: it goes into a cage, and the trap comes back to your bag."});
+            if (!freeCage(game))
+                lines.push_back({"Your cages are full. Let one go first.", Tone::Bad});
+        }
+        else
+        {
+            const uint32_t d = with ? game.definition(with) : 0u;
+            if (d)
+                m_view.parts = {{game.icon(d), false, game.name(d), "The food in it", Tone::Dim, -1.0f}};
+            else
+                m_view.parts = {{-1, false, "No food", out ? "Something ate it and got away" : "Nothing comes to an empty trap", Tone::Bad, -1.0f}};
+            if (out && with)
+                lines.push_back({"Go on playing, wherever you like. This page shows when something is caught."});
+            else if (out)
+                lines.push_back({"Pick the trap up to use it again."});
+            else if (with)
+                lines.push_back({"Ready. Set it up where you stand, and it catches while you play."});
+            else
+                lines.push_back({"Choose its food, then set it up. This Place tells you which food is best here."});
+        }
+        m_view.keys = "(X) Choose   (O) Back";
+    }
+    void besideKind(const Game &game, const rg::insectcare::Visitor &one)
+    {
+        const uint32_t d = game.definition(one.id);
+        m_view.parts = {{kBeetle, !known(one.id), known(one.id) ? game.name(d) : "? ? ?",
+                         known(one.id) ? "You have had this one" : "Not caught yet", known(one.id) ? Tone::Dim : Tone::Gold, -1.0f}};
+        auto &lines = m_view.lines;
+        if (one.chance <= 0)
+        {
+            lines.push_back({"It slips out of every trap you have. Another kind may hold it.", Tone::Bad});
+            return;
+        }
+        std::vector<std::pair<int, uint16_t>> foods;
+        for (const Food &food : m_foods)
+            foods.push_back({chance(one, food.id), food.id});
+        std::stable_sort(foods.begin(), foods.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+        if (foods.empty())
+            lines.push_back({"You have no food for a trap.", Tone::Bad});
+        else
+            lines.push_back({"Its chance, with the food you have:", Tone::Dim});
+        for (size_t i = 0; i < foods.size() && i < 4u; ++i)
+            lines.push_back({itemName(game, foods[i].second) + "  " + std::to_string(foods[i].first) + "%",
+                             foods[i].first >= 100 ? Tone::Good : Tone::Plain, static_cast<float>(foods[i].first) / 100.0f});
+        if (known(one.id) && one.foods[0])
+            lines.push_back({"Its favourite: " + itemName(game, one.foods[0])});
+        lines.push_back({""});
+        if (const int best = bestFood(); best >= 0)
+            lines.push_back({"Best for this spot: " + itemName(game, m_foods[static_cast<size_t>(best)].id), Tone::Gold});
+        if (trapToSet(game))
+        {
+            if (m_bestTrap)
+                lines.push_back({"Best trap: " + game.name(def(game, m_bestTrap))});
+            m_view.keys = "(X) Set a trap with the best food   (O) Back";
+        }
+        else
+            lines.push_back({"All your traps are out.", Tone::Dim});
+    }
+    void besideMine(const Game &game, const Insector &one, size_t row)
+    {
+        const uint32_t d = def(game, one.object), o = one.object;
+        const bool adult = (game.ask(o, kAdult) & 0xFFu) != 0u, female = (game.ask(o, kSex) & 0xFFu) == 1u;
+        m_view.heading = "Cage " + std::to_string(one.cageNumber);
+        m_view.parts = {{kBeetle, false, nameOf(game, o),
+                         game.name(d) + (adult ? ", adult" : ", larva") + (female ? ", female" : ", male"), Tone::Dim, -1.0f}};
+        auto &lines = m_view.lines;
+        const Insector *other = m_compare >= 0 && static_cast<size_t>(m_compare) < m_mine.size() && static_cast<size_t>(m_compare) != row
+                                    ? &m_mine[static_cast<size_t>(m_compare)]
+                                    : nullptr;
+        const auto part = [](int value, int most) { return static_cast<float>(value) / static_cast<float>(std::max(most, 1)); };
+        const auto stat = [&](const char *word, uint32_t slot, int most) {
+            const int value = number(game, o, slot);
+            std::string text = std::string(word) + " " + std::to_string(value);
+            Tone tone = Tone::Plain;
+            if (other)
+            {
+                const int by = value - number(game, other->object, slot);
+                text += by > 0 ? "  +" + std::to_string(by) : by < 0 ? "  " + std::to_string(by) : std::string("  same");
+                tone = by > 0 ? Tone::Good : by < 0 ? Tone::Bad : Tone::Dim;
+            }
+            lines.push_back({text, tone, part(value, most)});
+        };
+        if (other)
+            lines.push_back({"Against " + nameOf(game, other->object) + ":", Tone::Gold});
+        const bool top = (game.ask(o, kMaxLevel) & 0xFFu) != 0u;
+        lines.push_back({"Level " + std::to_string(number(game, o, kLevel)) + (top ? ", the highest" : ""), Tone::Plain,
+                         top ? 1.0f : part(number(game, o, kExp), number(game, o, kNextExp))});
+        stat("HP", kHpMost, 255);
+        stat("Attack", kAttack, 127);
+        stat("Defense", kDefense, 127);
+        const int life = number(game, o, kLifeLeft), lifeMost = number(game, o, kLifeMost);
+        lines.push_back({"Life " + std::to_string(life) + "/" + std::to_string(lifeMost), life > 0 ? Tone::Plain : Tone::Bad, part(life, lifeMost)});
+        lines.push_back({"Fed", Tone::Plain, part(number(game, o, kSatiety), static_cast<int32_t>(game.word(kSatietyMost)))});
+        if (const auto like = likes(game, d); like[0])
+            lines.push_back({"Favourite food: " + itemName(game, like[0]), Tone::Gold});
+        m_view.keys = m_compare >= 0 ? "(X) Feed   (#) Stop comparing   (O) Back" : "(X) Feed   (#) Compare   (O) Back";
+    }
+    void besideFood(const Game &game, size_t row)
+    {
+        m_view.heading = m_choosing == kForTrap ? std::string("Food for the trap")
+                                                : "Food for " + (m_target < m_mine.size() ? nameOf(game, m_mine[m_target].object) : std::string());
+        if (row >= m_foods.size())
+            return;
+        m_view.keys = m_choosing == kForTrap ? "(X) Put it in   (O) Back" : "(X) Feed   (O) Back";
+        const uint32_t d = game.definition(m_foods[row].id);
+        m_view.parts = {{game.icon(d), false, game.name(d), m_view.rows[row].note, m_view.rows[row].tone, -1.0f}};
+        if (m_choosing == kForInsector)
+        {
+            raises(game, m_foods[row].stack);
+            m_view.lines.push_back({"Food it loves makes it train better.", Tone::Dim});
+        }
+        else if (m_here.empty())
+            m_view.lines.push_back({"Stand where Insectors live to see who comes to each food.", Tone::Dim});
+        else
+        {
+            m_view.lines.push_back({"Who comes to it where you stand:", Tone::Dim});
+            for (const auto &one : m_here)
+            {
+                const int c = chance(one, m_foods[row].id);
+                m_view.lines.push_back({(known(one.id) ? itemName(game, one.id) : std::string("? ? ?")) + "  " + std::to_string(c) + "%",
+                                        c >= 100 ? Tone::Good : c > 0 ? Tone::Plain : Tone::Dim, static_cast<float>(c) / 100.0f});
+            }
+        }
+    }
+    // What a food raises, from the table InsectApplyItem reads it in: the food's kind, then HP,
+    // attack, defense, and experience at +0xC.
+    void raises(const Game &game, uint32_t food)
+    {
+        const uint32_t catalog = effects(game);
+        if (!catalog || !game.loaded(5))
+            return;
+        const int16_t kind = static_cast<int16_t>(game.call(0x003D45D0u, {food}));
+        const uint32_t iterator = callScratch(game.ctx);
+        game.call(0x00370170u, {iterator, catalog + 0x88u});
+        for (int n = 0; n < 256; ++n)
+        {
+            const uint32_t entry = game.call(0x00370040u, {iterator});
+            if (!entry)
+                return;
+            if (game.get<int16_t>(entry) != kind)
+                continue;
+            const std::pair<const char *, int> gains[] = {{"HP", game.get<int8_t>(entry + 2u)},
+                                                          {"Attack", game.get<int8_t>(entry + 3u)},
+                                                          {"Defense", game.get<int8_t>(entry + 4u)},
+                                                          {"Experience", game.get<uint16_t>(entry + 0xCu)}};
+            for (const auto &[word, by] : gains)
+                if (by != 0)
+                    m_view.lines.push_back({std::string(word) + (by > 0 ? " +" : " ") + std::to_string(by), by > 0 ? Tone::Good : Tone::Bad});
+            return;
+        }
+    }
+    static uint32_t effects(const Game &game) { return game.word(game.word(game.word(0x004838ECu) + 0x9Cu) + 0xCu); }
+
+    static constexpr const char *kGuideNames[] = {"Catching", "Choosing the food", "Raising them", "Breeding and fighting"};
+    void guide(size_t row)
+    {
+        static const std::vector<std::vector<GamePageLine>> kPages = {
+            {{"1. Stand where you want to catch. This Place shows what lives there."},
+             {"2. Press (X) there: a trap takes the best food you have, and you place it."},
+             {"3. Go on playing. Insectors come while you explore and fight."},
+             {"4. When Traps says one is caught, collect it from wherever you are."},
+             {""},
+             {"Each spot has its own Insectors: a few steps can change the list.", Tone::Gold}},
+            {{"Each Insector has one favourite food, and two more it likes."},
+             {"Its favourite is sure to bring it, if your trap can hold it.", Tone::Gold},
+             {"Food it likes keeps its chance as it is. Any other food takes 30 off."},
+             {"Nothing comes to an empty trap."},
+             {"Some Insectors slip out of the simpler traps."}},
+            {{"Feed them in My Insectors. Each food raises something of its own."},
+             {"Food they love makes them train better.", Tone::Gold},
+             {"Feeding uses up life, and with none left they grow no more. Easy Insector Care keeps it full."},
+             {"A larva grows up as it is fed."}},
+            {{"A grown male and a grown female can be paired for a new kind."},
+             {"To pair them, or to move them between cages, open the cage in Items."},
+             {"Enter a team of them in the Insectron tournament."}}};
+        if (row < kPages.size())
+        {
+            m_view.heading = kGuideNames[row];
+            m_view.lines = kPages[row];
+        }
+    }
+
+    // --- What the buttons do.
+
+    void choose(const Game &game, Choosing what)
+    {
+        m_choosing = what;
+        m_view.row = 0;
+        renew(game);
+    }
+    bool back(const Game &game) override
+    {
+        if (m_choosing == kNothing)
+            return false;
+        m_choosing = kNothing;
+        m_view.row = static_cast<int>(m_target);
+        renew(game);
+        return true;
+    }
+    void press(const Game &game, const Buttons &pressed) override
+    {
+        const size_t row = static_cast<size_t>(m_view.row);
+        if (m_choosing != kNothing)
+        {
+            if (pressed.cross && row < m_foods.size())
+                giveFood(game, m_foods[row]);
+            return;
+        }
+        if (m_view.tab == kTrapsTab && pressed.cross && row < m_traps.size())
+        {
+            game.sound(kSoundYes);
+            const uint32_t trap = m_traps[row];
+            m_target = row;
+            if (caught(game, trap))
+                ask("Caught: " + itemName(game, caught(game, trap)), {{"Collect it", kCollect}, {"Let it go", kAskLetGo}, {"Not now", kNo}});
+            else if (placed(game, trap))
+                ask(place(game, trap), {{"Leave it there", kNo}, {"Pick the trap up", kAskPickUp}});
+            else if (food(game, trap))
+                ask(game.name(def(game, trap)), {{"Set it up here", kPlace}, {"Throw its food away", kAskEmpty}, {"Not now", kNo}});
+            else
+                ask(game.name(def(game, trap)), {{"Choose its food", kFood}, {"Not now", kNo}});
+        }
+        else if (m_view.tab == kHereTab && pressed.cross && row < m_here.size())
+            setHere(game, false);
+        else if (m_view.tab == kMineTab && row < m_mine.size() && pressed.cross)
+        {
+            game.sound(kSoundYes);
+            m_target = row;
+            choose(game, kForInsector);
+        }
+        else if (m_view.tab == kMineTab && row < m_mine.size() && pressed.square)
+        {
+            game.sound(kSoundYes);
+            m_compare = m_compare >= 0 ? -1 : static_cast<int>(row);
+            if (m_compare >= 0)
+                say("Now look at another to compare them.", Tone::Gold);
+            renew(game);
+        }
+    }
+    void refuse(const Game &game, const std::string &why)
+    {
+        game.sound(kSoundNo);
+        say(why, Tone::Bad);
+    }
+    void giveFood(const Game &game, const Food &with)
+    {
+        if (m_choosing == kForTrap)
+        {
+            if (m_target >= m_traps.size() || !(game.call(kSetFood, {m_traps[m_target], with.stack}) & 0xFFu))
+            {
+                refuse(game, "This food can't go in a trap.");
+                return;
+            }
+            game.sound(kSoundYes);
+            say(itemName(game, with.id) + " is in the trap.");
+            back(game);
+            return;
+        }
+        if (m_target >= m_mine.size())
+            return;
+        const Insector one = m_mine[m_target];
+        // What each food does is part of the cages' own data: without it the food would be
+        // gone for nothing.
+        if (!game.loaded(5) || !effects(game))
+        {
+            say("One moment...", Tone::Dim);
+            return;
+        }
+        static constexpr std::pair<const char *, uint32_t> kGains[] = {{"HP", kHpMost}, {"Attack", kAttack}, {"Defense", kDefense}, {"Experience", kExp}, {"Level", kLevel}};
+        std::array<int, std::size(kGains)> before{};
+        for (size_t i = 0; i < before.size(); ++i)
+            before[i] = number(game, one.object, kGains[i].second);
+        if (!(game.call(kApplyItem, {one.cage, with.stack, one.object, 0u}) & 0xFFu))
+        {
+            refuse(game, "It isn't hungry yet.");
+            return;
+        }
+        game.sound(kSoundYes);
+        std::string text = nameOf(game, one.object) + " ate it up!";
+        for (size_t i = 0; i < before.size(); ++i)
+            if (const int by = number(game, one.object, kGains[i].second) - before[i])
+                text += std::string("  ") + kGains[i].first + (by > 0 ? " +" : " ") + std::to_string(by);
+        say(text);
+        renew(game);
+    }
+    // Straight from "This Place": a trap in the bag, the best food, and out to place it.
+    void setHere(const Game &game, bool asked)
+    {
+        uint32_t trap = 0u;
+        for (const uint32_t one : m_traps)
+            if (!placed(game, one) && !caught(game, one) && (!trap || one == m_bestTrap))
+                trap = one;
+        const int best = bestFood();
+        if (!trap)
+            refuse(game, "All your traps are out.");
+        else if (!food(game, trap) && best < 0)
+            refuse(game, "You have no food that would bring one.");
+        else if (mayPlace(game) && !asked)
+        {
+            game.sound(kSoundYes);
+            const uint16_t with = food(game, trap) ? food(game, trap) : m_foods[static_cast<size_t>(best)].id;
+            ask(game.name(def(game, trap)) + " with " + itemName(game, with) + "?", {{"Set it up here", kPlaceHere}, {"Not now", kNo}});
+        }
+        else if (asked)
+        {
+            if (!game.toBag(trap))
+            {
+                refuse(game, "The trap is in storage, and your bag is full.");
+                return;
+            }
+            if (!food(game, trap))
+                game.call(kSetFood, {trap, m_foods[static_cast<size_t>(best)].stack});
+            placeTrap(game, trap);
+        }
+    }
+    bool mayPlace(const Game &game)
+    {
+        // As the game asks before Setup.
+        const uint32_t group = game.call(kLocationGroup, {game.party()});
+        if (game.get<uint8_t>(game.word(game.data() + 0x20u) + 0x24Cu) & 1u)
+            refuse(game, "Not right now.");
+        else if (group == 1u || group == 10u || !(game.call(kStandsStill, {}) & 0xFFu))
+            refuse(game, "A trap can't be set here.");
+        else if (!game.call(kRoomForTrap, {}))
+            refuse(game, "There is too much going on here for a trap.");
+        else
+            return true;
+        return false;
+    }
+    void placeTrap(const Game &game, uint32_t trap)
+    {
+        // The game only finds one in the bag.
+        const uint32_t grid = game.word(kGrid);
+        if (!grid)
+            return;
+        if (!game.toBag(trap))
+        {
+            refuse(game, "The trap is in storage, and your bag is full.");
+            return;
+        }
+        // Who comes, and when, is drawn now, for the food in it and the spot the party is on
+        // (CageRecRollCatchesMaybe, as MenuItemGridCloseState calls it): never without it.
+        if (food(game, trap))
+        {
+            if (!game.loaded(4))
+            {
+                say("One moment...", Tone::Dim);
+                return;
+            }
+            game.call(kRollCatches, {game.data(), trap});
+        }
+        rg::insectcare::rememberPlace(game.rdram, game.ctx, game.runtime);
+        game.sound(kSoundYes);
+        game.put<uint32_t>(grid + kGridItem, game.id(def(game, trap)));
+        game.put<int16_t>(grid + kGridPlacing, 1);
+        leaveFor(Exit::Field);
+        m_done = true;
+    }
+    void answered(const Game &game, int answer) override
+    {
+        if (answer == kPlaceHere)
+        {
+            setHere(game, true);
+            return;
+        }
+        if (answer == kNo || m_target >= m_traps.size())
+            return;
+        const uint32_t trap = m_traps[m_target];
+        switch (answer)
+        {
+        case kCollect:
+            if (const uint32_t cage = freeCage(game))
+            {
+                const uint16_t id = caught(game, trap);
+                game.call(kUnplace, {trap});
+                if (game.call(kTakeCatch, {cage, trap}))
+                {
+                    had(id);
+                    say(itemName(game, id) + " joins your Insectors!");
+                }
+            }
+            else
+                refuse(game, "Your cages are full. Let one go first.");
+            break;
+        case kAskLetGo: ask("Let the Insector go?", {{"Keep it", kNo}, {"Let it go and take the trap", kPickUp}}); break;
+        case kAskPickUp: ask("The food in it will be lost.", {{"Leave it there", kNo}, {"Pick it up", kPickUp}}); break;
+        case kPickUp:
+            if (!(game.call(kRecall, {trap}) & 0xFFu))
+                game.call(kClearCatch, {trap}); // one caught, in a trap already in the bag
+            say("The trap is back in your bag.");
+            break;
+        case kPlace:
+            if (mayPlace(game))
+                placeTrap(game, trap);
+            break;
+        case kFood: choose(game, kForTrap); break;
+        case kAskEmpty: ask("The food will be gone.", {{"Keep it", kNo}, {"Throw it away", kEmpty}}); break;
+        case kEmpty:
+            game.call(kClearFood, {trap});
+            say("The trap is empty.");
+            break;
+        default: break;
+        }
+    }
+};
+
+} // namespace
+
+std::unique_ptr<Page> makeInsectronPage() { return std::make_unique<InsectronPage>(); }
+
+} // namespace rg::menupages

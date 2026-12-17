@@ -22,6 +22,8 @@
 #include "battle_rates.h"
 #include "factory_autobuild.h"
 #include "insect_care.h"
+#include "menu_pages.h"
+#include "menu_rows.h"
 #include "battle_hints.h"
 #include "gun_reload.h"
 #include "landing_marker.h"
@@ -459,6 +461,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::keepitems::setEnabled(on);
     else if (key == "factory_autobuild")
         rg::factoryautobuild::setEnabled(on);
+    else if (key == "menu_pages")
+        rg::menurows::setEnabled(on);
     else if (key == "insect_care")
         rg::insectcare::setEnabled(on);
     else if (key == "battle_hints")
@@ -1187,6 +1191,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "When a game loads, the story so far appears whole instead of line by line, and Press X comes as soon as "
          "it has loaded.",
          false},
+        {"menu_pages", "Insectron and Toady menus",
+         "The main menu gets two rows of its own. Insectron: every trap wherever it is, what lives where you stand and "
+         "which food brings it, and your Insectors to feed and compare. Toady: the fusions you can make now, what the "
+         "others still need, and weapons to keep track of. Each row reads ? ? ? until you have a trap, or Toady.",
+         true},
         {"insect_care", "Easy Insector care",
          "Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up "
          "their life; their hungry marker always shows. The game also tells you when a trap has caught something, and "
@@ -1399,6 +1408,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         host.menuPages.push_back(std::move(page));
     }
     host.menuFont = [] { return rg::menuart::font(); };
+    host.gamePage = [] { return rg::menupages::page(); };
     host.menuPictures = [](std::vector<dq8::ui::MenuPicture> &out) {
         std::vector<rg::menuart::Picture> pictures;
         if (!rg::menuart::pictures(pictures))

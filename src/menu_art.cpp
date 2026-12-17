@@ -1,5 +1,7 @@
 #include "menu_art.h"
 
+#include "menu_row_art_logic.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -226,6 +228,33 @@ std::vector<Picture> makePictures(const std::vector<std::vector<uint8_t>> &packs
             }
         }
     }
+    // Insectron's and Toady's icons, lit and dark, as the main menu's rows have them.
+    Picture rows;
+    rows.name = "menu_rows";
+    rows.width = 128;
+    rows.height = 32;
+    rows.scale = 4;
+    rows.rgba.resize(size_t(128 * 4) * size_t(32 * 4) * 4u);
+    int at = 0;
+    for (const auto glyph : {rg::menurowart::Glyph::Beetle, rg::menurowart::Glyph::Swords})
+    {
+        for (const bool lit : {true, false})
+        {
+            const rg::menurowart::Image icon = rg::menurowart::icon(glyph, lit, rows.scale, glyph == rg::menurowart::Glyph::Swords ? toady() : nullptr);
+            for (int y = 0; y < icon.height; ++y)
+            {
+                for (int x = 0; x < icon.width; ++x)
+                {
+                    const rg::menurowart::Colour &c = icon.pixel(x, y);
+                    uint8_t *to = rows.rgba.data() + (size_t(y) * 512u + size_t(at * 128 + x)) * 4u;
+                    std::memcpy(to, c.data(), 3u);
+                    to[3] = static_cast<uint8_t>(std::min(255, c[3] * 2));
+                }
+            }
+            ++at;
+        }
+    }
+    out.push_back(std::move(rows));
     return out;
 }
 
@@ -551,6 +580,32 @@ std::vector<uint8_t> font()
     std::fprintf(stderr, "[rg] menu art: the font's %zu letters read in %.0f ms, traced in %.0f\n", glyphs.size(), read,
                  since() - read);
     return trueType(glyphs);
+}
+
+const rg::menurowart::Image *toady()
+{
+    using namespace rg::menurowart;
+    static const Image face = [] {
+        // His picture in the item sheet (number 2301, the one of 40 by 40).
+        constexpr int kLeft = 512, kTop = 0;
+        const rg::bestiary::IconAtlas atlas = rg::bestiary::loadIconAtlas();
+        if (atlas.width < kLeft + kFace || atlas.height < kTop + kFace)
+        {
+            return Image();
+        }
+        Image out(kFace, kFace);
+        for (int y = 0; y < kFace; ++y)
+        {
+            for (int x = 0; x < kFace; ++x)
+            {
+                Colour &c = out.pixel(x, y);
+                std::memcpy(c.data(), atlas.rgba.data() + (size_t(kTop + y) * size_t(atlas.width) + size_t(kLeft + x)) * 4u, 4u);
+                c[3] = static_cast<uint8_t>((c[3] + 1) / 2);
+            }
+        }
+        return out;
+    }();
+    return face.width ? &face : nullptr;
 }
 
 bool pictures(std::vector<Picture> &out)

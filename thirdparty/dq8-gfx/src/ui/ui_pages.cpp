@@ -459,10 +459,7 @@ void Overlay::drawAchievementsPage() {
     }
 }
 
-void Overlay::drawBestiaryPage() {
-    if (!m_host.bestiary)
-        return;
-
+void Overlay::loadItemIcons() {
     if (!m_bestiaryAtlasTried && m_host.bestiaryIcons) {
         m_bestiaryAtlasTried = true;
         const BestiaryAtlas atlas = m_host.bestiaryIcons();
@@ -470,6 +467,13 @@ void Overlay::drawBestiaryPage() {
             m_bestiaryAtlasReady = rgbaTexture("bestiary_icons", atlas.width, atlas.height, atlas.rgba.data(),
                                                m_bestiaryAtlasTex, m_bestiaryAtlasSize);
     }
+}
+
+void Overlay::drawBestiaryPage() {
+    if (!m_host.bestiary)
+        return;
+
+    loadItemIcons();
     if (!m_bestiaryPortraitsTried && m_host.bestiaryPortraits) {
         m_bestiaryPortraitsTried = true;
         const BestiaryAtlas atlas = m_host.bestiaryPortraits();

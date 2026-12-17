@@ -129,6 +129,7 @@ add_custom_command(
 
 add_library(dq8_ui STATIC
     src/ui/ui_game_menu.cpp
+    src/ui/ui_game_page.cpp
     src/ui/ui_glyphs.cpp
     src/ui/ui_overlay.cpp
     src/ui/ui_pages.cpp

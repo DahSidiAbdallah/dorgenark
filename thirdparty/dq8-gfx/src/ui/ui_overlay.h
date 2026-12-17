@@ -4,6 +4,7 @@
 #pragma once
 
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
+#include "ui/ui_game_page.h"
 #include "ui/ui_glyphs.h"
 #include "ui/ui_multiplier.h"
 #include "ui/ui_settings.h"
@@ -205,6 +206,8 @@ struct HostServices {
     std::map<std::string, SavedSetting> savedSettings;
     std::function<bool(std::vector<MenuPicture> &)> menuPictures;
     std::function<std::vector<uint8_t>()> menuFont;
+    // The page the game's main menu has open, if any (Rogue Galaxy: added).
+    std::function<std::shared_ptr<const GamePage>()> gamePage;
     // The commit it was built from, beside the version in the About window
     // (Rogue Galaxy: added).
     std::string revision;
@@ -399,6 +402,11 @@ private:
     // The launcher (ui_game_menu.cpp).
     void loadMenuArt();
     void drawGameMenu();
+    // The main menu's own pages (ui_game_page.cpp).
+    void drawGamePage();
+    void drawMap(const Canvas &c) const;
+    void loadItemIcons();
+    bool drawItemIcon(const Canvas &c, int icon, float x, float y, float size, ImU32 tint) const;
     void drawBackdrop(const Canvas &c, const char *title);
     void drawPanel(const Canvas &c, float x, float y, float w, float h) const;
     void drawPageIcon(const Canvas &c, int page, float x, float y, float size, bool lit) const;
@@ -512,6 +520,10 @@ private:
     char m_bestiarySearch[64] = {};
     BestiaryData m_bestiaryCache;
     double m_bestiaryAt = -1.0;
+    std::shared_ptr<const GamePage> m_gamePage;
+    double m_gamePageAt = 0.0;
+    float m_gameRowShown = -1.0f;
+    int m_gameTabShown = -1, m_gameScroll = 0;
     bool m_bestiaryAtlasTried = false;
     bool m_bestiaryAtlasReady = false;
     ImTextureRef m_bestiaryAtlasTex{};

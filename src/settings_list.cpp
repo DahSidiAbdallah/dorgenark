@@ -73,6 +73,7 @@ constexpr Row kRemaster[] = {
     toggle(playstyle::logic::kSprint, "Sprint and Walk", "[r2] sprints, [l2] walks."),
     toggle(playstyle::logic::kMarkers, "Field Markers", "Where the story goes, and where you land."),
     toggle(playstyle::logic::kQuickMenus, "Quick Menus", "Faster menus; mark and move many items."),
+    toggle("menu_pages", "Insectron and Toady Menus", "Traps, Insectors and fusions in the main menu."),
     toggle(playstyle::logic::kAllies, "Smarter Allies", "Orders on [r1], and allies that break shields."),
     toggle(playstyle::logic::kGun, "Easier Guns", "Fast reloads, and shots don't cost Action."),
     toggle(playstyle::logic::kAutosave, "Autosave", "Saves when you step on a transporter."),

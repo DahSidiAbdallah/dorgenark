@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class PS2Runtime;
 struct R5900Context;
@@ -40,6 +41,19 @@ std::string trapHint(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtim
 
 // RG_TRAP_HINT_LOG: what can come to a trap where the party stands.
 void logVisitors(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
+// An Insector that can come to a trap set where the party stands.
+struct Visitor
+{
+    uint16_t id = 0;
+    int chance = 0;         // in a hundred, with this trap
+    uint16_t foods[3] = {}; // the favourite, which makes it sure, and two liked ones
+};
+// Those of this spot, by a trap's definition (0 the first kind) and the food in it; false when
+// none can come. `listed`: the area's list is there at all.
+bool visitorsHere(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t trapDef, uint16_t food,
+                  std::vector<Visitor> &out, bool *listed = nullptr);
+// From the menu, where the area's name is at hand: for the trap about to be set.
+void rememberPlace(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime);
 std::string trapPlace(const uint8_t *rdram, uint32_t record);
 
 } // namespace rg::insectcare

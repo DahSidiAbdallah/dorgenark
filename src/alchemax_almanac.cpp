@@ -10,10 +10,12 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "game_call.h"
 #include "items_menu.h"
+#include "menu_pages.h"
 #include "ps2_runtime.h"
 #include "scene_timing.h"
 
@@ -29,6 +31,11 @@ constexpr uint32_t kItemGridState = 0x002B1E10u;
 constexpr uint32_t kStateMachineSetState = 0x0028EDE0u;
 constexpr uint32_t kMenuStateMachine = 0x2E14u; // below gp
 constexpr uint32_t kCombineState = 0x92u;
+// The main menu's Toady page (toady_page.cpp) goes the same way: Items, then his screen, where
+// the two weapons it chose, if any, are fed to him.
+int g_visitFrames = -1;
+bool g_visitFuses = false, g_visitModel = false;
+uint16_t g_visitA = 0u, g_visitB = 0u;
 PS2Runtime::RecompiledFunction g_itemGrid = nullptr;
 int g_testFrames = -1;
 
@@ -649,6 +656,7 @@ int seasoned(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint3
 // &int), above 0 when he eats it, -4 when it is not used enough, -6 when it is too rich for
 // him (his big brother's).
 constexpr uint32_t kCombineCheck = 0x003C3E30u;
+constexpr int kTooRich = -6;
 int feedAnswer(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t stack)
 {
     const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
@@ -663,13 +671,20 @@ bool takes(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_
     return feedAnswer(rdram, ctx, runtime, stack) > 0;
 }
 int g_fuseStage = 0, g_fuseWait = 0;
-uint8_t g_fuseFirstStep = 0u;
-bool g_fuseLeft = false;
+bool g_fuseLeft = false, g_fuseFromPage = false;
 int g_fuseTalk = 0;
 constexpr uint8_t kStepTalk = 6u;
 constexpr int kFuseTalkFrames = 30, kFuseSettleFrames = 10, kFuseTimeout = 600;
-constexpr uint32_t kMenuBusy = 0x60u;
+constexpr uint32_t kMenuBusy = 0x60u, kMenuFed = 0x94u; // which weapon he waits for, 1 or 2
+constexpr uint8_t kStepAsks = 3u;                      // Feed, Stats, Back
 Spot g_spotA, g_spotB;
+
+// The bag's pages; before Items has been opened the grid doesn't know them yet.
+int bagTabs(const uint8_t *rdram, uint32_t grid)
+{
+    const int tabs = rdram[grid + kGridTabs];
+    return tabs > 0 ? std::min(tabs, 8) : 8;
+}
 
 // Where in the bag a weapon lies (not at avoid), of several the first Toady takes as it is:
 // false when it is only in storage.
@@ -682,7 +697,7 @@ bool findInBag(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uin
         return false;
     }
     bool found = false;
-    const int tabs = std::min<int>(rdram[grid + kGridTabs], 8);
+    const int tabs = bagTabs(rdram, grid);
     for (int tab = 0; tab < tabs; ++tab)
     {
         for (int row = 0; row < kRows; ++row)
@@ -726,7 +741,7 @@ std::set<uint32_t> weaponsTaken(uint8_t *rdram, const R5900Context *ctx, PS2Runt
     const uint32_t grid = readWord(rdram, kMenuItemGrid) & 0x1FFFFFFFu;
     const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
     std::set<uint32_t> taken;
-    const int tabs = grid && party ? std::min<int>(rdram[grid + kGridTabs], 8) : 0;
+    const int tabs = grid && party ? bagTabs(rdram, grid) : 0;
     for (int at = 0; at < tabs * kCells; ++at)
     {
         const uint32_t stack = callGame(rdram, ctx, runtime, kInvFindByCategoryIndex,
@@ -859,6 +874,7 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t menu = getRegU32(ctx, 4) & 0x1FFFFFFFu;
     const uint8_t step = menu && menu + kMenuStep < PS2_RAM_SIZE ? rdram[menu + kMenuStep] : 0u;
     const bool picking = step == 1u || step == 2u;
+    rg::menupages::endNote(); // he is here: the page that stayed over the way goes
     readButtons(rdram);
     g_held &= g_buttons;
     if (g_held)
@@ -878,9 +894,22 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     if (g_fuseStage && menu && !g_open)
     {
+        // Chosen on the main menu's page: his greeting, read for half a second, then on.
+        if (g_fuseStage == 1 && step == kStepTalk && ++g_fuseTalk >= kFuseTalkFrames)
+        {
+            g_fuseTalk = 0;
+            strip(rdram, kCross | kCircle | kTriangle | kSquare);
+            ctx->r[5] = _mm_set_epi64x(0, kConfirm);
+            g_combineUpdate(rdram, ctx, runtime);
+            return;
+        }
+        // Past the second Feed: done.
+        if (g_fuseStage == 3 && step != kStepAsks && g_fuseLeft && ++g_fuseWait > kFuseSettleFrames)
+        {
+            g_fuseStage = 0;
+        }
         if (g_fuseStage == 1 && picking)
         {
-            g_fuseFirstStep = step;
             g_fuseLeft = false;
             g_fuseTalk = 0;
             g_fuseStage = 2;
@@ -904,15 +933,30 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         }
         // Then the second pick, once he listens again (his update skips the buttons while +0x60
         // is set) and a few frames on.
-        if (g_fuseStage == 2 && picking && (g_fuseLeft || step != g_fuseFirstStep) && rdram[menu + kMenuBusy] == 0u &&
-            ++g_fuseTalk >= kFuseSettleFrames)
+        if (g_fuseStage == 2 && picking && rdram[menu + kMenuFed] == 2u && rdram[menu + kMenuBusy] == 0u && ++g_fuseTalk >= kFuseSettleFrames)
         {
-            g_fuseStage = 0;
+            g_fuseStage = g_fuseFromPage ? 3 : 0;
+            g_fuseTalk = 0;
             pickSpot(rdram, ctx, runtime, menu, g_spotB);
             return;
         }
-        // The game went elsewhere (a message, the picks undone): leave it be.
-        if (++g_fuseWait > kFuseTimeout)
+        // Chosen on the main menu's page: Feed is answered there already, for both. The last
+        // question, whether to combine them, stays his.
+        if (g_fuseFromPage && step == kStepAsks && ++g_fuseTalk >= kFuseSettleFrames)
+        {
+            g_fuseTalk = 0;
+            strip(rdram, kCross | kCircle | kTriangle | kSquare);
+            ctx->r[5] = _mm_set_epi64x(0, kConfirm);
+            g_combineUpdate(rdram, ctx, runtime);
+            return;
+        }
+        // Back at his Feed question: the first pick was undone.
+        if (g_fuseStage == 2 && g_fuseLeft && step == 1u)
+        {
+            g_fuseStage = 0;
+        }
+        // The game went elsewhere (a message): leave it be. Not while he asks, though.
+        if (step != kStepAsks && ++g_fuseWait > kFuseTimeout)
         {
             g_fuseStage = 0;
         }
@@ -1046,6 +1090,7 @@ void combineUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 g_spotB = b;
                 g_fuseStage = 1;
                 g_fuseWait = 0;
+                g_fuseFromPage = false;
                 strip(rdram, kSquare | kL1 | kR1 | kCross | kTriangle | kCircle);
                 ctx->r[5] = _mm_set_epi64x(0, static_cast<int32_t>(kNoButton));
                 g_combineUpdate(rdram, ctx, runtime);
@@ -1175,9 +1220,86 @@ void refreshInfo(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
              {g_infoArgs[0], g_infoArgs[1], g_infoArgs[2], g_infoArgs[3], frame, g_infoArgs[5], g_infoArgs[6], g_infoArgs[7]});
 }
 
+// To Toady's screen as soon as Items stands and his data has come: the game's own conditions
+// (MenuItemCommandState).
+void visit(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    constexpr uint32_t kWorldData = 0x004B8A80u, kModelsReady = 0x00482398u;
+    constexpr uint32_t kNonePending = 0x003EEF10u, kRelease = 0x003F08F0u, kRequest = 0x003F0960u;
+    constexpr int kFusions = 3, kSettled = 12, kGiveUp = 900;
+    if (++g_visitFrames > kGiveUp)
+    {
+        g_visitFrames = -1;
+        g_visitFuses = false;
+        rg::menupages::endNote();
+        return;
+    }
+    if (g_visitFrames < kSettled || (callGame(rdram, ctx, runtime, kNonePending, {kWorldData}) & 0xFFu) == 0u)
+    {
+        return;
+    }
+    if (readHalf(rdram, readWord(rdram, kWorldData + 0x28u)) != kFusions)
+    {
+        callGame(rdram, ctx, runtime, kRelease, {kWorldData});
+        callGame(rdram, ctx, runtime, kRequest, {kWorldData, static_cast<uint32_t>(kFusions)});
+        return;
+    }
+    if ((readWord(rdram, kModelsReady) & 0xFFu) == 0u)
+    {
+        return;
+    }
+    // What shows the new weapon afterwards: asked for once (1), then waited for (0).
+    constexpr uint32_t kResultModel = 0x002A87C0u;
+    if (!g_visitModel)
+    {
+        g_visitModel = true;
+        callGame(rdram, ctx, runtime, kResultModel, {1u});
+        return;
+    }
+    if (callGame(rdram, ctx, runtime, kResultModel, {0u}) == 0u)
+    {
+        return;
+    }
+    g_visitFrames = -1;
+    g_fuseStage = 0;
+    if (g_visitFuses)
+    {
+        const std::map<uint16_t, uint32_t> defs = itemDefinitions(rdram, ctx, runtime);
+        const auto a = defs.find(g_visitA), b = defs.find(g_visitB);
+        if (a != defs.end() && b != defs.end() && findInBag(rdram, ctx, runtime, a->second, Spot{}, g_spotA) &&
+            findInBag(rdram, ctx, runtime, b->second, g_spotA, g_spotB))
+        {
+            g_fuseStage = 1;
+            g_fuseWait = 0;
+            g_fuseTalk = 0;
+            g_fuseFromPage = true;
+        }
+        g_visitFuses = false;
+    }
+    const uint32_t machine = readWord(rdram, getRegU32(ctx, 28) - kMenuStateMachine);
+    callGame(rdram, ctx, runtime, kStateMachineSetState, {machine, kCombineState, 0u});
+    // The rest of what the Toady item's command does.
+    constexpr uint32_t kSelectByTag = 0x0028EA90u, kVisibleById = 0x00291110u, kMessages = 0x004823D8u, kLookup = 0x0028AA30u;
+    constexpr uint32_t kSetText = 0x0028F510u, kCentreText = 0x0028F300u, kPlate = 0x36u, kEntryList = 0x00482364u;
+    const uint32_t layout = readWord(rdram, kMenuLayout), grid = readWord(rdram, kMenuItemGrid);
+    callGame(rdram, ctx, runtime, kSelectByTag, {readWord(rdram, kEntryList), 3u, 0u});
+    callGame(rdram, ctx, runtime, kVisibleById, {layout, kPlate, 1u, 1u});
+    callGame(rdram, ctx, runtime, kSetWidgetPos, {layout, kPlate, 0x50u, static_cast<uint32_t>(-0x26)});
+    const uint32_t text = callGame(rdram, ctx, runtime, kLookup, {readWord(rdram, kMessages), 0x3E8u});
+    callGame(rdram, ctx, runtime, kSetText, {layout, kPlate, text, 0u});
+    callGame(rdram, ctx, runtime, kCentreText, {layout, kPlate, 0xE8u, 0u});
+    writeWord(rdram, grid + 0x2Cu, 0xFFFFFFFFu);
+    writeWord(rdram, grid + 0x30u, 0xFFFFFFFFu);
+}
+
 void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_itemGrid(rdram, ctx, runtime);
+    if (g_visitFrames >= 0)
+    {
+        const R5900Context look = *ctx;
+        visit(rdram, &look, runtime);
+    }
     // The fusion data first, the world data's purpose 3: its request record ([+0x28]) with the
     // purpose (+0), asked for (+2) and at its first step (+4). Without it every weapon is "too rich".
     if (g_testFrames == 29)
@@ -1205,14 +1327,123 @@ void install(PS2Runtime &runtime)
     if (const char *value = std::getenv("RG_TEST_ALCHEMAX"); value && *value == '1')
     {
         g_testFrames = 0;
-        rg::timing::hookFunction(runtime, kItemGridState, &itemGrid, g_itemGrid);
     }
-    if (!rg::timing::hookFunction(runtime, kCombineUpdate, &combineUpdate, g_combineUpdate) ||
+    if (!rg::timing::hookFunction(runtime, kItemGridState, &itemGrid, g_itemGrid) ||
+        !rg::timing::hookFunction(runtime, kCombineUpdate, &combineUpdate, g_combineUpdate) ||
         !rg::timing::hookFunction(runtime, kInfoPopupShow, &infoPopupShow, g_infoPopupShow) ||
         !rg::timing::hookFunction(runtime, kTabCycle, &tabCycle, g_tabCycle))
     {
         std::fprintf(stderr, "[rg] Alchemax almanac: a hook is missing, see above\n");
     }
+}
+
+bool pageEntries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, std::vector<PageEntry> &out)
+{
+    out.clear();
+    const std::map<uint16_t, uint32_t> defs = itemDefinitions(rdram, ctx, runtime);
+    if (!g_recipesKnown)
+    {
+        workOutRecipes(rdram, ctx, runtime, defs);
+    }
+    // The player's weapons from the pool of stacks itself, in one walk: asking the game for
+    // each weapon in turn took seconds.
+    struct Held
+    {
+        uint32_t stack = 0u;
+        bool bag = false;
+        int seasoned = 0, answer = 0;
+    };
+    std::map<uint16_t, std::vector<Held>> held;
+    const uint32_t party = readWord(rdram, kGameData + kGameDataParty);
+    const uint32_t pool = readWord(rdram, party + 0x168u), elements = readWord(rdram, pool + 8u);
+    const uint32_t stride = readWord(rdram, pool + 0x10u), size = readWord(rdram, pool + 0x14u), used = readWord(rdram, pool + 0x20u);
+    const int32_t first = static_cast<int32_t>(readWord(rdram, 0x00465A08u)), last = static_cast<int32_t>(readWord(rdram, 0x00465A10u));
+    for (uint32_t i = 0u; pool && i < size && i < 4096u; ++i)
+    {
+        if (!(readWord(rdram, used + (i >> 5u) * 4u) & (1u << (i & 31u))))
+        {
+            continue;
+        }
+        const uint32_t stack = elements + stride * i, def = readWord(rdram, stack + 0x10u) & 0x1FFFFFFFu;
+        if (!def || def + 0x30u > PS2_RAM_SIZE || (rdram[def + kDefKind] != 0u && rdram[def + kDefKind] != 1u))
+        {
+            continue;
+        }
+        Held one;
+        one.stack = stack;
+        const int32_t place = readHalf(rdram, stack + 6u);
+        one.bag = place >= first && place <= last;
+        if (one.bag)
+        {
+            one.answer = feedAnswer(rdram, ctx, runtime, stack);
+            one.seasoned = one.answer > 0 ? 100 : seasoned(rdram, ctx, runtime, stack);
+        }
+        held[idOf(rdram, def)].push_back(one);
+    }
+    for (auto &[id, all] : held)
+    {
+        std::stable_sort(all.begin(), all.end(), [](const Held &x, const Held &y) {
+            return std::make_tuple(x.bag, x.answer > 0, x.seasoned) > std::make_tuple(y.bag, y.answer > 0, y.seasoned);
+        });
+    }
+    const auto part = [&](uint16_t id, uint32_t def, size_t nth) {
+        PagePart p;
+        p.id = id;
+        p.name = nameOf(rdram, def);
+        p.icon = readHalf(rdram, def + 0x2Cu);
+        p.attack = readHalf(rdram, readWord(rdram, def + 0x20u) + 6u) & 0x3FF;
+        const auto it = held.find(id);
+        if (it != held.end() && nth < it->second.size())
+        {
+            const Held &one = it->second[nth];
+            p.owned = true;
+            p.inBag = one.bag;
+            p.seasoned = one.seasoned;
+            p.tooRich = one.bag && one.answer == kTooRich;
+            p.taken = one.answer > 0;
+            p.stack = one.stack;
+        }
+        return p;
+    };
+    // Of the recipes for one weapon, the nearest.
+    std::map<uint16_t, std::pair<int, PageEntry>> best;
+    for (const Recipe &recipe : g_recipes)
+    {
+        const auto a = defs.find(recipe.a), b = defs.find(recipe.b), result = defs.find(recipe.result);
+        if (a == defs.end() || b == defs.end() || result == defs.end())
+        {
+            continue;
+        }
+        PageEntry e;
+        e.a = part(recipe.a, a->second, 0u);
+        e.b = part(recipe.b, b->second, recipe.a == recipe.b ? 1u : 0u);
+        e.ready = e.a.taken && e.b.taken;
+        const auto near = [](const PagePart &p) { return (p.owned ? 1000 : 0) + (p.inBag ? 200 + p.seasoned : 0); };
+        const int rank = (e.ready ? 10000 : 0) + near(e.a) + near(e.b);
+        auto [at, fresh] = best.try_emplace(recipe.result, -1, PageEntry());
+        if (rank > at->second.first)
+        {
+            e.result = part(recipe.result, result->second, 0u);
+            e.owner = readHalf(rdram, result->second + kDefOwner) - 0x2AF9;
+            e.subWeapon = rdram[result->second + kDefKind] == 1u;
+            at->second = {rank, std::move(e)};
+        }
+    }
+    for (auto &[id, entry] : best)
+    {
+        out.push_back(std::move(entry.second));
+    }
+    std::stable_sort(out.begin(), out.end(), [](const PageEntry &x, const PageEntry &y) { return x.owner < y.owner; });
+    return g_recipesKnown;
+}
+
+void visitFromMenu(uint16_t a, uint16_t b)
+{
+    g_visitA = a;
+    g_visitB = b;
+    g_visitFuses = a != 0u && b != 0u;
+    g_visitFrames = 0;
+    g_visitModel = false;
 }
 
 bool isOpen()

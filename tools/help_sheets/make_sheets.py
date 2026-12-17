@@ -157,13 +157,22 @@ SHEETS = [
          'You can place an item there|without fetching it first.',
          ('hb0190', (72, 97, 440, 236))),  # Burning Strike (1): the chart
     ]),
-    ('Easier Insectors', [
+    ('Insectron', [
+        ('Insectron in the main menu|has all about your Insectors!',
+         'It reads ? ? ? until you have a trap.|{L1} and {R1} turn its pages.',
+         ('hb0210', (72, 97, 196, 190))),  # Insector Traps
+        ('This Place shows what lives|where you stand!',
+         'And which of your food brings it. Press {X}|to set a trap with the best food.',
+         ('hb0210', (72, 97, 196, 190))),
+        ('Caught one? Collect it|from wherever you are!',
+         'Traps shows each trap, its food and its|place. A message tells you of a catch.',
+         ('hb0210', (72, 97, 196, 190))),
+        ('Feed and compare them|in My Insectors!',
+         'Each food shows what it raises. Press {S}|on one, then look at another.',
+         ('hb0250', (72, 97, 222, 190))),  # Watch Your Insector's Status
         ('Feed your Insectors|whenever you like!',
          'No wait between meals, and feeding or|combining no longer shortens their life.',
-         ('hb0250', (72, 97, 222, 190))),  # Watch Your Insector's Status
-        ('The game tells you when|a trap has caught something!',
-         'And if a spot cannot take a trap,|it tells you why.',
-         ('hb0210', (72, 97, 196, 190))),  # Insector Traps
+         ('hb0250', (72, 97, 222, 190))),
     ]),
     ('Ally Orders', [
         ('In battle, hold {R1} to see your|orders, and press one to give it!',
@@ -172,6 +181,17 @@ SHEETS = [
         ('Someone hurt? Hold {R1} and|press {R2} for Heal Up!',
          'For a few seconds, your allies heal|anyone who is hurt, if they can.',
          ('hb0061', (246, 128, 440, 246))),  # Instructing Allies (2): the four commands
+    ]),
+    ('Fusing with Toady', [
+        ('Toady has a place of his|own in the main menu!',
+         'Ready shows what he can make now and|what you gain. Press {X} to feed him.',
+         ('hb0120', (78, 99, 186, 222))),  # Weapon Synthesis (1): Toady
+        ('Almost Ready shows what|a fusion still needs!',
+         'A weapon to season, to find, or to take|out of storage: {X} brings it to you.',
+         ('hb0120', (78, 99, 186, 222))),
+        ('Want a weapon? Press {S}|to track it!',
+         'Tracked keeps each step to get it,|and what its parts are made from.',
+         ('hb0120', (78, 99, 186, 222))),
     ]),
 ]
 

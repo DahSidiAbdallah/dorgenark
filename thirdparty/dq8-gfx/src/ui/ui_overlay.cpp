@@ -191,7 +191,7 @@ bool Overlay::wantsFrames() {
     // Queued input has to be consumed by a frame, or it replays later.
     const bool scriptWaiting = std::any_of(m_script.begin(), m_script.end(),
                                            [](const ScriptStep &step) { return !step.done && step.seconds >= 0.0; });
-    return m_menuOpen || m_capture.active || !m_toasts.empty() || m_settings.showFps || m_statsOpen ||
+    return m_menuOpen || m_gamePage || (m_host.gamePage && m_host.gamePage()) || m_capture.active || !m_toasts.empty() || m_settings.showFps || m_statsOpen ||
            pausing() || scriptWaiting || !m_context->InputEventsQueue.empty();
 }
 
@@ -844,6 +844,8 @@ void Overlay::drawFrame() {
     drawScreenBurst();
     if (m_menuOpen)
         drawGameMenu();
+    else
+        drawGamePage();
     if (m_statsOpen)
         drawStats();
     drawQuitPrompt();

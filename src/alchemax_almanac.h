@@ -1,6 +1,11 @@
 #pragma once
 
+#include <cstdint>
+#include <string>
+#include <vector>
+
 class PS2Runtime;
+struct R5900Context;
 
 // The Alchemax Almanac, on Toady's combine screen: Triangle turns the item grid into every
 // result the game's fusion table knows (40 a page, L1 / R1), each the game's own icon, dimmed
@@ -19,5 +24,31 @@ void install(PS2Runtime &runtime);
 
 // Whether the Almanac is up (game thread): the preview keeps off the message line then.
 bool isOpen();
+
+// For the main menu's Toady page (toady_page.cpp): everything he can make, its best recipe and
+// how each weapon stands.
+struct PagePart
+{
+    uint16_t id = 0;
+    std::string name;
+    int icon = -1, attack = 0;
+    bool owned = false, inBag = false;
+    int seasoned = 0; // in a hundred, of the one in the bag
+    bool tooRich = false;
+    bool taken = false; // he eats it as it is
+    uint32_t stack = 0; // the one meant, where the player has it
+};
+struct PageEntry
+{
+    PagePart a, b, result;
+    int owner = -1; // 0 Jaster to 7 Deego
+    bool subWeapon = false;
+    bool ready = false; // he takes both as they are
+};
+// Asks the game about every weapon: for when the page opens, not for every frame. False while
+// the recipes aren't known (the game's fusion data not loaded yet).
+bool pageEntries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, std::vector<PageEntry> &out);
+// Once Items stands: to Toady's screen, and these two fed to him (0, 0: nothing fed).
+void visitFromMenu(uint16_t a, uint16_t b);
 
 } // namespace rg::alchemaxalmanac

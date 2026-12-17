@@ -30,6 +30,7 @@ add_executable(rg_tests
     test_keep_items.cpp
     test_lip_sync.cpp
     test_menu_equip.cpp
+    test_menu_pages.cpp
     test_play_style.cpp
     test_recomplauncher.cpp
     test_revelation_storage.cpp

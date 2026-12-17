@@ -63,6 +63,7 @@ constexpr Setting kSettings[] = {
     {"skip_ability_scene", 0, 0},
     {"skip_opening", 0, 0},
     {"instant_loading_recap", 0, 0},
+    {"menu_pages", 1, 0},
     {"insect_care", 1, 0},
     {"insects_never_escape", 0, 0},
     {"factory_autobuild", 1, 0},
