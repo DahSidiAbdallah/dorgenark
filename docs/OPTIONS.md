@@ -9,6 +9,7 @@ goes back; the mouse works too. The buttons shown are those of the controller
 in use, or of Controls > Prompts.
 
 Its pages: **Game** (the game's own ten settings, kept in the save),
+**Remaster** (what this version changes, and Play Style),
 **Display**, **View**, **Sound**, **Controls**, **Feel**, **Gameplay**,
 **Extras** and **System** (with the achievements, the bestiary, the shortcuts,
 About and Quit). The game's own Settings screen has the same pages, from the
@@ -28,6 +29,23 @@ differently in the project this one is built on.
 | F12 | Screenshot |
 | Shift+F12 | Screenshot with the menu |
 
+## Remaster
+
+| Option | |
+|---|---|
+| Play Style | Modern (the default) or Classic. Classic sets the maps, camera, controls, movement, battles, menus and button prompts as the PS2 game has them, and the Extras back to 100%. Modern puts your own settings back as they were. The picture (60 FPS, widescreen, resolution), the sound and the languages stay as you set them, and so do the bigger stacks of items, the faster saving and the new pages in Help and the Hunting Record. More Combos changes from the next area. Any switch can still be changed after. |
+| New Maps | The redesigned maps, their icons, the chests and the people on them. Off brings back the original maps. |
+| Button List: Explore, Button List: Battle | The list of what the buttons do, in the top right corner. |
+| Button Hints: Menus | The buttons shown in the Items, Item Storage and Allies menus. Hidden, they still work. |
+| Modern Buttons | While exploring, Start opens the menu, Triangle (Y) the map and Select pauses. Off: Triangle opens the menu, Select the map and Start pauses. |
+| Modern Camera | The camera stays where you turn it and can look up from the ground. Off: it swings round behind the leader. |
+| Sprint and Walk | R2 sprints and L2 walks. Off: the stick's tilt walks or runs. |
+| Field Markers | The arrow and distance to where the story goes, and the mark where a jump will land. |
+| Quick Menus | Menus at twice the speed, equipment lists opened directly, and many items marked and moved at once. |
+| Smarter Allies | Orders while Guard is held, and allies that look for what gets through a shield. |
+| Easier Guns | Faster reloads, and shots that don't use the Action Gauge. |
+| Autosave | Stepping on a transporter saves. |
+
 ## Game options
 
 In these groups:
@@ -40,14 +58,13 @@ In these groups:
 | Widescreen | Off by default. A wider view, from 4:3 to 32:9; with Display > Aspect ratio on Auto (the default) it fills the window. |
 | Minimap size | 0.5x to 1.0x the game's, toward its corner. |
 | Compass size | 0.5x to 1.0x the game's, toward its corner. |
-| Control guide while exploring | View > Control Guide: Explore. The list of what the buttons do (Talk, Jump, Sprint, ...) in the top right corner while you explore. Off hides it; the minimap, the compass and the rest stay. On by default. |
-| Control guide in battle | View > Control Guide: Battle. The same list in battle (Attack, Guard, Lock On, ...). Off hides it; the rest of the battle screen stays. On by default. |
 | Field of view | 40 to 90 degrees (the game's is 52). |
 | Camera distance | 0.7x to 1.6x the game's. |
 | Faster camera rotation | The camera turns twice as fast. |
 | Draw distance | 1.0x to 4.0x the game's, from the next map loaded. |
 | Prompts | Automatic, Xbox, PlayStation or Keyboard: the buttons shown in the game's text, the pause, battle and the button guide. Automatic follows the keyboard or controller used last. |
-| Sharp letters | Above 1x, the game's letters are traced into smooth outlines, with a round black border or a solid shadow, instead of enlarged pixels; the Xbox buttons and the ® are drawn sharp too. On by default. || Free camera (F6) | The party stands still and the controller moves the camera. Start or F6 to leave. |
+| Sharp letters | Above 1x, the game's letters are traced into smooth outlines, with a round black border or a solid shadow, instead of enlarged pixels; the Xbox buttons and the ® are drawn sharp too. On by default. |
+| Free camera (F6) | The party stands still and the controller moves the camera. Start or F6 to leave. |
 
 **Convenience**
 
@@ -90,19 +107,9 @@ The numbers are against the game's own, 1.0x.
 | Factory Autobuild | On by default; Square on the Factory's main menu turns it on and off too. With a production plan picked and its materials in the bag, Run succeeds: no parts, routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. Picking a plan also builds its factory on the floor, machines, conveyors, power and materials, in place of what stood there; a table stays empty while its material is missing. |
 | Easy Insector care | On by default. Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up their life; their hungry marker always shows. The game also tells you when a trap has caught something, and why a spot won't take a trap. |
 | Battle hints | Off by default. When on and your attack lands for no damage, the battle's message window says what to try: a Charge Attack or a Jump Attack. |
-| Ally orders | Always on. In battle, hold Guard: the list at the top right shows the orders. Up Go All-Out, down Step Back, left Fight Separately, right Pick Same Target, Sprint has the allies heal whoever is hurt. |
-| Gun auto-reload | On by default. A gun that runs out reloads three times as fast, with no limit on reloads in a battle. |
-| Separate gun gauge | On by default. Firing a gun no longer uses the Action Gauge. The gun runs on its ammunition and the sword on the gauge, so each runs out on its own. |
-| Landing marker | On by default. While you're in the air, an arrow on the ground shows the spot directly below you. |
-| Objective marker | On by default. In the field, an arrow and a distance show the story markers the game puts on your map in this location; off screen, the arrow sits at the edge and points the way. |
-| Camera look up | On by default. The field camera can go down to the ground and look up at the party, by the mouse or the stick, and stays at the angle you leave it instead of drifting back. |
 | Mouse control | On by default. In the field and in battle the mouse turns the camera, left click attacks and talks, right click fires the gun and the middle button jumps. In the main menu, Items, Allies, Settings, the title screen and the Load list the pointer moves the cursor; everywhere outside the field left click confirms, right click goes back and the wheel turns pages. |
 | Mouse speed | 25% to 300%, 100% by default. How fast the mouse turns the camera. |
-| Quick equipment | On by default. Choosing a slot in the main menu goes straight to its list, strongest first. Square on the slots puts on the strongest weapons and clothes. |
-| Transporter autosave | On by default. Stepping onto a transporter saves the game, with a sound and a Saving sign, to its own Autosave row at the top of the Load and Save lists. Saving by hand can overwrite it, after asking. |
 | Seamless saving | On by default. Saving and loading skip the memory card checks and the choice of memory card slot, run much faster, and their messages no longer mention the console. Saving to an empty file no longer asks first. While it is on, the lists show the Autosave row above your files. |
-| Item selection | On by default. On the Items screen, Square marks items across the pages, Cross puts the marked ones where the cursor is, and R2 sends them to the transporter's storage. On the overflow page, R2 with none marked sends everything. A transporter's Item Storage works the same way on both its sides: Square marks, Cross puts them where the cursor is, Triangle moves them between the bag and the storage, Circle lets them go, and clicking the right stick changes which items are shown. |
-| Faster menus | On by default. The main menu's fades and slides run at twice the speed. |
 | Allies keep distance | Off by default. In battle, your allies stop further from the enemies they head for. An ally with a sword may swing short of its target. |
 | Full action gauge | The party's action gauge stays full in battle. |
 | Enemies always drop | Every item an enemy can leave drops (three kinds a battle at most, as the game does). |

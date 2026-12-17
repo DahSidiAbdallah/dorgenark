@@ -25,6 +25,7 @@ void setWalkToggles(bool on);
 // R2 held while running sprints, in the field and in battle: the leader's speed eased up to 1.8 times and back
 // down when let go, the legs quickened less than that (longer strides) and the body
 // leaned into the run (RG_SPRINT_BOOST, RG_SPRINT_STRIDE, RG_SPRINT_LEAN to try others).
+// Off, L2 does not walk either and the stick walks or runs by its tilt, as in the game.
 void setSprintEnabled(bool on);
 // Whether R2 is the sprint's, and so not the game's "camera behind the leader".
 bool sprintEnabled();

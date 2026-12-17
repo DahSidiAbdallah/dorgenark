@@ -440,6 +440,13 @@ void Overlay::drawPageIcon(const Canvas &c, int page, float x, float y, float si
                 const ImVec2 tip = at(s * d * 0.74f, (1.0f - s) * d * 0.74f);
                 list->AddTriangleFilled(tip, at((1.0f - s) * 0.2f, s * 0.2f), at((s - 1.0f) * 0.2f, -s * 0.2f), tint);
             }
+        } else if (name == "Remaster") { // a five-pointed star
+            ImVec2 points[10];
+            for (int way = 0; way < 10; ++way) {
+                const float turn = (static_cast<float>(way) * 0.2f - 0.5f) * 3.14159265f, far = way % 2 == 0 ? 1.04f : 0.44f;
+                points[way] = at(std::cos(turn) * far, std::sin(turn) * far + 0.06f);
+            }
+            list->AddConcavePolyFilled(points, 10, tint);
         } else if (name == "Game") { // the settings' window, as the game's own
             list->AddRect(at(-0.92f, -0.76f), at(0.92f, 0.76f), tint, r * 0.16f, line);
             list->AddRectFilled(at(-0.92f, -0.76f), at(0.92f, -0.36f), tint, r * 0.12f);

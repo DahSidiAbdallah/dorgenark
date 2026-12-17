@@ -357,7 +357,7 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                (mode == kModeField || mode == kModeMenu);
     // The people and orbs on every map but the battle's: the corner's, the whole map's
     // and the transporter's (its menu runs in another game mode).
-    g_people = mode != kModeBattle;
+    g_people = g_enabled.load(std::memory_order_relaxed) && mode != kModeBattle;
     g_inField = mode == kModeField;
     watchFieldFlags(rdram, mode);
     if (g_active)

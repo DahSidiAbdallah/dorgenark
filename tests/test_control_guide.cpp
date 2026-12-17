@@ -128,7 +128,7 @@ TEST(control_guide_rows_on_view_page)
         CHECK_EQ(found, 1);
         if (row == nullptr)
             continue;
-        CHECK_EQ(page, std::string("View"));
+        CHECK_EQ(page, std::string("Remaster"));
         CHECK(row->kind == list::Kind::Switch);
         // Takes effect at once, no restart.
         CHECK(!row->restart);

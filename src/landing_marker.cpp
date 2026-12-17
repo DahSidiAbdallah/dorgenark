@@ -1,4 +1,6 @@
 #include "landing_marker.h"
+#include "field_pace.h"
+#include "modern_controls.h"
 
 #include "companion_talk.h"
 #include "control_guide_logic.h"
@@ -390,6 +392,15 @@ bool lineShown(const char *line)
     if (std::strstr(line, ": Dash In") || std::strstr(line, ": Finisher") || std::strstr(line, ": Launch"))
     {
         return rg::comboroutes::enabled();
+    }
+    // Their buttons are others in the game's own layout, and walking has none there.
+    if (!rg::moderncontrols::enabled() && (std::strstr(line, ": Map") || std::strstr(line, ": Pause")))
+    {
+        return false;
+    }
+    if (!rg::fieldpace::sprintEnabled() && (std::strstr(line, ": Sprint") || std::strstr(line, ": Walk")))
+    {
+        return false;
     }
     if (std::strstr(line, ": Orders"))
     {

@@ -165,6 +165,7 @@ struct Sheet
     bool tried = false;
 };
 std::vector<Sheet> g_sheets;
+std::atomic<bool> g_sheetsShown{true};
 
 // Finding a texture's picture by look (lookByPalette): the textures asked about,
 // and what was found for each (no entry: none).
@@ -1186,7 +1187,7 @@ int lookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &he
     {
         return dq8::gfx::kRegionNone;
     }
-    if (!g_sheets.empty() && sheetPiece(request, width, height, rgba))
+    if (g_sheetsShown.load(std::memory_order_relaxed) && !g_sheets.empty() && sheetPiece(request, width, height, rgba))
     {
         return dq8::gfx::kRegionReady;
     }
@@ -1240,6 +1241,12 @@ std::vector<PackInfo> packs()
         list.push_back({pack.key, pack.name, pack.regions, pack.enabled});
     }
     return list;
+}
+
+void setMapIcons(bool on)
+{
+    if (g_sheetsShown.exchange(on, std::memory_order_relaxed) != on)
+        refresh();
 }
 
 void setPackEnabled(const std::string &key, bool on)

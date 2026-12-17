@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <fstream>
+#include <sstream>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +25,11 @@
 #include "battle_hints.h"
 #include "gun_reload.h"
 #include "landing_marker.h"
+#include "play_style_logic.h"
+#include "ally_sense.h"
+#include "party_tactics.h"
+#include "modern_controls.h"
+#include "items_menu.h"
 #include "control_guide_logic.h"
 #include "menu_equip.h"
 #include "mouse_control.h"
@@ -455,24 +462,14 @@ void applyGameOption(const std::string &key, bool on)
         rg::insectcare::setEnabled(on);
     else if (key == "battle_hints")
         rg::battlehints::setEnabled(on);
-    else if (key == "gun_auto_reload")
-        rg::gunreload::setEnabled(on);
-    else if (key == "separate_gun_gauge")
-        rg::gunreload::setSeparateGauge(on);
     else if (key == "distance_blur")
         rg::sceneblur::setDepthBlur(on);
     else if (key == "mouse_control")
         rg::mousecontrol::setEnabled(on);
-    else if (key == "quick_equipment")
-        rg::menuequip::setQuickEquip(on);
-    else if (key == "faster_menus")
-        rg::menuequip::setFastMenus(on);
-    else if (key == "transporter_autosave")
+    else if (key == rg::playstyle::logic::kAutosave)
         rg::transportersave::setEnabled(on);
     else if (key == "seamless_saving")
         rg::pcsaves::setEnabled(on);
-    else if (key == "quick_items")
-        rg::menuequip::setQuickItems(on);
     else if (key == "allies_keep_distance")
         rg::partytactics::setKeepDistance(on);
     else if (key == "full_action_gauge")
@@ -484,7 +481,49 @@ void applyGameOption(const std::string &key, bool on)
     else if (key == "lock_reticle")
         rg::lockon::setReticle(on);
     else if (key == "map_relief")
+    {
+        // The maps as one thing: the square corner map, the drawing, the icons, the marks
+        // and the whole map shown; off, all the game's own.
+        rg::squareminimap::setEnabled(on);
         rg::squareminimap::setRelief(on);
+        rg::squareminimap::setReveal(on);
+        rg::mapchests::setEnabled(on);
+        rg::prompts::setMapIcons(on);
+        rg::texturePack::setMapIcons(on);
+    }
+    else if (key == rg::playstyle::logic::kMenuHints)
+        rg::menuequip::setHints(on);
+    else if (key == rg::playstyle::logic::kModernCamera)
+    {
+        rg::cameraview::setModern(on);
+        rg::cameraview::setLookUp(on);
+    }
+    else if (key == rg::playstyle::logic::kSprint)
+        rg::fieldpace::setSprintEnabled(on);
+    else if (key == rg::playstyle::logic::kMarkers)
+    {
+        rg::landingmarker::setObjectiveEnabled(on);
+        rg::landingmarker::setEnabled(on);
+    }
+    else if (key == rg::playstyle::logic::kQuickMenus)
+    {
+        rg::menuequip::setQuickEquip(on);
+        rg::menuequip::setFastMenus(on);
+        rg::menuequip::setQuickItems(on);
+        rg::itemsmenu::setEnabled(on);
+    }
+    else if (key == rg::playstyle::logic::kModernButtons)
+        rg::moderncontrols::setEnabled(on);
+    else if (key == rg::playstyle::logic::kAllies)
+    {
+        rg::allysense::setEnabled(on);
+        rg::partytactics::setOrders(on);
+    }
+    else if (key == rg::playstyle::logic::kGun)
+    {
+        rg::gunreload::setEnabled(on);
+        rg::gunreload::setSeparateGauge(on);
+    }
     else if (key == "closer_switch")
         rg::lockon::setCloserSwitch(on);
     else if (key == "snappy_moves")
@@ -507,9 +546,20 @@ void applyGameOption(const std::string &key, bool on)
         rg::landingmarker::setBattleGuideEnabled(on);
 }
 
+// Play Style as last applied, and one chosen since (-1 none). The first is the saved one
+// at the start: its settings are saved as well, so nothing is set over them.
+int g_playStyle = -1;
+int g_styleChosen = -1;
+
 void applyGameNumber(const std::string &key, int value)
 {
     rg::settingspages::noteNumber(key, value);
+    if (key == rg::playstyle::logic::kKey)
+    {
+        if (g_playStyle >= 0 && g_playStyle != value)
+            g_styleChosen = value;
+        g_playStyle = value;
+    }
     if (key == "field_of_view")
         rg::cameraview::setFieldOfView(value);
     else if (key == "camera_distance")
@@ -546,6 +596,40 @@ void applyGameNumber(const std::string &key, int value)
         g_buttonPrompts.store(std::clamp(value, 0, 3), std::memory_order_relaxed);
     else if (key == "text_language")
         rg::textlanguage::setPreferred(value);
+}
+
+// The settings a chosen Play Style changes, through the menu, which keeps them.
+void followPlayStyle(dq8::ui::Overlay &menu)
+{
+    namespace style = rg::playstyle::logic;
+    if (g_styleChosen < 0)
+        return;
+    const int chosen = std::exchange(g_styleChosen, -1);
+    const std::filesystem::path file =
+        std::filesystem::path(dq8::ui::defaultSettingsPath()).parent_path() / "modern-settings.txt";
+    style::Values kept;
+    if (chosen == style::kClassic)
+    {
+        for (const style::Setting &setting : style::kSettings)
+            kept[setting.key] = menu.settingValue(setting.key);
+        std::ofstream out(file, std::ios::binary);
+        out << style::written(kept);
+        if (!out)
+            std::fprintf(stderr, "[rg] play style: could not keep the Modern settings in %s\n", file.string().c_str());
+    }
+    else if (std::ifstream in(file, std::ios::binary); in)
+    {
+        std::ostringstream text;
+        text << in.rdbuf();
+        kept = style::parsed(text.str());
+    }
+    for (const style::Setting &setting : style::kSettings)
+    {
+        const int value = style::wanted(setting, chosen, kept);
+        if (menu.settingValue(setting.key) != value)
+            menu.setSettingValue(setting.key, value);
+    }
+    std::printf("[rg] play style: %s\n", chosen == style::kClassic ? "Classic" : "Modern");
 }
 
 // F9 and F10 presses, counted as SDL queues their key-down events. pump()
@@ -768,6 +852,8 @@ bool pump(void *userData)
         // As it took it: a kind of VSync this PC lacks is passed over.
         rg::settingspages::noteNumber(change.key, g_menu->settingValue(change.key));
     }
+    if (g_menu)
+        followPlayStyle(*g_menu);
     // The overlay's own settings (the window, the picture, the sound), which the pages show
     // too, as the launcher, a key or the window's frame left them.
     if (g_menu)
@@ -972,11 +1058,31 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "The map in the field's corner, against the game's size (1.0x), smaller toward its corner. The "
          "transporter menu's map stays as it is.",
          false, 50, 100, 100, kTimes, 5},
-        {"map_relief", "3D maps",
-         "The maps (the corner's, the full map and the transporter's) show the floor you are on as raised "
-         "rooms: lit tops, wall faces and shadows, with the other floors flat and dimmer below. Off: the "
-         "game's flat map.",
-         true},
+        {rg::playstyle::logic::kKey, "Play Style",
+         "Modern: everything this version adds. Classic: the maps, camera, controls, movement and battles of the "
+         "PS2 game. Choosing Modern again brings your own settings back.",
+         false, 0, 1, 0, "", 1, true, false, "", {"Modern", "Classic"}},
+        {"map_relief", "New maps",
+         "The redesigned maps, with their icons, chests and the people you have met. Off: the game's own maps.", true},
+        {rg::playstyle::logic::kMenuHints, "Button hints in menus",
+         "The buttons shown in the Items, Item Storage and Allies menus. Off: the buttons still work.", true},
+        {rg::playstyle::logic::kModernButtons, "Modern buttons",
+         "While exploring, Start opens the menu, Triangle the map and Select pauses. Off: the game's own buttons.", true},
+        {rg::playstyle::logic::kModernCamera, "Modern camera",
+         "The camera stays where you turn it and can look up from the ground. Off: the game's, which swings round "
+         "behind the leader.", true},
+        {rg::playstyle::logic::kSprint, "Sprint and walk",
+         "R2 sprints, and L2 walks. Off: the game's own running, by how far the stick is pushed.", true},
+        {rg::playstyle::logic::kMarkers, "Field markers",
+         "An arrow and a distance to where the story goes, and a mark where a jump will land.", true},
+        {rg::playstyle::logic::kQuickMenus, "Quick menus",
+         "Menus move twice as fast, equipment opens at its list, and many items can be marked and moved at once.", true},
+        {rg::playstyle::logic::kAllies, "Smarter allies",
+         "Orders while Guard is held, and allies that look for what gets through a shield.", true},
+        {rg::playstyle::logic::kGun, "Easier guns",
+         "Guns reload faster and do not use the Action Gauge.", true},
+        {rg::playstyle::logic::kAutosave, "Transporter autosave",
+         "Stepping on a transporter saves to the Autosave file.", true},
         {"compass_size", "Compass size",
          "The compass in the field's corner, against the game's size (1.0x), smaller toward its corner.", false, 50,
          100, 100, kTimes, 5},
@@ -1307,24 +1413,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     rg::widescreen::setMenusStandard(false);
     rg::quickscenes::setFastTransporter(true);
     rg::inventory::setFullBagToStorage(true);
-    rg::gunreload::setEnabled(true);
-    rg::gunreload::setSeparateGauge(true);
-    rg::menuequip::setQuickEquip(true);
-    rg::menuequip::setFastMenus(true);
-    rg::menuequip::setQuickItems(true);
-    rg::transportersave::setEnabled(true);
     rg::pcsaves::setEnabled(true);
     rg::battlehints::setEnabled(false);
-    // And these (2026-11-12): the camera as one thing, the maps whole with their chests, the
-    // markers, the letters, and items held to 99. The control guide has its own two switches
-    // again (View > Control Guide: Explore and Battle, 2026-12-14), on by default.
-    rg::cameraview::setModern(true);
-    rg::cameraview::setLookUp(true);
+    // And these (2026-11-12). The maps, the camera, the markers, the menus, the guns and the
+    // autosave have their switches again (the Remaster page, 2026-12-17).
     rg::cameraview::setFasterTurn(false);
-    rg::squareminimap::setReveal(true);
-    rg::mapchests::setEnabled(true);
-    rg::landingmarker::setObjectiveEnabled(true);
-    rg::landingmarker::setEnabled(true);
     // The game's own letters: the traced ones looked soft to Dah (2026-11-13).
     rg::letters::setEnabled(false);
     rg::inventory::setStackLimit99(true);

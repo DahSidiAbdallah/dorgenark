@@ -1,6 +1,7 @@
 #include "settings_list.h"
 
 #include "control_guide_logic.h"
+#include "play_style_logic.h"
 
 #include <cstring>
 #include <deque>
@@ -58,6 +59,25 @@ constexpr Row kGame[] = {
     toggle("game_active_chat", "Active Chat", "Your party talks as you explore."),
 };
 
+// What this version adds to how the game plays, each with its switch, and one for them all
+// (play_style_logic.h; the rest of them are on Feel, Gameplay and Extras).
+constexpr const char *kStyle[] = {"Modern", "Classic"};
+constexpr Row kRemaster[] = {
+    choice(playstyle::logic::kKey, "Play Style", kStyle, "Classic plays and looks like the PS2 game."),
+    toggle("map_relief", "New Maps", "Off brings back the original maps."),
+    toggle(controlguide::logic::kFieldKey, "Button List: Explore", "The button list, top right, as you explore."),
+    toggle(controlguide::logic::kBattleKey, "Button List: Battle", "The button list, top right, in battle."),
+    toggle(playstyle::logic::kMenuHints, "Button Hints: Menus", "The buttons shown in the Items and Allies menus."),
+    toggle(playstyle::logic::kModernButtons, "Modern Buttons", "Menu on Start, map on [tri], pause on Select."),
+    toggle(playstyle::logic::kModernCamera, "Modern Camera", "Stays where you turn it, and can look up."),
+    toggle(playstyle::logic::kSprint, "Sprint and Walk", "[r2] sprints, [l2] walks."),
+    toggle(playstyle::logic::kMarkers, "Field Markers", "Where the story goes, and where you land."),
+    toggle(playstyle::logic::kQuickMenus, "Quick Menus", "Faster menus; mark and move many items."),
+    toggle(playstyle::logic::kAllies, "Smarter Allies", "Orders on [r1], and allies that break shields."),
+    toggle(playstyle::logic::kGun, "Easier Guns", "Fast reloads, and shots don't cost Action."),
+    toggle(playstyle::logic::kAutosave, "Autosave", "Saves when you step on a transporter."),
+};
+
 // Nine rows fill a page of the game's Settings; more go on to a second one there.
 constexpr Row kDisplay[] = {
     toggle("fullscreen", "Full Screen", "Fills the whole screen. F11 does it too."),
@@ -80,8 +100,6 @@ constexpr Row kView[] = {
     toggle("integer_scaling", "Whole Scaling", "Even pixels, with borders around."),
     number("minimap_size", "Minimap Size", "%", "The size of the map in the corner."),
     number("compass_size", "Compass Size", "%", "The size of the compass."),
-    toggle(controlguide::logic::kFieldKey, "Control Guide: Explore", "The button list, top right, as you explore."),
-    toggle(controlguide::logic::kBattleKey, "Control Guide: Battle", "The button list, top right, in battle."),
 };
 constexpr Row kSound[] = {
     number("volume", "Volume", "%", "How loud the whole game is."),
@@ -115,7 +133,6 @@ constexpr Row kFeel[] = {
 };
 constexpr Row kGameplay[] = {
     toggle("fast_travel", "Fast Travel", "Map: d-pad picks a transporter here, (X) travels."),
-    toggle("map_relief", "3D Maps", "Maps show this floor's rooms raised, in 3D."),
     toggle("instant_text", "Instant Text", "Text appears a page at a time."),
     toggle("skip_ability_scene", "Skip Spell Scenes", "Spell and special move scenes are cut."),
     toggle("skip_opening", "Skip the Opening", "Goes straight to the title screen."),
@@ -177,6 +194,7 @@ constexpr Page kGamePage{"Game", kGame, static_cast<int>(std::size(kGame)), 0};
 
 constexpr Page kPages[] = {
     kGamePage,
+    page("Remaster", kRemaster),
     page("Display", kDisplay),   page("View", kView), page("Sound", kSound),       page("Controls", kControls),
     page("Feel", kFeel),         page("Gameplay", kGameplay), page("Extras", kExtras), page("System", kSystem),
 };

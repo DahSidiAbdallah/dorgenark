@@ -21,4 +21,8 @@ void install(PS2Runtime &runtime);
 // Triangle while exploring opens and closes the whole map (the game's Select).
 bool fieldMenuOnStart();
 
+// Off: the game's own layout (Triangle the menu, Start the pause, Select the map).
+void setEnabled(bool on);
+bool enabled();
+
 } // namespace rg::moderncontrols

@@ -30,6 +30,8 @@ bool wantsPalette(uint64_t clut);
 
 // The game's memory, for knowing when a battle is on.
 void setMemory(const uint8_t *rdram);
+// The maps' icons redrawn, or the game's own.
+void setMapIcons(bool on);
 
 // Twice a second, after the prompts' looks are set: the regions drawn are let go when
 // what they show changed.

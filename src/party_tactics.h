@@ -28,6 +28,8 @@ void setKeepDistance(bool on);
 // held for one now, the tactic in force (the Tactics menu's number, -1 for not known), and
 // whether the allies are healing up.
 bool canOrder();
+// Orders on Guard and the arrows at all.
+void setOrders(bool on);
 bool ordering();
 int order(const uint8_t *rdram);
 bool healingUp();

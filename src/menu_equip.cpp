@@ -453,6 +453,7 @@ PS2Runtime::RecompiledFunction g_storageGrid = nullptr;
 std::atomic<bool> g_quick{true};
 std::atomic<bool> g_fast{true};
 std::atomic<bool> g_quickItems{true};
+std::atomic<bool> g_hintsShown{true};
 
 // The popup, run unseen.
 bool g_noChoice = false;
@@ -1681,6 +1682,11 @@ void showItemHints(uint8_t *rdram)
     {
         writePage(rdram);
     }
+    if (!g_hintsShown.load(std::memory_order_relaxed))
+    {
+        hideItemHints(rdram);
+        return;
+    }
     showItemButtons(rdram, true);
     const uint32_t widget = findItemWidget(rdram, g_screen->name);
     if (widget == 0u || g_itemHintList == 0u)
@@ -1782,6 +1788,7 @@ void showItemHints(uint8_t *rdram)
 // screen has nothing else there.
 void setHint(uint8_t *rdram, bool show)
 {
+    show = show && g_hintsShown.load(std::memory_order_relaxed);
     const uint32_t widget = findWidget(rdram, kHintWidget);
     if (widget == 0u || g_hintList == 0u || g_noSprites == 0u)
     {
@@ -2805,6 +2812,11 @@ void setQuickEquip(bool on)
 void setQuickItems(bool on)
 {
     g_quickItems.store(on, std::memory_order_relaxed);
+}
+
+void setHints(bool on)
+{
+    g_hintsShown.store(on, std::memory_order_relaxed);
 }
 
 void setFastMenus(bool on)

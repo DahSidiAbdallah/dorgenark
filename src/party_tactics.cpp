@@ -235,6 +235,7 @@ constexpr uint8_t kPadR1 = 0x08u; // byte 3
 constexpr int kActiveMembers = 3;
 PS2Runtime::RecompiledFunction g_padRead = nullptr;
 std::atomic<bool> g_canOrder{false};
+std::atomic<bool> g_orders{true};
 std::atomic<bool> g_guardHeld{false};
 
 bool alliesHere(const uint8_t *rdram)
@@ -263,7 +264,7 @@ void padRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     }
     static allyorders::logic::Chord chord;
-    const bool here = alliesHere(rdram);
+    const bool here = g_orders.load(std::memory_order_relaxed) && alliesHere(rdram);
     g_canOrder.store(here, std::memory_order_relaxed);
     const bool guard = (rdram[data + 3u] & kPadR1) == 0u;
     g_guardHeld.store(guard, std::memory_order_relaxed);
@@ -295,6 +296,11 @@ void padRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 }
 
 } // namespace
+
+void setOrders(bool on)
+{
+    g_orders.store(on, std::memory_order_relaxed);
+}
 
 bool canOrder()
 {

@@ -3,7 +3,7 @@
 // The control guide's two switches, on plain values so tests/ runs them. The guide is the
 // list of what the buttons do in the top right corner ("(X): Talk", "(O): Jump", ...), one
 // list while exploring and one in battle; landing_marker.cpp draws it. Each list has a
-// switch of its own on the View page (settings_list.cpp), saved in settings.ini's [game]
+// switch of its own on the Remaster page (settings_list.cpp), saved in settings.ini's [game]
 // under these keys (graphics.cpp gives their defaults). Only the guide goes: the minimap,
 // the compass and the rest of the HUD stay.
 

@@ -49,6 +49,8 @@ struct PackInfo
 std::vector<PackInfo> packs();
 
 void setPackEnabled(const std::string &key, bool on);
+// The port's own map icons (textures/map-icons) in place of the game's.
+void setMapIcons(bool on);
 
 // What dq8-gfx kept of the answers goes, so the regions and textures are
 // asked about again (a pack switched).

@@ -1,0 +1,126 @@
+#pragma once
+
+#include <cstddef>
+#include <map>
+#include <sstream>
+#include <string>
+
+// "Play Style" (the Remaster page's first row): Classic sets every switch and number that
+// changes how the game plays or looks to what the PS2 game does; Modern puts back what the
+// player had before (kept in modern-settings.txt beside settings.ini), or this table's
+// Modern when there is none. Each row can still be changed on its own after either.
+//
+// Left alone: the window and the picture (60 FPS, widescreen, resolution), the sound, the
+// languages, the controller's own settings and what waits for the next start.
+namespace rg::playstyle::logic
+{
+
+constexpr const char *kKey = "play_style";
+constexpr int kModern = 0, kClassic = 1;
+
+// The switches with a row of their own from 2026-12-17.
+constexpr const char *kMenuHints = "menu_hints";
+constexpr const char *kModernCamera = "modern_camera";
+constexpr const char *kSprint = "sprint";
+constexpr const char *kMarkers = "field_markers";
+constexpr const char *kQuickMenus = "quick_menus";
+constexpr const char *kModernButtons = "modern_buttons";
+constexpr const char *kAllies = "smart_allies";
+constexpr const char *kGun = "gun_comfort";
+constexpr const char *kAutosave = "autosave_on_transporter";
+
+struct Setting
+{
+    const char *key;
+    int modern, classic;
+};
+constexpr Setting kSettings[] = {
+    {"map_relief", 1, 0},
+    {"control_guide_field", 1, 0},
+    {"control_guide_battle", 1, 0},
+    {kMenuHints, 1, 0},
+    {"input_prompts", 0, 2},
+    {kModernCamera, 1, 0},
+    {kSprint, 1, 0},
+    {kMarkers, 1, 0},
+    {kQuickMenus, 1, 0},
+    {kModernButtons, 1, 0},
+    {kAllies, 1, 0},
+    {kGun, 1, 0},
+    {kAutosave, 1, 0},
+    {"fast_travel", 1, 0},
+    {"save_anywhere", 0, 0},
+    {"more_combos", 1, 0},
+    {"lock_reticle", 1, 0},
+    {"closer_switch", 1, 0},
+    {"auto_relock", 1, 0},
+    {"snappy_moves", 1, 0},
+    {"smooth_turning", 1, 0},
+    {"hit_stop", 1, 0},
+    {"sword_gun_chain", 1, 0},
+    {"roaming", 0, 0},
+    {"instant_text", 0, 0},
+    {"skip_ability_scene", 0, 0},
+    {"skip_opening", 0, 0},
+    {"instant_loading_recap", 0, 0},
+    {"insect_care", 1, 0},
+    {"insects_never_escape", 0, 0},
+    {"factory_autobuild", 1, 0},
+    {"allies_keep_distance", 0, 0},
+    {"full_action_gauge", 0, 0},
+    {"always_drop", 0, 0},
+    {"keep_items", 0, 0},
+    {"challenges_any_level", 0, 0},
+    {"distance_blur", 1, 1},
+    {"action_gauge", 200, 100},
+    {"encounter_rate", 100, 100},
+    {"challenge_chance", 100, 100},
+    {"battle_experience", 100, 100},
+    {"battle_money", 100, 100},
+    {"weapon_growth", 100, 100},
+    {"item_drops", 100, 100},
+    {"drop_amount", 1, 1},
+    {"shop_prices", 100, 100},
+    {"field_of_view", 52, 52},
+    {"camera_distance", 100, 100},
+    {"draw_distance", 100, 100},
+    {"minimap_size", 100, 100},
+    {"compass_size", 100, 100},
+};
+
+using Values = std::map<std::string, int>;
+
+// "key = value" a line.
+inline std::string written(const Values &values)
+{
+    std::ostringstream out;
+    for (const auto &[key, value] : values)
+        out << key << " = " << value << '\n';
+    return out.str();
+}
+inline Values parsed(const std::string &text)
+{
+    Values values;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line))
+    {
+        std::istringstream words(line);
+        std::string key, equals;
+        int value = 0;
+        if (words >> key >> equals >> value && equals == "=")
+            values[key] = value;
+    }
+    return values;
+}
+
+// What a setting takes going to a style; `kept` is what the player had in Modern.
+inline int wanted(const Setting &setting, int style, const Values &kept)
+{
+    if (style == kClassic)
+        return setting.classic;
+    const auto had = kept.find(setting.key);
+    return had != kept.end() ? had->second : setting.modern;
+}
+
+} // namespace rg::playstyle::logic

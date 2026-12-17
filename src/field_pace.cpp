@@ -111,7 +111,7 @@ void readButtons(const uint8_t *rdram)
     const bool toggles = g_walkToggles.load(std::memory_order_relaxed);
     g_walkLatched = toggles && (g_walkLatched != ((pressed & kButtonL2) != 0u));
     g_field = battle == 0u;
-    g_walking = g_field && (toggles ? g_walkLatched : (buttons & kButtonL2) != 0u);
+    g_walking = g_field && g_sprintOn.load(std::memory_order_relaxed) && (toggles ? g_walkLatched : (buttons & kButtonL2) != 0u);
     // In battle too: R2 is free there (2026-11-07).
     g_sprintWanted = !g_walking && (buttons & kButtonR2) != 0u && g_sprintOn.load(std::memory_order_relaxed);
 }
@@ -801,7 +801,7 @@ void stickY(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         g_running = length >= kSprintTilt;
     }
-    if (player && g_field && length > 0.001f)
+    if (player && g_field && length > 0.001f && g_sprintOn.load(std::memory_order_relaxed))
     {
         const float scale = (g_walking ? kWalkTilt : std::max(length, 1.0f)) / length;
         ctx->f[21] = x * scale;

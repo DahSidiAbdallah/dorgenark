@@ -4,9 +4,16 @@
 
 # Dorgenark
 
-Dorgenark is an unofficial PC port of **Rogue Galaxy**, the PlayStation 2 RPG
-by Level-5. It's a static recompilation, so the game runs natively on Windows
-without an emulator.
+Dorgenark is an unofficial remaster of **Rogue Galaxy**, the PlayStation 2 RPG
+by Level-5, for Windows. The story, the characters and the dialogue are the ones
+you remember. What changes is how it plays: smoother movement, a camera you
+control, quicker battles, clearer maps and much less time lost in menus.
+
+It's a static recompilation, so the game runs natively without an emulator.
+
+Prefer it the old way? Set **Play Style** to Classic and the maps, camera,
+controls and battles go back to the PS2 game's. You can also turn each change
+on or off by itself.
 
 It is based on
 [Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp)
@@ -19,37 +26,44 @@ the USA version (SCUS-97490) to play.
 
 ## Features
 
-### New in Dorgenark
+### What the remaster changes
 
-**Exploration**
+**Exploring**
+- Sprint, turn smoothly and jump without the floaty feel
+- A camera that stays where you point it, even while sprinting, and can look up
+  from the ground
+- Redesigned maps and minimap, with doors, stairs, chests, shops and people
 - Fast travel between transporters, straight from the map
-- Redesigned maps and minimap, with new icons
+- An arrow and a distance to where the story goes next
 - People and orbs you've found stay marked on the maps
-- Quarry locations on the map
-- Sprinting, smoother turning and a better jump
-- Autosave at transporters, and save anywhere
+- Autosave at transporters, and save anywhere if you turn it on
 
-**Combat**
-- Faster attacks and recovery
+**Battles**
+- Attacks start and recover faster, and you can move out of them sooner
 - New combo moves: a dash-in attack and a heavy finisher
-- Shoot in the middle of a sword combo
-- Better lock-on, which moves to the next enemy after a kill
-- Skip the long ability scenes
+- Shoot in the middle of a sword combo, with guns that reload quickly
+- Lock-on moves to the next enemy after a kill
+- Give your allies orders without opening a menu, and they look for a way
+  through enemy shields
+- Skip the long ability scenes, if you want to
 - Controller vibration
 
-**Side content**
+**Less busywork**
+- Mark many items at once and send them to storage
+- Go straight to your strongest equipment
 - Factory Autobuild: pick a plan and the whole factory is set up for you
 - Alchemax Almanac: see what your weapons can be fused into before you do it
-- Bounty locations in the Hunting Record
+- Bounty locations in the Hunting Record, and quarries on the map
 - Easier Insector catching and raising
 - Use items from storage directly in the Revelation Flow
 
-**Quality of life**
-- Fast-forward
+**Comfort**
 - Xbox, PlayStation and keyboard button prompts
+- Button lists and hints on screen, which you can hide
+- Mouse control
+- Fast-forward
 - Bestiary with enemy drops
 - RetroAchievements
-- Many more options for battles, controls and display
 - New Help pages that explain all of this in the game
 
 ### From the original project
@@ -62,8 +76,17 @@ the USA version (SCUS-97490) to play.
 - Instant text and bigger item limits
 - Adjustable encounter rate, EXP, money and item drops
 
-Most of these can be changed or turned off in the settings. See the
-[full list of options](docs/OPTIONS.md).
+### Make it yours
+
+Open the settings with Start + Select, F1 or Esc. On the **Remaster** page:
+
+- **Play Style** switches between Modern and Classic in one go. Going back to
+  Modern restores your own settings.
+- The maps, the camera, sprinting, the markers, the button hints and more have
+  their own switches.
+
+The other pages cover the picture, sound, controls, battles and difficulty. See
+the [full list of options](docs/OPTIONS.md).
 
 ## Known issues
 

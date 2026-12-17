@@ -36,5 +36,7 @@ void install(PS2Runtime &runtime);
 void setQuickEquip(bool on);
 void setFastMenus(bool on);
 void setQuickItems(bool on);
+// The buttons these screens show; hidden, they still work.
+void setHints(bool on);
 
 } // namespace rg::menuequip

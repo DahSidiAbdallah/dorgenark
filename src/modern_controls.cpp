@@ -26,6 +26,7 @@ constexpr uint8_t kStart = 0x08u;
 constexpr uint8_t kTriangle = 0x10u;
 PS2Runtime::RecompiledFunction g_scePadRead = nullptr;
 std::atomic<bool> g_field{false};
+std::atomic<bool> g_on{true};
 // Moved buttons held since they were pressed in the field.
 bool g_startIsMenu = false;
 bool g_selectIsPause = false;
@@ -44,7 +45,7 @@ void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     uint32_t mode = 0u;
     std::memcpy(&mode, rdram + kGameMode, sizeof(mode));
-    const bool field = mode == kModeField;
+    const bool field = mode == kModeField && g_on.load(std::memory_order_relaxed);
     g_field.store(field, std::memory_order_relaxed);
     uint8_t *report = rdram + data;
     const bool start = (report[kFirst] & kStart) == 0u;
@@ -119,6 +120,16 @@ void install(PS2Runtime &runtime)
 bool fieldMenuOnStart()
 {
     return g_field.load(std::memory_order_relaxed);
+}
+
+void setEnabled(bool on)
+{
+    g_on.store(on, std::memory_order_relaxed);
+}
+
+bool enabled()
+{
+    return g_on.load(std::memory_order_relaxed);
 }
 
 } // namespace rg::moderncontrols

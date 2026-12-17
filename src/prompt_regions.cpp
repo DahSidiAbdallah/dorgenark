@@ -199,6 +199,7 @@ const Known *find(const dq8::gfx::RegionRequest &request)
 // 0,0x22 off it), insect cages (0x20,0x12) and a red arrow (0x10,0x12) drawn again at the target's size. Known by their
 // place in the sheet. The palette from build/prompt-samples, 2026-11-11.
 constexpr uint64_t kMapIconPalette = 0x272F0D1D2FD79C88ull;
+std::atomic<bool> g_mapIcons{true};
 
 struct Paint
 {
@@ -461,7 +462,7 @@ Paint arrowAt(float x, float y)
 bool mapIcon(const dq8::gfx::RegionRequest &request, std::vector<uint8_t> &rgba)
 {
     static const bool off = std::getenv("RG_PLAIN_MAP_ICONS") != nullptr;
-    if (off || request.clut != kMapIconPalette)
+    if (off || !g_mapIcons.load(std::memory_order_relaxed) || request.clut != kMapIconPalette)
     {
         return false;
     }
@@ -767,6 +768,11 @@ void update(dq8::gfx::SdlGpuBackend &backend)
     {
         backend.invalidateRegionReplacements();
     }
+}
+
+void setMapIcons(bool on)
+{
+    g_mapIcons.store(on, std::memory_order_relaxed);
 }
 
 } // namespace rg::prompts
