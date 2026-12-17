@@ -73,7 +73,7 @@ constexpr Row kRemaster[] = {
     toggle(playstyle::logic::kSprint, "Sprint and Walk", "[r2] sprints, [l2] walks."),
     toggle(playstyle::logic::kMarkers, "Field Markers", "Where the story goes, and where you land."),
     toggle(playstyle::logic::kQuickMenus, "Quick Menus", "Faster menus; mark and move many items."),
-    toggle("menu_pages", "Insectron and Toady Menus", "Traps, Insectors and fusions in the main menu."),
+    toggle("menu_pages", "Insectron and Toady", "Traps, Insectors and fusions in the main menu."),
     toggle(playstyle::logic::kAllies, "Smarter Allies", "Orders on [r1], and allies that break shields."),
     toggle(playstyle::logic::kGun, "Easier Guns", "Fast reloads, and shots don't cost Action."),
     toggle(playstyle::logic::kAutosave, "Autosave", "Saves when you step on a transporter."),
@@ -84,20 +84,31 @@ constexpr Row kDisplay[] = {
     toggle("fullscreen", "Full Screen", "Fills the whole screen. F11 does it too."),
     toggle("widescreen", "Widescreen", "Fills a wide screen with the picture."),
     choice("aspect", "Shape", kShape, "Auto follows the window."),
-    number("resolution", "Resolution", "x", "Sharper picture; high needs a strong PC."),
     toggle("sixty_fps", "60 FPS (Next Start)", "Smoother motion, from the next start.", true),
     choice("vsync", "VSync", kSync, "Stops tearing. Fast has less delay."),
     choice("filter", "Filter", kFilter, "How the picture is enlarged."),
     number("fsr_sharpness", "FSR Sharpness", "%", "For the FSR 1 filter only."),
     choice("sides", "Borders", kSides, "What fills the bars beside the picture."),
 };
+constexpr const char *kQuality[] = {"Low", "Medium", "High", "Ultra", "Custom"};
+constexpr const char *kOcclusion[] = {"Off", "On", "High"};
+constexpr const char *kTextures[] = {"Off", "2x", "4x", "8x", "16x"};
+constexpr const char *kEffects[] = {"Low", "Medium", "High"};
+constexpr Row kGraphics[] = {
+    choice("graphics_quality", "Quality", kQuality, "Sets the next five rows. Low suits older PCs."),
+    number("resolution", "Resolution", "x", "Sharper picture; high needs a strong PC."),
+    choice("ambient_occlusion", "Occlusion", kOcclusion, "Ambient occlusion: soft shade in corners."),
+    toggle("smooth_edges", "Smooth Edges", "Softens jagged outlines. Costs little."),
+    choice("texture_filtering", "Texture Filter", kTextures, "Keeps floors and walls sharp at a slant."),
+    choice("effects_quality", "Effects", kEffects, "How fine glows and spell effects are."),
+    number("draw_distance", "Draw Distance", "%", "How far away things are drawn."),
+    toggle("distance_blur", "Distance Blur", "Blurs what is far away, as the game did."),
+    toggle("color_boost", "Color Boost", "Brighter, richer colors."),
+};
 constexpr Row kView[] = {
     number("field_of_view", "Field of View", "", "How wide the camera sees."),
     number("camera_distance", "Camera Dist.", "%", "How far the camera sits behind you."),
-    number("draw_distance", "Draw Dist.", "%", "How far away things are drawn."),
-    toggle("distance_blur", "Distance Blur", "Blurs what is far away, as the game did."),
     toggle("sharper_picture", "Sharper Picture", "Drops the blur meant for old TVs."),
-    toggle("color_boost", "Color Boost", "Brighter, richer colors."),
     toggle("integer_scaling", "Whole Scaling", "Even pixels, with borders around."),
     number("minimap_size", "Minimap Size", "%", "The size of the map in the corner."),
     number("compass_size", "Compass Size", "%", "The size of the compass."),
@@ -196,7 +207,7 @@ constexpr Page kGamePage{"Game", kGame, static_cast<int>(std::size(kGame)), 0};
 constexpr Page kPages[] = {
     kGamePage,
     page("Remaster", kRemaster),
-    page("Display", kDisplay),   page("View", kView), page("Sound", kSound),       page("Controls", kControls),
+    page("Graphics", kGraphics), page("Display", kDisplay), page("View", kView), page("Sound", kSound),       page("Controls", kControls),
     page("Feel", kFeel),         page("Gameplay", kGameplay), page("Extras", kExtras), page("System", kSystem),
 };
 

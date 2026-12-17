@@ -204,6 +204,10 @@ bool SdlGpuDevice::create(std::string &error) {
             break;
         }
     }
+    m_depthReadable = (SDL_GetGPUShaderFormats(m_device) & SDL_GPU_SHADERFORMAT_SPIRV) != 0 &&
+                      SDL_GPUTextureSupportsFormat(m_device, m_depthFormat, SDL_GPU_TEXTURETYPE_2D,
+                                                   SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+                                                       SDL_GPU_TEXTUREUSAGE_SAMPLER);
 
     SDL_GPUShaderCreateInfo vertexInfo{};
     vertexInfo.code = reinterpret_cast<const uint8_t *>(kGsDrawVertSpirv);
@@ -450,6 +454,11 @@ void SdlGpuDevice::destroy() {
     if (m_displayPipeline)
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_displayPipeline);
     m_displayPipeline = nullptr;
+    for (SDL_GPUGraphicsPipeline *&pipeline : m_scenePipelines) {
+        if (pipeline)
+            SDL_ReleaseGPUGraphicsPipeline(m_device, pipeline);
+        pipeline = nullptr;
+    }
     if (m_sidesPipeline)
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_sidesPipeline);
     m_sidesPipeline = nullptr;

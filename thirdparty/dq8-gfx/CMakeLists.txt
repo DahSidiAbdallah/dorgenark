@@ -65,7 +65,9 @@ foreach(shader IN ITEMS
         "gs_index8.frag;frag;kGsIndex8FragSpirv"
         "gs_local_copy.frag;frag;kGsLocalCopyFragSpirv"
         "present_sides.frag;frag;kPresentSidesFragSpirv"
-        "present_fsr.frag;frag;kPresentFsrFragSpirv")
+        "present_fsr.frag;frag;kPresentFsrFragSpirv"
+        "scene_ao.frag;frag;kSceneAoFragSpirv"
+        "scene_finish.frag;frag;kSceneFinishFragSpirv")
     list(GET shader 0 file)
     list(GET shader 1 stage)
     list(GET shader 2 symbol)

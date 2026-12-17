@@ -393,6 +393,9 @@ bool GsTargetCache::createTexture(GsSurface &surface, std::string &error) {
     if (surface.depth) {
         info.format = m_device.depthFormat();
         info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        // Read by the scene's ambient occlusion (Rogue Galaxy: added).
+        if (m_device.depthReadable())
+            info.usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
     } else {
         info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         // SAMPLER so a target can later be sampled as a texture, which is how

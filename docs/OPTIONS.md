@@ -10,7 +10,7 @@ in use, or of Controls > Prompts.
 
 Its pages: **Game** (the game's own ten settings, kept in the save),
 **Remaster** (what this version changes, and Play Style),
-**Display**, **View**, **Sound**, **Controls**, **Feel**, **Gameplay**,
+**Graphics**, **Display**, **View**, **Sound**, **Controls**, **Feel**, **Gameplay**,
 **Extras** and **System** (with the achievements, the bestiary, the shortcuts,
 About and Quit). The game's own Settings screen has the same pages, from the
 same list (`src/settings_list.cpp`), and the two share their values.
@@ -42,9 +42,24 @@ differently in the project this one is built on.
 | Sprint and Walk | R2 sprints and L2 walks. Off: the stick's tilt walks or runs. |
 | Field Markers | The arrow and distance to where the story goes, and the mark where a jump will land. |
 | Quick Menus | Menus at twice the speed, equipment lists opened directly, and many items marked and moved at once. |
+| Insectron and Toady | Two more rows in the main menu: traps, Insectors and their collection, and weapon fusions. Off brings back the original eight rows. |
 | Smarter Allies | Orders while Guard is held, and allies that look for what gets through a shield. |
 | Easier Guns | Faster reloads, and shots that don't use the Action Gauge. |
 | Autosave | Stepping on a transporter saves. |
+
+## Graphics
+
+| Option | |
+|---|---|
+| Quality | Low, Medium (how a new install starts), High or Ultra: sets the next five rows. Custom shows when they match none of them. Draw Distance and the rows after it stay as you set them. |
+| Resolution | 1x to 8x the PS2's. Low and Medium use 2x, High 4x, Ultra 6x. At 1x small text is hard to read. |
+| Occlusion | Ambient occlusion: soft shade in corners and where things meet the ground. Off, On or High. Classic turns it off. |
+| Smooth Edges | Softens jagged outlines in the 3D picture; text and menus stay sharp. |
+| Texture Filter | Off to 16x: keeps floors and walls sharp when seen at a slant. |
+| Effects | How finely glows and spell effects are drawn: Low, Medium or High. |
+| Draw Distance | How far away things are drawn, from the next map loaded. |
+| Distance Blur | The game's own blur of what is far away. |
+| Color Boost | Brighter, richer colors. |
 
 ## Game options
 

@@ -61,6 +61,33 @@ ImU32 faded(ImU32 colour, float alpha) { return withAlpha(colour, std::clamp(alp
 
 // --- The overlay's own settings, by the list's keys.
 
+// Graphics Quality: what each choice sets.
+namespace {
+struct Quality {
+    uint32_t resolution;
+    int ambientOcclusion;
+    bool smoothEdges;
+    int textureFiltering, effects;
+};
+constexpr Quality kQualities[] = {
+    {2u, 0, false, 0, 0}, // Low: at 1x the button list can not be read
+    {2u, 1, true, 2, 1}, // Medium: how a new install starts
+    {4u, 1, true, 3, 1}, // High
+    {6u, 2, true, 4, 2}, // Ultra
+};
+constexpr int kCustomQuality = 4;
+int qualityOf(const Settings &s) {
+    for (int at = 0; at < kCustomQuality; ++at) {
+        const Quality &q = kQualities[at];
+        if (s.resolutionScale == q.resolution && s.display.ambientOcclusion == q.ambientOcclusion &&
+            s.display.smoothEdges == q.smoothEdges && s.display.textureFiltering == q.textureFiltering &&
+            s.display.effects == q.effects)
+            return at;
+    }
+    return kCustomQuality;
+}
+} // namespace
+
 const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
     static constexpr SDL_GPUPresentMode kPresent[] = {SDL_GPU_PRESENTMODE_VSYNC, SDL_GPU_PRESENTMODE_MAILBOX,
                                                      SDL_GPU_PRESENTMODE_IMMEDIATE};
@@ -106,6 +133,23 @@ const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
         {"sharper_picture", display(&Display::removeLineBlend)},
         {"color_boost", display(&Display::colorBoost)},
         {"integer_scaling", display(&Display::integerScale)},
+        {"ambient_occlusion", upTo(display(&Display::ambientOcclusion), 2)},
+        {"smooth_edges", display(&Display::smoothEdges)},
+        {"texture_filtering", upTo(display(&Display::textureFiltering), 4)},
+        {"effects_quality", upTo(display(&Display::effects), 2)},
+        {"graphics_quality", {0, kCustomQuality, 1, [](const Overlay &o) { return qualityOf(o.m_settings); },
+                              [](Overlay &o, int value) {
+                                  // Custom is what one's own choices make, never chosen: past it.
+                                  if (value == kCustomQuality)
+                                      value = qualityOf(o.m_settings) == 0 ? kCustomQuality - 1 : 0;
+                                  const Quality &q = kQualities[value];
+                                  o.m_settings.display.ambientOcclusion = q.ambientOcclusion;
+                                  o.m_settings.display.smoothEdges = q.smoothEdges;
+                                  o.m_settings.display.textureFiltering = q.textureFiltering;
+                                  o.m_settings.display.effects = q.effects;
+                                  o.m_backend.setDisplayOptions(o.m_settings.display);
+                                  o.requestScale(q.resolution);
+                              }}},
         {"resolution", {1, 8, 1, [](const Overlay &o) { return static_cast<int>(o.m_settings.resolutionScale); },
                         [](Overlay &o, int value) { o.requestScale(static_cast<uint32_t>(value)); }}},
         {"vsync", {0, 2, 1,
@@ -369,6 +413,11 @@ void Overlay::drawPageIcon(const Canvas &c, int page, float x, float y, float si
                 points[way] = at(std::cos(turn) * far, std::sin(turn) * far + 0.06f);
             }
             list->AddConcavePolyFilled(points, 10, tint);
+        } else if (name == "Graphics") { // a picture: the sun over two hills
+            list->AddRect(at(-0.96f, -0.76f), at(0.96f, 0.76f), tint, r * 0.12f, line);
+            list->AddCircleFilled(at(-0.44f, -0.3f), r * 0.2f, tint, 20);
+            list->AddTriangleFilled(at(-0.78f, 0.58f), at(0.3f, 0.58f), at(-0.24f, 0.04f), tint);
+            list->AddTriangleFilled(at(-0.16f, 0.58f), at(0.78f, 0.58f), at(0.36f, -0.36f), tint);
         } else if (name == "Game") { // the settings' window, as the game's own
             list->AddRect(at(-0.92f, -0.76f), at(0.92f, 0.76f), tint, r * 0.16f, line);
             list->AddRectFilled(at(-0.92f, -0.76f), at(0.92f, -0.36f), tint, r * 0.12f);

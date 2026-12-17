@@ -1,0 +1,71 @@
+#version 450
+
+// The scene's last pass, before the game draws its menus and hints over it (Rogue Galaxy:
+// added): edges smoothed as FXAA does (after Timothy Lottes's console version), and times
+// the ambient occlusion (scene_ao.frag). Without the smoothing the pass only gives the
+// factor, and its blending multiplies the frame by it.
+layout(set = 2, binding = 0) uniform sampler2D frame; // a copy of it, linear
+layout(set = 2, binding = 1) uniform sampler2D occlusion;
+layout(set = 2, binding = 2) uniform sampler2D depth;
+layout(set = 3, binding = 0) uniform SceneParams {
+    vec4 projection; // as in scene_ao.frag
+    vec4 centre;
+    vec4 sizes;      // x: occlusion pixels to a frame pixel; y: smoothing, z: occlusion, w: the occlusion alone (0 or 1)
+    vec4 bounds;     // in the frame's pixels
+} params;
+layout(location = 0) out vec4 outColor;
+
+const float DEPTH_RANGE = 4000.0;
+
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
+vec3 at(vec2 pixel) {
+    pixel = clamp(pixel, params.bounds.xy + 0.5, params.bounds.zw - 0.5);
+    return textureLod(frame, pixel / vec2(textureSize(frame, 0)), 0.0).rgb;
+}
+
+vec3 smoothed(vec2 p) {
+    vec3 here = at(p);
+    float m = luma(here);
+    float nw = luma(at(p + vec2(-1.0, -1.0))), ne = luma(at(p + vec2(1.0, -1.0)));
+    float sw = luma(at(p + vec2(-1.0, 1.0))), se = luma(at(p + vec2(1.0, 1.0)));
+    float low = min(m, min(min(nw, ne), min(sw, se))), high = max(m, max(max(nw, ne), max(sw, se)));
+    if (high - low < max(0.04, high * 0.125))
+        return here;
+    vec2 way = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+    float least = 1.0 / (min(abs(way.x), abs(way.y)) + max((nw + ne + sw + se) * 0.03125, 0.0078125));
+    way = clamp(way * least, vec2(-8.0), vec2(8.0));
+    vec3 a = 0.5 * (at(p + way * (1.0 / 3.0 - 0.5)) + at(p + way * (2.0 / 3.0 - 0.5)));
+    vec3 b = 0.5 * a + 0.25 * (at(p - way * 0.5) + at(p + way * 0.5));
+    float lb = luma(b);
+    return lb < low || lb > high ? a : b;
+}
+
+float unpacked(vec4 c) { return (round(c.g * 255.0) + c.b) / 255.0 * DEPTH_RANGE; }
+
+// The four nearest, each by how near it is on the picture and in depth.
+float open(vec2 p) {
+    float z = texelFetch(depth, ivec2(p), 0).r * params.centre.z, over = z - params.projection.x;
+    if (z < 1.0 || over * params.projection.y <= 0.0)
+        return 1.0;
+    float w = min(params.projection.y / over, DEPTH_RANGE);
+    vec2 q = p * params.sizes.x - 0.5;
+    ivec2 base = ivec2(floor(q)), last = textureSize(occlusion, 0) - 1;
+    vec2 f = q - vec2(base);
+    float sum = 0.0, total = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 o = ivec2(i & 1, i >> 1);
+        vec4 c = texelFetch(occlusion, clamp(base + o, ivec2(0), last), 0);
+        vec2 s = mix(1.0 - f, f, vec2(o));
+        float weight = (s.x * s.y + 1.0e-3) / (0.05 + abs(unpacked(c) - w) / (1.0 + w * 0.01));
+        sum += c.r * weight;
+        total += weight;
+    }
+    return sum / total;
+}
+
+void main() {
+    vec2 p = gl_FragCoord.xy;
+    vec3 color = params.sizes.y > 0.5 && params.sizes.w < 0.5 ? smoothed(p) : vec3(1.0);
+    outColor = vec4(params.sizes.z > 0.5 ? color * open(p) : color, 1.0);
+}

@@ -67,8 +67,30 @@ struct SdlGpuDisplayOptions {
     // FSR 1's sharpening, 0 to 100 (Rogue Galaxy: added): 100 is RCAS at 0
     // stops (the sharpest), 1 at 2 stops, 0 no RCAS at all.
     int fsrSharpness = 70;
+    // The picture's quality against its cost (Rogue Galaxy: added). Ambient
+    // occlusion: 0 none, 1, 2 finer. Smoothed edges (FXAA). Texture filtering
+    // at a slant: up to 1 << level taps. The effects' buffers: 0 the
+    // console's size, 1 twice it, 2 four times.
+    int ambientOcclusion = 1;
+    bool smoothEdges = true;
+    int textureFiltering = 2;
+    int effects = 1;
     bool operator==(const SdlGpuDisplayOptions &) const = default;
 };
+
+// How the scene now drawn is seen, for what is worked out from its depth
+// (Rogue Galaxy: added): a point `distance` away has z = a + b / distance in
+// the GS's depth buffer; focal lengths and the middle in the frame's GS
+// pixels. Any thread; the game says it for each scene it draws, just before
+// the marker sprite that ends the scene: 1 pixel, untextured, blended, of
+// this colour at alpha 0, which is not drawn.
+struct SdlGpuSceneView {
+    float a = 0.0f, b = 0.0f;
+    float focalX = 0.0f, focalY = 0.0f;
+    float centreX = 0.0f, centreY = 0.0f;
+};
+void setSceneView(const SdlGpuSceneView &view);
+inline constexpr uint8_t kSceneEndMark[3] = {0x5Bu, 0x33u, 0xC7u};
 
 struct SdlGpuRect {
     uint32_t x = 0u, y = 0u, width = 0u, height = 0u;

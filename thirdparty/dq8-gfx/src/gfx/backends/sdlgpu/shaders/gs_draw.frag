@@ -429,8 +429,9 @@ vec4 blendPixel(vec4 color) {
 // Anisotropic filtering, by hand (Rogue Galaxy: added): the textures have no smaller
 // levels, so a floor or wall seen at a slant, its pixel's footprint stretched across many
 // texels one way, came out shimmering and grainy. Filtered 3D textures (STQ, linear)
-// average bilinear taps spread along the footprint's long axis, up to ANISO_TAPS.
-const int ANISO_TAPS = 6;
+// average bilinear taps spread along the footprint's long axis, as many as the player's
+// setting allows (control.x from bit 16), up to ANISO_TAPS.
+const int ANISO_TAPS = 16;
 
 vec4 sampleTexture() {
     const vec2 texel = pixelTexel();
@@ -441,7 +442,7 @@ vec4 sampleTexture() {
     const float lx = length(dx), ly = length(dy);
     const float major = max(lx, ly), minor = max(min(lx, ly), 1.0e-4);
     // Only where the footprint is both long (past a texel) and stretched.
-    const int taps = int(clamp(floor(major / max(minor, 1.0)), 1.0, float(ANISO_TAPS)));
+    const int taps = int(clamp(floor(major / max(minor, 1.0)), 1.0, float(params.control.x >> 16u)));
     if (major <= 1.5 || taps <= 1)
         return sampleTextureAt(texel);
     const vec2 axis = lx >= ly ? dx : dy;

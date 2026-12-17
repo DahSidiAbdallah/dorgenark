@@ -839,6 +839,9 @@ void showDescription(uint8_t *rdram, const Screen &screen, int row)
     {
         const uint32_t rowString = g_text + static_cast<uint32_t>(index == boxRow ? kRows : index) * kTextBytes;
         writeGuest(rdram, screen.texts + static_cast<uint32_t>(index) * kTextStride + kTextString, rowString);
+        // So do its buttons, whose words are drawn over them.
+        setHidden(rdram, screen, index * 2, index == boxRow);
+        setHidden(rdram, screen, index * 2 + 1, index == boxRow);
     }
     box[0] = static_cast<int16_t>(first[0] - kBoxLeft);
     box[1] = static_cast<int16_t>(first[1] + (boxRow - (kRows - 1)) * kRowHeight);
@@ -942,7 +945,14 @@ void showPagesHint(uint8_t *rdram)
     writeGuest(rdram, g_hintEntry + 2u, y);
     // Which page this is, between the buttons that turn them.
     char words[kPagesHintBytes] = {};
-    std::snprintf(words, sizeof(words), "[l1] %s %d/%d [r1]", pageAt(g_page).name.c_str(), g_page + 1, pageCount());
+    // A page in two parts goes by the name alone: the count tells them apart, and there is
+    // no room for both before the right edge.
+    std::string name = pageAt(g_page).name;
+    if (name.size() > 2 && name[name.size() - 2] == ' ' && name.back() >= '1' && name.back() <= '9')
+    {
+        name.resize(name.size() - 2);
+    }
+    std::snprintf(words, sizeof(words), "[l1] %s %d/%d [r1]", name.c_str(), g_page + 1, pageCount());
     std::memcpy(rdram + (g_hintString & 0x1FFFFFFFu), words, sizeof(words));
     int16_t row = 0;
     readGuest(rdram, screen.grid + 0x16u, row);

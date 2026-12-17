@@ -131,6 +131,8 @@ inline constexpr uint32_t kFragFlagRoundedAlpha = 1u << 9u;
 // Anisotropic filtering by hand on a filtered 3D texture (gs_draw.frag's sampleTexture;
 // Rogue Galaxy: added). DQ8_GFX_ANISO=0 for none.
 inline constexpr uint32_t kFragFlagAniso = 1u << 10u;
+// Its most taps, in the bits from here.
+inline constexpr uint32_t kFragAnisoTapsShift = 16u;
 // Rogue Galaxy's map picture drawn as raised rooms (gs_draw.frag's mapRelief): the
 // floor shown as a lit slab with a wall face and a shadow, other floors flat beneath.
 // Asked for by the draw itself (SdlGpuBackend::isMapReliefDraw; Rogue Galaxy: added).
@@ -248,6 +250,17 @@ public:
                  const uint32_t to[4], SDL_GPULoadOp loadOp, SDL_GPUTexture *source, const uint32_t region[4],
                  bool rcas, float sharpness, std::string &error);
 
+    // One pass over the scene before the 2D (scene_ao.frag, scene_finish.frag;
+    // Rogue Galaxy: added), into `scissor` of `target`. Multiply: the target
+    // times what the shader gives; its alpha is kept in both finishing passes.
+    enum class ScenePass : uint8_t { Occlusion, Smooth, Multiply };
+    bool drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind, SDL_GPUTexture *target,
+                       uint32_t width, uint32_t height, const SDL_Rect &scissor,
+                       SDL_GPUTexture *const *sources, uint32_t sourceCount, const float uniforms[16],
+                       std::string &error);
+    // A target's depth can be read by a shader (Rogue Galaxy: added).
+    bool depthReadable() const { return m_depthReadable; }
+
     // Work recorded ahead of the next submission (Rogue Galaxy: added). A
     // texture upload, a target's patches, a page import, an 8-bit expansion,
     // a reinterpretation or a clear was each a command buffer submission of
@@ -321,6 +334,8 @@ private:
     SDL_GPUSampler *m_sampler = nullptr;
     SDL_GPUTextureFormat m_depthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     bool m_framebufferFetch = false;
+    bool m_depthReadable = false;
+    SDL_GPUGraphicsPipeline *m_scenePipelines[3] = {}; // by ScenePass
     bool createIndex8(std::string &error);
     void releaseIndex8();
 

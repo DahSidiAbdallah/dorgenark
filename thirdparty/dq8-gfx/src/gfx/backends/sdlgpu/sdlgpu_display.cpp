@@ -5,6 +5,8 @@
 #include "gs_reinterpret.vert.spv.h"
 #include "present_fsr.frag.spv.h"
 #include "present_sides.frag.spv.h"
+#include "scene_ao.frag.spv.h"
+#include "scene_finish.frag.spv.h"
 #ifdef DQ8_GFX_HAS_MSL
 #include "gs_display.frag.msl.h"
 #include "gs_reinterpret.vert.msl.h"
@@ -358,6 +360,103 @@ bool SdlGpuDevice::drawFsr(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *targe
                                 float(region[0]), float(region[1]), float(region[2]), float(region[3]),
                                 rcas ? 1.0f : 0.0f, sharpness, 0.0f, 0.0f};
     SDL_PushGPUFragmentUniformData(commands, 0u, uniforms, sizeof(uniforms));
+    SDL_DrawGPUPrimitives(pass, 3u, 1u, 0u, 0u);
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind, SDL_GPUTexture *target,
+                                 uint32_t width, uint32_t height, const SDL_Rect &scissor,
+                                 SDL_GPUTexture *const *sources, uint32_t sourceCount, const float uniforms[16],
+                                 std::string &error) {
+    SDL_GPUGraphicsPipeline *&pipeline = m_scenePipelines[static_cast<size_t>(kind)];
+    const bool occlusion = kind == ScenePass::Occlusion;
+    if (!pipeline) {
+        SDL_GPUShaderCreateInfo vertexInfo{};
+        vertexInfo.code = reinterpret_cast<const uint8_t *>(kGsReinterpretVertSpirv);
+        vertexInfo.code_size = sizeof(kGsReinterpretVertSpirv);
+        vertexInfo.entrypoint = "main";
+        vertexInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        vertexInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+        SDL_GPUShaderCreateInfo fragmentInfo{};
+        fragmentInfo.code = reinterpret_cast<const uint8_t *>(occlusion ? kSceneAoFragSpirv : kSceneFinishFragSpirv);
+        fragmentInfo.code_size = occlusion ? sizeof(kSceneAoFragSpirv) : sizeof(kSceneFinishFragSpirv);
+        fragmentInfo.entrypoint = "main";
+        fragmentInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fragmentInfo.num_samplers = occlusion ? 1u : 3u;
+        fragmentInfo.num_uniform_buffers = 1u;
+        SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
+        SDL_GPUShader *fragment = vertex ? SDL_CreateGPUShader(m_device, &fragmentInfo) : nullptr;
+        if (!fragment) {
+            error = std::string("SDL_CreateGPUShader(scene): ") + SDL_GetError();
+            if (vertex)
+                SDL_ReleaseGPUShader(m_device, vertex);
+            return false;
+        }
+        SDL_GPUColorTargetDescription colorTarget{};
+        colorTarget.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        if (!occlusion) {
+            SDL_GPUColorTargetBlendState &blend = colorTarget.blend_state;
+            blend.enable_color_write_mask = true;
+            blend.color_write_mask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
+            blend.enable_blend = kind == ScenePass::Multiply;
+            blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
+            blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+            blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+            blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_shader = vertex;
+        info.fragment_shader = fragment;
+        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        info.target_info.color_target_descriptions = &colorTarget;
+        info.target_info.num_color_targets = 1u;
+        pipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+        SDL_ReleaseGPUShader(m_device, fragment);
+        SDL_ReleaseGPUShader(m_device, vertex);
+        if (!pipeline) {
+            error = std::string("SDL_CreateGPUGraphicsPipeline(scene): ") + SDL_GetError();
+            return false;
+        }
+    }
+    if (!m_linearSampler) {
+        SDL_GPUSamplerCreateInfo samplerInfo{};
+        samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+        samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+        samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        m_linearSampler = SDL_CreateGPUSampler(m_device, &samplerInfo);
+        if (!m_linearSampler) {
+            error = std::string("SDL_CreateGPUSampler(scene): ") + SDL_GetError();
+            return false;
+        }
+    }
+    SDL_GPUColorTargetInfo targetInfo{};
+    targetInfo.texture = target;
+    targetInfo.load_op = occlusion ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_LOAD;
+    targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, &targetInfo, 1u, nullptr);
+    if (!pass) {
+        error = std::string("SDL_BeginGPURenderPass(scene): ") + SDL_GetError();
+        return false;
+    }
+    SDL_BindGPUGraphicsPipeline(pass, pipeline);
+    const SDL_GPUViewport viewport{0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
+    SDL_SetGPUViewport(pass, &viewport);
+    SDL_SetGPUScissor(pass, &scissor);
+    SDL_GPUTextureSamplerBinding bindings[3] = {};
+    for (uint32_t index = 0u; index < sourceCount; ++index)
+        bindings[index] = {sources[index], !occlusion && index == 0u ? m_linearSampler : m_sampler};
+    SDL_BindGPUFragmentSamplers(pass, 0u, bindings, sourceCount);
+    SDL_PushGPUFragmentUniformData(commands, 0u, uniforms, 16u * sizeof(float));
     SDL_DrawGPUPrimitives(pass, 3u, 1u, 0u, 0u);
     SDL_EndGPURenderPass(pass);
     return true;
