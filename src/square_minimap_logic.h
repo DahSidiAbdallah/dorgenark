@@ -22,6 +22,166 @@ namespace rg::squareminimap::logic
 // The PS2's main memory, as the framework's PS2_RAM_SIZE (square_minimap.cpp checks).
 constexpr uint32_t kRamSize = 32u * 1024u * 1024u;
 
+// The corner map held still (Dah, 2026-12-16): the place's map sits in the middle of the
+// square and the leader's arrow walks over it. A map a little larger than the square is
+// shown smaller, whole. Of one larger still the square shows the part with the most of it
+// in view, stands there, and moves on only once the leader comes near its edge. All in the
+// map picture's pixels, the map turned as the game turns it.
+constexpr float kWindowLeast = 230.0f, kWindowMost = 288.0f;
+// A map this much over the square still counts as whole in it: its outer cells are part blank.
+constexpr float kSpare = 16.0f;
+// The arrow's own room at the square's edge; nearer than kMoveOn, the square moves on, to
+// where the leader is at least kRoom inside.
+constexpr float kArrow = 14.0f, kMoveOn = 34.0f, kRoom = 72.0f;
+
+// The art of the place the leader is in: the filled cells that hang together with the one
+// nearest them, since an entry can hold several places apart (Juraika's forest and its tall
+// shaft). An empty cell's first byte is below zero.
+struct Place
+{
+    int wide = 0, high = 0, tile = 0;
+    std::vector<uint8_t> art; // wide by high, 1 this place's
+    float low[2] = {0.0f, 0.0f}, top[2] = {0.0f, 0.0f};
+    bool filled = false;
+};
+
+inline Place mapPlace(const uint8_t *cells, int gridWide, int gridHigh, int tile, int quarterTurns, float leaderX,
+                      float leaderY)
+{
+    const int turns = quarterTurns & 3;
+    Place p;
+    p.wide = (turns & 1) != 0 ? gridHigh : gridWide;
+    p.high = (turns & 1) != 0 ? gridWide : gridHigh;
+    p.tile = tile;
+    p.art.assign(static_cast<size_t>(p.wide) * static_cast<size_t>(p.high), 0u);
+    // Turned as MinimapDrawTiles (0x328C50) reads the grid; 2 for now, art not yet reached.
+    int nearest = -1;
+    float nearestFar = 0.0f;
+    for (int y = 0; y < p.high; ++y)
+        for (int x = 0; x < p.wide; ++x)
+        {
+            const int column = turns == 0 ? x : turns == 1 ? gridWide - 1 - y : turns == 2 ? gridWide - 1 - x : y;
+            const int row = turns == 0 ? y : turns == 1 ? x : turns == 2 ? gridHigh - 1 - y : gridHigh - 1 - x;
+            if (static_cast<int8_t>(cells[(row * gridWide + column) * 3]) < 0)
+                continue;
+            p.art[static_cast<size_t>(y * p.wide + x)] = 2u;
+            const float dx = (static_cast<float>(x) + 0.5f) * static_cast<float>(tile) - leaderX;
+            const float dy = (static_cast<float>(y) + 0.5f) * static_cast<float>(tile) - leaderY;
+            if (nearest < 0 || dx * dx + dy * dy < nearestFar)
+            {
+                nearest = y * p.wide + x;
+                nearestFar = dx * dx + dy * dy;
+            }
+        }
+    if (nearest < 0)
+        return p;
+    int low[2] = {p.wide, p.high}, last[2] = {-1, -1};
+    std::vector<int> open{nearest};
+    p.art[static_cast<size_t>(nearest)] = 1u;
+    while (!open.empty())
+    {
+        const int x = open.back() % p.wide, y = open.back() / p.wide;
+        open.pop_back();
+        low[0] = std::min(low[0], x);
+        low[1] = std::min(low[1], y);
+        last[0] = std::max(last[0], x);
+        last[1] = std::max(last[1], y);
+        for (int ny = std::max(y - 1, 0); ny <= std::min(y + 1, p.high - 1); ++ny)
+            for (int nx = std::max(x - 1, 0); nx <= std::min(x + 1, p.wide - 1); ++nx)
+                if (uint8_t &cell = p.art[static_cast<size_t>(ny * p.wide + nx)]; cell == 2u)
+                {
+                    cell = 1u;
+                    open.push_back(ny * p.wide + nx);
+                }
+    }
+    for (uint8_t &cell : p.art)
+        cell = cell == 1u ? 1u : 0u;
+    for (int i = 0; i < 2; ++i)
+    {
+        p.low[i] = static_cast<float>(low[i] * tile);
+        p.top[i] = static_cast<float>((last[i] + 1) * tile);
+    }
+    p.filled = true;
+    return p;
+}
+
+// How much of the picture the square shows, across and down alike.
+inline float mapWindow(const Place &p)
+{
+    return std::clamp(std::max(p.top[0] - p.low[0], p.top[1] - p.low[1]), kWindowLeast, kWindowMost);
+}
+
+// The middle of the square: `middle` comes in as it was (`stands` false: none yet).
+inline void mapMiddle(const Place &p, const float (&leader)[2], float window, bool stands, float (&middle)[2])
+{
+    const float half = 0.5f * window;
+    bool whole[2], holds = stands;
+    for (int i = 0; i < 2; ++i)
+    {
+        whole[i] = p.top[i] - p.low[i] <= window + kSpare;
+        holds = holds && (whole[i] || std::fabs(leader[i] - middle[i]) <= half - kMoveOn);
+    }
+    if (!holds)
+    {
+        // The most of the place in view, then the leader nearest the middle.
+        const float step = static_cast<float>(p.tile), reach = half - kRoom;
+        const int steps = static_cast<int>(reach / step);
+        float best = -1.0e9f, found[2] = {leader[0], leader[1]};
+        for (int sy = whole[1] ? 0 : -steps; sy <= (whole[1] ? 0 : steps); ++sy)
+            for (int sx = whole[0] ? 0 : -steps; sx <= (whole[0] ? 0 : steps); ++sx)
+            {
+                const float at[2] = {whole[0] ? 0.5f * (p.low[0] + p.top[0]) : leader[0] + static_cast<float>(sx) * step,
+                                     whole[1] ? 0.5f * (p.low[1] + p.top[1]) : leader[1] + static_cast<float>(sy) * step};
+                const int x0 = std::max(static_cast<int>(std::ceil((at[0] - half) / step)), 0);
+                const int x1 = std::min(static_cast<int>(std::floor((at[0] + half) / step)), p.wide);
+                const int y0 = std::max(static_cast<int>(std::ceil((at[1] - half) / step)), 0);
+                const int y1 = std::min(static_cast<int>(std::floor((at[1] + half) / step)), p.high);
+                int seen = 0;
+                for (int y = y0; y < y1; ++y)
+                    for (int x = x0; x < x1; ++x)
+                        seen += p.art[static_cast<size_t>(y * p.wide + x)];
+                const float score = static_cast<float>(seen) - 0.2f * static_cast<float>(std::abs(sx) + std::abs(sy));
+                if (score > best)
+                {
+                    best = score;
+                    found[0] = at[0];
+                    found[1] = at[1];
+                }
+            }
+        // What of it shows, brought to the middle: no blank half.
+        float from[2] = {1.0e9f, 1.0e9f}, to[2] = {-1.0e9f, -1.0e9f};
+        for (int y = 0; y < p.high; ++y)
+            for (int x = 0; x < p.wide; ++x)
+            {
+                const float cell[2] = {static_cast<float>(x) * step, static_cast<float>(y) * step};
+                if (p.art[static_cast<size_t>(y * p.wide + x)] == 0u || cell[0] + step <= found[0] - half ||
+                    cell[0] >= found[0] + half || cell[1] + step <= found[1] - half || cell[1] >= found[1] + half)
+                    continue;
+                for (int i = 0; i < 2; ++i)
+                {
+                    from[i] = std::min(from[i], std::max(cell[i], found[i] - half));
+                    to[i] = std::max(to[i], std::min(cell[i] + step, found[i] + half));
+                }
+            }
+        for (int i = 0; i < 2; ++i)
+            middle[i] = to[i] > from[i] ? std::clamp(0.5f * (from[i] + to[i]), leader[i] - reach, leader[i] + reach) : found[i];
+    }
+    for (int i = 0; i < 2; ++i)
+    {
+        if (whole[i])
+            middle[i] = 0.5f * (p.low[i] + p.top[i]);
+        // Off the art too, the arrow is never lost.
+        middle[i] = std::clamp(middle[i], leader[i] - half + kArrow, leader[i] + half - kArrow);
+    }
+}
+
+// Whether sloped ground is a built stair: a full rectangle (its area on the map against
+// its sides), square to the walls, 2.5 m or more each way. Hills are triangles at any angle.
+inline bool builtStair(float area, float wide, float deep, float alignment)
+{
+    return wide >= 48.0f && deep >= 48.0f && area >= 0.9f * wide * deep && alignment >= 0.99f;
+}
+
 // A person's record: its orb bits at +0x48 (0x2 the Factory's blueprints, 0x4 the Info
 // Edge's memos, 0x8 and 0x10 the other two; bit 0x1 the map's own), and beside each orb a
 // save flag id, +0x1C for 0x2 up to +0x22 for 0x10. That flag is the orb's own flag, on

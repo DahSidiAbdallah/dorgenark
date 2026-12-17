@@ -5,6 +5,7 @@
 #include "square_minimap_logic.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iterator>
 #include <sstream>
@@ -48,6 +49,58 @@ logic::Mark mark(char kind, int32_t area, int32_t block, const std::string &map,
 }
 
 } // namespace
+
+// The corner map stands still: a small place in the middle wherever the leader is, a wide
+// one where most of it shows until the leader nears the square's edge.
+TEST(minimap_holds_still)
+{
+    std::vector<uint8_t> cells(20 * 10 * 3, 0xFFu);
+    const auto fill = [&](int x, int y) { cells[(y * 20 + x) * 3] = 0u; };
+    for (int x = 2; x <= 11; ++x)
+        fill(x, 1 + (x - 2) / 2 + (x == 11 ? 1 : 0));
+    fill(18, 1); // another place, apart
+    logic::Place p = logic::mapPlace(cells.data(), 20, 10, 16, 0, 100.0f, 60.0f);
+    CHECK(p.filled && p.low[0] == 32.0f && p.top[0] == 192.0f && p.low[1] == 16.0f && p.top[1] == 112.0f);
+    CHECK(logic::mapWindow(p) == 230.0f);
+    float middle[2] = {0.0f, 0.0f};
+    logic::mapMiddle(p, {40.0f, 20.0f}, 230.0f, false, middle);
+    CHECK(middle[0] == 112.0f && middle[1] == 64.0f);
+    logic::mapMiddle(p, {180.0f, 100.0f}, 230.0f, true, middle);
+    CHECK(middle[0] == 112.0f && middle[1] == 64.0f);
+    // Off the art the arrow stays in the square.
+    logic::mapMiddle(p, {400.0f, 64.0f}, 230.0f, true, middle);
+    CHECK(middle[0] == 299.0f && middle[1] == 64.0f);
+
+    p = logic::mapPlace(cells.data(), 20, 10, 16, 2, 220.0f, 100.0f);
+    CHECK(p.low[0] == 128.0f && p.top[0] == 288.0f && p.low[1] == 48.0f && p.top[1] == 144.0f);
+    p = logic::mapPlace(cells.data(), 20, 10, 16, 1, 60.0f, 220.0f);
+    CHECK(p.wide == 10 && p.low[0] == 16.0f && p.top[0] == 112.0f && p.low[1] == 128.0f && p.top[1] == 288.0f);
+    p = logic::mapPlace(cells.data(), 20, 10, 16, 0, 300.0f, 20.0f);
+    CHECK(p.low[0] == 288.0f && p.top[0] == 304.0f && p.low[1] == 16.0f && p.top[1] == 32.0f);
+    std::fill(cells.begin(), cells.end(), uint8_t{0xFFu});
+    CHECK(!logic::mapPlace(cells.data(), 20, 10, 16, 0, 0.0f, 0.0f).filled);
+
+    // A road 60 cells long: the square stands while the leader walks, then moves on.
+    std::vector<uint8_t> road(60 * 3, 0u);
+    p = logic::mapPlace(road.data(), 60, 1, 16, 0, 20.0f, 8.0f);
+    CHECK(logic::mapWindow(p) == 288.0f);
+    logic::mapMiddle(p, {20.0f, 8.0f}, 288.0f, false, middle);
+    const float stood = middle[0];
+    CHECK(std::fabs(stood - 20.0f) <= 72.0f && middle[1] == 8.0f);
+    logic::mapMiddle(p, {stood + 100.0f, 8.0f}, 288.0f, true, middle);
+    CHECK(middle[0] == stood);
+    logic::mapMiddle(p, {stood + 112.0f, 8.0f}, 288.0f, true, middle);
+    CHECK(middle[0] > stood + 30.0f && std::fabs(middle[0] - stood - 112.0f) <= 72.0f);
+}
+
+TEST(minimap_built_stairs_only)
+{
+    // Gladius Towers' flights, then Juraika's slopes (measured 2026-12-17).
+    CHECK(logic::builtStair(407.0f * 95.0f, 407.0f, 95.0f, 1.0f));
+    CHECK(logic::builtStair(0.97f * 106.0f * 214.0f, 106.0f, 214.0f, 1.0f));
+    CHECK(!logic::builtStair(0.5f * 157.0f * 198.0f, 157.0f, 198.0f, 0.924f));
+    CHECK(!logic::builtStair(0.5f * 238.0f * 68.0f, 238.0f, 68.0f, 0.996f));
+}
 
 TEST(minimap_orb_colours)
 {

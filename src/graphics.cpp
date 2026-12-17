@@ -485,8 +485,6 @@ void applyGameOption(const std::string &key, bool on)
         rg::lockon::setReticle(on);
     else if (key == "map_relief")
         rg::squareminimap::setRelief(on);
-    else if (key == "map_stairs")
-        rg::squareminimap::setStairs(on);
     else if (key == "closer_switch")
         rg::lockon::setCloserSwitch(on);
     else if (key == "snappy_moves")

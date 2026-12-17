@@ -888,6 +888,11 @@ uint32_t member(const uint8_t *rdram, int id)
     return slot >= 0 && g_memberId[slot] == id ? g_memberChara[slot] : 0u;
 }
 
+bool sprintEnabled()
+{
+    return g_sprintOn.load(std::memory_order_relaxed);
+}
+
 void setSprintEnabled(bool on)
 {
     g_sprintOn.store(on, std::memory_order_relaxed);

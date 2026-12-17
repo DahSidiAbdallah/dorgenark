@@ -26,6 +26,8 @@ void setWalkToggles(bool on);
 // down when let go, the legs quickened less than that (longer strides) and the body
 // leaned into the run (RG_SPRINT_BOOST, RG_SPRINT_STRIDE, RG_SPRINT_LEAN to try others).
 void setSprintEnabled(bool on);
+// Whether R2 is the sprint's, and so not the game's "camera behind the leader".
+bool sprintEnabled();
 
 // The character the player controls, as PlayerControlUpdate last set its speed; 0 before.
 uint32_t leader();

@@ -6,9 +6,9 @@
 
 Sheets, known by the hash of their palette (as the port's texture cache makes it) and
 their size, with the places of the markers on them:
-  - the map's icon sheet, 64x64: rings, the diamond, the chest, the objective's stars
+  - the map's icon sheet, 64x64: rings, the door (the game's diamond), the chest, the objective's stars
     (yellow on this floor, blue on another), the red arrowhead, the insect cage, the S,
-    and in its empty cells the port's own: stairs (16..52, 36, one per way up), the orb
+    and in its empty cells the port's own: the floor's stairs (16 and 28, 36, by the way they run), the orb
     people (16, 50) and the quarries' question mark (32, 50), both light, for the colour the
     game side draws them in;
   - the HUD sheet, 128x64: the leader's arrow, the view cone, the orange pointer, the
@@ -243,8 +243,8 @@ def icon_sheet():
     image, draw = canvas(64, 64)
     # The ink's colour under the clear, as in flat().
     image.paste(OUTLINE[:3] + (0,), [0, 0, image.width, image.height])
-    # The diamond (36,0), 16x16: an orange gem.
-    shaded_polygon(draw, [(44, 0.8), (51.2, 8), (44, 15.2), (36.8, 8)], *ORANGE)
+    # The game's diamond (36,0), 16x16, at the way into each building: a door.
+    door(draw, 36, 0)
     # The objective's stars: yellow (0,18) on this floor, blue (0,34) on another.
     shaded_polygon(draw, star(8, 26.5, 7.6, 3.5), (250, 190, 20, 255), (255, 236, 130, 255), 1.1)
     shaded_polygon(draw, star(8, 42.5, 7.6, 3.5), (85, 205, 235, 255), (130, 245, 255, 255), 1.1)
@@ -260,11 +260,10 @@ def icon_sheet():
         draw.rectangle([px(cx + bx - 0.6), px(cy - 4.9), px(cx + bx + 0.6), px(cy + 6.0)], fill=(70, 110, 50, 255))
     draw.rectangle([px(cx - 5.9), px(cy + 2.4), px(cx + 5.9), px(cy + 3.6)], fill=(70, 110, 50, 255))
     image = hard(finish(image))
-    # Stairs (16..52, 36), 12x12 each, climbing up, right, down, left on the map: drawn by
-    # the port where the map block's collision has a stair (square_minimap.cpp).
-    stair = stairs_icon()
-    for i, angle in enumerate((0, -90, 180, 90)):
-        image.paste(hard(stair.rotate(angle)), ((16 + 12 * i) * SCALE, 36 * SCALE))
+    # The stairs, climbing left or right (16,36) and up or down (28,36): flat colours the map
+    # shader knows them by and draws as steps in the floor (gs_draw.frag, mapStairs).
+    image.paste((255, 0, 255, 255), (16 * SCALE, 36 * SCALE, 28 * SCALE, 48 * SCALE))
+    image.paste((180, 0, 180, 255), (28 * SCALE, 36 * SCALE, 40 * SCALE, 48 * SCALE))
     # The transporters (0,0) used and (18,0) not yet; the chest (52,0), the S (0,50), the
     # person (16,50) and the question mark (32,50).
     image.paste(transporter((85, 205, 235, 255), (110, 242, 255, 255), (62, 130, 140, 255)), (0, 0))
@@ -276,22 +275,19 @@ def icon_sheet():
     return image
 
 
-def stairs_icon():
-    """A flight of steps climbing toward the top: treads narrowing as they rise, cream
-    with ink edges, the top one lightest."""
-    image = Image.new("RGBA", (12 * SCALE * SS, 12 * SCALE * SS), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    steps = 4
-    for k in range(steps):
-        # k = 0 the bottom tread.
-        half = 5.2 - 0.85 * k
-        top = 10.8 - (k + 1) * 2.35
-        bottom = top + 2.35
-        draw.rectangle([px(6 - half), px(top), px(6 + half), px(bottom)], fill=OUTLINE)
-        shade = 205 + 14 * k
-        draw.rectangle([px(6 - half + 0.6), px(top + 0.6), px(6 + half - 0.6), px(bottom - 0.35)],
-                       fill=(255, shade, int(shade * 0.72), 255))
-    return image.resize((12 * SCALE, 12 * SCALE), Image.LANCZOS)
+def door(draw, x, y):
+    """A wooden door in a pale arch, 16x16 at (x, y)."""
+
+    def arch(half, top, bottom, fill):
+        draw.ellipse([px(x + 8 - half), px(y + top), px(x + 8 + half), px(y + top + 2 * half)], fill=fill)
+        draw.rectangle([px(x + 8 - half), px(y + top + half), px(x + 8 + half), px(y + bottom)], fill=fill)
+
+    arch(6.4, 0.4, 15.6, OUTLINE)
+    arch(5.4, 1.4, 14.7, CREAM[1])
+    arch(3.9, 2.9, 14.7, OUTLINE)
+    arch(3.2, 3.6, 14.7, (196, 92, 40, 255))
+    draw.rectangle([px(x + 7.7), px(y + 3.8), px(x + 8.3), px(y + 14.7)], fill=OUTLINE)
+    draw.ellipse([px(x + 8.9), px(y + 8.9), px(x + 10.5), px(y + 10.5)], fill=(255, 226, 120, 255))
 
 
 def arrow(draw, cx, top, bottom, half, notch):

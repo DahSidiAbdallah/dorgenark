@@ -463,15 +463,22 @@ const vec3 MAP_INK = vec3(0.33, 0.19, 0.08);
 // The map's own art is blue and cyan, without red; an icon drawn into the picture (a
 // chest, a person, the objective's star: the port's icons all keep some red) is not map.
 // The art's lavender floors (a disc at a junction, strips across a hall): not this
-// floor's blue, not an icon, drawn as their own (mapLavender).
+// floor's blue, not an icon, drawn as their own (mapLavender): water.
 bool mapLavender(vec4 c) {
     return c.r > 0.30 && c.r < 0.62 && c.g > 0.25 && c.g < 0.55 && c.b > 0.55 && c.a > 0.02;
+}
+
+// The port's stairs (square_minimap.cpp): this floor's ground too (mapFloor takes them by
+// their blue), so the room's outline runs round them; magenta when they climb left or
+// right, darker when up or down.
+bool mapStairs(vec4 c) {
+    return c.r > 0.5 && c.g < 0.12 && c.b > 0.5 && c.a > 0.02;
 }
 
 bool mapIcon(vec4 c) {
     // A shore's wall is a cyan with a little red: a wall all the same. Darker, a blue
     // orb's outline (the corner's panel has 0.078 of red).
-    return (c.r > 0.15 || (c.r > 0.088 && c.b < 0.7)) && c.a > 0.02 && !(c.r < 0.28 && c.g > 0.75 && c.b > 0.7) && !(c.r > 0.4 && c.g < 0.12 && c.b < 0.12) && !mapLavender(c);
+    return (c.r > 0.15 || (c.r > 0.088 && c.b < 0.7)) && c.a > 0.02 && !(c.r < 0.28 && c.g > 0.75 && c.b > 0.7) && !(c.r > 0.4 && c.g < 0.12 && c.b < 0.12) && !mapLavender(c) && !mapStairs(c);
 }
 
 // The map art's own red: the small squares it marks doors with.
@@ -684,10 +691,12 @@ void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
     // A double door across the wall's gap (Dah, 2026-11-20; tuned on the art offline,
     // tools: scratchpad maprender2.py): an ink frame, a blue slab whose light top edge
     // catches the eye on the orange rooms, the split between its leaves, a soft shadow.
+    // Cream and larger since the water is blue (2026-12-16).
     const vec2 d = t - centre;
     const vec2 q = vec2(dot(d, along), dot(d, vec2(-along.y, along.x)));
     const float pixel = max(length(vec2(dFdx(t.x), dFdy(t.x))), 1.0e-3);
-    const float T = 1.0;
+    const float T = 1.5;
+    L = max(L, 3.2) + 0.6;
     const float slab = mapBox(q, vec2(L - 0.3, T - 0.3)) - 0.3;
     const float frame = mapBox(q, vec2(L - 0.05, T - 0.05)) - 0.5;
     const float split = mapBox(q, vec2(0.16, T));
@@ -697,8 +706,8 @@ void mapDoor(vec2 t, float red, inout vec3 rgb, inout float a) {
         return;
     mapLayer(rgb, a, vec3(0.12, 0.07, 0.03), 0.4 * (1.0 - smoothstep(-0.6, 0.6, shadow)));
     mapLayer(rgb, a, MAP_INK * 0.8, 1.0 - smoothstep(-pixel, pixel, frame));
-    mapLayer(rgb, a, vec3(0.30, 0.62, 0.88), 1.0 - smoothstep(-pixel, pixel, slab));
-    mapLayer(rgb, a, vec3(0.70, 0.88, 1.0), 0.8 * (1.0 - smoothstep(-pixel, pixel, shine)));
+    mapLayer(rgb, a, vec3(0.98, 0.93, 0.78), 1.0 - smoothstep(-pixel, pixel, slab));
+    mapLayer(rgb, a, vec3(1.0), 0.8 * (1.0 - smoothstep(-pixel, pixel, shine)));
     mapLayer(rgb, a, MAP_INK * 0.8, (1.0 - smoothstep(-pixel, pixel, split)) * (1.0 - smoothstep(-pixel, pixel, slab)));
 }
 
@@ -735,7 +744,7 @@ vec4 mapRelief(vec2 t, bool panel) {
     const float grain = mapGrain(t);
     const vec4 exact = sampleTextureAt(floor(t) + 0.5);
     const vec4 icons = mapIconsAt(t);
-    float room = 0.0, red = 0.0, total = 0.0, other = 0.0, lavender = 0.0, wallNear = 0.0, wall = 0.0;
+    float room = 0.0, red = 0.0, total = 0.0, other = 0.0, lavender = 0.0, stairs = 0.0, stairsAcross = 0.0, wallNear = 0.0, wall = 0.0;
     const vec2 base = floor(t - 0.5) + 0.5;
     for (int y = -1; y <= 2; ++y) {
         for (int x = -1; x <= 2; ++x) {
@@ -750,6 +759,8 @@ vec4 mapRelief(vec2 t, bool panel) {
             total += w;
             room += mapFloor(r) ? w : 0.0;
             lavender += mapLavender(r) ? w : 0.0;
+            stairs += mapStairs(r) ? w : 0.0;
+            stairsAcross += mapStairs(r) && r.r > 0.85 ? w : 0.0;
             red += mapMarker(r) ? w : 0.0;
             other += mapOther(r) ? w : 0.0;
             wall += mapWall(r) ? w : 0.0;
@@ -789,19 +800,36 @@ vec4 mapRelief(vec2 t, bool panel) {
     const float inward = (room - cut) / slope;
     const float rim = 1.0 - smoothstep(0.35 * texelPixels, 1.1 * texelPixels, inward);
     mapLayer(rgb, a, mix(vec3(0.98, 0.72, 0.38), vec3(0.86, 0.47, 0.17), 0.45 * rim) * grain, fill);
+    // Stairs: the floor a shade deeper, crossed by its steps in thin ink, close together but
+    // never closer than the screen can show (Dah, 2026-12-17: part of the map, no icon).
+    if (stairs > 0.0) {
+        const float along = stairsAcross > 0.5 * stairs ? t.x : t.y;
+        const float apart = clamp(ceil(7.0 / texelPixels), 2.0, 4.0);
+        const float edge = abs(fract(along / apart) - 0.5) * apart * texelPixels;
+        const float half_ = max(0.16 * texelPixels, 0.7);
+        const float covered = fill * smoothstep(0.4, 0.6, stairs / total);
+        mapLayer(rgb, a, vec3(0.90, 0.58, 0.28) * grain, covered);
+        mapLayer(rgb, a, MAP_INK, 0.85 * covered * (1.0 - smoothstep(half_ - 0.5, half_ + 0.5, edge)));
+    }
     // At least a pixel each side: on the small corner map a thinner line faded out.
     const float lineHalf = max(0.22 * texelPixels, 1.0);
     mapLayer(rgb, a, MAP_INK, 1.0 - smoothstep(lineHalf - 0.75, lineHalf + 0.75, abs(room - cut) / slope));
     // The art's thin walls inside a room (the curves that mark stairs, short inner
     // walls): too thin to cut the fill, drawn over it in the same ink.
     mapLayer(rgb, a, MAP_INK, fill * smoothstep(0.22, 0.38, wall / total));
-    // Lavender floors: a violet hatch, edged.
+    // Lavender is the art's water (the rivers and lakes of Juraika): a clear blue with a few
+    // light ripples, deeper at its banks (Dah, 2026-12-16: "naturally blue", not purple).
     if (lavender > 0.0) {
-        const float hatch = step(0.62, fract((t.x + t.y) * 0.35));
-        mapLayer(rgb, a, mix(vec3(0.66, 0.55, 0.86), vec3(0.50, 0.38, 0.74), hatch) * grain,
+        const float crest = t.y + 0.9 * sin(t.x * 0.75);
+        const float row = floor(crest / 5.0);
+        const float ripple = (1.0 - smoothstep(0.25, 0.6, abs(crest - (row + 0.5) * 5.0))) *
+                             step(0.45, fract(t.x / 11.0 + row * 0.37));
+        const float bank = 1.0 - smoothstep(0.55, 1.0, lavender);
+        const vec3 water = mix(vec3(0.27, 0.60, 0.86), vec3(0.16, 0.44, 0.72), bank);
+        mapLayer(rgb, a, mix(water, vec3(0.62, 0.84, 0.97), 0.55 * ripple) * grain,
                  smoothstep(0.4, 0.55, lavender));
         const float lslope = max(length(vec2(dFdx(lavender), dFdy(lavender))), 1.0e-4);
-        mapLayer(rgb, a, vec3(0.36, 0.25, 0.55),
+        mapLayer(rgb, a, vec3(0.07, 0.24, 0.44),
                  1.0 - smoothstep(lineHalf - 0.75, lineHalf + 0.75, abs(lavender - 0.5) / lslope));
     }
     if (room > 0.02 || red > 0.0 || wallNear > 0.0)

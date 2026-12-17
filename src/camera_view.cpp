@@ -293,8 +293,16 @@ constexpr uint32_t kCameraNoClearYaw = 0x80u;
 constexpr float kMostPull = 45.0f;
 // Nearer than this the game fades the character out. What it looks at (+0xE0, made afresh
 // each frame) rises as well, by up to kMostAim, for more of the sky above the character.
-constexpr float kNearestShare = 0.55f;
-constexpr float kMostAim = 0.0f;
+constexpr float kNearestShare = 0.72f;
+constexpr float kMostAim = 5.0f;
+// Down there the camera is at the floor: this high over it (the block's +0x24, the game's
+// clearance, eased to this), and over the leader's feet, in place of kEyeAboveFeet.
+constexpr uint32_t kOrbitClearance = 0x24u;
+constexpr float kFloorEye = 5.0f;
+// With the camera on the ground (this flag) and the stick still pushed, the game lifts what
+// it looks at by this much more each frame, to twice the leader's height: the sky, with the
+// party at the bottom edge (Dah, 2026-12-16). Cleared, it keeps to the leader.
+constexpr uint32_t kOnGround = 0x00481120u, kAimLift = 0x0048111Cu;
 constexpr uint32_t kCameraLookAtY = 0xE4u;
 std::atomic<bool> g_lookUpEnabled{true};
 
@@ -372,6 +380,19 @@ int g_loggedPercent = -1;
 bool g_turnGiven = false;
 constexpr float kRestEase = 0.35f;
 
+float readFloat(const uint8_t *rdram, uint32_t address)
+{
+    float value = 0.0f;
+    std::memcpy(&value, rdram + address, sizeof(value));
+    return value;
+}
+
+// A height the eye is kept above the floor, lower the further the camera is pulled in down there.
+float lowEye(float height)
+{
+    return height + (std::min(height, kFloorEye) - height) * g_pull / kMostPull;
+}
+
 void shiftCamera(uint8_t *rdram, uint32_t camera, float x, float z)
 {
     for (const uint32_t field : {kCameraLookAt, kCameraEye})
@@ -383,6 +404,8 @@ void shiftCamera(uint8_t *rdram, uint32_t camera, float x, float z)
         std::memcpy(rdram + camera + field, v, sizeof(v));
     }
 }
+
+float g_probeTurn[2] = {0.0f, 0.0f};
 
 void afterFollowStep(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t data)
 {
@@ -422,7 +445,7 @@ void afterFollowStep(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t data
         std::memcpy(at, rdram + camera + kCameraLookAt, sizeof(at));
         std::memcpy(eye, rdram + camera + kCameraEye, sizeof(eye));
         std::memcpy(&feet, rdram + leader + kCharaY, sizeof(feet));
-        const float floor = feet + kEyeAboveFeet;
+        const float floor = feet + lowEye(kEyeAboveFeet);
         if (std::isfinite(feet) && std::isfinite(eye[1]) && eye[1] < floor && at[1] > floor)
         {
             // Along the line from what it looks at to the eye, to where it is at floor height.
@@ -497,6 +520,20 @@ void afterFollowStep(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t data
         g_offsetCamera = camera;
         std::memcpy(rdram + camera + kCameraEye, eye, sizeof(eye));
         std::memcpy(rdram + camera + kCameraLookAt, at, sizeof(at));
+    }
+    // RG_CAMERA_PROBE=1: a line a step, for measuring the camera (tools/feel/camera_report.py).
+    static const bool probe = std::getenv("RG_CAMERA_PROBE") != nullptr;
+    if (const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
+        probe && camera != 0u && camera + 0x300u <= PS2_RAM_SIZE && leader != 0u && leader + 0x80u <= PS2_RAM_SIZE)
+    {
+        float at[3], eye[3], who[3];
+        std::memcpy(at, rdram + camera + kCameraLookAt, sizeof(at));
+        std::memcpy(eye, rdram + camera + kCameraEye, sizeof(eye));
+        std::memcpy(who, rdram + leader + kCharaX, sizeof(who));
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        std::fprintf(stderr, "[cam] %.1f at %.2f %.2f %.2f eye %.2f %.2f %.2f who %.2f %.2f %.2f turn %.5f %.5f pull %.2f height %.2f\n", ms,
+                     at[0], at[1], at[2], eye[0], eye[1], eye[2], who[0], who[1], who[2], g_probeTurn[0], g_probeTurn[1],
+                     g_pull, readFloat(rdram, camera + kDistanceBlock + kOrbitHeight));
     }
     if (camera != 0u && camera + kCameraFlags + 4u <= PS2_RAM_SIZE && had == 0u)
     {
@@ -573,8 +610,8 @@ void followLeaderStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             float nearest = 0.0f;
             std::memcpy(&nearest, rdram + camera + kDistanceBlock + kOrbitNear, sizeof(nearest));
-            const float target = std::max(kRestShare * farthest * (1.0f - (1.0f - kNearestShare) * g_pull / kMostPull),
-                                          std::isfinite(nearest) ? nearest : 0.0f);
+            const float target = std::max(kRestShare * farthest, std::isfinite(nearest) ? nearest : 0.0f) *
+                                 (1.0f - (1.0f - kNearestShare) * g_pull / kMostPull);
             if (const int percent = g_distance.load(std::memory_order_relaxed); percent != g_loggedPercent)
             {
                 std::fprintf(stderr, "[camera] steady distance %.1f m, setting %d%%\n",
@@ -648,17 +685,11 @@ struct OrbitCall
     float lowest = 0.0f;
     float height = 0.0f;
     float tilt = 0.0f;
+    float clearance = 0.0f;
     bool flagsChanged = false;
     uint32_t flags = 0u;
 };
 OrbitCall g_orbit;
-
-float readFloat(const uint8_t *rdram, uint32_t address)
-{
-    float value = 0.0f;
-    std::memcpy(&value, rdram + address, sizeof(value));
-    return value;
-}
 
 void writeFloat(uint8_t *rdram, uint32_t address, float value)
 {
@@ -701,11 +732,14 @@ void afterOrbitControl(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t bl
     writeFloat(rdram, block + kOrbitNear, g_orbit.near);
     writeFloat(rdram, block + kOrbitFar, g_orbit.far);
     writeFloat(rdram, block + kOrbitLowest, g_orbit.lowest);
+    writeFloat(rdram, block + kOrbitClearance, g_orbit.clearance);
     if (g_orbit.flagsChanged)
     {
         std::memcpy(rdram + block - kDistanceBlock + kCameraFlags, &g_orbit.flags, sizeof(g_orbit.flags));
     }
 }
+
+constexpr uint32_t kTurnRecentre = 0x8u; // after the turn and the tilt: its button was pressed
 
 // The field camera's turn this frame: a1 points at the stick's turn and
 // tilt (two floats), which it adds as they are.
@@ -725,6 +759,13 @@ void cameraOrbitControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const uint32_t block = camera + kDistanceBlock;
     float turn[2] = {};
     const bool haveInput = input != 0u && input + 8u <= PS2_RAM_SIZE;
+    // R2 is the game's "camera behind the leader" too: each sprint swung the view round and
+    // the stick did nothing until it was there (140 degrees in a quarter second, 2026-12-16).
+    if (input != 0u && input + kTurnRecentre + 4u <= PS2_RAM_SIZE && rg::fieldpace::sprintEnabled())
+    {
+        const uint32_t none = 0u;
+        std::memcpy(rdram + input + kTurnRecentre, &none, sizeof(none));
+    }
     if (haveInput)
     {
         std::memcpy(turn, rdram + input, sizeof(turn));
@@ -781,6 +822,11 @@ void cameraOrbitControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             writeFloat(rdram, block + kOrbitNear, g_orbit.near * share);
             writeFloat(rdram, block + kOrbitFar, g_orbit.far * share);
             writeFloat(rdram, block + kOrbitLowest, std::min(lowest, kOrbitLowered));
+            g_orbit.clearance = readFloat(rdram, block + kOrbitClearance);
+            writeFloat(rdram, block + kOrbitClearance, lowEye(g_orbit.clearance));
+            const uint32_t offGround = 0u;
+            std::memcpy(rdram + kOnGround, &offGround, sizeof(offGround));
+            writeFloat(rdram, kAimLift, 0.0f);
             g_orbit.flagsChanged = g_pull > 0.0f || g_orbit.height < lowest;
             if (g_orbit.flagsChanged)
             {
@@ -805,6 +851,8 @@ void cameraOrbitControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             turn[0] = kSettleTurn;
         }
     }
+    g_probeTurn[0] = turn[0];
+    g_probeTurn[1] = turn[1];
     g_turnGiven = haveInput && (turn[0] != 0.0f || turn[1] != 0.0f);
     if (haveInput)
     {

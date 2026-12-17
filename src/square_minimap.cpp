@@ -19,6 +19,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 #include "fast_travel.h"
 #include "field_pace.h"
@@ -68,7 +69,14 @@ constexpr int32_t kFullWidth = 0x1E0, kFullHeight = 0x180;
 // and the icons are cut), and the composite is brought down to the square on the frame.
 constexpr int32_t kWindow = 230;
 constexpr int32_t kSourceX = 512 - kWindow - 24, kSourceY = 448 - kWindow - 34;
-constexpr float kShrink = float(kSquare) / float(kWindow);
+// What the square shows now: kWindow, or more for a larger place (logic::mapWindow), and how
+// far from the leader its middle is, in the world (holdStill).
+float g_window = float(kWindow);
+float g_shift[2] = {0.0f, 0.0f};
+float shrink()
+{
+    return float(kSquare) / g_window;
+}
 // Its place (MinimapSetScreenAnchorPos, -1 for the game's: the frame's width less 0xD2):
 // nearer the right edge, as far in from it as the button guide.
 constexpr uint32_t kSetAnchor = 0x00324CA0u;
@@ -93,7 +101,7 @@ constexpr uint32_t kBountyRed[3] = {0xFFu, 0x30u, 0x28u};
 // The insect cages (0x20, 0x12) a little larger too, and the objective's star larger still,
 // its size steady. The star is drawn from 0x32799C
 // (returning to kStarReturn), at v 0x12 on the objective's floor (yellow), 0x22 off it (blue).
-constexpr float kStarGrow = 1.4f, kCageGrow = 1.25f;
+constexpr float kStarGrow = 1.4f, kCageGrow = 1.25f, kDoorGrow = 1.1f;
 constexpr uint32_t kStarReturn = 0x003279A4u;
 constexpr uint32_t kStarHereV = 0x12u, kStarElsewhereV = 0x22u;
 // MinimapIsCellExplored(map, cell, who, quadrant): whether a cell of the map has been walked.
@@ -150,8 +158,8 @@ uint32_t g_dot[3] = {0x80u, 0x80u, 0x80u};
 std::atomic<bool> g_enabled{true};
 // The maps drawn in relief (raised rooms): setRelief.
 std::atomic<bool> g_relief{true};
-// Stairs found in the collision drawn on the maps (setStairs).
-std::atomic<bool> g_stairsShown{false};
+// The map entry being drawn, told by its place and size (each floor of each area its own).
+uint64_t g_entryKey = 0u;
 // Armed by each MinimapDrawEntry, drawn at its chest pass's first IterNext (stairsInPass).
 bool g_stairsPending = false;
 constexpr uint32_t kChestIterReturn = 0x00326B88u;
@@ -192,6 +200,138 @@ bool inComposite(uint32_t ra)
     return ra > kCompositeFirst && ra <= kCompositeLast + 8u;
 }
 
+// The corner map's middle (a2, the place MinimapDrawEntry draws about) and its window, so
+// that the map stands still and the arrow moves (logic::mapMiddle). The game has both ready
+// for its full map's scrolling: the arrow goes as far from the middle as the scroll says
+// (MinimapGetScaledXZ, answered by getScaledXZ below).
+constexpr uint32_t kDrawEntriesFirst = 0x00329460u, kDrawEntriesLast = 0x003295A0u;
+constexpr uint32_t kGetScaledXZ = 0x003242B0u, kScaledReturn = 0x00325CDCu;
+constexpr uint32_t kWinWidth = 0x112u;
+PS2Runtime::RecompiledFunction g_getScaledXZ = nullptr;
+
+// The leader's part of the map as last held, and where it lies in the world.
+logic::Place g_placeArt;
+float g_placeFrom[2] = {0.0f, 0.0f}, g_placeScale = 0.0f;
+
+// Whether the map has ground drawn at (or a few pixels from) a place in the world: the
+// ground below and around a building has slopes of its own that no map shows.
+bool onTheMap(float x, float z)
+{
+    if (!g_placeArt.filled || !(g_placeScale > 0.0f))
+        return false;
+    for (int i = 0; i < 9; ++i)
+    {
+        const float px = (x - g_placeFrom[0]) / g_placeScale + float(i % 3 - 1) * 6.0f;
+        const float py = (z - g_placeFrom[1]) / g_placeScale + float(i / 3 - 1) * 6.0f;
+        const int cx = static_cast<int>(std::floor(px / float(g_placeArt.tile)));
+        const int cy = static_cast<int>(std::floor(py / float(g_placeArt.tile)));
+        if (cx >= 0 && cy >= 0 && cx < g_placeArt.wide && cy < g_placeArt.high &&
+            g_placeArt.art[static_cast<size_t>(cy * g_placeArt.wide + cx)] != 0u)
+            return true;
+    }
+    return false;
+}
+
+void holdStill(uint8_t *rdram, const R5900Context *ctx, uint32_t minimap)
+{
+    g_shift[0] = g_shift[1] = 0.0f;
+    g_window = float(kWindow);
+    const uint32_t ra = getRegU32(ctx, 31), entry = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+    const uint32_t about = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+    // The leader's place: the caller's own argument, kept in s0.
+    const uint32_t who = getRegU32(ctx, 16) & 0x1FFFFFFFu;
+    const bool known = ra > kDrawEntriesFirst && ra < kDrawEntriesLast && entry != 0u && about != 0u && who != 0u &&
+                       entry + 0x2Cu <= PS2_RAM_SIZE && about + 12u <= PS2_RAM_SIZE && who + 12u <= PS2_RAM_SIZE &&
+                       minimap + 0x180u <= PS2_RAM_SIZE;
+    if (known)
+    {
+        uint32_t cells = 0u;
+        int32_t grid[2] = {0, 0}, tile = 0;
+        float scale = 0.0f, origin[2], offset[2], leader[3], turn = 0.0f;
+        std::memcpy(&cells, rdram + entry, sizeof(cells));
+        cells &= 0x1FFFFFFFu;
+        std::memcpy(&scale, rdram + entry + 4u, sizeof(scale));
+        std::memcpy(origin, rdram + entry + 8u, sizeof(origin));
+        std::memcpy(grid, rdram + entry + 0x18u, sizeof(grid));
+        std::memcpy(&tile, rdram + entry + 0x28u, sizeof(tile));
+        std::memcpy(&offset[0], rdram + minimap + 0x20u, sizeof(float));
+        std::memcpy(&offset[1], rdram + minimap + 0x28u, sizeof(float));
+        std::memcpy(&turn, rdram + minimap + 0xCCu, sizeof(turn));
+        std::memcpy(leader, rdram + who, sizeof(leader));
+        if (scale > 0.0f && tile > 0 && tile <= 256 && grid[0] > 0 && grid[1] > 0 && grid[0] <= 512 && grid[1] <= 512 &&
+            cells != 0u && cells + static_cast<uint32_t>(grid[0] * grid[1]) * 3u <= PS2_RAM_SIZE && std::isfinite(turn))
+        {
+            const int turns = static_cast<int>(std::lround(turn / 90.0f)) & 3;
+            // The turned grid's corner, as MinimapGetEntryGridOrigin (0x323E40) has it.
+            const float wide = float(grid[0] * tile) * scale, high = float(grid[1] * tile) * scale;
+            const float corner[2] = {turns == 0   ? origin[0]
+                                     : turns == 1 ? origin[1]
+                                     : turns == 2 ? -(wide + origin[0])
+                                                  : -(high + origin[1]),
+                                     turns == 0   ? origin[1]
+                                     : turns == 1 ? -(wide + origin[0])
+                                     : turns == 2 ? -(high + origin[1])
+                                                  : origin[0]};
+            float place[2] = {leader[0], leader[2]};
+            for (int i = 0; i < 2; ++i)
+                g_placeFrom[i] = corner[i] + offset[i];
+            g_placeScale = scale;
+            const float at[2] = {(place[0] - corner[0] - offset[0]) / scale, (place[1] - corner[1] - offset[1]) / scale};
+            // Found again only as the leader steps into another cell, or on another map.
+            static std::array<int64_t, 5> s_for{};
+            logic::Place &s_place = g_placeArt;
+            static float s_stands[2] = {0.0f, 0.0f}, s_middle[2] = {0.0f, 0.0f}, s_window = 0.0f;
+            const std::array<int64_t, 5> now = {entry, cells, turns, std::lround(at[0] / float(tile)), std::lround(at[1] / float(tile))};
+            const bool sameMap = now[0] == s_for[0] && now[1] == s_for[1] && now[2] == s_for[2] && s_place.filled;
+            if (now != s_for)
+            {
+                s_for = now;
+                s_place = logic::mapPlace(rdram + cells, grid[0], grid[1], tile, turns, at[0], at[1]);
+            }
+            if (s_place.filled)
+            {
+                // On the same map the square glides to its next place.
+                const auto towards = [&](float &value, float target) {
+                    value = !sameMap || std::fabs(target - value) < 1.5f ? target : value + (target - value) * 0.1f;
+                };
+                towards(s_window, std::floor(logic::mapWindow(s_place)));
+                g_window = std::floor(s_window);
+                logic::mapMiddle(s_place, at, g_window, sameMap, s_stands);
+                for (int i = 0; i < 2; ++i)
+                {
+                    towards(s_middle[i], s_stands[i]);
+                    g_shift[i] = (s_middle[i] - at[i]) * scale;
+                    place[i] += g_shift[i];
+                }
+                std::memcpy(rdram + about, &place[0], sizeof(float));
+                std::memcpy(rdram + about + 8u, &place[1], sizeof(float));
+            }
+        }
+    }
+    const int16_t window = static_cast<int16_t>(g_window);
+    const int16_t size[2] = {window, window};
+    if (minimap + kWinWidth + 4u <= PS2_RAM_SIZE)
+        std::memcpy(rdram + minimap + kWinWidth, size, sizeof(size));
+}
+
+// a1 and a2 where the scroll goes, in the picture's pixels.
+void getScaledXZ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t ra = getRegU32(ctx, 31), x = getRegU32(ctx, 5) & 0x1FFFFFFFu, z = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+    const uint32_t entry = getRegU32(ctx, 18) & 0x1FFFFFFFu;
+    g_getScaledXZ(rdram, ctx, runtime);
+    float scale = 0.0f;
+    if (!g_active || ra != kScaledReturn || x == 0u || z == 0u || x + 4u > PS2_RAM_SIZE || z + 4u > PS2_RAM_SIZE ||
+        entry == 0u || entry + 8u > PS2_RAM_SIZE)
+        return;
+    std::memcpy(&scale, rdram + entry + 4u, sizeof(scale));
+    if (!(scale > 0.0f))
+        return;
+    const float across = g_shift[0] / scale, down = g_shift[1] / scale;
+    std::memcpy(rdram + x, &across, sizeof(across));
+    std::memcpy(rdram + z, &down, sizeof(down));
+}
+
 void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     uint8_t view = 0xFFu;
@@ -227,12 +367,21 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         // margin from the frame's edge as wide on screen as at 4:3.
         g_widen = std::clamp(rg::widescreen::shownAspect() / (4.0f / 3.0f), 1.0f, 2.67f);
     }
+    if (g_active)
+        holdStill(rdram, ctx, minimap);
     g_watchPass = g_active;
     g_watchRecord = 0u;
     startMapLive();
     if (g_people)
         takeMarks(rdram, ctx, runtime);
     g_stairsPending = true;
+    g_entryKey = 14695981039346656037ull;
+    if (const uint32_t entry = getRegU32(ctx, 5) & 0x1FFFFFFFu; entry != 0u && entry + 0x20u <= PS2_RAM_SIZE)
+    {
+        // Its scale, origin, heights and grid: all but the cells' address.
+        for (uint32_t i = 4u; i < 0x20u; ++i)
+            g_entryKey = (g_entryKey ^ rdram[entry + i]) * 1099511628211ull;
+    }
     if (minimap != 0u && minimap + 0x1Cu < PS2_RAM_SIZE)
         std::memcpy(g_pageCentre, rdram + minimap + 0x10u, sizeof(g_pageCentre));
     // Left set: the drawing can pause and resume past this call, and the packet hooks
@@ -261,13 +410,13 @@ void isCellExplored(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // From the game's large window to the square on the frame, its right and bottom edges kept.
 float narrowed(float x)
 {
-    const float right = float(kSourceX + kWindow);
-    return float(kFrameWidth) - float(kRightMargin) / g_widen - (right - x) * kShrink / g_widen;
+    const float right = float(kSourceX) + g_window;
+    return float(kFrameWidth) - float(kRightMargin) / g_widen - (right - x) * shrink() / g_widen;
 }
 float lowered(float y)
 {
-    const float bottom = float(kSourceY + kWindow);
-    return bottom - (bottom - y) * kShrink;
+    const float bottom = float(kSourceY) + g_window;
+    return float(kSourceY + kWindow) - (bottom - y) * shrink();
 }
 
 // How much wider than tall the frame's pixels are shown: an icon as many pixels wide as
@@ -280,19 +429,37 @@ float stretched(bool inCornerPicture)
 }
 
 // On the corner map, to the place the narrowed window puts it.
-void placeQuad(R5900Context *ctx)
+constexpr uint32_t kArrowReturn = 0x00328BD8u;
+void placeQuad(const uint8_t *rdram, R5900Context *ctx, float (&rest)[2])
 {
     if (g_active && getRegU32(ctx, 31) > kCompositeLast + 8u && getRegU32(ctx, 31) < kDrawEntry + 0x4000u)
     {
-        const float x = narrowed(float(int32_t(getRegU32(ctx, 10))));
-        const float y = lowered(float(int32_t(getRegU32(ctx, 11))));
-        ctx->r[10] = _mm_set_epi64x(0, int64_t(int32_t(std::lround(x))));
-        ctx->r[11] = _mm_set_epi64x(0, int64_t(int32_t(std::lround(y))));
+        float x = float(int32_t(getRegU32(ctx, 10))), y = float(int32_t(getRegU32(ctx, 11)));
+        // The leader's arrow from its place before the game cut it to whole pixels, and the
+        // rest of a pixel given back (its corners carry it): over a still map it stepped.
+        const uint32_t sp = getRegU32(ctx, 29) & 0x1FFFFFFFu;
+        const bool arrow = getRegU32(ctx, 31) == kArrowReturn && sp + 0x110u <= PS2_RAM_SIZE;
+        if (arrow)
+        {
+            std::memcpy(&x, rdram + sp + 0x10Cu, sizeof(x));
+            std::memcpy(&y, rdram + sp + 0x108u, sizeof(y));
+        }
+        x = narrowed(x);
+        y = lowered(y);
+        const float wholeX = std::round(x), wholeY = std::round(y);
+        ctx->r[10] = _mm_set_epi64x(0, int64_t(int32_t(wholeX)));
+        ctx->r[11] = _mm_set_epi64x(0, int64_t(int32_t(wholeY)));
+        if (arrow)
+        {
+            rest[0] = x - wholeX;
+            rest[1] = y - wholeY;
+        }
     }
 }
 
-// The leader's arrow, on the frame; and what is turned in the map's picture (transporters).
-constexpr float kArrowGrow = 1.2f, kTurnedGrow = 1.35f;
+// The leader's arrow, on the frame, 10 of the GS's pixels wide as the game's
+// own is (the port's picture of it is 12.5; Dah, 2026-12-17); and what is turned in the map's picture (transporters).
+constexpr float kArrowGrow = 0.8f, kTurnedGrow = 1.35f;
 // A transporter's ring comes turned and then flattened by the game, 448 to 640.
 constexpr uint32_t kTransporterRing = 0x003263C0u;
 constexpr float kFlattened = 448.0f / 640.0f;
@@ -314,23 +481,25 @@ void emitQuadTris(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (readable)
         {
             const bool into = getRegU32(ctx, 31) < kCompositeLast;
-            const float tall = into ? kTurnedGrow : kArrowGrow, wide = tall * (getRegU32(ctx, 31) == kTransporterRing ? kFlattened : 1.0f) /
+            const float tall = into ? kTurnedGrow * (g_active ? g_window / float(kWindow) : 1.0f) : kArrowGrow, wide = tall * (getRegU32(ctx, 31) == kTransporterRing ? kFlattened : 1.0f) /
                                                                         stretched(g_active && into);
             for (int i = 0; i < 4; ++i)
                 std::memcpy(kept[i], rdram + at[i], sizeof(kept[i]));
+            float rest[2] = {0.0f, 0.0f};
+            placeQuad(rdram, ctx, rest);
             for (int i = 0; i < 4; ++i)
             {
-                const float corner[2] = {kept[i][0] * wide, kept[i][1] * tall};
+                const float corner[2] = {kept[i][0] * wide + rest[0], kept[i][1] * tall + rest[1]};
                 std::memcpy(rdram + at[i], corner, sizeof(corner));
             }
-            placeQuad(ctx);
             g_emitQuadTris(rdram, ctx, runtime);
             for (int i = 0; i < 4; ++i)
                 std::memcpy(rdram + at[i], kept[i], sizeof(kept[i]));
             return;
         }
     }
-    placeQuad(ctx);
+    float rest[2] = {0.0f, 0.0f};
+    placeQuad(rdram, ctx, rest);
     g_emitQuadTris(rdram, ctx, runtime);
 }
 
@@ -489,6 +658,7 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                        : (v == 0x32u && (u == 0u || u == kOrbPersonU || u == kBountyU)) ? kPersonGrow
                        : star                                            ? kStarGrow
                        : (u == 0x20u && v == 0x12u)                      ? kCageGrow
+                       : (u == 0x24u && v == 0u)                         ? kDoorGrow
                                                                          : 1.0f;
     const uint32_t p = getRegU32(ctx, 6) & 0x1FFFFFFFu, q = getRegU32(ctx, 7) & 0x1FFFFFFFu;
     if (!g_enabled.load(std::memory_order_relaxed) || getRegU32(ctx, 31) <= kDrawEntry ||
@@ -500,7 +670,9 @@ void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     // The corners grown about their middle for this one sprite, then as they were:
     // the pass uses them for every icon.
-    const float size[2] = {grow * (g_active ? kCornerGrow : 1.0f) / stretched(g_active), grow * (g_active ? kCornerGrow : 1.0f)};
+    // As large on screen whatever the square shows.
+    const float corner = g_active ? kCornerGrow * g_window / float(kWindow) : 1.0f;
+    const float size[2] = {grow * corner / stretched(g_active), grow * corner};
     float a[2], b[2], grownA[2], grownB[2];
     std::memcpy(a, rdram + p, sizeof(a));
     std::memcpy(b, rdram + q, sizeof(b));
@@ -1749,8 +1921,7 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (ra == kChestIterReturn && g_stairsPending)
     {
         g_stairsPending = false;
-        if (g_stairsShown.load(std::memory_order_relaxed))
-            stairsInPass(rdram, ctx, runtime);
+        stairsInPass(rdram, ctx, runtime);
     }
     g_iterNext(rdram, ctx, runtime);
     if (ra == kChestIterReturn)
@@ -2181,9 +2352,9 @@ constexpr uint32_t kTrisPerCall = 160u;
 
 struct Stair
 {
-    float x = 0.0f, z = 0.0f; // the ramp's middle
+    float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f; // the ground it covers
     float low = 0.0f, high = 0.0f;
-    int up = 0; // the way it climbs on the map: 0 up, 1 right, 2 down, 3 left
+    bool alongX = false; // the way it climbs
 };
 
 struct CollTri
@@ -2195,27 +2366,10 @@ uint32_t g_collBuffer = 0u;
 uint32_t g_stairsBlock = 0u;
 std::vector<Stair> g_stairs;
 
-// Rides (escalators, lifts and stairs the leader has gone up or down, see watchRide): by
-// place, its two ends, kept in cache/rides.txt so each is known in later runs. A ride
-// is drawn along the way it went, and a stair found in the ground at the same spot is
-// left to it (Daytron's two escalators side by side were found as one spot).
-struct RideMark
-{
-    int32_t place = -1;
-    float a[3] = {}, b[3] = {};
-};
-std::vector<RideMark> g_rides;
 int32_t g_place = -1;
-constexpr const char *kRideCache = "cache/rides.txt";
-
-float distanceToRide(const RideMark &r, float x, float z)
-{
-    const float dx = r.b[0] - r.a[0], dz = r.b[2] - r.a[2];
-    const float l2 = dx * dx + dz * dz;
-    const float t = l2 > 0.0f ? std::clamp(((x - r.a[0]) * dx + (z - r.a[2]) * dz) / l2, 0.0f, 1.0f) : 0.0f;
-    return std::hypot(x - (r.a[0] + dx * t), z - (r.a[2] + dz * t));
-}
-
+int32_t g_stairsPlace = -2; // where g_stairs were found
+// Every stair found so far, with the map it belongs on (g_entryKey).
+std::map<uint64_t, std::vector<Stair>> g_stairsKnown;
 void collectBox(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t block, float x0, float z0, float x1,
                 float z1, std::vector<CollTri> &out, int depth)
 {
@@ -2320,9 +2474,10 @@ std::vector<Stair> findStairs(const std::vector<CollTri> &tris)
     std::vector<Stair> found;
     for (const Group &g : groups)
     {
-        // Big (about 3 m square or more), rising 1.5 m or more, climbing along x or z.
+        // Rising 1.5 m or more, and built: a hillside is none (logic::builtStair).
         const float ux = -g.n[0], uz = -g.n[2], h = std::sqrt(ux * ux + uz * uz);
-        if (g.area < 4000.0f || g.y1 - g.y0 < 30.0f || h <= 0.0f || std::max(std::fabs(ux), std::fabs(uz)) / h < 0.9f)
+        if (g.y1 - g.y0 < 30.0f || h <= 0.0f ||
+            !logic::builtStair(g.area * g.n[1], g.x1 - g.x0, g.z1 - g.z0, std::max(std::fabs(ux), std::fabs(uz)) / h))
             continue;
         // Walkable floor at both ends, at their heights: a slope leading to nothing (a
         // ramp's underside, a stair into another block) is not drawn (Dah, 2026-11-20).
@@ -2334,11 +2489,11 @@ std::vector<Stair> findStairs(const std::vector<CollTri> &tris)
                 continue;
         }
         Stair stair;
-        stair.x = 0.5f * (g.x0 + g.x1);
-        stair.z = 0.5f * (g.z0 + g.z1);
+        stair.x0 = g.x0, stair.x1 = g.x1;
+        stair.z0 = g.z0, stair.z1 = g.z1;
         stair.low = g.y0;
         stair.high = g.y1;
-        stair.up = std::fabs(ux) > std::fabs(uz) ? (ux > 0.0f ? 1 : 3) : (uz > 0.0f ? 2 : 0);
+        stair.alongX = std::fabs(ux) > std::fabs(uz);
         found.push_back(stair);
     }
     return found;
@@ -2347,8 +2502,11 @@ std::vector<Stair> findStairs(const std::vector<CollTri> &tris)
 void loadStairs(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t block)
 {
     static int wait = 0;
-    // The stairs are not shown: no collision walk and no guest memory for them.
-    if (!g_stairsShown.load(std::memory_order_relaxed) || block == 0u || block == g_stairsBlock || ++wait % 30 != 0)
+    // Once for each part of a place the leader is in; those found in the part before are
+    // kept with their map (g_stairsKnown).
+    if (block != g_stairsBlock || g_place != g_stairsPlace)
+        g_stairs.clear();
+    if (block == 0u || (block == g_stairsBlock && g_place == g_stairsPlace) || ++wait % 30 != 0)
         return;
     if (g_collBuffer == 0u)
         g_collBuffer = runtime->guestMalloc(kTrisPerCall * kTriBytes + 64u, 16u);
@@ -2360,12 +2518,13 @@ void loadStairs(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t
     if (tris.empty())
         return;
     g_stairsBlock = block;
+    g_stairsPlace = g_place;
     g_stairs = findStairs(tris);
     {
         std::fprintf(stderr, "[minimap] block %08x: %zu collision triangles, %zu stairs\n", block, tris.size(),
                      g_stairs.size());
         for (const Stair &st : g_stairs)
-            std::fprintf(stderr, "[minimap]   stair at %.0f, %.0f, %.0f to %.0f, climbing %d\n", st.x, st.z, st.low, st.high, st.up);
+            std::fprintf(stderr, "[minimap]   stair at %.0f, %.0f, %.0f to %.0f\n", st.x0, st.z0, st.low, st.high);
     }
 }
 
@@ -2373,15 +2532,18 @@ void loadStairs(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t
 // none): its frame holds the minimap (s4), the packet (s1) with the icon sheet bound, the
 // floor's height range (sp + 0x7C0 below, + 0x7BC above), the world origin (sp + 0x670)
 // and the scale (f29) and offsets (f26, f27, f30, f31) it places a chest by:
-// x = f27 + (wx - origin.x) / f29 + f31, y = f26 + (wz - origin.z) / f29 + f30. A stair on
-// this floor is drawn there as the sheet's stairs cell for its way up (12x12 at u 16, 28,
-// 40 or 52, v 36: the port's own art), its corners (sp + 0x720, + 0x6F0, set for an 8x8
-// icon) grown to 12.
+// x = f27 + (wx - origin.x) / f29 + f31, y = f26 + (wz - origin.z) / f29 + f30.
+// A stair on this floor is laid there over the ground it covers, as a piece of the floor
+// itself: in the colour the map shader knows stairs by (the sheet's u 16 for those climbing
+// left or right, 28 up or down, v 36: the port's own), which it draws as steps. Only in
+// places with numbered floors, where the stairs are the way on (Dah, 2026-12-17: not as
+// icons, and not in the open).
 
 void stairsInPass(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t sp = getRegU32(ctx, 29) & 0x1FFFFFFFu;
-    if (g_stairs.empty() || sp + 0x7D0u > PS2_RAM_SIZE)
+    if (sp + 0x7D0u > PS2_RAM_SIZE || g_floor.load(std::memory_order_relaxed) == 0 ||
+        !g_relief.load(std::memory_order_relaxed))
         return;
     float origin[3], low = 0.0f, high = 0.0f;
     std::memcpy(origin, rdram + sp + 0x670u, sizeof(origin));
@@ -2390,140 +2552,43 @@ void stairsInPass(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const float scale = ctx->f[29];
     if (!(scale > 0.0f) || !std::isfinite(scale))
         return;
+    std::vector<Stair> &known = g_stairsKnown[g_entryKey];
+    if (g_active && g_stairsPlace == g_place)
+    {
+        for (const Stair &st : g_stairs)
+        {
+            if (st.high > low && st.low <= high && onTheMap(0.5f * (st.x0 + st.x1), 0.5f * (st.z0 + st.z1)) &&
+                std::none_of(known.begin(), known.end(), [&](const Stair &k) {
+                    return std::fabs(k.x0 - st.x0) < 5.0f && std::fabs(k.z0 - st.z0) < 5.0f && std::fabs(k.low - st.low) < 5.0f;
+                }))
+                known.push_back(st);
+        }
+    }
+    if (known.empty())
+        return;
     const uint32_t minimap = getRegU32(ctx, 20), packet = getRegU32(ctx, 17);
     const uint32_t cornerA = sp + 0x720u, cornerB = sp + 0x6F0u;
-    float a[2], b[2], grownA[2], grownB[2];
+    float a[2], b[2];
     std::memcpy(a, rdram + cornerA, sizeof(a));
     std::memcpy(b, rdram + cornerB, sizeof(b));
-    for (int i = 0; i < 2; ++i)
-    {
-        const float middle = 0.5f * (a[i] + b[i]);
-        grownA[i] = middle + (a[i] - middle) * 1.5f;
-        grownB[i] = middle + (b[i] - middle) * 1.5f;
-    }
-    std::memcpy(rdram + cornerA, grownA, sizeof(grownA));
-    std::memcpy(rdram + cornerB, grownB, sizeof(grownB));
     const R5900Context saved = *ctx;
     callGame(rdram, ctx, runtime, kSetRGBAQ, {packet, 0x80u, 0x80u, 0x80u, 0x80u});
-    std::vector<Stair> shown;
-    for (const RideMark &r : g_rides)
+    for (const Stair &st : known)
     {
-        if (r.place != g_place)
+        const float offset[2] = {saved.f[27] + saved.f[31], saved.f[26] + saved.f[30]};
+        // Whole pixels: an edge blended with the map behind it is a colour the shader misreads.
+        const float from[2] = {std::round(offset[0] + (st.x0 - origin[0]) / scale), std::round(offset[1] + (st.z0 - origin[2]) / scale)};
+        const float to[2] = {std::round(offset[0] + (st.x1 - origin[0]) / scale), std::round(offset[1] + (st.z1 - origin[2]) / scale)};
+        if (!std::isfinite(to[0] + to[1]) || std::fabs(from[0]) > 2000.0f || std::fabs(from[1]) > 2000.0f)
             continue;
-        const float dx = r.b[0] - r.a[0], dz = r.b[2] - r.a[2];
-        if (std::hypot(dx, dz) < 40.0f)
-            continue; // a lift: straight up, no way across to draw
-        Stair st;
-        st.x = 0.5f * (r.a[0] + r.b[0]);
-        st.z = 0.5f * (r.a[2] + r.b[2]);
-        st.low = std::min(r.a[1], r.b[1]);
-        st.high = std::max(r.a[1], r.b[1]);
-        // The way up: from the low end to the high end.
-        const float ux = r.a[1] > r.b[1] ? -dx : dx, uz = r.a[1] > r.b[1] ? -dz : dz;
-        st.up = std::fabs(ux) > std::fabs(uz) ? (ux > 0.0f ? 1 : 3) : (uz > 0.0f ? 2 : 0);
-        shown.push_back(st);
-    }
-    for (const Stair &st : g_stairs)
-    {
-        bool covered = false;
-        for (const RideMark &r : g_rides)
-            covered = covered || (r.place == g_place && distanceToRide(r, st.x, st.z) < 70.0f);
-        if (!covered)
-            shown.push_back(st);
-    }
-    for (const Stair &st : shown)
-    {
-        if (!(st.high > low && st.low <= high))
-            continue;
-        const float x = ctx->f[27] + (st.x - origin[0]) / scale + ctx->f[31];
-        const float y = ctx->f[26] + (st.z - origin[2]) / scale + ctx->f[30];
-        if (!std::isfinite(x) || !std::isfinite(y))
-            continue;
-        const uint32_t u = 16u + 12u * static_cast<uint32_t>(st.up);
-        callGame(rdram, ctx, runtime, kEmitSprite,
-                 {minimap, packet, cornerA, cornerB, static_cast<uint32_t>(static_cast<int32_t>(std::lround(x))),
-                  static_cast<uint32_t>(static_cast<int32_t>(std::lround(y))), u, 36u},
-                 {12u, 12u});
+        std::memcpy(rdram + cornerA, from, sizeof(from));
+        std::memcpy(rdram + cornerB, to, sizeof(to));
+        callGame(rdram, ctx, runtime, kEmitSprite, {minimap, packet, cornerA, cornerB, 0u, 0u, st.alongX ? 18u : 30u, 38u},
+                 {8u, 8u});
     }
     *ctx = saved;
     std::memcpy(rdram + cornerA, a, sizeof(a));
     std::memcpy(rdram + cornerB, b, sizeof(b));
-}
-
-
-// Escalators and lifts carry the leader: no sloped ground (the collision near them has
-// none), so they are learnt from the leader's own travel. While standing (on the ground,
-// not jumping) the leader rises or sinks smoothly by more than 1.5 m: a ride, logged with
-// where it began and ended (research, 2026-11-20; drawn once confirmed).
-constexpr uint32_t kCharaX = 0x70u, kCharaY = 0x74u, kCharaZ = 0x78u, kCharaFlags = 0x3D8u;
-struct Ride
-{
-    bool on = false;
-    float start[3] = {}, last[3] = {};
-    int still = 0;
-};
-Ride g_ride;
-
-void watchRide(const uint8_t *rdram)
-{
-    const uint32_t leader = rg::fieldpace::leader() & 0x1FFFFFFFu;
-    if (leader == 0u || leader + 0x400u > PS2_RAM_SIZE)
-        return;
-    float p[3];
-    uint32_t flags = 0u;
-    std::memcpy(&p[0], rdram + leader + kCharaX, 4);
-    std::memcpy(&p[1], rdram + leader + kCharaY, 4);
-    std::memcpy(&p[2], rdram + leader + kCharaZ, 4);
-    std::memcpy(&flags, rdram + leader + kCharaFlags, 4);
-    const bool grounded = (flags & 1u) != 0u;
-    const float dy = p[1] - g_ride.last[1];
-    const float step = std::hypot(p[0] - g_ride.last[0], p[2] - g_ride.last[2]);
-    const bool moving = grounded && std::fabs(dy) > 0.05f && std::fabs(dy) < 6.0f && step < 20.0f;
-    if (moving && !g_ride.on)
-    {
-        g_ride.on = true;
-        std::memcpy(g_ride.start, g_ride.last, sizeof(g_ride.start));
-        g_ride.still = 0;
-    }
-    else if (g_ride.on && !moving && ++g_ride.still > 20)
-    {
-        g_ride.on = false;
-        const float rise = g_ride.last[1] - g_ride.start[1];
-        if (std::fabs(rise) > 30.0f)
-        {
-            RideMark mark;
-            mark.place = g_place;
-            std::memcpy(mark.a, g_ride.start, sizeof(mark.a));
-            std::memcpy(mark.b, g_ride.last, sizeof(mark.b));
-            bool known = false;
-            for (const RideMark &r : g_rides)
-            {
-                const bool same = std::hypot(r.a[0] - mark.a[0], r.a[2] - mark.a[2]) < 80.0f &&
-                                  std::hypot(r.b[0] - mark.b[0], r.b[2] - mark.b[2]) < 80.0f;
-                const bool reverse = std::hypot(r.a[0] - mark.b[0], r.a[2] - mark.b[2]) < 80.0f &&
-                                     std::hypot(r.b[0] - mark.a[0], r.b[2] - mark.a[2]) < 80.0f;
-                known = known || (r.place == mark.place && (same || reverse));
-            }
-            if (!known && mark.place >= 0)
-            {
-                g_rides.push_back(mark);
-                std::error_code error;
-                std::filesystem::create_directories("cache", error);
-                if (std::FILE *file = std::fopen(kRideCache, "a"))
-                {
-                    std::fprintf(file, "%d %.0f %.0f %.0f %.0f %.0f %.0f\n", mark.place, mark.a[0], mark.a[1], mark.a[2],
-                                 mark.b[0], mark.b[1], mark.b[2]);
-                    std::fclose(file);
-                }
-            }
-            std::fprintf(stderr, "[minimap] ride (place %d, block %08x): from %.0f %.0f %.0f to %.0f %.0f %.0f, %s %.1f m\n",
-                         g_place, g_stairsBlock, g_ride.start[0], g_ride.start[1], g_ride.start[2], g_ride.last[0],
-                         g_ride.last[1], g_ride.last[2], rise > 0.0f ? "up" : "down", std::fabs(rise) / 20.0f);
-        }
-    }
-    if (moving)
-        g_ride.still = 0;
-    std::memcpy(g_ride.last, p, sizeof(p));
 }
 
 void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -2535,7 +2600,6 @@ void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         return;
     }
-    watchRide(rdram);
     {
         // The call's result (v0) is the place's id: kept across the research dump.
         const __m128i v0 = ctx->r[2];
@@ -2579,13 +2643,6 @@ void placeNameId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void install(PS2Runtime &runtime)
 {
     loadFloorCache();
-    if (std::FILE *file = std::fopen(kRideCache, "r"))
-    {
-        RideMark r;
-        while (std::fscanf(file, "%d %f %f %f %f %f %f", &r.place, &r.a[0], &r.a[1], &r.a[2], &r.b[0], &r.b[1], &r.b[2]) == 7)
-            g_rides.push_back(r);
-        std::fclose(file);
-    }
     if (const char *value = std::getenv("RG_REVEAL_MAPS"))
     {
         g_reveal.store(*value != '0', std::memory_order_relaxed);
@@ -2607,6 +2664,7 @@ void install(PS2Runtime &runtime)
                           rg::timing::hookFunction(runtime, kEvFlagSet, &evFlagSet, g_evFlagSet) &&
                           rg::timing::hookFunction(runtime, kStateFlagTest, &stateFlagTest, g_stateFlagTest) &&
                           rg::timing::hookFunction(runtime, kSetWinSize, &setWinSize, g_setWinSize) &&
+                          rg::timing::hookFunction(runtime, kGetScaledXZ, &getScaledXZ, g_getScaledXZ) &&
                           rg::timing::hookFunction(runtime, kSlotUpdate, &slotUpdate, g_slotUpdate) &&
                           rg::timing::hookFunction(runtime, kSetColor, &setColor, g_setColor) &&
                           rg::timing::hookFunction(runtime, kMesWinBg, &mesWinBg, g_mesWinBg) &&
@@ -2677,16 +2735,10 @@ void badgeSpot(float &x, float &y, float &radius)
 {
     // The corner map's window in the picture (kSourceX, kSourceY, kWindow): the badge at
     // its lower right, inside its edge.
-    radius = 21.0f;
-    x = float(kSourceX + kWindow) - radius - 7.0f;
-    y = float(kSourceY + kWindow) - radius - 7.0f;
-}
-
-void setStairs(bool)
-{
-    // Dropped (Dah, 2026-12-05): found in the ground they were not reliable and seemed
-    // to move; the map's own curves mark the stairs (drawn in the relief's ink).
-    g_stairsShown.store(false, std::memory_order_relaxed);
+    const float grow = g_window / float(kWindow);
+    radius = 21.0f * grow;
+    x = float(kSourceX) + g_window - radius - 7.0f * grow;
+    y = float(kSourceY) + g_window - radius - 7.0f * grow;
 }
 
 void setRelief(bool on)
