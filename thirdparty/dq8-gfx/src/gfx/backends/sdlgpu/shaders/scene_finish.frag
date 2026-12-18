@@ -74,7 +74,10 @@ vec3 sharpened(vec2 p, vec3 c, float amount, float step) {
     vec3 low = min(c, min(min(n, s), min(e, w))), high = max(c, max(max(n, s), max(e, w)));
     vec3 room = min(low, 1.0 - high) / max(high, vec3(1.0e-3));
     vec3 k = amount * sqrt(clamp(room, 0.0, 1.0));
-    return clamp(c + k * (c - 0.25 * (n + s + e + w)), low, high);
+    // A little past the neighbours (a tenth of their spread): held to them exactly, it
+    // was too faint to see at 5x (2026-12-18); much more rings.
+    vec3 spread = 0.1 * (high - low);
+    return clamp(c + k * (c - 0.25 * (n + s + e + w)), max(low - spread, 0.0), min(high + spread, 1.0));
 }
 
 void main() {
@@ -84,9 +87,10 @@ void main() {
         color = params.sizes.y > 1.5 ? smoothed(p) : at(p);
         float extras = params.centre.w;
         float scale = floor(extras / 100.0), sharpen = mod(extras, 10.0);
-        float step = max(1.0, floor(scale * 0.5));
+        // About one GS pixel: the game's detail, bilinear at higher scales, spreads that far.
+        float step = max(1.0, floor(scale * 0.8));
         if (sharpen > 0.5)
-            color = sharpened(p, color, sharpen > 1.5 ? 0.8 : 0.45, step);
+            color = sharpened(p, color, sharpen > 1.5 ? 1.6 : 0.9, step);
     }
     outColor = vec4(params.sizes.z > 0.5 ? color * open(p) : color, 1.0);
 }
