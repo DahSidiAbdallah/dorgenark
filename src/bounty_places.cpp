@@ -353,7 +353,8 @@ void addQuarries(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, u
                                  spot.place[0], spot.place[1], spot.place[2]);
                 continue;
             }
-            spot.block = onFloor ? static_cast<int32_t>(call(rdram, ctx, runtime, kBlockId, block)) : -1;
+            spot.nearBlock = static_cast<int32_t>(call(rdram, ctx, runtime, kBlockId, block));
+            spot.block = onFloor ? spot.nearBlock : -1;
             if (logged++ < 40 || std::getenv("RG_BOUNTY_LOG"))
                 std::fprintf(stderr, "[bounty] circle %d (block %d) at %.0f %.0f %.0f: %s\n", id + kCircleIds,
                              spot.block, spot.place[0], spot.place[1], spot.place[2],

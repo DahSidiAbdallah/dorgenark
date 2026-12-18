@@ -1641,7 +1641,8 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
     }
     // The district's quarries (nextBounty), for the other maps: those found here, or, while
     // the ones found are still another area's, those kept before. A circle off every floor
-    // (block -1) is not kept: its map is not known.
+    // (block -1) is kept on the floor of the room nearest to it (Dah 2026-12-18: the quarry
+    // of Salgin's Ancient Ruins missing from the Teleport page, its circle just off the floor).
     if (rg::fullmap::bountyArea() == area)
     {
         // A circle kept while the party stood in another part of a map loaded now is the
@@ -1658,8 +1659,8 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
             Mark mark;
             mark.quarry = true;
             mark.area = area;
-            mark.blockId = spot.block;
-            mark.map = mapOfBlock(rdram, ctx, runtime, spot.block);
+            mark.blockId = spot.block >= 0 ? spot.block : spot.nearBlock;
+            mark.map = mapOfBlock(rdram, ctx, runtime, mark.blockId);
             std::memcpy(mark.bytes + 0x38u, spot.place.data(), 12u);
             if (!mark.map.empty() && taken.size() < 576u)
                 taken.push_back(mark);

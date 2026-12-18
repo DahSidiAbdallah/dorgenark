@@ -42,6 +42,7 @@ struct Spot
 {
     std::array<float, 3> place{};
     int32_t block = 0; // -1 not known
+    int32_t nearBlock = -1; // its floor, or the floor of the room nearest to it when it lies off every floor
     std::vector<Bounty> bounties;
 };
 // Those of the area the party is in, every floor of it. The game thread's. Only reads.
