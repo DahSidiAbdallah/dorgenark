@@ -1485,6 +1485,7 @@ struct SdlGpuBackend::Impl {
     // The player's quality options, for the GS thread (Rogue Galaxy: added).
     std::atomic<int> ambientOcclusion{1}, textureFiltering{2}, effectsLevel{1};
     std::atomic<bool> smoothEdges{true};
+    std::atomic<int> sharpening{1}, highlights{0};
     int effectsShown = 1;
     std::vector<uint32_t> effectBases;
     ScratchTexture sceneScratch[2];
@@ -1509,7 +1510,11 @@ struct SdlGpuBackend::Impl {
     void finishScene(const GSDrawState &state) {
         const int occlusion = device.depthReadable() ? ambientOcclusion.load(std::memory_order_relaxed) : 0;
         const bool smooth = smoothEdges.load(std::memory_order_relaxed) && device.depthReadable();
-        if (sceneFailed || (occlusion <= 0 && !smooth))
+        // Sharpening and highlights redraw the scene from its copy, as smoothing does.
+        const int sharpen = device.depthReadable() ? sharpening.load(std::memory_order_relaxed) : 0;
+        const int glow = device.depthReadable() ? highlights.load(std::memory_order_relaxed) : 0;
+        const bool redraw = smooth || sharpen > 0 || glow > 0;
+        if (sceneFailed || (occlusion <= 0 && !redraw))
             return;
         const SdlGpuSceneView view = sceneView();
         const GSContext &context = state.context;
@@ -1532,7 +1537,7 @@ struct SdlGpuBackend::Impl {
                             std::min<uint32_t>(context.scissor.x1 + 1u, color->width),
                             std::min<uint32_t>(context.scissor.y1 + 1u, color->height)};
         const bool shade = occlusion > 0 && view.b != 0.0f && view.focalX > 0.0f && view.focalY > 0.0f;
-        if (area.empty() || (!shade && !smooth))
+        if (area.empty() || (!shade && !redraw))
             return;
         std::string error;
         SDL_GPUCommandBuffer *commands = device.pendingCommands(error, "scene finish");
@@ -1571,17 +1576,19 @@ struct SdlGpuBackend::Impl {
         // DQ8_GFX_SHOW_SHADE=1, with smooth edges on: the occlusion by itself.
         static const bool shadeAlone = std::getenv("DQ8_GFX_SHOW_SHADE") != nullptr;
         SDL_GPUTexture *copy = dummyTexture;
-        if (smooth) {
+        if (redraw) {
             copy = recordSnapshot(commands, *color, &area);
             if (!copy)
                 return;
         }
-        const float uniforms[16] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 0.0f,
-                                    float(openScale) / float(scale), smooth ? 1.0f : 0.0f, shade ? 1.0f : 0.0f, shadeAlone ? 1.0f : 0.0f,
+        // centre.w: the sharpening, the highlights times 10 and the scale times 100.
+        const float extras = float(sharpen) + 10.0f * float(glow) + 100.0f * float(scale);
+        const float uniforms[16] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
+                                    float(openScale) / float(scale), smooth ? 2.0f : redraw ? 1.0f : 0.0f, shade ? 1.0f : 0.0f, shadeAlone ? 1.0f : 0.0f,
                                     float(area.x0 * scale), float(area.y0 * scale), float(area.x1 * scale),
                                     float(area.y1 * scale)};
         SDL_GPUTexture *const sources[3] = {copy, open, depth->texture};
-        if (!device.drawScenePass(commands, smooth ? SdlGpuDevice::ScenePass::Smooth : SdlGpuDevice::ScenePass::Multiply,
+        if (!device.drawScenePass(commands, redraw ? SdlGpuDevice::ScenePass::Smooth : SdlGpuDevice::ScenePass::Multiply,
                                   color->texture, color->width * scale, color->height * scale, boxAt(scale), sources, 3u,
                                   uniforms, error))
             return failed();
@@ -6523,6 +6530,8 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->removeLineBlend.store(options.removeLineBlend, std::memory_order_relaxed);
     m_impl->ambientOcclusion.store(options.ambientOcclusion, std::memory_order_relaxed);
     m_impl->smoothEdges.store(options.smoothEdges, std::memory_order_relaxed);
+    m_impl->sharpening.store(options.sharpening, std::memory_order_relaxed);
+    m_impl->highlights.store(options.highlights, std::memory_order_relaxed);
     m_impl->textureFiltering.store(options.textureFiltering, std::memory_order_relaxed);
     m_impl->effectsLevel.store(options.effects, std::memory_order_relaxed);
 }

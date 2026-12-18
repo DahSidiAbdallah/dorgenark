@@ -123,6 +123,8 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         else if (key == "smooth_edges") parseBool(value, s.display.smoothEdges);
         else if (key == "texture_filtering") parseNumber(value, s.display.textureFiltering, 0, 4);
         else if (key == "effects_quality") parseNumber(value, s.display.effects, 0, 2);
+        else if (key == "sharpening") parseNumber(value, s.display.sharpening, 0, 2);
+        else if (key == "highlights") parseNumber(value, s.display.highlights, 0, 1);
         else if (key == "present") parseNamed(kPresentModes, value, s.display.presentMode);
     } else if (section == "sound") {
         if (key == "volume") parseNumber(value, s.volume, 0, 100);
@@ -193,6 +195,8 @@ std::string serializeSettings(const Settings &s) {
         << "\nsmooth_edges = " << flag(s.display.smoothEdges)
         << "\ntexture_filtering = " << s.display.textureFiltering
         << "\neffects_quality = " << s.display.effects
+        << "\nsharpening = " << s.display.sharpening
+        << "\nhighlights = " << s.display.highlights
         << "\npresent = " << nameOf(kPresentModes, s.display.presentMode) << "\n\n"
         << "[sound]\nvolume = " << s.volume << "\nmuted = " << flag(s.muted)
         << "\nmute_in_background = " << flag(s.muteInBackground) << "\n\n"

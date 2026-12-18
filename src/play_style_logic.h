@@ -73,6 +73,8 @@ constexpr Setting kSettings[] = {
     {"challenges_any_level", 0, 0},
     {"distance_blur", 1, 1},
     {"ambient_occlusion", 1, 0},
+    {"sharpening", 1, 0},
+    {"highlights", 0, 0},
     {"action_gauge", 200, 100},
     {"encounter_rate", 100, 100},
     {"challenge_chance", 100, 100},

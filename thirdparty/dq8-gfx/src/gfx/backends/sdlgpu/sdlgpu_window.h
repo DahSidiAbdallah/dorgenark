@@ -75,6 +75,10 @@ struct SdlGpuDisplayOptions {
     bool smoothEdges = true;
     int textureFiltering = 2;
     int effects = 1;
+    // Over the 3D scene only (scene_finish.frag): sharpening, 0 off, 1 low, 2 high; and
+    // highlights, a soft glow about the brightest spots (sun on metal and water), 0 or 1.
+    int sharpening = 1;
+    int highlights = 0;
     bool operator==(const SdlGpuDisplayOptions &) const = default;
 };
 
