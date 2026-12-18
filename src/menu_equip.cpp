@@ -210,6 +210,8 @@ constexpr uint32_t kGetEquipped[kBestSlots] = {0x388u, 0x38Cu, 0x3C4u};
 constexpr uint32_t kSetEquipped[kBestSlots] = {0x398u, 0x39Cu, 0x3C8u};
 
 constexpr float kFastRate = 2.0f;
+// UiMoveWidgetUniform's call that slides the Items page's panels in.
+constexpr uint32_t kFromItemsPanelSlide = 0x00294C40u;
 constexpr const char *kTextChanged = "Equipped the strongest gear.";
 constexpr const char *kTextSame = "Already using the strongest gear.";
 struct HintCell
@@ -1137,7 +1139,9 @@ void fadeColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // f12 the share of the way covered each frame, for the usual kind of move (t0 0).
 void moveWidget(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (g_fast.load(std::memory_order_relaxed) && getRegU32(ctx, 8) == 0u && inMainMenu(rdram) && ctx->f[12] > 0.0f &&
+    // Not the Items page's panels sliding in (from 0x294C40): faster, the page's blue
+    // panel showed past the left edge for a few frames as it opened (2026-12-18).
+    if (getRegU32(ctx, 31) != kFromItemsPanelSlide && g_fast.load(std::memory_order_relaxed) && getRegU32(ctx, 8) == 0u && inMainMenu(rdram) && ctx->f[12] > 0.0f &&
         ctx->f[12] <= 0.5f)
     {
         ctx->f[12] *= kFastRate;
