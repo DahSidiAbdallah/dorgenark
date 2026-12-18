@@ -33,7 +33,6 @@ the USA version (SCUS-97490) to play.
 - A camera that stays where you point it, even while sprinting, and can look up
   from the ground
 - Redesigned maps and minimap, with doors, stairs, chests, shops and people
-- Fast travel between transporters, straight from the map
 - An arrow and a distance to where the story goes next
 - People and orbs you've found stay marked on the maps
 - Autosave at transporters, and save anywhere if you turn it on

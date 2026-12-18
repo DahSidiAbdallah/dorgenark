@@ -103,7 +103,7 @@ add_executable(roguegalaxy
     return_hook.cpp
     instant_text.cpp
     bestiary.cpp
-    fast_travel.cpp
+    full_map.cpp
     game_options.cpp
     bounty_places.cpp
     bounty_text.cpp
@@ -116,7 +116,7 @@ add_executable(roguegalaxy
     gun_reload.cpp
     landing_marker.cpp
     lip_sync.cpp
-    travel_window.cpp
+    quarry_line.cpp
     revelation_storage.cpp
     alchemax_preview.cpp
     alchemax_almanac.cpp

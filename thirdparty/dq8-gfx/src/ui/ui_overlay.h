@@ -222,7 +222,6 @@ struct HostServices {
     std::function<AchievementAccount()> achievementAccount;
     std::function<void(const std::string &user, const std::string &password)> achievementSignIn;
     std::function<void()> achievementSignOut;
-    // The fast travel list, drawn over the full map while `open`.
     std::function<BestiaryAtlas()> bestiaryIcons;
     std::function<BestiaryAtlas(const std::string &modelName)> bestiaryMonsterIcon;
     std::function<BestiaryAtlas()> bestiaryPortraits;

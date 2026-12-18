@@ -752,6 +752,10 @@ bool enabled()
 {
     return g_enabled.load(std::memory_order_relaxed);
 }
+bool mainMenuInput(uint32_t list, uint32_t back)
+{
+    return list == kEntries && (g_asking || back == kTopSelectInputReturn);
+}
 bool pointerStep(int y, int row, int &step)
 {
     if (!enabled() || !g_painted)

@@ -30,7 +30,7 @@ struct Switches
 };
 
 // Whether the guide shows. In the field, not over the full map either: none of the
-// field's buttons act there, and the fast travel's picker writes its own.
+// field's buttons act there.
 constexpr bool shown(const Switches &on, Mode mode, bool mapOpen)
 {
     switch (mode)

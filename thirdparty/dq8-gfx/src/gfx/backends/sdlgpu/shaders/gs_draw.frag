@@ -74,6 +74,7 @@ const uint FLAG_ANISO = 1u << 10u;
 const uint FLAG_MAP_RELIEF = 1u << 11u;
 const uint FLAG_MAP_PANEL = 1u << 12u;
 const uint FLAG_WHOLE_STEPS = 1u << 13u;
+const uint FLAG_MAP_ICON = 1u << 14u;
 
 const uint WRAP_REPEAT = 0u;
 const uint WRAP_CLAMP = 1u;
@@ -485,10 +486,11 @@ bool mapStairs(vec4 c) {
     return c.r > 0.5 && c.g < 0.12 && c.b > 0.5 && c.a > 0.02;
 }
 
+// Told by the mark the icon's draw left in its alpha (FLAG_MAP_ICON), not by colour: the
+// transporter ring is the cyan of some maps' walls, and by colour those walls (Vedan,
+// Juraika) were taken for icons, drawn in raw cyan without their outline (2026-12-17).
 bool mapIcon(vec4 c) {
-    // A shore's wall is a cyan with a little red: a wall all the same. Darker, a blue
-    // orb's outline (the corner's panel has 0.078 of red).
-    return (c.r > 0.15 || (c.r > 0.088 && c.b < 0.7)) && c.a > 0.02 && !(c.r < 0.28 && c.g > 0.75 && c.b > 0.7) && !(c.r > 0.4 && c.g < 0.12 && c.b < 0.12) && !mapLavender(c) && !mapStairs(c);
+    return c.a > 249.5 / 255.0 && !mapStairs(c);
 }
 
 // The map art's own red: the small squares it marks doors with.
@@ -745,39 +747,72 @@ vec4 mapIconsAt(vec2 t) {
     return covered > 0.0 ? vec4(sum / covered, covered / total) : vec4(0.0);
 }
 
+// One of the picture's texels, read as sampleTextureAt reads a point draw's (the map's
+// draws clamp, and the picture is a CT32 target): without the general path's wrap modes,
+// formats and planes, read 16 times a pixel.
+vec4 mapTexel(vec2 c) {
+    const ivec2 size = ivec2(params.textureSize.xy);
+    const int scale = max(int(params.misc.y), 1);
+    const ivec2 gs = clamp(ivec2(floor(c + POINT_SAMPLE_BIAS)), ivec2(0), size - 1);
+    const ivec2 bound = min(size * scale, textureSize(gsTexture, 0)) - 1;
+    return texelFetch(gsTexture, clamp(gs * scale + ivec2(scale / 2), ivec2(0), bound), 0);
+}
+
 vec4 mapRelief(vec2 t, bool panel) {
     // Rooms the way modern dungeon maps draw them (tuned offline on the game's own map
     // art against the original, scratchpad maprender2.py): this floor's ground only, its
     // walls gaps of parchment between rooms, one even ink outline each, a thin deeper rim
     // inside, a flat fill. Each texel is told by its exact colour (blends of two made the
     // fringes and specks); the tent over them (1.3 texels) rounds the art's steps.
-    const float grain = mapGrain(t);
-    const vec4 exact = sampleTextureAt(floor(t) + 0.5);
-    const vec4 icons = mapIconsAt(t);
-    float room = 0.0, red = 0.0, total = 0.0, other = 0.0, lavender = 0.0, stairs = 0.0, stairsAcross = 0.0, wallNear = 0.0, wall = 0.0;
+    // Kept lean (2026-12-17: the full map took 9 ms a frame at 5x, all of it here; the
+    // texels kept in an array went to slow memory): each texel read straight into the
+    // sums, and a pixel with nothing drawn about it left before the rest (most of the frame).
     const vec2 base = floor(t - 0.5) + 0.5;
+    bool any = false, anyIcon = false;
+    float room = 0.0, red = 0.0, total = 0.0, other = 0.0, lavender = 0.0, stairs = 0.0, stairsAcross = 0.0, wallNear = 0.0, wall = 0.0;
     for (int y = -1; y <= 2; ++y) {
         for (int x = -1; x <= 2; ++x) {
             const vec2 c = base + vec2(float(x), float(y));
             const vec2 k = max(vec2(0.0), 1.0 - abs(c - t) / 1.3);
             const float w = k.x * k.y;
-            const vec4 r = sampleTextureAt(c);
+            const vec4 r = mapTexel(c);
+            // Nothing drawn: counted, and nothing else.
+            if (r.a <= 0.02) {
+                total += w;
+                continue;
+            }
+            any = true;
             // Under an icon the map is not known: left out, or an icon reaching past a
             // room's wall got a piece of room and its outline about it.
-            if (mapIcon(r))
+            const bool isStairs = mapStairs(r);
+            if (r.a > 249.5 / 255.0 && !isStairs) {
+                anyIcon = true;
                 continue;
+            }
             total += w;
-            room += mapFloor(r) ? w : 0.0;
-            lavender += mapLavender(r) ? w : 0.0;
-            stairs += mapStairs(r) ? w : 0.0;
-            stairsAcross += mapStairs(r) && r.r > 0.85 ? w : 0.0;
-            red += mapMarker(r) ? w : 0.0;
-            other += mapOther(r) ? w : 0.0;
-            wall += mapWall(r) ? w : 0.0;
+            // mapFloor, mapWall, mapLavender, mapMarker and mapOther, each told once.
+            const bool isLavender = mapLavender(r);
+            const bool isMarker = mapMarker(r);
+            const bool blue = !isLavender && !isMarker && r.b > 0.5;
+            const bool isWall = blue && r.g >= 0.30;
+            const bool solid = !isLavender && (r.b > 0.58 || r.g > 0.72);
+            room += blue && r.g < 0.30 ? w : 0.0;
+            lavender += isLavender ? w : 0.0;
+            stairs += isStairs ? w : 0.0;
+            stairsAcross += isStairs && r.r > 0.85 ? w : 0.0;
+            red += isMarker ? w : 0.0;
+            other += !solid && (r.b > 0.26 || r.g > 0.24) ? w : 0.0;
+            wall += isWall ? w : 0.0;
             const vec2 k2 = max(vec2(0.0), 1.0 - abs(c - t) / 2.0);
-            wallNear += mapWall(r) ? k2.x * k2.y : 0.0;
+            wallNear += isWall ? k2.x * k2.y : 0.0;
         }
     }
+    if (!panel && !any)
+        return vec4(0.0);
+    const float grain = mapGrain(t);
+    const vec4 exact = mapTexel(floor(t) + 0.5);
+    // Icons reach no further than a texel past one about the pixel.
+    const vec4 icons = anyIcon ? mapIconsAt(t) : vec4(0.0);
     if (total < 1.0e-3)
         return vec4(icons.rgb, icons.a * MAP_OPAQUE);
     room /= total;
@@ -902,6 +937,9 @@ void main() {
     // then copies only the layer's pixels whose alpha is set. Only an exact
     // alpha is the stored one: a scaled one is a blend factor, and that
     // draw's alpha replay stores it.
+    // A map icon drawn into the minimap's picture: marked by its stored alpha (sdlgpu_device.h).
+    if ((params.control.x & FLAG_MAP_ICON) != 0u && outColor.a > 0.0)
+        outColor.a = 1.0;
     if ((params.blend.w & 8u) != 0u && (params.blend.w >> 8u) != 1u && exactAlpha)
         outColor.a = float(uint(round(outColor.a * 255.0)) | 128u) / 255.0;
 #endif

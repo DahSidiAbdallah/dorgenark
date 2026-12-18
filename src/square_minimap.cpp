@@ -1,5 +1,4 @@
-﻿#include "travel_window.h"
-#include "square_minimap.h"
+﻿#include "square_minimap.h"
 
 #include "companion_talk.h"
 
@@ -21,7 +20,7 @@
 #include <iterator>
 #include <map>
 
-#include "fast_travel.h"
+#include "full_map.h"
 #include "field_pace.h"
 #include "game_call.h"
 #include "ps2_runtime.h"
@@ -634,8 +633,8 @@ bool revealedOnThisPage(uint8_t *rdram, const R5900Context *ctx)
     float pos[3];
     std::memcpy(pos, rdram + (g_revealPerson & 0x1FFFFFFFu) + 0x38u, sizeof(pos));
     bool known = false;
-    const int person = rg::fasttravel::nearestTransporterBlock(rdram, ctx, pos[0], pos[1], pos[2], known);
-    const int page = rg::fasttravel::nearestTransporterBlock(rdram, ctx, g_pageCentre[0], g_pageCentre[1],
+    const int person = rg::fullmap::nearestTransporterBlock(rdram, ctx, pos[0], pos[1], pos[2], known);
+    const int page = rg::fullmap::nearestTransporterBlock(rdram, ctx, g_pageCentre[0], g_pageCentre[1],
                                                              g_pageCentre[2], known);
     return !known || person == page;
 }
@@ -1600,7 +1599,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
     // Nothing at all: the district is still loading. But not when the quarry list is this
     // district's: a district with no people, orbs or chests left (a looted dungeon) still has
     // its "?" circles to keep, and its beaten quarries' circles to drop.
-    if (taken.empty() && rg::fasttravel::bountyArea() != area)
+    if (taken.empty() && rg::fullmap::bountyArea() != area)
         return;
     std::vector<Mark> before;
     for (auto it = g_marks.begin(); it != g_marks.end();)
@@ -1633,7 +1632,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
     // The district's quarries (nextBounty), for the other maps: those found here, or, while
     // the ones found are still another area's, those kept before. A circle off every floor
     // (block -1) is not kept: its map is not known.
-    if (rg::fasttravel::bountyArea() == area)
+    if (rg::fullmap::bountyArea() == area)
     {
         // A circle kept while the party stood in another part of a map loaded now is the
         // live list's to tell: dropped, or a beaten quarry's "?" stayed there for good (Dah,
@@ -1644,7 +1643,7 @@ void takeMarks(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         {
             std::fprintf(stderr, "[minimap] area %d: %zu kept \"?\" circles of the maps here dropped\n", area, dropped);
         }
-        for (const rg::bountyplaces::Spot &spot : rg::fasttravel::bountySpots())
+        for (const rg::bountyplaces::Spot &spot : rg::fullmap::bountySpots())
         {
             Mark mark;
             mark.quarry = true;
@@ -1894,7 +1893,7 @@ void tellBounties(const uint8_t *rdram, const std::vector<rg::bountyplaces::Spot
                 bounty.where = up > 0.0f ? 1 : -1;
         rg::bountyplaces::merge(shown, bounties);
     }
-    rg::fasttravel::setBountyLine(shown);
+    rg::fullmap::setBountyLine(shown);
 }
 
 // A quarry's record of ours, its place on the floor drawn (the only heights the pass draws).
@@ -1917,10 +1916,9 @@ uint32_t bountyRecord(uint8_t *rdram, const R5900Context *ctx, const float (&at)
 
 uint32_t nextBounty(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
 {
-    const std::vector<rg::bountyplaces::Spot> &spots = rg::fasttravel::bountySpots();
+    const std::vector<rg::bountyplaces::Spot> &spots = rg::fullmap::bountySpots();
     if (g_bountyPool == 0u && runtime != nullptr)
         g_bountyPool = runtime->guestMalloc(static_cast<uint32_t>(kBountyMax * kSnapStride), 16u) & 0x1FFFFFFFu;
-    const int viewed = g_active ? -1 : rg::fasttravel::viewedBlock();
     // The party's area's own, found live, only in the field: outside it (the transporter
     // menu's Teleport page, the main menu) they are among the kept ones.
     const size_t own = g_inField ? std::min(spots.size(), kBountyMax) : 0u;
@@ -1928,19 +1926,12 @@ uint32_t nextBounty(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime
     {
         const size_t index = g_bountyNext++;
         const rg::bountyplaces::Spot &spot = spots[index];
-        if (viewed >= 0)
-        {
-            bool known = false;
-            if (rg::fasttravel::nearestTransporterBlock(rdram, ctx, spot.place[0], spot.place[1], spot.place[2], known) !=
-                viewed)
-                continue;
-        }
         if (floorFromDrawn(rdram, ctx, spot.place[1]) != 0)
             continue;
         const float at[3] = {spot.place[0], spot.place[1], spot.place[2]};
         const uint32_t record = bountyRecord(rdram, ctx, at);
         g_bountyBlock = spot.block;
-        g_bountyOtherFloor = viewed >= 0 || spot.block < 0;
+        g_bountyOtherFloor = spot.block < 0;
         return record;
     }
     // The other areas' quarries kept by takeMarks, on the map of their own name (Dah,
@@ -1954,7 +1945,7 @@ uint32_t nextBounty(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime
         const char *text = reinterpret_cast<const char *>(rdram + entry + 0x54u);
         const size_t length = strnlen(text, kMapNameBytes - 1u);
         // The party's own area's are the live ones above while those are of this area.
-        if (!mark.quarry || (g_inField && mark.area == area && rg::fasttravel::bountyArea() == area) ||
+        if (!mark.quarry || (g_inField && mark.area == area && rg::fullmap::bountyArea() == area) ||
             mark.map.size() != length || std::memcmp(mark.map.data(), text, length) != 0)
             continue;
         float at[3];
@@ -2007,9 +1998,8 @@ void iterNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_watchRecord = 0u;
     {
         const uint32_t own = getRegU32(ctx, 2) & 0x1FFFFFFFu;
-        // Other places' pages: the map's picker on a transporter, and the maps outside the
-        // field (the transporter menu's Teleport page, Dah 2026-12-11, and the main menu's).
-        const bool picker = !g_active && (rg::fasttravel::pickerOpen() || !g_inField);
+        // Other places' pages: the maps outside the field (the transporter menu's Teleport page, Dah 2026-12-11, and the main menu's).
+        const bool picker = !g_active && !g_inField;
         if (own != 0u)
         {
             g_passPeople.push_back(own);
@@ -2803,6 +2793,11 @@ void badgeSpot(float &x, float &y, float &radius)
 void setRelief(bool on)
 {
     g_relief.store(on, std::memory_order_relaxed);
+}
+
+bool relief()
+{
+    return g_relief.load(std::memory_order_relaxed);
 }
 
 void gameSaved(int folder)

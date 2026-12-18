@@ -244,6 +244,9 @@ public:
     // 0 none) and the badge's centre and radius in the map picture's texels.
     using MapBadgeQuery = bool (*)(float &floor, float &x, float &y, float &radius);
     void setMapBadgeQuery(MapBadgeQuery query);
+    // Whether the maps are drawn in relief (kFragFlagMapIcon marks their icons then).
+    using MapReliefQuery = bool (*)();
+    void setMapReliefQuery(MapReliefQuery query);
     // The image SdlGpuSides::Image shows; before the window presents (Rogue
     // Galaxy: added).
     void setSideImageLoader(SdlGpuSideImageLoader loader);

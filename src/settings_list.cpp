@@ -144,7 +144,6 @@ constexpr Row kFeel[] = {
     toggle("roaming", "Roaming Battles", "See battles coming: no random encounters."),
 };
 constexpr Row kGameplay[] = {
-    toggle("fast_travel", "Fast Travel", "Map: d-pad picks a transporter here, (X) travels."),
     toggle("instant_text", "Instant Text", "Text appears a page at a time."),
     toggle("skip_ability_scene", "Skip Spell Scenes", "Spell and special move scenes are cut."),
     toggle("skip_opening", "Skip the Opening", "Goes straight to the title screen."),

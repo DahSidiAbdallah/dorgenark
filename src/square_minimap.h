@@ -35,6 +35,7 @@ void setReveal(bool on);
 
 // "3D maps": every map's picture drawn in relief (the renderer's kFragFlagMapRelief).
 void setRelief(bool on);
+bool relief();
 
 // The floor you are on, from the place name's end: n for nF, -n for BnF, 0 not known.
 int currentFloor();

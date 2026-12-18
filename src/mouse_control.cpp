@@ -139,8 +139,16 @@ void gridInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (node != 0u && !playing && g_enabled.load(std::memory_order_relaxed))
     {
         // Walking: a move just made, or one still on its way there.
+        // A step taken is one row nearer; a pointer that stays still and still isn't reached
+        // is let go, so a list never runs on by itself.
         static bool walking = false;
-        walking = walking || moves != g_movesSeen;
+        static int steps = 0;
+        constexpr int kMostSteps = 48;
+        if (moves != g_movesSeen)
+        {
+            walking = true;
+            steps = 0;
+        }
         g_movesSeen = moves;
         const uint16_t tag = static_cast<uint16_t>(readS16(rdram, node));
         const int lastColumn = readS16(rdram, entry + 0xCu), lastRow = readS16(rdram, entry + 0xEu);
@@ -181,7 +189,8 @@ void gridInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             const int atColumn = readS16(rdram, entry + 0x14u), atRow = readS16(rdram, entry + 0x16u);
             uint32_t press = 0u;
             int step = 0;
-            if (tag == 0x1u && rg::menurows::pointerStep(g_pointerY.load(std::memory_order_relaxed), atRow, step))
+            if (tag == 0x1u && rg::menurows::mainMenuInput(list, getRegU32(ctx, 31)) &&
+                rg::menurows::pointerStep(g_pointerY.load(std::memory_order_relaxed), atRow, step))
             {
                 press = step < 0 ? kPadUp : step > 0 ? kPadDown : 0u;
             }
@@ -190,7 +199,7 @@ void gridInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 press = row < atRow ? kPadUp : row > atRow ? kPadDown : column < atColumn ? kPadLeft
                         : column > atColumn ? kPadRight : 0u;
             }
-            if (press != 0u)
+            if (press != 0u && ++steps <= kMostSteps)
             {
                 const uint32_t buttons = readU32(rdram, kPad + kPadButtons) | press;
                 const uint32_t previous = readU32(rdram, kPad + kPadPrevious) & ~press;

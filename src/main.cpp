@@ -38,7 +38,7 @@
 #include "battle_hints.h"
 #include "gun_reload.h"
 #include "landing_marker.h"
-#include "travel_window.h"
+#include "quarry_line.h"
 #include "bounty_hints.h"
 #include "revelation_storage.h"
 #include "alchemax_preview.h"
@@ -68,7 +68,7 @@
 #include "free_camera.h"
 #include "instant_text.h"
 #include "skip_ability_scene.h"
-#include "fast_travel.h"
+#include "full_map.h"
 #include "achievements.h"
 #include "Stubs/SIF.h"
 #include "text_language.h"
@@ -277,7 +277,7 @@ int run(int argc, char **argv)
     rg::battlehints::install(runtime);
     rg::gunreload::install(runtime);
     rg::landingmarker::install(runtime);
-    rg::travelwindow::install(runtime);
+    rg::quarryline::install(runtime);
     rg::bountyhints::install(runtime);
     rg::revelationstorage::install(runtime);
     rg::alchemaxpreview::install(runtime);
@@ -300,7 +300,7 @@ int run(int argc, char **argv)
     rg::shopprices::install(runtime);
     rg::instanttext::install(runtime);
     rg::skipabilityscene::install(runtime);
-    rg::fasttravel::install(runtime);
+    rg::fullmap::install(runtime);
     rg::achievements::setExecutable(elf.string());
     if (!runtime.replaceFunction(0x0011E9C8u, &sifFreeIopHeap) ||
         !runtime.replaceFunction(0x0011EA40u, &sifFreeSysMemory))

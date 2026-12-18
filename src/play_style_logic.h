@@ -48,7 +48,6 @@ constexpr Setting kSettings[] = {
     {kAllies, 1, 0},
     {kGun, 1, 0},
     {kAutosave, 1, 0},
-    {"fast_travel", 1, 0},
     {"save_anywhere", 0, 0},
     {"more_combos", 1, 0},
     {"lock_reticle", 1, 0},

@@ -64,7 +64,6 @@
 #include "bestiary.h"
 #include "logo_data.h"
 #include "menu_art.h"
-#include "fast_travel.h"
 #include "achievements.h"
 #include "text_language.h"
 #include "voice_language.h"
@@ -429,8 +428,6 @@ void applyGameOption(const std::string &key, bool on)
         rg::battlerates::setInsectsNeverEscape(on);
     else if (key == "skip_ability_scene")
         rg::skipabilityscene::setEnabled(on);
-    else if (key == "fast_travel")
-        rg::fasttravel::setEnabled(on);
     else if (key == "achievements")
         rg::achievements::setEnabled(on);
     else if (key.rfind("texture_pack_", 0) == 0)
@@ -1175,12 +1172,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "Checks the game's 130 RetroAchievements as you play and shows a notice when one is earned. Turn it on, "
          "then sign in; nothing is sent but your unlocks.",
          rg::achievements::signedIn(), 0, 0, 0, "", 1, true, false, "achievements"},
-        {"fast_travel", "Fast travel from the map",
-         "Standing on a transporter, open the map: the d-pad goes between the transporters you have found in "
-         "the area you are in, "
-         "on any floor, and the map glides to each; A (Cross) travels there, as the transporter's Teleport does. "
-         "Nothing goes into your save.",
-         true},
         {"skip_ability_scene", "Skip spell animations",
          "The scene of a spell or a special move is skipped as soon as the game lets it be skipped, as if you "
          "pressed its skip button; what the move does is unchanged.",
@@ -1618,6 +1609,8 @@ Setup::Setup(PS2Runtime &runtime)
             rg::squareminimap::badgeSpot(x, y, radius);
             return floor != 0.0f;
         });
+        // The icons drawn into the map picture are marked while the maps are redrawn.
+        sdl->setMapReliefQuery([] { return rg::squareminimap::relief(); });
         // Packs and Sharp letters share the backend's one slot for larger art.
         rg::letters::installRenderer(*sdl);
         rg::texturePack::install(

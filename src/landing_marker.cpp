@@ -25,8 +25,8 @@
 #include "combo_routes.h"
 #include "party_tactics.h"
 #include "transporter_save.h"
-#include "fast_travel.h"
-#include "travel_window.h"
+#include "full_map.h"
+#include "quarry_line.h"
 
 namespace rg::landingmarker
 {
@@ -435,13 +435,12 @@ bool lineShown(const char *line)
 
 void guide(uint8_t *rdram, const View &view, uint32_t mode)
 {
-    // Each mode's own switch; not over the full map: none of the field's buttons act there,
-    // and the picker writes its own.
+    // Each mode's own switch; not over the full map: none of the field's buttons act there.
     const guidelogic::Switches on = guideSwitches();
     const guidelogic::Mode in = guideMode(mode);
     // The map is asked about only when the field's guide would show, as before.
     const bool mapOpen =
-        in == guidelogic::Mode::Field && guidelogic::shown(on, in, false) && rg::fasttravel::list().mapOpen;
+        in == guidelogic::Mode::Field && guidelogic::shown(on, in, false) && rg::fullmap::list().mapOpen;
     if (!guidelogic::shown(on, in, mapOpen))
     {
         return;
@@ -483,43 +482,19 @@ void guide(uint8_t *rdram, const View &view, uint32_t mode)
     }
 }
 
-// Away from the field the minimap's task may not run: the window is let go here.
-void closeTravelWindow(uint8_t *rdram)
-{
-    uint32_t mode = 0u;
-    if (!rg::fasttravel::list().open || !read(rdram, kGameMode, mode) || mode != kModeField)
-    {
-        rg::travelwindow::close(rdram);
-    }
-}
-
-// The fast travel's picker and the quarries' line, while the full map is open: the game's
-// own window, drawn after the map (MinimapDraw), whose dark sheet covers the whole frame. So
-// the map keeps its full height and the window stands on it, as bright as the map.
+// The quarries' line, while the full map is open: drawn after the map (MinimapDraw), whose
+// dark sheet covers the whole frame, so it is as bright as the map.
 constexpr uint32_t kMinimapDraw = 0x001FFBC0u;
 PS2Runtime::RecompiledFunction g_minimapDraw = nullptr;
 
-void travelWindow(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
-{
-    uint32_t mode = 0u;
-    const rg::fasttravel::List list = rg::fasttravel::list();
-    if (list.open && read(rdram, kGameMode, mode) && mode == kModeField)
-    {
-        rg::travelwindow::draw(rdram, ctx, runtime, list);
-    }
-    else
-    {
-        rg::travelwindow::close(rdram);
-    }
-    if (list.mapOpen && read(rdram, kGameMode, mode) && mode == kModeField)
-    {
-        rg::travelwindow::drawBounties(rdram, ctx, runtime, list.bounties, list.open);
-    }
-}
-
 void afterMinimap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t)
 {
-    travelWindow(rdram, ctx, runtime);
+    uint32_t mode = 0u;
+    const rg::fullmap::List list = rg::fullmap::list();
+    if (list.mapOpen && read(rdram, kGameMode, mode) && mode == kModeField)
+    {
+        rg::quarryline::draw(rdram, ctx, runtime, list.bounties);
+    }
 }
 
 void minimapDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -541,7 +516,6 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (!wanted || !readView(rdram, view))
         {
             g_drawStatus(rdram, ctx, runtime);
-            closeTravelWindow(rdram);
             return;
         }
         g_returnTo = getRegU32(ctx, 31);
@@ -672,7 +646,6 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         std::memcpy(&ctx->r[4], g_arguments, sizeof(g_arguments));
         setRegister(ctx, 31, g_returnTo);
         g_drawStatus(rdram, ctx, runtime);
-        closeTravelWindow(rdram);
         return;
     }
 }

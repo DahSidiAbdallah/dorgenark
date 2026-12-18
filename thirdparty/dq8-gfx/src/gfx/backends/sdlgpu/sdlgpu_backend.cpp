@@ -1416,6 +1416,7 @@ struct SdlGpuBackend::Impl {
     // (the one on screen and the one being drawn).
     SdlGpuBackend::Squeeze2DQuery squeeze2DQuery = nullptr;
     SdlGpuBackend::MapBadgeQuery mapBadgeQuery = nullptr;
+    SdlGpuBackend::MapReliefQuery mapReliefQuery = nullptr;
     // The corner map's lower right corner on the frame: this frame's so far, and last's.
     uint64_t mapPanelFrame = 0u;
     float mapPanelNow[2] = {-1e9f, -1e9f};
@@ -3553,6 +3554,10 @@ struct SdlGpuBackend::Impl {
                 if (!state.prim.fst && (anisoBlended || !draw.pipeline.blendEnabled) &&
                     (anisoMode == 1 || (anisoMode == 2 && (stats.presents & 1u) == 0u)))
                     control |= anisoTaps();
+                // An icon drawn into the minimap's picture, from the port's larger art.
+                if (largerTexture && !frameTarget(*color) && state.context.tex0.psm == GS_PSM_T4 &&
+                    state.context.tex0.tw == 6u && state.context.tex0.th == 6u && mapReliefQuery && mapReliefQuery())
+                    control |= kFragFlagMapIcon;
                 // The map picture's draw to the screen, marked by the game side with a
                 // vertex colour of g == r - 1, b == r - 3 or r - 4 (square_minimap.cpp):
                 // drawn in relief.
@@ -6473,6 +6478,10 @@ void SdlGpuBackend::setGameWidescreenQuery(GameWidescreenQuery query) {
 
 void SdlGpuBackend::setSqueeze2DQuery(Squeeze2DQuery query) {
     m_impl->squeeze2DQuery = query;
+}
+
+void SdlGpuBackend::setMapReliefQuery(MapReliefQuery query) {
+    m_impl->mapReliefQuery = query;
 }
 
 void SdlGpuBackend::setMapBadgeQuery(MapBadgeQuery query) {

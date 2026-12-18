@@ -142,6 +142,12 @@ inline constexpr uint32_t kFragFlagMapPanel = 1u << 12u;
 // The texture function's colors cut to whole steps, as the GS's are (a target
 // drawn over itself, the game's glow; Rogue Galaxy: added).
 inline constexpr uint32_t kFragFlagWholeSteps = 1u << 13u;
+// A map icon drawn into the minimap's picture (the port's icon sheet, larger art), the
+// picture drawn in relief: its stored alpha is set to 255, which the map's own art never
+// has (0x80 floors, walls up to 0x82, the other floors' lines drawn over each other up to
+// about 249: measured 2026-12-17), so the relief tells icons from map by it and not by
+// colour; the transporter ring is the very cyan of some maps' walls (Rogue Galaxy: added).
+inline constexpr uint32_t kFragFlagMapIcon = 1u << 14u;
 inline constexpr uint32_t kFragTargetScaleShift = 24u;
 
 struct GsPipelineKey {

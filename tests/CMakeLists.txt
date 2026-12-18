@@ -26,7 +26,6 @@ add_executable(rg_tests
     test_ally_sense.cpp
     test_attack_momentum.cpp
     test_combo_routes.cpp
-    test_fast_travel.cpp
     test_keep_items.cpp
     test_lip_sync.cpp
     test_menu_equip.cpp

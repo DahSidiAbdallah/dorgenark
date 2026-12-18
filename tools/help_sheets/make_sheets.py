@@ -66,16 +66,13 @@ SHEETS = [
          'It goes to the nearest enemy, and a far|nearer one takes over without a press.',
          ('hb0081', (265, 105, 437, 262))),  # The Lock-On Function (2): switching targets
     ]),
-    ('Saving and Fast Travel', [
+    ('Saving Anywhere', [
         ('Hold {R1} and press {START} to open|the transporter menu anywhere!',
          'Turn on Save Anywhere in Settings first.|Save or use the Item Storage on the spot.',
          ('hb0002', (110, 150, 240, 276))),  # Transporter Functions (3): on a transporter
         ('Choose Teleport there to travel|to any transporter you have found!',
          'A save made away from a transporter|loads at the transporter of its area.',
          ('hb0001', (111, 268, 266, 365))),  # Transporter Functions (2): the warp
-        ('On a transporter, open the map and|press {LR} to pick another one!',
-         'The map glides to it, on any floor of|the area; press {X} to travel there.',
-         ('hb0170', (72, 97, 440, 272))),  # The Map Display
     ]),
     ('Sprinting and Walking', [
         ('Hold {R2} to sprint while exploring!',
