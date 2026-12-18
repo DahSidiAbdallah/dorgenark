@@ -9,7 +9,7 @@ layout(set = 2, binding = 1) uniform sampler2D occlusion;
 layout(set = 2, binding = 2) uniform sampler2D depth;
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
-    vec4 centre;     // w: sharpening + 10 * highlights + 100 * scale
+    vec4 centre;     // w: sharpening + 100 * scale
     vec4 sizes;      // x: occlusion pixels to a frame pixel; y: 2 smoothing, 1 the copy as it is, 0 the occlusion alone multiplied; z: occlusion, w: the occlusion alone (0 or 1)
     vec4 bounds;     // in the frame's pixels
 } params;
@@ -77,31 +77,16 @@ vec3 sharpened(vec2 p, vec3 c, float amount, float step) {
     return clamp(c + k * (c - 0.25 * (n + s + e + w)), low, high);
 }
 
-// Highlights: the brightest spots (the sun on metal, water and glass, lamps) given a
-// small soft glow, from the bright part of eight points about the pixel.
-vec3 glowAbout(vec2 p, float radius) {
-    vec3 sum = vec3(0.0);
-    for (int i = 0; i < 8; ++i) {
-        float angle = float(i) * 0.785398 + 0.39;
-        vec2 o = vec2(cos(angle), sin(angle)) * radius * (i % 2 == 0 ? 1.0 : 2.0);
-        vec3 c = at(p + o);
-        sum += c * max(luma(c) - 0.78, 0.0) * (i % 2 == 0 ? 1.0 : 0.5);
-    }
-    return sum * 0.45;
-}
-
 void main() {
     vec2 p = gl_FragCoord.xy;
     vec3 color = vec3(1.0);
     if (params.sizes.w < 0.5 && params.sizes.y > 0.5) {
         color = params.sizes.y > 1.5 ? smoothed(p) : at(p);
         float extras = params.centre.w;
-        float scale = floor(extras / 100.0), glow = floor(mod(extras, 100.0) / 10.0), sharpen = mod(extras, 10.0);
+        float scale = floor(extras / 100.0), sharpen = mod(extras, 10.0);
         float step = max(1.0, floor(scale * 0.5));
         if (sharpen > 0.5)
             color = sharpened(p, color, sharpen > 1.5 ? 0.8 : 0.45, step);
-        if (glow > 0.5)
-            color += glowAbout(p, 3.0 * max(scale, 1.0));
     }
     outColor = vec4(params.sizes.z > 0.5 ? color * open(p) : color, 1.0);
 }

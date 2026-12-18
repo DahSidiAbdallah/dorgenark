@@ -1416,7 +1416,6 @@ struct SdlGpuBackend::Impl {
     // (the one on screen and the one being drawn).
     SdlGpuBackend::Squeeze2DQuery squeeze2DQuery = nullptr;
     SdlGpuBackend::MapBadgeQuery mapBadgeQuery = nullptr;
-    SdlGpuBackend::MapReliefQuery mapReliefQuery = nullptr;
     // The corner map's lower right corner on the frame: this frame's so far, and last's.
     uint64_t mapPanelFrame = 0u;
     float mapPanelNow[2] = {-1e9f, -1e9f};
@@ -1485,7 +1484,8 @@ struct SdlGpuBackend::Impl {
     // The player's quality options, for the GS thread (Rogue Galaxy: added).
     std::atomic<int> ambientOcclusion{1}, textureFiltering{2}, effectsLevel{1};
     std::atomic<bool> smoothEdges{true};
-    std::atomic<int> sharpening{1}, highlights{0};
+    std::atomic<int> sharpening{1};
+    SdlGpuBackend::MapReliefQuery mapReliefQuery = nullptr;
     int effectsShown = 1;
     std::vector<uint32_t> effectBases;
     ScratchTexture sceneScratch[2];
@@ -1510,10 +1510,9 @@ struct SdlGpuBackend::Impl {
     void finishScene(const GSDrawState &state) {
         const int occlusion = device.depthReadable() ? ambientOcclusion.load(std::memory_order_relaxed) : 0;
         const bool smooth = smoothEdges.load(std::memory_order_relaxed) && device.depthReadable();
-        // Sharpening and highlights redraw the scene from its copy, as smoothing does.
+        // Sharpening redraws the scene from its copy, as smoothing does.
         const int sharpen = device.depthReadable() ? sharpening.load(std::memory_order_relaxed) : 0;
-        const int glow = device.depthReadable() ? highlights.load(std::memory_order_relaxed) : 0;
-        const bool redraw = smooth || sharpen > 0 || glow > 0;
+        const bool redraw = smooth || sharpen > 0;
         if (sceneFailed || (occlusion <= 0 && !redraw))
             return;
         const SdlGpuSceneView view = sceneView();
@@ -1581,8 +1580,8 @@ struct SdlGpuBackend::Impl {
             if (!copy)
                 return;
         }
-        // centre.w: the sharpening, the highlights times 10 and the scale times 100.
-        const float extras = float(sharpen) + 10.0f * float(glow) + 100.0f * float(scale);
+        // centre.w: the sharpening and the scale times 100.
+        const float extras = float(sharpen) + 100.0f * float(scale);
         const float uniforms[16] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
                                     float(openScale) / float(scale), smooth ? 2.0f : redraw ? 1.0f : 0.0f, shade ? 1.0f : 0.0f, shadeAlone ? 1.0f : 0.0f,
                                     float(area.x0 * scale), float(area.y0 * scale), float(area.x1 * scale),
@@ -3561,10 +3560,14 @@ struct SdlGpuBackend::Impl {
                 if (!state.prim.fst && (anisoBlended || !draw.pipeline.blendEnabled) &&
                     (anisoMode == 1 || (anisoMode == 2 && (stats.presents & 1u) == 0u)))
                     control |= anisoTaps();
-                // An icon drawn into the minimap's picture, from the port's larger art.
+                // An icon drawn into the minimap's picture, from the port's larger art:
+                // marked by its stored alpha (kFragFlagMapIcon). The game draws each icon
+                // twice, its alpha alone and its colour alone: both store the mark.
                 if (largerTexture && !frameTarget(*color) && state.context.tex0.psm == GS_PSM_T4 &&
-                    state.context.tex0.tw == 6u && state.context.tex0.th == 6u && mapReliefQuery && mapReliefQuery())
+                    state.context.tex0.tw == 6u && state.context.tex0.th == 6u && mapReliefQuery && mapReliefQuery()) {
                     control |= kFragFlagMapIcon;
+                    draw.pipeline.colorWriteMask |= SDL_GPU_COLORCOMPONENT_A;
+                }
                 // The map picture's draw to the screen, marked by the game side with a
                 // vertex colour of g == r - 1, b == r - 3 or r - 4 (square_minimap.cpp):
                 // drawn in relief.
@@ -6487,10 +6490,6 @@ void SdlGpuBackend::setSqueeze2DQuery(Squeeze2DQuery query) {
     m_impl->squeeze2DQuery = query;
 }
 
-void SdlGpuBackend::setMapReliefQuery(MapReliefQuery query) {
-    m_impl->mapReliefQuery = query;
-}
-
 void SdlGpuBackend::setMapBadgeQuery(MapBadgeQuery query) {
     m_impl->mapBadgeQuery = query;
 }
@@ -6521,6 +6520,10 @@ void SdlGpuBackend::setOverlay(SdlGpuOverlay *overlay) {
     m_impl->overlayCaptured = false;
 }
 
+void SdlGpuBackend::setMapReliefQuery(MapReliefQuery query) {
+    m_impl->mapReliefQuery = query;
+}
+
 void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->displayOptions = options;
     // FSR 1 (Rogue Galaxy: added): a failed pass is tried again with new
@@ -6531,7 +6534,6 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->ambientOcclusion.store(options.ambientOcclusion, std::memory_order_relaxed);
     m_impl->smoothEdges.store(options.smoothEdges, std::memory_order_relaxed);
     m_impl->sharpening.store(options.sharpening, std::memory_order_relaxed);
-    m_impl->highlights.store(options.highlights, std::memory_order_relaxed);
     m_impl->textureFiltering.store(options.textureFiltering, std::memory_order_relaxed);
     m_impl->effectsLevel.store(options.effects, std::memory_order_relaxed);
 }

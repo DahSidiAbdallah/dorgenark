@@ -51,14 +51,13 @@ differently in the project this one is built on.
 
 | Option | |
 |---|---|
-| Quality | Low, Medium (how a new install starts), High or Ultra: sets the next seven rows. Custom shows when they match none of them. Draw Distance and the rows after it stay as you set them. |
+| Quality | Low, Medium (how a new install starts), High or Ultra: sets the next six rows. Custom shows when they match none of them. Draw Distance and the rows after it stay as you set them. |
 | Resolution | 1x to 8x the PS2's. Low and Medium use 2x, High 4x, Ultra 6x. At 1x small text is hard to read. |
 | Occlusion | Ambient occlusion: soft shade in corners and where things meet the ground. Off, On or High. Classic turns it off. |
 | Smooth Edges | Softens jagged outlines in the 3D picture; text and menus stay sharp. |
 | Texture Filter | Off to 16x: keeps floors and walls sharp when seen at a slant. |
 | Effects | How finely glows and spell effects are drawn: Low, Medium or High. |
 | Sharpening | Crisper textures and edges in the 3D picture: Off, Low or High. Medium and High use Low, Ultra High. Classic turns it off. |
-| Highlights | A soft glow about the brightest spots, like the sun on metal, water and glass. On in High and Ultra. |
 | Draw Distance | How far away things are drawn, from the next map loaded. |
 | Distance Blur | The game's own blur of what is far away. |
 | Color Boost | Brighter, richer colors. |

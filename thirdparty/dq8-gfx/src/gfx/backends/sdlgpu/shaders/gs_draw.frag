@@ -67,6 +67,8 @@ const uint FLAG_LINEAR = 1u << 5u;
 const uint FLAG_NATIVE_GRID = 1u << 6u;
 // A blend factor past one, split in two draws (kFragFlagUpToOne/PastOne).
 const uint FLAG_UP_TO_ONE = 1u << 7u;
+// An icon drawn into the minimap's picture (sdlgpu_device.h): stores alpha 255.
+const uint FLAG_MAP_ICON = 1u << 14u;
 const uint FLAG_PAST_ONE = 1u << 8u;
 // The modulated alpha rounded as before, for comparisons (DQ8_GFX_ROUNDED_ALPHA).
 const uint FLAG_ROUNDED_ALPHA = 1u << 9u;
@@ -74,7 +76,6 @@ const uint FLAG_ANISO = 1u << 10u;
 const uint FLAG_MAP_RELIEF = 1u << 11u;
 const uint FLAG_MAP_PANEL = 1u << 12u;
 const uint FLAG_WHOLE_STEPS = 1u << 13u;
-const uint FLAG_MAP_ICON = 1u << 14u;
 
 const uint WRAP_REPEAT = 0u;
 const uint WRAP_CLAMP = 1u;
@@ -486,11 +487,17 @@ bool mapStairs(vec4 c) {
     return c.r > 0.5 && c.g < 0.12 && c.b > 0.5 && c.a > 0.02;
 }
 
-// Told by the mark the icon's draw left in its alpha (FLAG_MAP_ICON), not by colour: the
-// transporter ring is the cyan of some maps' walls, and by colour those walls (Vedan,
-// Juraika) were taken for icons, drawn in raw cyan without their outline (2026-12-17).
+// Only texels an icon's draw marked (FLAG_MAP_ICON: alpha 255, which the map's own art
+// never has, 249 at most): the transporter ring is the very cyan of some maps' walls
+// (Vedan, Juraika), and by colour alone those walls were taken for icons, drawn in raw
+// cyan without their outline (2026-12-17). Of the marked texels, the colours below, as
+// always, so the icons look as they did.
 bool mapIcon(vec4 c) {
-    return c.a > 249.5 / 255.0 && !mapStairs(c);
+    // A shore's wall is a cyan with a little red: a wall all the same. Darker, a blue
+    // orb's outline (the corner's panel has 0.078 of red).
+    return c.a > 249.5 / 255.0 && (c.r > 0.15 || (c.r > 0.088 && c.b < 0.7)) &&
+           !(c.r < 0.28 && c.g > 0.75 && c.b > 0.7) && !(c.r > 0.4 && c.g < 0.12 && c.b < 0.12) &&
+           !mapLavender(c) && !mapStairs(c);
 }
 
 // The map art's own red: the small squares it marks doors with.
@@ -784,11 +791,11 @@ vec4 mapRelief(vec2 t, bool panel) {
             any = true;
             // Under an icon the map is not known: left out, or an icon reaching past a
             // room's wall got a piece of room and its outline about it.
-            const bool isStairs = mapStairs(r);
-            if (r.a > 249.5 / 255.0 && !isStairs) {
+            if (mapIcon(r)) {
                 anyIcon = true;
                 continue;
             }
+            const bool isStairs = mapStairs(r);
             total += w;
             // mapFloor, mapWall, mapLavender, mapMarker and mapOther, each told once.
             const bool isLavender = mapLavender(r);
@@ -807,12 +814,13 @@ vec4 mapRelief(vec2 t, bool panel) {
             wallNear += isWall ? k2.x * k2.y : 0.0;
         }
     }
-    if (!panel && !any)
+    if (!panel && !any && !anyIcon)
         return vec4(0.0);
+    // The icons, read about the pixel as they always were; only near one (the taps reach
+    // two texels about it, the icons' reads one).
+    const vec4 icons = anyIcon ? mapIconsAt(t) : vec4(0.0);
     const float grain = mapGrain(t);
     const vec4 exact = mapTexel(floor(t) + 0.5);
-    // Icons reach no further than a texel past one about the pixel.
-    const vec4 icons = anyIcon ? mapIconsAt(t) : vec4(0.0);
     if (total < 1.0e-3)
         return vec4(icons.rgb, icons.a * MAP_OPAQUE);
     room /= total;
@@ -909,6 +917,9 @@ void main() {
     // whenever the alpha channel is written and must stay exact instead.
 #if defined(DQ8_FRAMEBUFFER_FETCH) || defined(DQ8_DESTINATION_COPY)
     outColor = blendPixel(color);
+    // A map icon's alpha pass (tested against the picture's alpha, so drawn here).
+    if ((params.control.x & FLAG_MAP_ICON) != 0u && color.a > 0.0)
+        outColor.a = 1.0;
 #else
     const float factor = color.a * params.misc.x;
     if ((params.control.x & FLAG_UP_TO_ONE) != 0u && factor > 1.0)
@@ -937,9 +948,11 @@ void main() {
     // then copies only the layer's pixels whose alpha is set. Only an exact
     // alpha is the stored one: a scaled one is a blend factor, and that
     // draw's alpha replay stores it.
-    // A map icon drawn into the minimap's picture: marked by its stored alpha (sdlgpu_device.h).
-    if ((params.control.x & FLAG_MAP_ICON) != 0u && outColor.a > 0.0)
+    // A map icon drawn into the minimap's picture: marked by its stored alpha.
+    if ((params.control.x & FLAG_MAP_ICON) != 0u && color.a > 0.0) {
         outColor.a = 1.0;
+        return;
+    }
     if ((params.blend.w & 8u) != 0u && (params.blend.w >> 8u) != 1u && exactAlpha)
         outColor.a = float(uint(round(outColor.a * 255.0)) | 128u) / 255.0;
 #endif
