@@ -19,7 +19,10 @@
 #include "debug/hw_watch.h"
 #include "debug/input_script.h"
 #include "debug/pos_trace.h"
+#include "debug/burning_strike.h"
+#include "debug/challenge.h"
 #include "debug/encounter.h"
+#include "debug/force_return.h"
 #include "debug/jump_trace.h"
 #include "debug/sampler.h"
 #include "debug/selftest.h"
@@ -62,6 +65,7 @@
 #include "roaming.h"
 #include "button_glyphs.h"
 #include "camera_view.h"
+#include "mouse_camera.h"
 #include "dc_balance.h"
 #include "dev_tools.h"
 #include "draw_distance.h"
@@ -72,6 +76,7 @@
 #include "achievements.h"
 #include "Stubs/SIF.h"
 #include "text_language.h"
+#include "typeface_letters.h"
 #include "voice_language.h"
 #include "sharp_letters.h"
 #include "map_chests.h"
@@ -91,6 +96,8 @@
 #include "settings_pages.h"
 #include "shop_prices.h"
 #include "step_fixes.h"
+#include "native_capture.h"
+#include "native_effects.h"
 #include "vif1_thread.h"
 #include "vu0_flags.h"
 #include "vu0_native.h"
@@ -269,6 +276,7 @@ int run(int argc, char **argv)
     rg::devtools::install(runtime);
     rg::mousecontrol::install(runtime);
     rg::cameraview::install(runtime);
+    rg::mousecamera::install();
     rg::drawdistance::install(runtime);
     rg::battlerates::install(runtime);
     rg::keepitems::install(runtime);
@@ -312,6 +320,9 @@ int run(int argc, char **argv)
     rg::letters::install(runtime);
     rg::dcbalance::install(runtime);
     rg::textlanguage::install(runtime);
+    // After the text language: its hook on the pack lookup renames the font
+    // pages first.
+    rg::typeface::install(runtime);
     rg::mapchests::install(runtime);
     rg::freecamera::install(runtime);
     rg::settingspages::install(runtime);
@@ -321,11 +332,22 @@ int run(int argc, char **argv)
     // itself up, so the whole run sees one answer.
     if (rg::nativerenderer::enabled())
         std::fprintf(stderr, "[rg] native renderer on\n");
+    // The native pipeline's game hooks, with it on.
+    rg::nativecapture::install(runtime);
+    rg::nativefx::install(runtime);
+    // A hook in place of CharaGaugeReset: below RG_FORCE_RETURN and RG_TRACE,
+    // which then still see that function's calls.
+    rg::debug::installForcedBurningStrike(runtime);
+    // After the game's hooks, so a forced function another one replaced runs
+    // through it, and before RG_TRACE, so a traced call that returns at once
+    // shows the forced answer (an unwound one gets it later, at its resume).
+    rg::debug::installForceReturn(runtime);
     rg::debug::installCallTrace(runtime);
     rg::debug::installHardwareWatch(runtime);
     rg::debug::installPosTrace(runtime);
     rg::debug::installJumpTrace(runtime);
     rg::debug::installForcedEncounter(runtime);
+    rg::debug::installForcedChallenge(runtime);
     rg::debug::startInputScript();
     rg::debug::startSampler();
     rg::debug::startStallWatch(runtime);

@@ -10,6 +10,10 @@
 #if defined(RG_HAS_SDLGPU)
 #include "gfx/gs/gs_vram.h"
 #endif
+#include "native_producer.h"
+#if defined(RG_HAS_SDLGPU)
+#include "native_wholes.h"
+#endif
 #include "runtime/gs/ps2_gs_memory.h"
 
 namespace rg::debug
@@ -169,10 +173,10 @@ bool vramRunWriters()
         {
             uint32_t value = 0u;
             std::memcpy(&value, ours.data() + size_t(i) * bytes, bytes);
-            const uint32_t want = mode == 0   ? GSMem::ReadP8(actual.data(), base, bw, x + i, y)
+            const uint32_t expected = mode == 0   ? GSMem::ReadP8(actual.data(), base, bw, x + i, y)
                                       : mode == 1 ? GSMem::ReadCT32(actual.data(), base, bw, x + i, y)
                                                   : GSMem::ReadZ32(actual.data(), base, bw, x + i, y);
-            same = value == want;
+            same = value == expected;
         }
         if (!same)
         {
@@ -200,8 +204,13 @@ bool runSelfTestIfRequested(int &status)
     if (std::string(which) == "gs" || std::string(which) == "all")
     {
         ok = vramRunWriters() && ok;
+        ok = rg::nativewholes::selfTest() && ok;
     }
 #endif
+    if (std::string(which) == "texreuse" || std::string(which) == "all")
+    {
+        ok = rg::nativeproducer::selfTestTextureReuse() && ok;
+    }
     status = ok ? 0 : 1;
     return true;
 }

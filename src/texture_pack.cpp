@@ -106,6 +106,7 @@ struct Pack
     // whose palette the PAL pack's pictures were not made with.
     std::unordered_map<uint64_t, std::vector<Entry>> byShape;
     size_t regions = 0u;
+    size_t wholes = 0u; // of the regions, a PCSX2 pack's whole textures
 };
 
 // What the enabled packs make together: a later pack over an earlier one, its
@@ -144,8 +145,8 @@ bool g_scanned = false;
 std::mutex g_mutex;
 std::condition_variable g_wake;
 std::shared_ptr<const Merged> g_merged = std::make_shared<Merged>();
-std::atomic<bool> g_anyPicture{false};
-uint64_t g_generation = 0u;
+std::atomic<bool> g_anyPicture{false}, g_anyWhole{false};
+std::atomic<uint64_t> g_generation{0u}; // rebuild()'s count
 std::deque<Pending> g_queue;
 std::unordered_set<uint64_t> g_asked;
 std::unordered_map<uint64_t, Image> g_ready;
@@ -425,22 +426,25 @@ bool loadPack(const Source &source, const std::string &id, Pack &pack)
             }
             pack.exact[key] = std::move(made);
             ++pack.regions;
+            ++pack.wholes;
         }
     }
     if (const auto *aliases = index.find("aliases"); aliases && aliases->type == rg::json::Value::Type::Object)
     {
-        for (const auto &alias : aliases->members)
+        for (size_t i = 0; i < aliases->names.size(); ++i)
         {
+            const std::string &aliasName = aliases->names[i];
+            const rg::json::Value &aliasValue = aliases->values[i];
             // A file inside the pack only: no "..", no drive or root.
-            const std::filesystem::path relative(alias.second.string);
-            if (alias.second.type != rg::json::Value::Type::String || relative.is_absolute() ||
-                relative.has_root_name() || alias.second.string.find("..") != std::string::npos ||
-                !isPicture(alias.second.string) || !source.has(alias.second.string))
+            const std::filesystem::path relative(aliasValue.string);
+            if (aliasValue.type != rg::json::Value::Type::String || relative.is_absolute() ||
+                relative.has_root_name() || aliasValue.string.find("..") != std::string::npos ||
+                !isPicture(aliasValue.string) || !source.has(aliasValue.string))
             {
-                std::fprintf(stderr, "[rg] texture pack %s: alias %s left out\n", id.c_str(), alias.first.c_str());
+                std::fprintf(stderr, "[rg] texture pack %s: alias %s left out\n", id.c_str(), aliasName.c_str());
                 continue;
             }
-            add(alias.first, alias.second.string);
+            add(aliasName, aliasValue.string);
         }
     }
     if (const auto *ignore = index.find("ignore"); ignore && ignore->type == rg::json::Value::Type::Array)
@@ -692,12 +696,14 @@ void scan()
 void rebuild()
 {
     auto merged = std::make_shared<Merged>();
+    bool whole = false;
     for (const Pack &pack : g_packs)
     {
         if (!pack.enabled)
         {
             continue;
         }
+        whole = whole || pack.wholes != 0u;
         for (const auto &item : pack.exact)
         {
             merged->exact[item.first] = item.second;
@@ -728,6 +734,7 @@ void rebuild()
         }
     }
     g_anyPicture.store(!merged->exact.empty() || !merged->wildcard.empty(), std::memory_order_relaxed);
+    g_anyWhole.store(whole, std::memory_order_relaxed);
     g_merged = std::move(merged);
     ++g_generation;
     g_queue.clear();
@@ -1098,17 +1105,33 @@ void collect(const dq8::gfx::RegionRequest &request)
     g_dumpWake.notify_one();
 }
 
+// The makers asked before the packs, in order (addFirstSource): added before
+// the game runs, read on the renderer's thread.
+struct FirstSource
+{
+    dq8::gfx::RegionLookup lookup;
+    dq8::gfx::RegionPalettes palettes;
+    // A pack's picture of the region goes before this maker's.
+    bool yields = false;
+};
+std::vector<FirstSource> g_firstSources;
+std::atomic<uint64_t> g_refreshes{1u}; // refresh()'s count
+
 // Whether the backend should hash the regions drawn with a palette at all.
 bool wanted(uint64_t clut)
 {
-    for (const Sheet &sheet : g_sheets)
+    if (!g_dumpDirectory.empty() || g_anyPicture.load(std::memory_order_relaxed))
     {
-        if (sheet.clut == clut)
+        return true;
+    }
+    for (const FirstSource &source : g_firstSources)
+    {
+        if (source.palettes && source.palettes(clut))
         {
             return true;
         }
     }
-    return !g_dumpDirectory.empty() || g_anyPicture.load(std::memory_order_relaxed);
+    return false;
 }
 
 int lookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height, std::vector<uint8_t> &rgba)
@@ -1183,6 +1206,22 @@ int lookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &he
     {
         collect(request);
     }
+    for (const FirstSource &source : g_firstSources)
+    {
+        if (source.yields && !request.border && !request.shadow && source.palettes && source.palettes(request.clut))
+        {
+            const uint64_t key = regionKey(request.texels, request.clut, request.width, request.height);
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (findEntry(*g_merged, request, key))
+            {
+                continue;
+            }
+        }
+        if (const int first = source.lookup(request, width, height, rgba); first != dq8::gfx::kRegionNone)
+        {
+            return first;
+        }
+    }
     if (request.border || request.shadow)
     {
         return dq8::gfx::kRegionNone;
@@ -1223,8 +1262,40 @@ int lookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &he
 
 } // namespace
 
+bool installed()
+{
+    return g_backend != nullptr;
+}
+
+bool wantsPalette(uint64_t clut)
+{
+    return wanted(clut);
+}
+
+bool anyWhole()
+{
+    return g_anyWhole.load(std::memory_order_relaxed);
+}
+
+uint64_t packsGeneration()
+{
+    return g_generation.load(std::memory_order_acquire);
+}
+
+int lookupRegion(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
+                 std::vector<uint8_t> &rgba)
+{
+    return lookup(request, width, height, rgba);
+}
+
+uint64_t generation()
+{
+    return g_refreshes.load(std::memory_order_relaxed);
+}
+
 void refresh()
 {
+    g_refreshes.fetch_add(1u, std::memory_order_relaxed);
     if (g_backend)
     {
         g_backend->invalidateRegionReplacements();
@@ -1238,7 +1309,7 @@ std::vector<PackInfo> packs()
     std::vector<PackInfo> list;
     for (const Pack &pack : g_packs)
     {
-        list.push_back({pack.key, pack.name, pack.regions, pack.enabled});
+        list.push_back({pack.key, pack.name, pack.regions, pack.enabled, pack.wholes});
     }
     return list;
 }
@@ -1312,6 +1383,13 @@ void install(dq8::gfx::SdlGpuBackend &backend, dq8::gfx::RegionLookup next, dq8:
             return wanted(clut) || (nextPalettes && nextPalettes(clut));
         });
     backend.setRegionReplacementsEnabled(true);
+}
+
+void addFirstSource(dq8::gfx::RegionLookup lookup, dq8::gfx::RegionPalettes palettes, bool ahead, bool yields)
+{
+    g_firstSources.insert(ahead ? g_firstSources.begin() : g_firstSources.end(),
+                          FirstSource{std::move(lookup), std::move(palettes), yields});
+    refresh();
 }
 
 } // namespace rg::texturePack

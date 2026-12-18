@@ -1,5 +1,7 @@
 #include "flip_pacing.h"
 
+#include "native_effects.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -12,9 +14,16 @@
 #include "ps2_host_present.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
+#include "runtime/ee_scheduler.h"
 #include "runtime/gs/gs_backend.h"
 #include "scene_timing.h"
 #include "watchdog.h"
+
+#if defined(RG_HAS_SDLGPU)
+#include "gfx/backends/sdlgpu/sdlgpu_backend.h"
+#include "gfx/native/native_pipeline.h"
+#include "native_producer.h"
+#endif
 
 namespace rg::graphics
 {
@@ -43,6 +52,7 @@ public:
     // The game's thread, after each flip.
     void onGuestFlip()
     {
+        const Clock::time_point flipped = Clock::now();
         GSPresentationRequest request;
         {
             std::lock_guard lock(m_mutex);
@@ -55,12 +65,7 @@ public:
         // Queued behind the flip's copy: it shows exactly that frame.
         GSPresentationTicket ticket = m_inner->PreparePresentation(request);
         std::lock_guard lock(m_mutex);
-        // From upstream (9c2a44f, b477676, 6e44109): up to two flips are held and
-        // the presenter takes the newest one already done, else the oldest.
-        // Taking only the newest locked the display to half rate once the GS
-        // worker ran a frame behind (the presenter waited two frames for a flip
-        // just queued, and the one between was replaced unseen).
-        m_flips.push_back(std::move(ticket));
+        m_flips.push_back({std::move(ticket), flipped});
         prune();
         m_lastFlip = Clock::now();
         m_hasPending.store(!m_flips.empty(), std::memory_order_release);
@@ -79,10 +84,6 @@ public:
             m_hasPending.store(false, std::memory_order_release);
         }
         m_inner->Reset();
-    }
-    bool IsPresentationReady(const GSPresentationTicket &ticket) const override
-    {
-        return m_inner->IsPresentationReady(ticket);
     }
     void SubmitNativeMesh(const GSNativeMesh &mesh, const GSDrawState &state) override
     {
@@ -140,24 +141,39 @@ public:
     bool SupportsPreparedPresentation() const override { return m_inner->SupportsPreparedPresentation(); }
     bool QueuesPreparedPresentation() const override { return m_inner->QueuesPreparedPresentation(); }
 
-    // The presenter thread, at each new guest vblank.
+    // The presenter thread, at each new guest vblank, and between them for a
+    // flip that landed after the tick's look (showLateFlip).
     GSPresentationTicket PreparePresentation(const GSPresentationRequest &request) override
     {
         {
             std::lock_guard lock(m_mutex);
             m_lastRequest = request;
             m_haveRequest = true;
-            if (Clock::now() - m_lastFlip < kFlipTimeout)
+            const Clock::time_point now = Clock::now();
+            if (now - m_lastFlip < kFlipTimeout)
             {
                 GSPresentationTicket ticket;
+                Clock::time_point flipped{};
                 if (!m_flips.empty())
                 {
+                    // The newest flip already done, so a steady 60 shows
+                    // each flip at the next vblank; when none is, the oldest,
+                    // nearest to done (waiting on the newest locked the
+                    // display to half rate once the worker ran a frame
+                    // behind). The older ones are passed over.
                     const size_t take = newestReady().value_or(0u);
-                    ticket = std::move(m_flips[take]);
+                    ticket = std::move(m_flips[take].ticket);
+                    flipped = m_flips[take].flipped;
                     m_flips.erase(m_flips.begin(), m_flips.begin() + static_cast<std::ptrdiff_t>(take) + 1);
                 }
                 m_hasPending.store(!m_flips.empty(), std::memory_order_release);
                 t_nothingToPresent = !ticket;
+#if defined(RG_HAS_SDLGPU)
+                if (ticket)
+                {
+                    dq8::gfx::notePresentationFlip(flipped, now);
+                }
+#endif
                 return ticket;
             }
             m_flips.clear();
@@ -180,14 +196,21 @@ public:
     }
 
 private:
+    struct HeldFlip
+    {
+        GSPresentationTicket ticket;
+        // When the flip returned: the present log's note.
+        Clock::time_point flipped{};
+    };
+
     std::unique_ptr<GSRasterBackend> m_inner;
     std::mutex m_mutex;
     GSPresentationRequest m_lastRequest{};
     bool m_haveRequest = false;
-    // The flips not presented yet, oldest first, at most kHeldFlips: each holds
-    // one of the backend's three presentation slots once prepared, and the
-    // presenter holds a third.
-    std::deque<GSPresentationTicket> m_flips;
+    // The flips not presented yet, oldest first, at most kHeldFlips: each
+    // holds one of the backend's three presentation slots once prepared,
+    // and the presenter holds a third.
+    std::deque<HeldFlip> m_flips;
     Clock::time_point m_lastFlip{};
     std::atomic<bool> m_hasPending{false};
 
@@ -198,7 +221,7 @@ private:
     {
         for (size_t i = m_flips.size(); i-- > 0u;)
         {
-            if (m_inner->IsPresentationReady(m_flips[i]))
+            if (m_inner->IsPresentationReady(m_flips[i].ticket))
             {
                 return i;
             }
@@ -206,8 +229,9 @@ private:
         return std::nullopt;
     }
 
-    // Under m_mutex: a flip older than one already done is never taken, and past
-    // kHeldFlips the oldest (which the presenter would wait on) and the newest stay.
+    // Under m_mutex: a flip older than one already done is never taken, and
+    // past kHeldFlips the oldest (which the presenter would wait on) and the
+    // newest stay.
     void prune()
     {
         if (const std::optional<size_t> ready = newestReady(); ready && *ready > 0u)
@@ -229,33 +253,52 @@ private:
 
 FlipPacedBackend *g_paced = nullptr;
 PS2Runtime::RecompiledFunction g_originalFlip = nullptr;
-std::atomic<uint64_t> g_flips{0u};
 PS2Runtime *g_runtime = nullptr;
+std::atomic<uint64_t> g_flips{0u};
+// Those the main thread did (mainThreadFlips).
+std::atomic<uint64_t> g_mainThreadFlips{0u};
+// When the last flip returned, in steady_clock ticks: the native pipeline's
+// note for the present log (lastFlipTime).
+std::atomic<Clock::rep> g_lastFlipAt{0};
 
-// From upstream (22b69b9): the game's flip returns at the same guest tick the
-// runtime's presenter loop looks at, so a flip landing a moment after that look
-// waited a whole tick: at 60 fps frames were shown 0 and 2 ticks apart in turn,
-// one replaced unseen (50-54 shown a second instead of 58-60). The presenter
-// calls this on every pass (patch 0033); between ticks it shows a flip that is
-// waiting through the GS's latch at once. RG_PRESENT_TICK=1 keeps the old rule.
-bool presentHook(void *, bool newTick)
+// The native pipeline's producer for the frame's end (docs/NATIVE-PIPELINE.md):
+// a Present of the scene target at each flip. The target itself is the
+// game's frame, declared where the game names it (native_producer.h); the
+// renderer takes 640x448 until then.
+bool presentNative(uint64_t frame)
 {
-    static const bool onlyAtTick = [] {
-        const char *value = std::getenv("RG_PRESENT_TICK");
-        return value && *value && *value != '0';
-    }();
-    if (onlyAtTick || newTick || !g_paced || !g_runtime || !g_paced->hasPending())
-    {
+#if defined(RG_HAS_SDLGPU)
+    namespace native = dq8::gfx::native;
+    if (!native::enabled())
         return false;
-    }
-    g_runtime->gs().latchHostPresentationFrame();
+    native::Present present;
+    present.target = rg::nativeproducer::kSceneTarget;
+    present.rect = {0, 0, 640u, 448u};
+    present.frame = frame;
+    native::push(std::move(present));
     return true;
+#else
+    (void)frame;
+    return false;
+#endif
 }
 
-void afterFlip(uint8_t *rdram, R5900Context *, PS2Runtime *runtime, uint32_t)
+// `thread`: the guest thread that called the flip, taken before it, since
+// this may run where no thread is current (return_hook.h).
+void afterFlip(uint8_t *, R5900Context *, PS2Runtime *, uint32_t thread)
 {
-    g_flips.fetch_add(1u, std::memory_order_relaxed);
-    if (g_paced)
+    rg::nativefx::endFlip();
+    if (thread == static_cast<uint32_t>(EeScheduler::kMainThreadId))
+    {
+        g_mainThreadFlips.fetch_add(1u, std::memory_order_relaxed);
+    }
+    // Under the pipeline the presenting thread shows the frame the Present
+    // record closed (graphics.cpp's presentHook, step 7d), not the GS's
+    // display: nothing is prepared on the GS queue to pace.
+    const bool native = presentNative(g_flips.load(std::memory_order_relaxed) + 1u);
+    g_lastFlipAt.store(Clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+    g_flips.fetch_add(1u, std::memory_order_release);
+    if (g_paced && !native)
     {
         g_paced->onGuestFlip();
     }
@@ -267,10 +310,13 @@ void flipHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     // The vsync interval this flip waits for (RG_FPS=60).
     rg::timing::beforeFlip(rdram, ctx, runtime);
+    // The copy it sends is drawn as a native effect (src/native_effects.h).
+    rg::nativefx::beginFlip();
     // Its vsync wait blocks on a fiber and keeps this native frame, but a
     // safe point inside the flip unwinds it: the frame is presented when the
     // flip has really returned (return_hook.h).
-    rg::hooks::callThen(g_originalFlip, rdram, ctx, runtime, &afterFlip, 0u);
+    rg::hooks::callThen(g_originalFlip, rdram, ctx, runtime, &afterFlip,
+                        static_cast<uint32_t>(runtime->eeScheduler().currentThreadId()));
 }
 
 } // namespace
@@ -289,6 +335,7 @@ std::unique_ptr<GSRasterBackend> paceOnFlips(std::unique_ptr<GSRasterBackend> ba
 
 void installFlipHook(PS2Runtime &runtime)
 {
+    g_runtime = &runtime;
     // Also without pacing: the hook counts the flips for the menu's frame
     // rate.
     g_originalFlip = runtime.lookupFunction(kGfxFlipBuffers);
@@ -301,15 +348,40 @@ void installFlipHook(PS2Runtime &runtime)
     }
     if (g_paced)
     {
-        g_runtime = &runtime;
-        ps2SetHostPresentHook(&presentHook, nullptr);
         std::printf("[rg] presenting on the game's flips\n");
     }
 }
 
 uint64_t guestFlips()
 {
-    return g_flips.load(std::memory_order_relaxed);
+    // Acquire: a caller that sees a flip's count then sees its time in
+    // lastFlipTime() (or a later flip's), on any CPU.
+    return g_flips.load(std::memory_order_acquire);
+}
+
+uint64_t mainThreadFlips()
+{
+    return g_mainThreadFlips.load(std::memory_order_relaxed);
+}
+
+std::chrono::steady_clock::time_point lastFlipTime()
+{
+    return Clock::time_point(Clock::duration(g_lastFlipAt.load(std::memory_order_relaxed)));
+}
+
+bool showLateFlip(bool newTick)
+{
+    static const bool onlyAtTick = [] {
+        const char *value = std::getenv("RG_PRESENT_TICK");
+        return value && *value && *value != '0';
+    }();
+    // At a tick the runtime's own latch takes the flip waiting, if any.
+    if (onlyAtTick || newTick || !g_paced || !g_runtime || !g_paced->hasPending())
+    {
+        return false;
+    }
+    g_runtime->gs().latchHostPresentationFrame();
+    return true;
 }
 
 } // namespace rg::graphics

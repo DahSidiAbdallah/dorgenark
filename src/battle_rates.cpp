@@ -40,19 +40,20 @@ constexpr uint32_t kItemDropReturn = 0x003A2990u;
 // the area's encounter record (s3); kind 5 takes the fifth when the party's
 // health in percent (s5) is at most 0x465CC0's (20), the second above it,
 // and a kind past 5 the third. The chance goes to 0 when the party's average
-// level is above the record's, then when story flag 0x3E9 is clear
-// (StateFlagTest, the call returning to 0x3A4E64), and a Challenge comes
-// when 100 times a RandFloat (the call returning to 0x3A4E78) is under it.
-// (Ported from upstream 20fddf7.)
+// level (s1) is above the record's (+0x15, 7 bits), then when story flag
+// 0x3E9 is clear (StateFlagTest, the call returning to 0x3A4E64), and a
+// Challenge comes when 100 times a RandFloat (the call returning to
+// 0x3A4E78) is under it.
 constexpr uint32_t kStateFlagTest = 0x003CCD70u;
 constexpr uint32_t kChallengeFlagReturn = 0x003A4E64u;
 constexpr uint32_t kChallengeRollReturn = 0x003A4E78u;
 constexpr uint32_t kChallengeChances = 0x00465C98u;
 constexpr uint32_t kChallengeLowHealth = 0x00465CC0u;
 constexpr uint32_t kEncounterChallengeKind = 0x14u;
-// CageRecRollCatchesMaybe (0x3E8510), as a trap is set: an insect is caught
-// when 100 times a RandFloat (the call returning to 0x3E89F4) is at most its
-// chance for that trap, less 30 for a bait it does not like.
+// CageRecRollCatchesMaybe (0x3E8510), as a trap is set, decides who comes to
+// it: an insect is caught when 100 times a RandFloat (the call returning to
+// 0x3E89F4), made a whole number, is at most its chance for that trap, less
+// 30 for a bait it does not like; above it, the insect gets away.
 constexpr uint32_t kTrapCatchReturn = 0x003E89F4u;
 // The party (PartyHasMember, 0x3C1E70): its pointer, and in it the number
 // of members fighting and their ids, which a character keeps at +0xC.
@@ -101,6 +102,7 @@ PS2Runtime::RecompiledFunction g_unitActionGaugeRegen = nullptr;
 constexpr uint32_t kSetActionGauge = 0x003B6580u;
 PS2Runtime::RecompiledFunction g_setActionGauge = nullptr;
 PS2Runtime::RecompiledFunction g_randFloat = nullptr;
+PS2Runtime::RecompiledFunction g_stateFlagTest = nullptr;
 PS2Runtime::RecompiledFunction g_weaponAddGrowth = nullptr;
 PS2Runtime::RecompiledFunction g_weaponAddAttr = nullptr;
 PS2Runtime::RecompiledFunction g_actionGaugeSpend = nullptr;
@@ -209,8 +211,8 @@ float scaledDraw(float draw, const std::atomic<int> &option)
 }
 
 // Once RandFloat has returned to `from`, its draw in [0, 1) (f0): the item
-// drop's and the Challenge's scaled, the trap's 0 when insects never escape.
-// After the original through callThen: RandFloat calls rand, a safe point.
+// drop's and the Challenge's scaled, the trap's 0, a catch, when insects
+// never get away.
 void afterRandFloat(uint8_t *, R5900Context *ctx, PS2Runtime *, uint32_t from)
 {
     if (from == kItemDropReturn)
@@ -242,12 +244,12 @@ void randFloat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // party's health at `health` percent, before its level test.
 bool challengeChance(const uint8_t *rdram, uint32_t record, int32_t health, float &chance)
 {
-    record &= 0x1FFFFFFFu;
-    if (record + kEncounterChallengeKind >= PS2_RAM_SIZE)
+    uint8_t kind = 0;
+    if (!readGuest(rdram, record + kEncounterChallengeKind, kind))
     {
         return false;
     }
-    const uint8_t kind = rdram[record + kEncounterChallengeKind] & 0xFu;
+    kind &= 0xFu;
     uint32_t slot = 2u; // a kind past 5
     if (kind <= 4u)
     {
@@ -256,21 +258,24 @@ bool challengeChance(const uint8_t *rdram, uint32_t record, int32_t health, floa
     else if (kind == 5u)
     {
         int32_t low = 0;
-        std::memcpy(&low, rdram + kChallengeLowHealth, sizeof(low));
+        if (!readGuest(rdram, kChallengeLowHealth, low))
+        {
+            return false;
+        }
         slot = health <= low ? 4u : 1u;
     }
-    std::memcpy(&chance, rdram + kChallengeChances + 8u * slot, sizeof(chance));
-    return true;
+    return readGuest(rdram, kChallengeChances + 8u * slot, chance);
 }
 
 // As the story flag that lets Challenges come is tested, the area's chance
 // put back where the party's level took it to 0: the caller finds it in f20
-// once the test returns, and takes it to 0 again itself when the flag is
-// clear.
+// once the test returns (the test leaves it alone), and takes it to 0 again
+// itself when the flag is clear.
 void stateFlagTest(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    const uint32_t returnPc = getRegU32(ctx, 31);
     float chance = 0.0f;
-    if (getRegU32(ctx, 31) == kChallengeFlagReturn && g_challengesAnyLevel.load(std::memory_order_relaxed) &&
+    if (returnPc == kChallengeFlagReturn && g_challengesAnyLevel.load(std::memory_order_relaxed) &&
         challengeChance(rdram, getRegU32(ctx, 19), static_cast<int32_t>(getRegU32(ctx, 21)), chance))
     {
         ctx->f[20] = chance;
@@ -478,6 +483,17 @@ void setFrom(const char *name, void (*set)(int))
     if (const char *value = std::getenv(name))
     {
         set(std::atoi(value));
+    }
+}
+
+// A switch: 1 turns it on, 0 off, whatever the menu says; empty, the
+// menu's stands.
+void switchFrom(const char *name, void (*set)(bool))
+{
+    const char *value = std::getenv(name);
+    if (value && *value)
+    {
+        set(*value != '0');
     }
 }
 

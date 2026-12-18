@@ -441,10 +441,12 @@ GsSurface *GsTargetCache::acquire(uint32_t base,
         if (!surface.depth && !surface.gpuDirty.empty() &&
             !resolveSurface(surface, error))
             return nullptr;
-        std::fprintf(stderr, "[gfx] %s surface at %x (FBW %u) grows from %ux%u to %ux%u\n", surface.depth ? "depth" : "colour",
-                     surface.base, surface.bufferWidth, surface.width, surface.height, wantWidth, wantHeight);
-        surface.width = std::max(surface.width, wantWidth);
-        surface.height = std::max(surface.height, wantHeight);
+        const uint32_t grownWidth = std::max(surface.width, wantWidth);
+        const uint32_t grownHeight = std::max(surface.height, wantHeight);
+        if (surface.depth && !surface.depthLoss.held.empty())
+            noteDepthLost(surface, nullptr, grownWidth, grownHeight);
+        surface.width = grownWidth;
+        surface.height = grownHeight;
         if (!createTexture(surface, error))
             return nullptr;
         recomputePages(surface);
@@ -550,7 +552,8 @@ GsSurface *GsTargetCache::findSampleSource(uint32_t base, uint32_t psm,
 namespace {
 // A surface already due for a whole upload gains nothing from merging more
 // into it: regionForPages never leaves the surface (Rogue Galaxy: added).
-// DQ8_GFX_NO_WHOLE_UPLOAD_SKIP=1 merges anyway, as before.
+// DQ8_GFX_NO_WHOLE_UPLOAD_SKIP=1 merges anyway, as before (markDrawn still
+// walks only the pages both surfaces share, which gives the same regions).
 bool dueWhole(const GsSurface &surface) {
     static const bool skip = std::getenv("DQ8_GFX_NO_WHOLE_UPLOAD_SKIP") == nullptr;
     return skip && surface.needsUpload.contains(surface.wholeRegion());
@@ -642,14 +645,8 @@ void GsTargetCache::invalidate(const GsPageSet &pages, bool preserveOwned) {
             // its region simply retires the texture; the next acquire starts
             // clean.
             traceSurface("depth-discard", surface);
-            {
-                static uint64_t reported = 0u;
-                if (++reported <= 12u || reported % 2000u == 0u)
-                {
-                    std::fprintf(stderr, "[gfx] depth surface at %x (%ux%u) discarded by a write, %llu so far\n", surface.base,
-                                 surface.width, surface.height, static_cast<unsigned long long>(reported));
-                }
-            }
+            if (!surface.depthLoss.held.empty())
+                noteDepthLost(surface, &pages);
             surface.undefined = true;
             surface.gpuDirty.clear();
             surface.ownedPages.reset();

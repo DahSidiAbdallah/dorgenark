@@ -12,6 +12,7 @@
 #include <deque>
 #include <exception>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -22,7 +23,12 @@
 
 #include "ThreadNaming.h"
 #include "debug/vu1_replay.h"
+#include "native_renderer.h"
 #include "vu1_native.h"
+#include "draw_state_mirror.h"
+#include "native_2d.h"
+#include "native_effects.h"
+#include "native_producer.h"
 #include "ps2_runtime.h"
 #include "ps2_syscalls.h"
 #include "runtime/ee_scheduler.h"
@@ -48,7 +54,33 @@ thread_local uint32_t t_vu1Camera = 0;
 // VU1, its packets are collected (check) or dropped (replace).
 thread_local std::vector<std::vector<uint8_t>> *t_vu1Packets = nullptr;
 thread_local bool t_dropVu1Packets = false;
-const rg::vu1native::Mode g_nativeMode = rg::vu1native::modeFromEnvironment();
+// The native pipeline's effects (src/native_effects.h); read at first use,
+// after the menu's setting.
+bool nativeEffects()
+{
+    static const bool on = rg::nativefx::enabled();
+    return on;
+}
+// RG_NATIVE_COMPOSITE: stage E's objects in object layers (deliverPacket).
+bool composites()
+{
+    static const bool on = rg::nativefx::compositesBatched();
+    return on;
+}
+// For the VIF code a VU1 program's packets came from (vif1Cursor, patch 0032).
+PS2Memory *g_vif1Memory = nullptr;
+// The VIF1 thread's list: its bytes and where each piece came from, for the
+// EE address of a packet in it (listAddress).
+thread_local const uint8_t *t_listData = nullptr;
+thread_local size_t t_listSize = 0u;
+thread_local const std::vector<std::pair<uint32_t, uint32_t>> *t_listOrigins = nullptr;
+// Read when the thread starts, after the menu's native renderer setting
+// (static initializers run before the menu hands it over).
+rg::vu1native::Mode nativeMode()
+{
+    static const rg::vu1native::Mode mode = rg::vu1native::modeFromEnvironment();
+    return mode;
+}
 // RG_VU1_NATIVE_CHECK_EVERY=N: check mode compares one chunk in N (each costs
 // the VU1's run, the native build and two decodes, on this thread).
 const uint32_t g_checkEvery = [] {
@@ -56,6 +88,31 @@ const uint32_t g_checkEvery = [] {
     const unsigned long every = value ? std::strtoul(value, nullptr, 10) : 1ul;
     return static_cast<uint32_t>(every == 0ul ? 1ul : every);
 }();
+// Whether the GPU path takes the chunks slot E clips: only with the native
+// renderer, and there under the native pipeline or with
+// RG_VU1_CLIP_ON_GPU=1 (=0 keeps them on the VU1 even under the pipeline).
+// Otherwise off: the field walk of October 29 lost the near wall's texture
+// and part of the ledge with them on the GPU (the clipper's new vertices
+// take a depth made of each corner's capped, clamped one, which is not
+// linear outside E's planes). The pipeline has no GS to draw the VU1's
+// packets: they would reach it as 2D pieces, their texture interpolated
+// across the screen without perspective (textures twist in front of the
+// camera). Read at first use, after the menu's setting.
+struct GpuClips
+{
+    operator bool() const
+    {
+        static const bool on = [] {
+            if (!rg::nativerenderer::enabled())
+                return false;
+            const char *gpu = std::getenv("RG_VU1_CLIP_ON_GPU");
+            if (gpu && *gpu)
+                return std::strcmp(gpu, "0") != 0;
+            return rg::nativeproducer::pipelineOn();
+        }();
+        return on;
+    }
+} g_gpuClips;
 const bool g_tagPrograms = std::getenv("DQ8_GFX_PROFILE_CYCLE") != nullptr || std::getenv("RG_JITTER") != nullptr;
 // RG_VU1_CAPTURE=<file> records the VU1 data memory each program starts with
 // (16 KiB a start), for tools/vu1/capture_report.py; RG_VU1_CAPTURE_MAX caps
@@ -114,13 +171,27 @@ uint32_t toDmaPhys(uint32_t addr)
     return addr & 0x1FFFFFFFu;
 }
 
-// Bytes from local memory or scratchpad, wrapping as the runtime's DMA does.
-void appendBytes(PS2Memory &memory, std::vector<uint8_t> &out, uint32_t address, uint32_t bytes)
+// Bytes from local memory or scratchpad into `dst`, wrapping as the
+// runtime's DMA does.
+void copyBytes(PS2Memory &memory, uint8_t *dst, uint32_t address, uint32_t bytes)
 {
     const bool scratch = memory.isScratchpad(address);
     uint32_t source = memory.translateAddress(address);
     const uint8_t *base = scratch ? memory.getScratchpad() : memory.getRDRAM();
     const uint32_t size = scratch ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
+    if (source < size && bytes <= size - source)
+    {
+        // Most pieces of a chain are a tag's 8-byte half or a 16-byte
+        // payload (5-10 thousand a frame): copied in place, not through a
+        // library call each.
+        if (bytes == 8u)
+            std::memcpy(dst, base + source, 8u);
+        else if (bytes == 16u)
+            std::memcpy(dst, base + source, 16u);
+        else
+            std::memcpy(dst, base + source, bytes);
+        return;
+    }
     while (bytes > 0u)
     {
         if (source >= size)
@@ -128,16 +199,232 @@ void appendBytes(PS2Memory &memory, std::vector<uint8_t> &out, uint32_t address,
             source = 0u;
         }
         const uint32_t chunk = std::min(bytes, size - source);
-        out.insert(out.end(), base + source, base + source + chunk);
+        std::memcpy(dst, base + source, chunk);
+        dst += chunk;
         bytes -= chunk;
         source += chunk;
     }
 }
 
+// A texture level's pixels left out of a list (gatherChain, RG_TEX_HOLES):
+// where in the list, from where in guest RAM, how many bytes.
+struct Hole
+{
+    uint32_t offset, phys, bytes;
+};
+
+// A list's bytes: a buffer that grows without filling (vector::resize would
+// zero the megabytes about to be copied over, and insert went piece by
+// piece), and the holes left in it.
+class ListBytes
+{
+public:
+    ListBytes() = default;
+    ListBytes(ListBytes &&other) noexcept { *this = std::move(other); }
+    ListBytes &operator=(ListBytes &&other) noexcept
+    {
+        if (this != &other)
+        {
+            m_bytes = std::move(other.m_bytes);
+            m_size = other.m_size;
+            m_capacity = other.m_capacity;
+            holes = std::move(other.holes);
+            // A moved-from buffer holds nothing (the pool and the thread's
+            // current list are moved from and used again).
+            other.m_size = 0u;
+            other.m_capacity = 0u;
+            other.holes.clear();
+        }
+        return *this;
+    }
+
+    // Room for `bytes`, not initialised; what it held goes, and the size is
+    // 0 until setSize.
+    uint8_t *prepare(size_t bytes)
+    {
+        m_size = 0u;
+        holes.clear();
+        if (bytes > m_capacity)
+        {
+            m_bytes.reset();
+            m_capacity = 0u;
+            m_bytes.reset(new uint8_t[bytes]);
+            m_capacity = bytes;
+        }
+        return m_bytes.get();
+    }
+    void setSize(size_t bytes) { m_size = std::min(bytes, m_capacity); }
+    void clear()
+    {
+        m_size = 0u;
+        holes.clear();
+    }
+    uint8_t *data() { return m_bytes.get(); }
+    const uint8_t *data() const { return m_bytes.get(); }
+    size_t size() const { return m_size; }
+    bool empty() const { return m_size == 0u; }
+
+    std::vector<Hole> holes; // in list order
+
+private:
+    std::unique_ptr<uint8_t[]> m_bytes;
+    size_t m_size = 0u, m_capacity = 0u;
+};
+
+// RG_TEX_HOLES, under the native pipeline: the pixels of the texture levels
+// the producer made records of are not copied into the list (each leaves a
+// hole), since the VIF1 thread withholds them from the GS unread. Only
+// levels over the upload check's limit (16 KiB), whose withheld bytes
+// nothing reads; anything else that meets a hole on its way out of the list
+// gets the bytes from guest RAM first (the guards below), counted.
+//   1 (or unset) on; 0 off; check: holes made and counted, the bytes still
+//   copied (nothing changes); poison: holes filled with a pattern and never
+//   from RAM, readers watched for it; fill: every hole filled from RAM as it
+//   is read (the fill path, which play never takes, exercised).
+enum class HoleMode : uint8_t
+{
+    Off,
+    On,
+    Check,
+    Poison,
+    Fill,
+};
+HoleMode holeMode()
+{
+    static const HoleMode mode = [] {
+        const char *value = std::getenv("RG_TEX_HOLES");
+        if (!value || !*value || std::strcmp(value, "1") == 0)
+            return HoleMode::On;
+        if (std::strcmp(value, "check") == 0)
+            return HoleMode::Check;
+        if (std::strcmp(value, "poison") == 0)
+            return HoleMode::Poison;
+        if (std::strcmp(value, "fill") == 0)
+            return HoleMode::Fill;
+        return HoleMode::Off;
+    }();
+    return mode;
+}
+// Turned on for good when a list's holes were read out of step (see
+// finishHoles): from then on every list is copied whole.
+std::atomic<bool> g_holesStopped{false};
+bool uploadsTaken();
+uint32_t checkedUploadLimit();
+bool holesOn()
+{
+    // Not with RG_VU1_CAPTURE, whose search reads every byte of the list,
+    // nor with RG_NATIVE_UPLOAD_CHECK=all, which reads every withheld byte.
+    static const bool on =
+        holeMode() != HoleMode::Off && uploadsTaken() && !g_capture && checkedUploadLimit() != ~0u;
+    return on && !g_holesStopped.load(std::memory_order_relaxed);
+}
+// A 4-byte word no VIFcode reads as more than itself (an unknown command,
+// no IRQ bit) and magenta in CT32, for the poison mode.
+constexpr uint32_t kPoison = 0x5FFF00FFu;
+
+// The levels the texture hook noted since the last list (rg::vif1::noteLevel),
+// by physical address; the game thread's.
+struct Note
+{
+    uint32_t phys, bytes;
+};
+thread_local std::vector<Note> t_notes;
+thread_local bool t_notesSorted = true;
+
+// A span of a chain that is a hole (gatherChain): its byte count's top bit
+// (a span is at most 1 MiB).
+constexpr uint32_t kHoleSpan = 0x80000000u;
+
+// `bytes` of guest memory at `address`, or null past the end of RAM or
+// scratchpad.
+const uint8_t *guestBytes(PS2Memory &memory, uint32_t address, uint32_t bytes)
+{
+    const bool scratch = memory.isScratchpad(address);
+    const uint32_t phys = memory.translateAddress(address);
+    const uint32_t size = scratch ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
+    if (phys >= size || bytes > size - phys)
+        return nullptr;
+    return (scratch ? memory.getScratchpad() : memory.getRDRAM()) + phys;
+}
+
+// Whether the REF payload of `qwc` quadwords at `data` is a texture level's
+// pixels the producer took. The shape is the game's upload builder's
+// (GsBuildImageUploadRefPkt_158390): a CNT whose upper half is {NOP,
+// DIRECT 1} and whose payload is an IMAGE GIFtag of NLOOP qwc, then this
+// REF, its upper half {NOP, DIRECT qwc}; the interpreter hands such a
+// payload whole to the image continuation. And it lies wholly inside a level
+// the hook noted, in RAM, without the DMA's wrap. `spans` ends with this
+// REF's own upper half.
+[[gnu::noinline]] bool holeSpan(PS2Memory &memory, const std::vector<std::pair<uint32_t, uint32_t>> &spans,
+                                uint32_t data, uint32_t qwc)
+{
+    const size_t n = spans.size();
+    if (n < 3u || spans[n - 1u].second != 8u || spans[n - 2u].second != 16u || spans[n - 3u].second != 8u)
+        return false;
+    try
+    {
+        const uint8_t *refHalf = guestBytes(memory, spans[n - 1u].first, 8u);
+        const uint8_t *imageTag = guestBytes(memory, spans[n - 2u].first, 8u);
+        const uint8_t *cntHalf = guestBytes(memory, spans[n - 3u].first, 8u);
+        if (!refHalf || !imageTag || !cntHalf || memory.isScratchpad(data))
+            return false;
+        uint32_t words[2];
+        std::memcpy(words, refHalf, 8u);
+        if (words[0] != 0u || words[1] != (0x50000000u | qwc))
+            return false;
+        std::memcpy(words, cntHalf, 8u);
+        if (words[0] != 0u || words[1] != 0x50000001u)
+            return false;
+        uint64_t tag;
+        std::memcpy(&tag, imageTag, 8u);
+        if ((tag & 0x7FFFu) != qwc || ((tag >> 58) & 3u) != 2u)
+            return false;
+        const uint32_t phys = memory.translateAddress(data);
+        const uint32_t bytes = qwc * 16u;
+        if (phys >= PS2_RAM_SIZE || bytes > PS2_RAM_SIZE - phys)
+            return false;
+        if (!t_notesSorted)
+        {
+            std::sort(t_notes.begin(), t_notes.end(), [](const Note &a, const Note &b) { return a.phys < b.phys; });
+            t_notesSorted = true;
+        }
+        auto it = std::upper_bound(t_notes.begin(), t_notes.end(), phys,
+                                   [](uint32_t value, const Note &note) { return value < note.phys; });
+        if (it == t_notes.begin())
+            return false;
+        --it;
+        return uint64_t(phys) + bytes <= uint64_t(it->phys) + it->bytes;
+    }
+    catch (const std::exception &)
+    {
+        return false;
+    }
+}
+
+// A hole at `at` in the list for the span at `address`: recorded, and per
+// the mode left as it is, copied (check) or poisoned.
+[[gnu::noinline]] void makeHole(PS2Memory &memory, ListBytes &out, uint8_t *dst, size_t at, uint32_t address,
+                                uint32_t bytes)
+{
+    const uint32_t phys = memory.translateAddress(address);
+    const HoleMode mode = holeMode();
+    if (mode == HoleMode::Check)
+    {
+        copyBytes(memory, dst, address, bytes);
+    }
+    else if (mode == HoleMode::Poison)
+    {
+        for (uint32_t i = 0u; i + 4u <= bytes; i += 4u)
+            std::memcpy(dst + i, &kPoison, 4u);
+    }
+    out.holes.push_back({static_cast<uint32_t>(at), phys, bytes});
+}
+
 // The tags of a VIF1 source chain, the way PS2Memory::writeIORegister
 // follows them: refe/cnt/next/ref/refs/call/ret/end, stopping at end, at an
 // empty return stack or at a TIE interrupt. The visitor gets each tag's
-// address and its payload's address and size, and ends the walk with false.
+// address, its payload's address and size and its id, and ends the walk with
+// false.
 template <typename Visitor>
 void walkChain(PS2Memory &memory, uint32_t tadr, bool tie, Visitor &&visit)
 {
@@ -189,7 +476,7 @@ void walkChain(PS2Memory &memory, uint32_t tadr, bool tie, Visitor &&visit)
             break;
         default: data = tadr + 16u; end = true; break;
         }
-        if (!visit(tagAddress, data, qwc))
+        if (!visit(tagAddress, data, qwc, id))
         {
             break;
         }
@@ -206,17 +493,19 @@ void walkChain(PS2Memory &memory, uint32_t tadr, bool tie, Visitor &&visit)
 // total; the game's lists run to several megabytes a frame, and growing a
 // vector through them copied most of that twice, while a second walk for
 // the size alone read every tag again (thousands a frame, 2% of the game
-// thread in a battle).
-void gatherChain(PS2Memory &memory, uint32_t tadr, bool tte, bool tie, std::vector<uint8_t> &out,
+// thread in a battle). Under RG_TEX_HOLES a texture level's pixels the
+// producer took leave a hole instead (holeSpan), about half the bytes.
+void gatherChain(PS2Memory &memory, uint32_t tadr, bool tte, bool tie, ListBytes &out,
                  std::vector<std::pair<uint32_t, uint32_t>> *origins = nullptr)
 {
     out.clear();
-    // (address, bytes) of each piece, in order. send() runs on the game
-    // thread alone.
+    // (address, bytes) of each piece, in order; a hole's bytes carry
+    // kHoleSpan. send() runs on the game thread alone.
     thread_local std::vector<std::pair<uint32_t, uint32_t>> spans;
     spans.clear();
     size_t total = 0u;
-    walkChain(memory, tadr, tie, [&](uint32_t tagAddress, uint32_t data, uint32_t qwc) {
+    const bool holes = tte && !t_notes.empty() && holesOn();
+    walkChain(memory, tadr, tie, [&](uint32_t tagAddress, uint32_t data, uint32_t qwc, uint32_t id) {
         if (tte)
         {
             // With TTE every tag supplies two VIFcodes before its payload.
@@ -225,29 +514,64 @@ void gatherChain(PS2Memory &memory, uint32_t tadr, bool tte, bool tie, std::vect
         }
         if (qwc != 0u)
         {
-            spans.emplace_back(data, qwc * 16u);
+            uint32_t bytes = qwc * 16u;
+            // A REF of a level's pixels is a kilobyte or more (the builder's
+            // first piece of a level not on its alignment is 32-144 bytes).
+            if (holes && id == 3u && qwc >= 64u && holeSpan(memory, spans, data, qwc))
+            {
+                bytes |= kHoleSpan;
+            }
+            spans.emplace_back(data, bytes);
             total += static_cast<size_t>(qwc) * 16u;
         }
         return true;
     });
+    size_t at = 0u;
     try
     {
         // A garbage chain can sum to more than a buffer can hold; the list
         // then ends where the copy stops, like one that cannot be read.
-        out.reserve(total);
-        for (const auto &[address, bytes] : spans)
+        uint8_t *const base = out.prepare(total);
+        for (const auto &[address, span] : spans)
         {
+            const uint32_t bytes = span & ~kHoleSpan;
             if (origins)
             {
-                origins->emplace_back(static_cast<uint32_t>(out.size()), address);
+                origins->emplace_back(static_cast<uint32_t>(at), address);
             }
-            appendBytes(memory, out, address, bytes);
+            if (span & kHoleSpan)
+            {
+                makeHole(memory, out, base + at, at, address, bytes);
+            }
+            else
+            {
+                copyBytes(memory, base + at, address, bytes);
+            }
+            at += bytes;
         }
     }
     catch (const std::exception &)
     {
         // As before: the list ends at the piece that could not be read.
     }
+    out.setSize(at);
+    if (holes)
+    {
+        uint64_t holeBytes = 0u;
+        for (const Hole &hole : out.holes)
+        {
+            holeBytes += hole.bytes;
+        }
+        rg::nativeproducer::HoleCounts counts;
+        counts.lists = 1u;
+        counts.notes = t_notes.size();
+        counts.spans = out.holes.size();
+        counts.bytes = holeBytes;
+        rg::nativeproducer::noteHoles(counts);
+    }
+    // The notes were for this list's uploads (one VIF1 list a frame): a
+    // later list's are noted again, and one missed is merely copied.
+    t_notes.clear();
 }
 
 // The GS half of the lists. What the VIF1 thread hands the GS -- the
@@ -500,8 +824,25 @@ private:
 GifStage *g_stage = nullptr;
 // A GS packet on its way, as the memory's GIF callback sends it (below).
 void deliverPacket(GS &gs, const uint8_t *data, uint32_t size);
-// A native strip likewise, in order with the packets.
-void deliverMesh(GS &gs, const GSNativeMesh &mesh);
+// A native strip likewise, in order with the packets. `vu1Data`: the VU1
+// data memory a program's mesh was built from, for the native pipeline's
+// mesh draw (rg::nativeproducer::mesh); null for others.
+void deliverMesh(GS &gs, const GSNativeMesh &mesh, const uint8_t *vu1Data = nullptr);
+// Whether deliverMesh gives a VU1 program's mesh to the native pipeline's
+// producer, whose draw never reads the vertices' depth: runVu1 then builds
+// the mesh without it, and deliverMesh fills it in for one that goes on to
+// the GS after all.
+bool meshesToProducer()
+{
+    return rg::drawstate::enabled();
+}
+// An effect's packets held on the VIF1 thread go on, as the renderer's
+// effect or as they are (below).
+void flushEffect();
+// Stage E's batch, at a list's end or before what is no composite's.
+void flushComposites();
+// Both dropped, after a flush that threw.
+void discardHeld();
 // For busyReport's VU1 pair counts.
 PS2Runtime *g_runtime = nullptr;
 
@@ -509,7 +850,7 @@ PS2Runtime *g_runtime = nullptr;
 // 11) the game thread had when it started it.
 struct List
 {
-    std::vector<uint8_t> data;
+    ListBytes data;
     bool dBit = false;
     bool tBit = false;
     // With RG_VU1_CAPTURE: where each piece of `data` came from, as
@@ -517,6 +858,154 @@ struct List
     std::vector<std::pair<uint32_t, uint32_t>> origins;
     uint32_t number = 0u;
 };
+
+// The holes of the list the VIF1 thread is running (RG_TEX_HOLES), and what
+// became of their bytes. Every byte of a hole leaves the list one of two
+// ways: as an upload's withheld data that nothing reads (covered), or toward
+// a reader, after being filled from guest RAM (guardHoles). At the list's
+// end the rest, never delivered, must be 0: the interpreter read it as
+// something else, out of step with the stream.
+struct HoleGuard
+{
+    uint8_t *base = nullptr;
+    uintptr_t from = 0u, to = 0u; // the list's bytes, for the quick test
+    const Hole *holes = nullptr;
+    size_t count = 0u, next = 0u;
+    uint64_t bytes = 0u, covered = 0u, filled = 0u, fills = 0u, checked = 0u, packets = 0u, differ = 0u;
+    uint64_t poison = 0u;
+};
+thread_local HoleGuard t_holes;
+
+void startHoles(ListBytes &list)
+{
+    t_holes = HoleGuard{};
+    if (list.holes.empty())
+        return;
+    HoleGuard &g = t_holes;
+    g.base = list.data();
+    g.from = reinterpret_cast<uintptr_t>(list.data());
+    g.to = g.from + list.size();
+    g.holes = list.holes.data();
+    g.count = list.holes.size();
+    for (const Hole &hole : list.holes)
+        g.bytes += hole.bytes;
+}
+
+// Whether 16 bytes of the poison pattern are in [data, data + size).
+bool poisoned(const uint8_t *data, uint32_t size)
+{
+    uint32_t run = 0u;
+    for (uint32_t i = 0u; i + 4u <= size; i += 4u)
+    {
+        uint32_t word;
+        std::memcpy(&word, data + i, 4u);
+        run = word == kPoison ? run + 1u : 0u;
+        if (run == 4u)
+            return true;
+    }
+    return false;
+}
+
+[[gnu::noinline]] void guardHolesSlow(const uint8_t *data, uint32_t size, uint32_t skip, uint32_t checkedSpan,
+                                      bool packet)
+{
+    HoleGuard &g = t_holes;
+    const size_t start = static_cast<size_t>(reinterpret_cast<uintptr_t>(data) - g.from);
+    const size_t end = start + size;
+    const size_t skipEnd = start + std::min(skip, size);
+    const size_t checkedEnd = start + std::min(checkedSpan, size);
+    const HoleMode mode = holeMode();
+    // The interpreter reads the list forward, so holes behind are done.
+    while (g.next < g.count && size_t(g.holes[g.next].offset) + g.holes[g.next].bytes <= start)
+        ++g.next;
+    for (size_t i = g.next; i < g.count && g.holes[i].offset < end; ++i)
+    {
+        const Hole &hole = g.holes[i];
+        const size_t from = std::max<size_t>(start, hole.offset);
+        const size_t to = std::min<size_t>(end, size_t(hole.offset) + hole.bytes);
+        if (from >= to)
+            continue;
+        if (skipEnd > from)
+            g.covered += std::min(to, skipEnd) - from;
+        const size_t fillFrom = std::max(from, skipEnd);
+        if (fillFrom >= to)
+            continue;
+        const size_t n = to - fillFrom;
+        ++g.fills;
+        g.filled += n;
+        if (packet)
+            g.packets += n;
+        if (fillFrom < checkedEnd)
+            g.checked += std::min(to, checkedEnd) - fillFrom;
+        static std::atomic<uint32_t> logged{0u};
+        if (mode != HoleMode::Fill && logged.fetch_add(1u, std::memory_order_relaxed) < 8u)
+            std::fprintf(stderr, "[tex-holes] a hole read %s: %zu bytes at %08x (list offset %zu)\n",
+                         packet ? "as a packet" : "as image data", n,
+                         unsigned(hole.phys + (fillFrom - hole.offset)), fillFrom);
+        const uint8_t *ram = g_vif1Memory->getRDRAM() + hole.phys + (fillFrom - hole.offset);
+        if (mode == HoleMode::Check)
+        {
+            if (std::memcmp(g.base + fillFrom, ram, n) != 0)
+                g.differ += n;
+        }
+        else if (mode != HoleMode::Poison)
+        {
+            std::memcpy(g.base + fillFrom, ram, n);
+        }
+    }
+    if (mode == HoleMode::Poison && poisoned(data + std::min(skip, size), size - std::min(skip, size)))
+        ++g.poison;
+}
+
+// Guard 1 (the image callback) and guard 2 (the packet callback): bytes of
+// the running list on their way out. The first `skip` are an unchecked
+// upload's withheld data, which nothing reads; any other bytes of a hole are
+// filled from guest RAM first. `checkedSpan`: the first bytes are a checked
+// upload's (seeWithheld hashes them), counted if a hole is among them.
+inline void guardHoles(const uint8_t *data, uint32_t size, uint32_t skip, uint32_t checkedSpan, bool packet)
+{
+    const HoleGuard &g = t_holes;
+    const uintptr_t at = reinterpret_cast<uintptr_t>(data);
+    if (g.count == 0u || at < g.from || at >= g.to)
+        return;
+    guardHolesSlow(data, size, skip, checkedSpan, packet);
+}
+
+// At the list's end: the counts to the stats line, and holes off for good
+// if any were read out of step (a stream the interpreter parsed otherwise
+// than the builder made it would read stale bytes of an older list there),
+// or, outside the fill mode, filled at all (the bytes came from guest RAM as
+// it is now, not as it was when the list was made).
+void finishHoles(bool threw)
+{
+    HoleGuard &g = t_holes;
+    if (g.count == 0u)
+        return;
+    const uint64_t delivered = g.covered + g.filled;
+    const uint64_t undelivered = g.bytes > delivered ? g.bytes - delivered : 0u;
+    rg::nativeproducer::HoleCounts counts;
+    counts.covered = g.covered;
+    counts.filled = g.filled;
+    counts.fills = g.fills;
+    counts.checked = g.checked;
+    counts.packets = g.packets;
+    counts.undelivered = threw ? 0u : undelivered;
+    counts.threw = threw ? undelivered : 0u;
+    counts.differ = g.differ;
+    counts.poison = g.poison;
+    rg::nativeproducer::noteHoles(counts);
+    const HoleMode mode = holeMode();
+    const bool outOfStep = undelivered != 0u || g.packets != 0u || (mode == HoleMode::On && g.filled != 0u);
+    if (!threw && outOfStep && (mode == HoleMode::On || mode == HoleMode::Fill) && !g_holesStopped.exchange(true))
+    {
+        std::fprintf(stderr,
+                     "[tex-holes] a list's holes were read out of step (%llu bytes never delivered, %llu as packets, "
+                     "%llu filled): lists are copied whole from now on\n",
+                     static_cast<unsigned long long>(undelivered), static_cast<unsigned long long>(g.packets),
+                     static_cast<unsigned long long>(g.filled));
+    }
+    t_holes = HoleGuard{};
+}
 
 class Vif1Thread
 {
@@ -555,14 +1044,14 @@ public:
     // A buffer for the next list, with the capacity of one that has run:
     // allocating a list's megabytes afresh every time, and freeing them on
     // the other thread, was a measurable part of the game thread's send.
-    std::vector<uint8_t> takeBuffer()
+    ListBytes takeBuffer()
     {
         std::lock_guard lock(m_mutex);
         if (m_pool.empty())
         {
             return {};
         }
-        std::vector<uint8_t> buffer = std::move(m_pool.back());
+        ListBytes buffer = std::move(m_pool.back());
         m_pool.pop_back();
         return buffer;
     }
@@ -685,29 +1174,31 @@ public:
         // (once per code image and entry), its MSCNTs run the chunks; or the
         // MSCAL is the chunk (drawsAtCall).
         const rg::vu1native::Program *native = nullptr;
-        // This chunk's mode: skip's, but with RG_VU1_VERIFY_EVERY one chunk in N is checked
-        // instead (the VU1 runs it and draws it; the native build is compared),
-        // so a native program that differs anywhere in play shows in the log.
-        rg::vu1native::Mode mode = g_nativeMode;
-        if (g_nativeMode != rg::vu1native::Mode::Off)
+        if (nativeMode() != rg::vu1native::Mode::Off)
         {
             if (!resume)
             {
-                if (memory.getVU1CodeGeneration() != m_nativeGeneration || startPC != m_nativePC)
+                // identify hashes every candidate piece byte by byte (a
+                // quarter of this thread at the boss, 2026-11-01). The game
+                // composes its programs from pieces per object, so the code
+                // changes often but is one of a few images: each image is
+                // hashed once as it changes (a word at a time) and what each
+                // entry of it is stays known for the run.
+                if (memory.getVU1CodeGeneration() != m_nativeGeneration)
                 {
                     m_nativeGeneration = memory.getVU1CodeGeneration();
-                    m_nativePC = startPC;
-                    // identify() hashes several KB of code; the game's programs
-                    // take turns at a few entry points, so the answer for each
-                    // entry is kept while the code stays the same.
-                    IdentifiedProgram &known = m_identified[(startPC >> 3) % m_identified.size()];
-                    if (known.generation != m_nativeGeneration || known.pc != startPC)
-                    {
-                        known = {m_nativeGeneration, startPC,
-                                 rg::vu1native::identify(memory.getVU1Code(), startPC)};
-                    }
-                    m_nativeProgram = known.program;
+                    m_codeHash = imageHash(memory.getVU1Code());
                 }
+                m_nativePC = startPC;
+                const uint64_t key = m_codeHash ^ (static_cast<uint64_t>(startPC) * 0x9E3779B97F4A7C15ull);
+                auto found = m_identified.find(key);
+                if (found == m_identified.end())
+                {
+                    if (m_identified.size() >= 4096u)
+                        m_identified.clear();
+                    found = m_identified.emplace(key, rg::vu1native::identify(memory.getVU1Code(), startPC)).first;
+                }
+                m_nativeProgram = found->second;
             }
             else if (memory.getVU1CodeGeneration() != m_nativeGeneration)
             {
@@ -717,81 +1208,31 @@ public:
             }
             if (m_nativeProgram && resume != rg::vu1native::drawsAtCall(*m_nativeProgram))
             {
-                const bool gpu = g_nativeMode == rg::vu1native::Mode::Gpu;
-                // The chunks that clip go to the VU1 in every mode: the GPU's
-                // clipping of triangles across the eye plane does not match
-                // the VU1's on every driver.
-                const char *reason = rg::vu1native::declineChunk(*m_nativeProgram, memory.getVU1Data(), top, false);
-                // RG_VU1_NATIVE_SETUP=0 / RG_VU1_NATIVE_SHADOWS=0: the object setup or
-                // the shadow volumes on the VU1. Both were moved there after the
-                // sampled check reported object-setup differences and the characters
-                // flashed; both came from the sampled check itself (its VU1 run
-                // starts from the registers the last VU1 run left), now off. A full
-                // check (every chunk, the VU1 always run) found none in 1.9 million
-                // chunks. On the VU1 the object setup was most of the VIF1 thread's
-                // remaining VU1 work in play (921,000 runs in a session).
-                const auto zero = [](const char *name) {
-                    const char *value = std::getenv(name);
-                    return value && *value == '0';
-                };
-                static const bool setupOnVu1 = zero("RG_VU1_NATIVE_SETUP");
-                static const bool shadowsOnVu1 = zero("RG_VU1_NATIVE_SHADOWS");
-                if (!reason && g_nativeMode != rg::vu1native::Mode::Check &&
-                    ((setupOnVu1 && m_nativeProgram->kind == rg::vu1native::Kind::Base) ||
-                     (shadowsOnVu1 && m_nativeProgram->kind == rg::vu1native::Kind::Shadow)))
-                {
-                    reason = "left to the VU1 (RG_VU1_NATIVE_SETUP/SHADOWS=0)";
-                }
-                // RG_VU1_NATIVE_EXCLUDE=strip,outline,overlay,particles,projector:
-                // those kinds on the VU1 too (for finding which one misbehaves).
-                static const uint32_t excluded = [] {
-                    uint32_t mask = 0u;
-                    const char *value = std::getenv("RG_VU1_NATIVE_EXCLUDE");
-                    const std::string list = value ? value : "";
-                    const std::pair<const char *, rg::vu1native::Kind> names[] = {
-                        {"strip", rg::vu1native::Kind::Strip},       {"outline", rg::vu1native::Kind::Outline},
-                        {"overlay", rg::vu1native::Kind::Overlay},   {"particles", rg::vu1native::Kind::Particles},
-                        {"projector", rg::vu1native::Kind::Projector}};
-                    for (const auto &[name, kind] : names)
-                    {
-                        if (list.find(name) != std::string::npos)
-                        {
-                            mask |= 1u << static_cast<uint32_t>(kind);
-                        }
-                    }
-                    return mask;
-                }();
-                if (!reason && (excluded & (1u << static_cast<uint32_t>(m_nativeProgram->kind))) != 0u)
-                {
-                    reason = "excluded by RG_VU1_NATIVE_EXCLUDE";
-                }
+                const bool gpu = nativeMode() == rg::vu1native::Mode::Gpu;
+                // The chunks that clip (slot E) go on as meshes with the
+                // native renderer, under the pipeline (whose producer cuts
+                // them as E does) or with RG_VU1_CLIP_ON_GPU=1: the mesh
+                // carries E's near and far planes and the GS backend's shader
+                // clips there (gl_ClipDistance), so no driver is left to cut
+                // at the eye on its own. Otherwise, and in the packet modes,
+                // they go to the VU1.
+                const char *reason =
+                    rg::vu1native::declineChunk(*m_nativeProgram, memory.getVU1Data(), top, gpu && g_gpuClips);
                 if (reason)
                 {
                     m_nativeMonitor.declined(*m_nativeProgram, reason);
                 }
-                else if (g_nativeMode == rg::vu1native::Mode::Check && m_checkCount++ % g_checkEvery != 0u)
+                else if (nativeMode() == rg::vu1native::Mode::Check && m_checkCount++ % g_checkEvery != 0u)
                 {
                     // Not this one: the VU1 runs it, unchecked.
                 }
                 else
                 {
                     native = m_nativeProgram;
-                    // RG_VU1_VERIFY_EVERY=N: one chunk in N checked (off unless set).
-                    // On by default it made the characters flash: frame by frame at
-                    // 2x in the tower, 19 frames of 240 had a one-frame dark patch
-                    // on them with it, none without it or with the VU1 alone.
-                    static const uint32_t verifyEvery = [] {
-                        const char *value = std::getenv("RG_VU1_VERIFY_EVERY");
-                        return value ? static_cast<uint32_t>(std::strtoul(value, nullptr, 10)) : 0u;
-                    }();
-                    if (g_nativeMode == rg::vu1native::Mode::Skip && verifyEvery != 0u &&
-                        m_verifyCount++ % verifyEvery == 0u)
-                    {
-                        mode = rg::vu1native::Mode::Check;
-                    }
                     if (gpu)
                     {
-                        rg::vu1native::buildMesh(*native, memory.getVU1Data(), top, m_nativePackets, m_nativeMesh);
+                        rg::vu1native::buildMesh(*native, memory.getVU1Data(), top, m_nativePackets, m_nativeMesh,
+                                                 !meshesToProducer());
                     }
                     else
                     {
@@ -802,9 +1243,9 @@ public:
             }
             m_nativeMonitor.tick();
         }
-        if (!native || (mode != rg::vu1native::Mode::Skip && mode != rg::vu1native::Mode::Gpu))
+        if (!native || (nativeMode() != rg::vu1native::Mode::Skip && nativeMode() != rg::vu1native::Mode::Gpu))
         {
-            if (native && mode == rg::vu1native::Mode::Check)
+            if (native && nativeMode() == rg::vu1native::Mode::Check)
             {
                 m_vu1Packets.clear();
                 t_vu1Packets = &m_vu1Packets;
@@ -812,7 +1253,7 @@ public:
                 m_checkData.assign(memory.getVU1Data(), memory.getVU1Data() + PS2_VU1_DATA_SIZE);
                 m_checkState = vu1.state();
             }
-            t_dropVu1Packets = native && mode == rg::vu1native::Mode::Replace;
+            t_dropVu1Packets = native && nativeMode() == rg::vu1native::Mode::Replace;
             static const bool replay = rg::vu1replay::enabled();
             if (replay)
             {
@@ -838,7 +1279,7 @@ public:
         }
         if (native)
         {
-            if (mode == rg::vu1native::Mode::Check)
+            if (nativeMode() == rg::vu1native::Mode::Check)
             {
                 const char *kind = m_nativeMonitor.check(*native, m_vu1Packets, m_nativePackets);
                 if (!kind && !rg::vu1native::memoryEffectsMatch(*native, m_checkData.data(), top,
@@ -861,14 +1302,18 @@ public:
                 {
                     deliverPacket(m_runtime.gs(), packet.data(), static_cast<uint32_t>(packet.size()));
                 }
-                if (mode == rg::vu1native::Mode::Gpu && rg::vu1native::hasMesh(*native))
+                if (nativeMode() == rg::vu1native::Mode::Gpu && rg::vu1native::hasMesh(*native))
                 {
-                    deliverMesh(m_runtime.gs(), m_nativeMesh);
+                    deliverMesh(m_runtime.gs(), m_nativeMesh, memory.getVU1Data());
                 }
-                // What the VU1 would have left in its memory, where it did not run.
-                if (mode != rg::vu1native::Mode::Replace)
+                // What the VU1 would have left in its memory, where it did not
+                // run; from the mesh just built, when there is one.
+                if (nativeMode() != rg::vu1native::Mode::Replace)
                 {
-                    rg::vu1native::applyMemoryEffects(*native, memory.getVU1Data(), top);
+                    const bool built =
+                        nativeMode() == rg::vu1native::Mode::Gpu && rg::vu1native::hasMesh(*native);
+                    rg::vu1native::applyMemoryEffects(*native, memory.getVU1Data(), top,
+                                                      built ? &m_nativeMesh : nullptr);
                 }
             }
         }
@@ -973,8 +1418,13 @@ private:
                 m_lists.pop_front();
             }
             const auto started = std::chrono::steady_clock::now();
+            bool threw = false;
             try
             {
+                t_listData = m_current.data.data();
+                t_listSize = m_current.data.size();
+                t_listOrigins = &m_current.origins;
+                startHoles(m_current.data);
                 if (!m_current.data.empty())
                 {
                     memory.processVIF1Data(m_current.data.data(), static_cast<uint32_t>(m_current.data.size()));
@@ -983,7 +1433,22 @@ private:
             catch (const std::exception &error)
             {
                 std::fprintf(stderr, "[vif1] list failed: %s\n", error.what());
+                threw = true;
             }
+            // What the list held goes on before the next list's packets, also
+            // when it threw. If that throws too, it is dropped.
+            try
+            {
+                flushEffect();
+                flushComposites();
+            }
+            catch (const std::exception &error)
+            {
+                std::fprintf(stderr, "[vif1] the list's held packets failed: %s\n", error.what());
+                discardHeld();
+            }
+            // Before the buffer goes back to the pool (the game thread's then).
+            finishHoles(threw);
             // The list's GS packets go over before it counts as done, so a
             // drain that sees it done waits for them too.
             if (g_stage)
@@ -1020,7 +1485,7 @@ private:
     std::deque<List> m_lists;
     List m_current; // the VIF1 thread's
     static constexpr size_t kPoolSize = 8u;
-    std::vector<std::vector<uint8_t>> m_pool; // guarded by m_mutex
+    std::vector<ListBytes> m_pool; // guarded by m_mutex
     std::atomic<uint32_t> m_vpuStat{0u};
     // The VIF1 thread's: the running program's tag, and the tags by entry for
     // the current contents of the code memory (programTag).
@@ -1030,16 +1495,25 @@ private:
     const rg::vu1native::Program *m_nativeProgram = nullptr;
     uint64_t m_nativeGeneration = ~0ull;
     uint32_t m_nativePC = 0u;
-    struct IdentifiedProgram
+    // The programs identified, by code image (its hash) and entry.
+    std::unordered_map<uint64_t, const rg::vu1native::Program *> m_identified;
+    uint64_t m_codeHash = 0u;
+
+    // The 16 KiB of micro memory, a word at a time.
+    static uint64_t imageHash(const uint8_t *code)
     {
-        uint64_t generation = ~0ull;
-        uint32_t pc = 0u;
-        const rg::vu1native::Program *program = nullptr;
-    };
-    std::array<IdentifiedProgram, 8> m_identified{};
+        uint64_t hash = 0x84222325CBF29CE4ull;
+        for (uint32_t i = 0; i < PS2_VU1_CODE_SIZE; i += 8u)
+        {
+            uint64_t word;
+            std::memcpy(&word, code + i, sizeof(word));
+            hash = (hash ^ word) * 0x100000001B3ull;
+            hash ^= hash >> 29;
+        }
+        return hash;
+    }
     uint32_t m_checkCount = 0u;
-    uint32_t m_verifyCount = 0u;
-    rg::vu1native::Monitor m_nativeMonitor{g_nativeMode};
+    rg::vu1native::Monitor m_nativeMonitor{nativeMode()};
     std::vector<std::vector<uint8_t>> m_nativePackets;
     GSNativeMesh m_nativeMesh;
     std::vector<std::vector<uint8_t>> m_vu1Packets;
@@ -1055,10 +1529,477 @@ private:
 
 Vif1Thread *g_thread = nullptr;
 
-void deliverPacket(GS &gs, const uint8_t *data, uint32_t size)
+// Steps 3b and 6 of docs/NATIVE-PIPELINE.md, under the native pipeline:
+// uploads the producer made records of are withheld from the GS, a record
+// whose memory the game changed after the texture hook is made again from
+// what was sent, and host uploads nobody took and local copies are handed
+// to the producer (which keeps them as images) on their way to the GS.
+bool uploadsTaken()
 {
+    static const bool on = rg::nativeproducer::pipelineOn();
+    return on;
+}
+
+// The transfer registers as the packets set them (this thread's).
+thread_local uint64_t t_bitbltbuf = 0u, t_trxpos = 0u, t_trxreg = 0u;
+
+// Step 3b.
+struct UploadWithhold
+{
+    uint32_t transferBytes = 0; // the withheld transfer's data still to come in IMAGE tags
+    uint32_t imageBytes = 0;    // an IMAGE tag's data still to come outside its packet
+    bool palette = false;
+    // The withheld data as sent, against the record's hash of the guest
+    // memory it was made from (a record made before the game finished
+    // writing that memory is stale): RG_NATIVE_UPLOAD_CHECK.
+    std::vector<uint8_t> seen;
+    uint64_t expectHash = 0u;
+    uint32_t expectBytes = 0u, dbp = 0u, dpsm = 0u, width = 0u, height = 0u;
+};
+std::atomic<uint64_t> g_uploadsChecked{0}, g_uploadsStale{0};
+
+// On under the pipeline (RG_NATIVE_UPLOAD_CHECK=0 off): a stale record is
+// made again from what was sent (rg::nativeproducer::replaceUpload).
+bool checkingUploads()
+{
+    static const bool on = [] {
+        const char *v = std::getenv("RG_NATIVE_UPLOAD_CHECK");
+        return !(v && *v == '0');
+    }();
+    return on;
+}
+
+// The largest upload checked (RG_NATIVE_UPLOAD_CHECK=all: every one). The
+// stale records seen were all palettes (1 KiB) and 64x64 CT32 textures
+// (16 KiB); at the boss, checking every upload was about a twentieth of
+// this thread and found none.
+uint32_t checkedUploadLimit()
+{
+    static const uint32_t limit = [] {
+        const char *v = std::getenv("RG_NATIVE_UPLOAD_CHECK");
+        return v && std::strcmp(v, "all") == 0 ? ~0u : 16u * 1024u;
+    }();
+    return limit;
+}
+thread_local UploadWithhold t_upload;
+
+// Withheld bytes, for the check; compared when all have come.
+void seeWithheld(const uint8_t *data, uint32_t size)
+{
+    UploadWithhold &u = t_upload;
+    if (!checkingUploads() || u.expectBytes == 0u || u.seen.size() >= u.expectBytes)
+        return;
+    const uint32_t n = std::min<uint32_t>(size, u.expectBytes - static_cast<uint32_t>(u.seen.size()));
+    u.seen.insert(u.seen.end(), data, data + n);
+    if (u.seen.size() < u.expectBytes)
+        return;
+    g_uploadsChecked.fetch_add(1u, std::memory_order_relaxed);
+    if (rg::nativeproducer::uploadHash(u.seen.data(), u.expectBytes) != u.expectHash)
+    {
+        const uint64_t stale = g_uploadsStale.fetch_add(1u, std::memory_order_relaxed);
+        if (stale < 8u)
+            std::fprintf(stderr,
+                         "[native-upload] stale record: DBP %04x DPSM %02x %ux%u%s, %u bytes (sent differs from the "
+                         "record's guest memory): made again from what was sent\n",
+                         u.dbp, u.dpsm, u.width, u.height, u.palette ? " (palette)" : "", u.expectBytes);
+        rg::nativeproducer::replaceUpload(u.palette, u.dbp, u.dpsm, u.width, u.height, u.seen.data(),
+                                          u.expectBytes);
+    }
+    u.expectBytes = 0u;
+}
+
+uint32_t transferBits(uint32_t psm)
+{
+    switch (psm & 0x3Fu)
+    {
+    case 0x00u: return 32u; // CT32
+    case 0x01u: return 24u; // CT24
+    case 0x02u: case 0x0Au: return 16u; // CT16, CT16S
+    case 0x13u: return 8u;  // T8
+    case 0x14u: return 4u;  // T4
+    default: return 0u;
+    }
+}
+
+// What of the packet goes to the GS, into `kept`; false: all of it, as it is.
+bool withholdUploads(const uint8_t *data, uint32_t size, std::vector<uint8_t> &kept)
+{
+    namespace producer = rg::nativeproducer;
+    if (!uploadsTaken())
+        return false;
+    kept.clear();
+    bool changed = false;
+    uint32_t pos = 0u;
+    if (t_upload.imageBytes > 0u)
+    {
+        // A withheld image's data at the packet's start, not behind a tag.
+        const uint32_t n = std::min(t_upload.imageBytes, size);
+        t_upload.imageBytes -= n;
+        seeWithheld(data, n);
+        pos = n;
+        changed = true;
+        producer::noteContinuedInPacket();
+    }
+    // The blocks that go on as they are, from `pending` to `pos`, are copied
+    // into `kept` only once something is dropped (most packets drop
+    // nothing, and then `kept` is not used).
+    uint32_t pending = pos;
+    const auto copyPending = [&] {
+        kept.insert(kept.end(), data + pending, data + pos);
+        pending = pos;
+    };
+    while (pos + 16u <= size)
+    {
+        uint64_t lo = 0u, hi = 0u;
+        std::memcpy(&lo, data + pos, 8u);
+        std::memcpy(&hi, data + pos + 8u, 8u);
+        const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu);
+        const uint32_t flg = static_cast<uint32_t>((lo >> 58) & 3u);
+        uint32_t nreg = static_cast<uint32_t>((lo >> 60) & 0xFu);
+        nreg = nreg ? nreg : 16u;
+        const uint64_t body = flg == 0u   ? uint64_t(nloop) * nreg * 16u
+                              : flg == 1u ? (uint64_t(nloop) * nreg + 1u) / 2u * 16u
+                                          : uint64_t(nloop) * 16u;
+        const uint32_t end = static_cast<uint32_t>(std::min<uint64_t>(size, pos + 16u + body));
+        bool drop = false;
+        if (flg == 0u && nreg == 1u && (hi & 0xFu) == 0xEu)
+        {
+            // A+D: a transfer's registers alone, its TRXDIR host to local?
+            uint64_t bitbltbuf = 0u, trxreg = 0u, trxdir = ~0ull;
+            uint32_t others = 0u;
+            for (uint32_t at = pos + 16u; at + 16u <= end; at += 16u)
+            {
+                uint64_t value = 0u;
+                std::memcpy(&value, data + at, 8u);
+                const uint8_t reg = data[at + 8u];
+                if (reg == 0x50u)
+                    bitbltbuf = value;
+                else if (reg == 0x52u)
+                    trxreg = value;
+                else if (reg == 0x53u)
+                    trxdir = value;
+                else if (reg != 0x51u)
+                    ++others;
+            }
+            if (trxdir != ~0ull)
+            {
+                t_upload.transferBytes = 0u;
+                const uint32_t dbp = static_cast<uint32_t>((bitbltbuf >> 32) & 0x3FFFu);
+                const uint32_t dbw = std::max<uint32_t>(static_cast<uint32_t>((bitbltbuf >> 48) & 0x3Fu), 1u);
+                const uint32_t dpsm = static_cast<uint32_t>((bitbltbuf >> 56) & 0x3Fu);
+                const uint32_t rrw = static_cast<uint32_t>(trxreg & 0xFFFu);
+                const uint32_t rrh = static_cast<uint32_t>((trxreg >> 32) & 0xFFFu);
+                const uint32_t bits = transferBits(dpsm);
+                bool palette = false;
+                uint64_t hash = 0u;
+                uint32_t hashedBytes = 0u;
+                if ((trxdir & 3u) != 0u || bits == 0u)
+                    ; // not an upload this takes
+                else if (!producer::takeProduced(dbp, dbw, dpsm, rrw, rrh, palette, hash, hashedBytes))
+                    producer::notePassed(producer::Passed::NotProduced);
+                else
+                {
+                    t_upload.transferBytes = (rrw * rrh * bits / 8u + 15u) & ~15u;
+                    t_upload.palette = palette;
+                    t_upload.seen.clear();
+                    t_upload.expectHash = hash;
+                    t_upload.expectBytes = hashedBytes <= checkedUploadLimit() ? hashedBytes : 0u;
+                    t_upload.dbp = dbp;
+                    t_upload.dpsm = dpsm;
+                    t_upload.width = rrw;
+                    t_upload.height = rrh;
+                    drop = true;
+                    if (others != 0u)
+                    {
+                        // The block's other registers, as a block of their own.
+                        copyPending();
+                        const uint64_t tag = (lo & ~uint64_t(0x7FFFu)) | others;
+                        const size_t at = kept.size();
+                        kept.resize(at + 16u);
+                        std::memcpy(kept.data() + at, &tag, 8u);
+                        std::memcpy(kept.data() + at + 8u, &hi, 8u);
+                        for (uint32_t q = pos + 16u; q + 16u <= end; q += 16u)
+                            if (data[q + 8u] < 0x50u || data[q + 8u] > 0x53u)
+                                kept.insert(kept.end(), data + q, data + q + 16u);
+                        producer::noteSplit();
+                    }
+                }
+            }
+        }
+        else if (flg >= 2u && t_upload.transferBytes > 0u)
+        {
+            // The withheld transfer's data, as many IMAGE tags as it takes.
+            drop = true;
+            const uint32_t taken = static_cast<uint32_t>(std::min<uint64_t>(body, t_upload.transferBytes));
+            t_upload.transferBytes -= taken;
+            seeWithheld(data + pos + 16u, std::min<uint32_t>(taken, end - (pos + 16u)));
+            t_upload.imageBytes = static_cast<uint32_t>(pos + 16u + body - end);
+            if (t_upload.transferBytes == 0u)
+                producer::noteWithheld(t_upload.palette, taken);
+        }
+        if (drop)
+        {
+            copyPending();
+            changed = true;
+            pending = end;
+        }
+        pos = end;
+    }
+    if (changed)
+    {
+        pos = size;
+        copyPending();
+    }
+    return changed;
+}
+
+// An image continuation's bytes that belong to a withheld upload; the rest,
+// if any, goes on.
+uint32_t withheldContinuation(const uint8_t *data, uint32_t size)
+{
+    if (t_upload.imageBytes == 0u)
+        return 0u;
+    const uint32_t n = std::min(t_upload.imageBytes, size);
+    t_upload.imageBytes -= n;
+    seeWithheld(data, n);
+    return n;
+}
+
+// A host upload nobody took (no record withheld it), its pixels gathered
+// from the IMAGE data that follows (in the packet or continuing past it)
+// for the producer, which keeps what it leaves in GS memory
+// (rg::nativeproducer::hostUpload). The upload still goes to the GS.
+struct HostCapture
+{
+    bool active = false;
+    uint64_t bitbltbuf = 0u, trxpos = 0u, trxreg = 0u;
+    uint32_t need = 0u;
+    std::vector<uint8_t> data;
+};
+thread_local HostCapture t_capture;
+
+uint32_t captureBits(uint32_t psm)
+{
+    switch (psm & 0x3Fu)
+    {
+    case 0x00u: return 32u;                     // CT32
+    case 0x02u: case 0x0Au: return 16u;         // CT16, CT16S
+    case 0x13u: case 0x1Bu: return 8u;          // T8, T8H
+    case 0x14u: case 0x24u: case 0x2Cu: return 4u; // T4, T4HL, T4HH
+    default: return 0u;
+    }
+}
+
+void startCapture()
+{
+    HostCapture &c = t_capture;
+    c.active = false;
+    c.data.clear();
+    const uint32_t bits = captureBits(static_cast<uint32_t>(t_bitbltbuf >> 56));
+    const uint64_t need = (uint64_t(t_trxreg & 0xFFFu) * ((t_trxreg >> 32) & 0xFFFu) * bits + 7u) / 8u;
+    if (bits == 0u || need == 0u || need > (16u << 20))
+        return;
+    c.active = true;
+    c.bitbltbuf = t_bitbltbuf;
+    c.trxpos = t_trxpos;
+    c.trxreg = t_trxreg;
+    c.need = static_cast<uint32_t>(need);
+    c.data.reserve(c.need);
+}
+
+// IMAGE bytes of the upload being captured; whatever is past it is not.
+void feedCapture(const uint8_t *data, uint32_t size)
+{
+    HostCapture &c = t_capture;
+    if (!c.active)
+        return;
+    const uint32_t n = std::min<uint32_t>(size, c.need - static_cast<uint32_t>(c.data.size()));
+    c.data.insert(c.data.end(), data, data + n);
+    if (c.data.size() < c.need)
+        return;
+    c.active = false;
+    const uint64_t b = c.bitbltbuf;
+    rg::nativeproducer::hostUpload(
+        static_cast<uint32_t>((b >> 32) & 0x3FFFu), static_cast<uint32_t>((b >> 48) & 0x3Fu),
+        static_cast<uint32_t>((b >> 56) & 0x3Fu), static_cast<uint32_t>((c.trxpos >> 32) & 0x7FFu),
+        static_cast<uint32_t>((c.trxpos >> 48) & 0x7FFu), static_cast<uint32_t>(c.trxreg & 0xFFFu),
+        static_cast<uint32_t>((c.trxreg >> 32) & 0xFFFu), c.data.data(), static_cast<uint32_t>(c.data.size()));
+    c.data.clear();
+}
+
+void transferRegister(uint8_t reg, uint64_t value)
+{
+    switch (reg)
+    {
+    case 0x50u: t_bitbltbuf = value; break;
+    case 0x51u: t_trxpos = value; break;
+    case 0x52u: t_trxreg = value; break;
+    case 0x53u: // TRXDIR
+        if ((value & 3u) == 0u)
+            startCapture();
+        else
+            t_capture.active = false;
+        if ((value & 3u) == 2u)
+        {
+            const uint64_t b = t_bitbltbuf;
+            rg::nativeproducer::noteLocalCopy(
+                unsigned(b & 0x3FFFu), unsigned((b >> 16) & 0x3Fu), unsigned((b >> 24) & 0x3Fu),
+                unsigned(t_trxpos & 0x7FFu), unsigned((t_trxpos >> 16) & 0x7FFu), unsigned((b >> 32) & 0x3FFFu),
+                unsigned((b >> 48) & 0x3Fu), unsigned((b >> 56) & 0x3Fu), unsigned((t_trxpos >> 32) & 0x7FFu),
+                unsigned((t_trxpos >> 48) & 0x7FFu), unsigned(t_trxreg & 0xFFFu), unsigned((t_trxreg >> 32) & 0xFFFu));
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+// A packet on its way to the GS: its transfers, for the producer.
+void watchTransfers(const uint8_t *data, uint32_t size)
+{
+    uint32_t pos = 0u;
+    while (pos + 16u <= size)
+    {
+        uint64_t lo = 0u, hi = 0u;
+        std::memcpy(&lo, data + pos, 8u);
+        std::memcpy(&hi, data + pos + 8u, 8u);
+        const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu);
+        const uint32_t flg = static_cast<uint32_t>((lo >> 58) & 3u);
+        uint32_t nreg = static_cast<uint32_t>((lo >> 60) & 0xFu);
+        nreg = nreg ? nreg : 16u;
+        pos += 16u;
+        if (flg == 0u)
+        {
+            // PACKED: a qword a register; only A+D reaches the transfer ones.
+            for (uint32_t i = 0; i < nloop * nreg && pos + 16u <= size; ++i, pos += 16u)
+                if (((hi >> ((i % nreg) * 4u)) & 0xFu) == 0xEu)
+                {
+                    uint64_t value = 0u;
+                    std::memcpy(&value, data + pos, 8u);
+                    transferRegister(data[pos + 8u], value);
+                }
+        }
+        else if (flg == 1u)
+        {
+            pos += ((nloop * nreg * 8u) + 15u) & ~15u; // REGLIST: no A+D
+        }
+        else
+        {
+            const uint32_t bytes = std::min<uint32_t>(nloop * 16u, size - std::min(size, pos));
+            feedCapture(data + pos, bytes);
+            pos += bytes;
+        }
+    }
+}
+
+// (native2D, below.)
+bool native2D();
+
+// Step 6 of docs/NATIVE-PIPELINE.md, finished: under the pipeline (with its
+// 2D on), what is left of a packet after the converter and the upload
+// withholding no longer goes to the GS. The renderer draws from records, the
+// draw-state mirror and the converter follow the packets, and the GS draws
+// nothing. What the game still sees of the GS is SIGNAL, FINISH and LABEL in
+// the privileged registers (CSR, SIGLBLID), set here as the GS would.
+// RG_NATIVE_ABSORB=0 sends it to the GS as before.
+bool absorbing()
+{
+    static const bool on = [] {
+        const char *value = std::getenv("RG_NATIVE_ABSORB");
+        return uploadsTaken() && native2D() && !(value && std::strcmp(value, "0") == 0);
+    }();
+    return on;
+}
+void absorbRegister(uint8_t reg, uint64_t value)
+{
+    GSRegisters *regs = g_runtime ? &g_runtime->memory().gs() : nullptr;
+    if (!regs)
+        return;
+    switch (reg)
+    {
+    case 0x60u: // SIGNAL
+    {
+        const uint32_t id = static_cast<uint32_t>(value), mask = static_cast<uint32_t>(value >> 32);
+        uint32_t lo = static_cast<uint32_t>(regs->siglblid);
+        lo = (lo & ~mask) | (id & mask);
+        regs->siglblid = (regs->siglblid & 0xFFFFFFFF00000000ull) | lo;
+        regs->csr.fetch_or(0x1u);
+        break;
+    }
+    case 0x61u: // FINISH
+        regs->csr.fetch_or(0x2u);
+        break;
+    case 0x62u: // LABEL
+    {
+        const uint32_t id = static_cast<uint32_t>(value), mask = static_cast<uint32_t>(value >> 32);
+        uint32_t hi = static_cast<uint32_t>(regs->siglblid >> 32);
+        hi = (hi & ~mask) | (id & mask);
+        regs->siglblid = (uint64_t(hi) << 32) | (regs->siglblid & 0xFFFFFFFFull);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+// The packet's SIGNAL, FINISH and LABEL (A+D writes; the GIF has no other
+// way to them), as the GS would take them.
+void absorb(const uint8_t *data, uint32_t size)
+{
+    uint32_t pos = 0u;
+    while (pos + 16u <= size)
+    {
+        uint64_t lo = 0u, hi = 0u;
+        std::memcpy(&lo, data + pos, 8u);
+        std::memcpy(&hi, data + pos + 8u, 8u);
+        const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu);
+        const uint32_t flg = static_cast<uint32_t>((lo >> 58) & 3u);
+        uint32_t nreg = static_cast<uint32_t>((lo >> 60) & 0xFu);
+        nreg = nreg ? nreg : 16u;
+        pos += 16u;
+        if (flg == 0u)
+        {
+            for (uint32_t i = 0; i < nloop * nreg && pos + 16u <= size; ++i, pos += 16u)
+                if (((hi >> ((i % nreg) * 4u)) & 0xFu) == 0xEu)
+                {
+                    uint64_t value = 0u;
+                    std::memcpy(&value, data + pos, 8u);
+                    absorbRegister(data[pos + 8u], value);
+                }
+        }
+        else if (flg == 1u)
+            pos += ((nloop * nreg * 8u) + 15u) & ~15u;
+        else
+            pos += std::min<uint32_t>(nloop * 16u, size - std::min(size, pos));
+    }
+}
+
+// A packet to the GS as it is.
+void sendRaw(GS &gs, const uint8_t *data, uint32_t size)
+{
+    if (uploadsTaken())
+    {
+        thread_local std::vector<uint8_t> kept;
+        if (withholdUploads(data, size, kept))
+        {
+            if (kept.empty())
+                return;
+            data = kept.data();
+            size = static_cast<uint32_t>(kept.size());
+        }
+        watchTransfers(data, size);
+        if (absorbing())
+        {
+            rg::drawstate::observe(data, size);
+            absorb(data, size);
+            return;
+        }
+    }
+    // The native pipeline's draw-state mirror follows every packet, in the
+    // order the GS gets them.
     if (g_stage && t_onVif1Thread)
     {
+        rg::drawstate::observe(data, size);
         g_stage->packet(data, size);
         return;
     }
@@ -1068,12 +2009,14 @@ void deliverPacket(GS &gs, const uint8_t *data, uint32_t size)
         // every DMA start drains them already, this keeps it so.
         g_thread->drain();
     }
+    rg::drawstate::observe(data, size);
     ps2_gs_detail::t_sourceTag = t_onVif1Thread ? t_vu1Tag : 0u;
     ps2_gs_detail::t_sourceCamera = t_onVif1Thread ? t_vu1Camera : 0u;
     gs.processGIFPacket(data, size);
 }
 
-void deliverMesh(GS &gs, const GSNativeMesh &mesh)
+// A native strip to the GS, in order with the packets.
+void meshToGs(GS &gs, const GSNativeMesh &mesh)
 {
     if (g_stage && t_onVif1Thread)
     {
@@ -1085,6 +2028,680 @@ void deliverMesh(GS &gs, const GSNativeMesh &mesh)
         g_thread->drain();
     }
     gs.submitNativeMesh(mesh);
+}
+
+// The native pipeline's 2D (src/native_2d.h); read at first use, after the
+// menu's setting.
+bool native2D()
+{
+    static const bool on = rg::native2d::enabled();
+    return on;
+}
+std::atomic<uint64_t> g_packetsConverted{0u}, g_packetsRefused{0u}, g_piecesMade{0u}, g_piecesToGs{0u},
+    g_piecesDropped{0u};
+
+// Step 5b: a converter mesh as the producer's window-space draw, under the
+// draw state the packets before it left (the PRIM write just before it
+// among them); one it refuses goes to the GS, or, with no GS behind the
+// pipeline, where the absorbed packets go (the producer's line says why).
+void deliverPiece(GS &gs, const rg::native2d::Piece &piece)
+{
+    if (!t_onVif1Thread)
+    {
+        g_thread->drain(); // the lists in flight first, as for the GS
+    }
+    const GSDrawState state = rg::drawstate::current();
+    if (rg::nativeproducer::piece(piece.mesh, &state, piece.texelUvs, piece.sprites))
+    {
+        ++g_piecesMade;
+        return;
+    }
+    if (absorbing())
+    {
+        ++g_piecesDropped;
+        return;
+    }
+    ++g_piecesToGs;
+    meshToGs(gs, piece.mesh);
+}
+
+// A packet of register writes only, with no GS behind the pipeline
+// (absorbing): its writes into the draw-state mirror from the converter's
+// decode, which is all sendRaw would do with it, without its four walks of
+// the bytes (withholdUploads, watchTransfers, observe's decode, absorb).
+// Not while an upload is in flight (its data may start the packet, or a
+// tag go with the upload), nor with a transfer register or SIGNAL, FINISH
+// or LABEL among the writes, nor for bytes that do not end on a quadword
+// (the walks read tags eachPacket leaves out): those go through sendRaw.
+// Every VU1 mesh chunk sends two such packets (fog; PRIM and PRMODE).
+bool absorbRegisters(const std::vector<rg::native2d::Piece> &pieces, uint32_t size)
+{
+    if (!absorbing() || (size & 15u) != 0u || t_upload.imageBytes != 0u || t_upload.transferBytes != 0u ||
+        pieces.size() > 1u)
+        return false;
+    const uint8_t *pairs = nullptr;
+    uint32_t count = 0u;
+    if (!pieces.empty())
+    {
+        const rg::native2d::Piece &piece = pieces.front();
+        if (piece.view || piece.packet.size() < 16u)
+            return false;
+        pairs = piece.packet.data() + 16u;
+        count = static_cast<uint32_t>(piece.packet.size() - 16u) / 16u;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const uint8_t reg = pairs[i * 16u + 8u];
+            if ((reg >= 0x50u && reg <= 0x53u) || (reg >= 0x60u && reg <= 0x62u))
+                return false;
+        }
+    }
+    rg::drawstate::observeWrites(pairs, count);
+    return true;
+}
+
+// A packet on to the GS. Under the native pipeline's 2D its primitives
+// become the producer's draws and only the rest goes on (src/native_2d.h).
+void sendPacket(GS &gs, const uint8_t *data, uint32_t size)
+{
+    if (native2D() && data && size >= 16u)
+    {
+        thread_local std::vector<rg::native2d::Piece> pieces;
+        const rg::native2d::Span one{data, size};
+        std::string why;
+        bool vertices = true;
+        if (rg::native2d::build(&one, 1u, pieces, why, &vertices))
+        {
+            const bool anyMesh = std::any_of(pieces.begin(), pieces.end(),
+                                             [](const rg::native2d::Piece &p) { return !p.isPacket(); });
+            if (!anyMesh)
+            {
+                if (!vertices && absorbRegisters(pieces, size))
+                    return;
+                sendRaw(gs, data, size); // the converter has seen it
+                return;
+            }
+            for (const rg::native2d::Piece &piece : pieces)
+            {
+                if (piece.isPacket())
+                    sendRaw(gs, piece.bytes(), piece.size());
+                else
+                    deliverPiece(gs, piece);
+            }
+            const uint64_t count = ++g_packetsConverted;
+            if (count == 1u || count % 100000u == 0u)
+                std::fprintf(stderr, "[native2d] packets converted: %llu (pieces made %llu, to the GS %llu, dropped %llu), %llu refused\n",
+                             static_cast<unsigned long long>(count),
+                             static_cast<unsigned long long>(g_piecesMade.load()),
+                             static_cast<unsigned long long>(g_piecesToGs.load()),
+                             static_cast<unsigned long long>(g_piecesDropped.load()),
+                             static_cast<unsigned long long>(g_packetsRefused.load()));
+            return;
+        }
+        ++g_packetsRefused;
+        static std::mutex toldMutex;
+        static std::vector<std::string> told;
+        std::lock_guard lock(toldMutex);
+        if (told.size() < 8u && std::find(told.begin(), told.end(), why) == told.end())
+        {
+            told.push_back(why);
+            std::fprintf(stderr, "[native2d] a packet stays a packet: %s\n", why.c_str());
+        }
+        rg::native2d::observe(data, size);
+    }
+    sendRaw(gs, data, size);
+}
+
+// The packets of an effect the producer may draw (src/native_effects.h),
+// held on the VIF1 thread until something else goes to the GS (an effect's
+// packets come in one run) or the list ends.
+struct HeldEffect
+{
+    rg::nativefx::Effect effect = rg::nativefx::Effect::None;
+    uint32_t unit = 0u; // the colour filter's colour
+    GS *gs = nullptr;
+    std::vector<std::vector<uint8_t>> packets;
+};
+thread_local HeldEffect t_held;
+std::atomic<uint64_t> g_effectsNative{0u};
+std::atomic<uint64_t> g_effectsAsPackets{0u};
+
+// The EE address of a packet in the VIF1 thread's list, or ~0u.
+uint32_t listAddress(const uint8_t *data)
+{
+    if (!t_listData || !t_listOrigins || data < t_listData || data >= t_listData + t_listSize)
+    {
+        return ~0u;
+    }
+    const uint32_t offset = static_cast<uint32_t>(data - t_listData);
+    auto it = std::upper_bound(t_listOrigins->begin(), t_listOrigins->end(), offset,
+                               [](uint32_t value, const auto &piece) { return value < piece.first; });
+    if (it == t_listOrigins->begin())
+    {
+        return ~0u;
+    }
+    --it;
+    return it->second + (offset - it->first);
+}
+
+// An effect built from its packets, as the producer's draws: then its
+// packets go on with their kicks withheld (the registers they set still
+// reach the GS and the draw-state mirror). False, with `why`, leaves the
+// packets to go on as they are.
+bool drawEffect(rg::nativefx::Effect kind, const std::vector<std::vector<uint8_t>> &packets, uint32_t unit,
+                GS &gs, std::string &why)
+{
+    thread_local GSNativeEffect effect;
+    thread_local std::vector<std::vector<uint8_t>> withheld;
+    if (!rg::nativefx::build(kind, packets, effect, withheld, why, unit))
+        return false;
+    rg::nativeproducer::noteEffect(effect);
+    if (!rg::nativeproducer::effect(effect))
+    {
+        why = "the producer cannot draw it (its stats line says why)";
+        return false;
+    }
+    for (const std::vector<uint8_t> &packet : withheld)
+    {
+        sendPacket(gs, packet.data(), static_cast<uint32_t>(packet.size()));
+    }
+    return true;
+}
+
+void countEffect(bool drawn, rg::nativefx::Effect kind, const std::string &why,
+                 const std::vector<std::vector<uint8_t>> &packets)
+{
+    if (drawn)
+    {
+        const uint64_t count = ++g_effectsNative;
+        if (count == 1u || count % 3600u == 0u)
+        {
+            std::fprintf(stderr, "[nativefx] %llu drawn by the renderer, %llu as packets\n",
+                         static_cast<unsigned long long>(count),
+                         static_cast<unsigned long long>(g_effectsAsPackets.load()));
+        }
+        return;
+    }
+    ++g_effectsAsPackets;
+    static std::mutex toldMutex;
+    static std::vector<std::string> told;
+    const std::string line = std::string(rg::nativefx::name(kind)) + ": " + why;
+    std::lock_guard lock(toldMutex);
+    if (told.size() < 16u && std::find(told.begin(), told.end(), line) == told.end())
+    {
+        told.push_back(line);
+        std::fprintf(stderr, "[nativefx] an effect stays packets: %s\n", line.c_str());
+        static const bool dump = std::getenv("RG_NATIVE_EFFECTS_TRACE") != nullptr;
+        if (dump)
+            rg::nativefx::dumpPackets("nativefx refused", packets);
+    }
+}
+
+void flushEffect()
+{
+    if (t_held.effect == rg::nativefx::Effect::None)
+    {
+        return;
+    }
+    GS &gs = *t_held.gs;
+    std::string why;
+    const bool drawn = drawEffect(t_held.effect, t_held.packets, t_held.unit, gs, why);
+    if (!drawn)
+    {
+        for (const std::vector<uint8_t> &packet : t_held.packets)
+        {
+            sendPacket(gs, packet.data(), static_cast<uint32_t>(packet.size()));
+        }
+    }
+    countEffect(drawn, t_held.effect, why, t_held.packets);
+    t_held.effect = rg::nativefx::Effect::None;
+    t_held.unit = 0u;
+    t_held.packets.clear();
+}
+
+// RG_NATIVE_COMPOSITE: stage E's objects, each drawn into the offscreen
+// buffer (its head: a clear of its box, its model) and then laid over the
+// frame (its tail), drawn by the renderer into object layers of its own
+// (GSNativeEffect::kRouteLayer): the head's draws into the buffer go to the
+// object's layer, the tail's sprites become a kObjectTail from that layer,
+// their kicks withheld, and the waiting tails are drawn together
+// (kComposite) before anything else reaches the GS. Uploads and TEXFLUSHes
+// between objects go on: the layers are not GS memory. So the GS's buffer is
+// never drawn, and the renderer switches target twice a run of objects
+// instead of twice an object.
+struct CompositeBatch
+{
+    enum class State : uint8_t
+    {
+        Outside,
+        Head,
+        Tail,
+    };
+    State state = State::Outside;
+    uint32_t unit = 0u;
+    bool decided = false;   // the head's box known and its packets sent
+    bool routed = false;    // its draws go to a layer, its tail held
+    bool waiting = false;   // tails sent that no kComposite has drawn yet
+    bool uploading = false; // an upload's data goes on too
+    GS *gs = nullptr;
+    rg::nativefx::Box box;
+    std::vector<std::vector<uint8_t>> head; // the head's packets until its box is known
+    std::vector<std::vector<uint8_t>> tail;
+};
+thread_local CompositeBatch t_batch;
+std::atomic<uint64_t> g_compositeUnits{0u}, g_compositeRouted{0u}, g_compositeRuns{0u}, g_compositeRefused{0u};
+
+// A layer command or a tail to the producer; false when it refused it.
+bool sendEffect(GS &, const GSNativeEffect &effect)
+{
+    rg::nativeproducer::noteEffect(effect);
+    return rg::nativeproducer::effect(effect);
+}
+
+void sendCommand(GS &gs, uint32_t command)
+{
+    thread_local GSNativeEffect effect;
+    effect = GSNativeEffect{};
+    effect.command = command;
+    sendEffect(gs, effect);
+}
+
+// The waiting tails drawn, before what comes next.
+void compositeRun()
+{
+    CompositeBatch &batch = t_batch;
+    if (!batch.waiting)
+        return;
+    batch.waiting = false;
+    ++g_compositeRuns;
+    sendCommand(*batch.gs, GSNativeEffect::kComposite);
+}
+
+// The head's box is known (or will not be): routed to a layer with it, or,
+// without one, drawn as the game draws it, after the waiting tails.
+void decideHead()
+{
+    CompositeBatch &batch = t_batch;
+    batch.routed = rg::nativefx::clearBox(batch.head, batch.box);
+    if (batch.routed)
+    {
+        thread_local GSNativeEffect route;
+        route = GSNativeEffect{};
+        route.command = GSNativeEffect::kRouteLayer;
+        route.bufferCount = 1u;
+        route.buffers[0].base = batch.box.base;
+        route.buffers[0].fbw = batch.box.fbw;
+        route.box[0] = batch.box.x0;
+        route.box[1] = batch.box.y0;
+        route.box[2] = batch.box.x1;
+        route.box[3] = batch.box.y1;
+        sendEffect(*batch.gs, route);
+        ++g_compositeRouted;
+    }
+    else
+    {
+        compositeRun();
+    }
+    for (const std::vector<uint8_t> &packet : batch.head)
+        sendPacket(*batch.gs, packet.data(), static_cast<uint32_t>(packet.size()));
+    batch.head.clear();
+    batch.decided = true;
+    const uint64_t units = ++g_compositeUnits;
+    if (units == 1u || units % 5000u == 0u)
+        std::fprintf(stderr, "[composite] %llu objects, %llu in layers, %llu runs drawn, %llu tails refused\n",
+                     static_cast<unsigned long long>(units), static_cast<unsigned long long>(g_compositeRouted.load()),
+                     static_cast<unsigned long long>(g_compositeRuns.load()),
+                     static_cast<unsigned long long>(g_compositeRefused.load()));
+}
+
+// A routed object's tail, whole: its sprites to the renderer, from the
+// layer, and its packets to the GS with their kicks withheld. Refused, the
+// object's layer goes back into the GS's buffer first (kObjectTail without
+// sprites) and the packets as they are.
+void finishTail()
+{
+    CompositeBatch &batch = t_batch;
+    if (batch.tail.empty())
+        return;
+    GS &gs = *batch.gs;
+    thread_local GSNativeEffect effect;
+    thread_local std::vector<std::vector<uint8_t>> withheld;
+    std::string why;
+    bool ok = rg::nativefx::build(rg::nativefx::Effect::CompositeTail, batch.tail, effect, withheld, why);
+    if (ok)
+    {
+        bool fromLayer = false;
+        for (uint32_t i = 0; i < effect.bufferCount; ++i)
+        {
+            GSNativeEffect::Buffer &buffer = effect.buffers[i];
+            if (buffer.base == batch.box.base && buffer.fbw == batch.box.fbw)
+            {
+                buffer.layer = 1u;
+                fromLayer = true;
+            }
+        }
+        ok = fromLayer;
+        why = ok ? why : "no sprite from the object's buffer";
+    }
+    if (ok)
+    {
+        effect.command = GSNativeEffect::kObjectTail;
+        ok = sendEffect(gs, effect);
+        why = ok ? why : "the producer cannot draw it (its stats line says why)";
+    }
+    if (ok)
+    {
+        for (const std::vector<uint8_t> &packet : withheld)
+            sendPacket(gs, packet.data(), static_cast<uint32_t>(packet.size()));
+        batch.waiting = true;
+    }
+    else
+    {
+        const bool nothing = why == "no sprites";
+        static std::vector<std::string> told;
+        if (!nothing && told.size() < 8u && std::find(told.begin(), told.end(), why) == told.end())
+        {
+            told.push_back(why);
+            std::fprintf(stderr, "[composite] a tail stays packets: %s\n", why.c_str());
+        }
+        if (!nothing)
+            ++g_compositeRefused;
+        static const bool trace = std::getenv("RG_COMPOSITE_TRACE") != nullptr;
+        static int dumped = 0;
+        if (trace && !nothing && dumped++ < 3)
+        {
+            std::fprintf(stderr, "[composite] refused (%s), box %d,%d-%d,%d:\n", why.c_str(), batch.box.x0, batch.box.y0,
+                         batch.box.x1, batch.box.y1);
+            rg::nativefx::dumpPackets("composite", batch.tail);
+        }
+        effect = GSNativeEffect{};
+        effect.command = GSNativeEffect::kObjectTail;
+        effect.bufferCount = nothing ? 0u : 1u;
+        effect.buffers[0].base = batch.box.base;
+        effect.buffers[0].fbw = batch.box.fbw;
+        sendEffect(gs, effect);
+        batch.waiting = false;
+        for (const std::vector<uint8_t> &packet : batch.tail)
+            sendPacket(gs, packet.data(), static_cast<uint32_t>(packet.size()));
+    }
+    batch.tail.clear();
+}
+
+// The object being read is over (what comes next is not its).
+void endObject()
+{
+    CompositeBatch &batch = t_batch;
+    if (batch.state == CompositeBatch::State::Head && !batch.decided)
+        decideHead();
+    if (batch.state == CompositeBatch::State::Head && batch.routed)
+        sendCommand(*batch.gs, GSNativeEffect::kRouteEnd);
+    finishTail();
+    batch.state = CompositeBatch::State::Outside;
+    batch.routed = false;
+}
+
+// At a list's end, or before anything that is no composite's.
+void flushComposites()
+{
+    if (!t_batch.gs)
+        return;
+    endObject();
+    compositeRun();
+    t_batch.uploading = false;
+}
+
+void discardHeld()
+{
+    t_held.effect = rg::nativefx::Effect::None;
+    t_held.unit = 0u;
+    t_held.packets.clear();
+    t_batch = CompositeBatch{};
+}
+
+void compositeOther(const char *what = "?", uint32_t address = ~0u, uint32_t cursor = ~0u)
+{
+    static const bool trace = std::getenv("RG_COMPOSITE_TRACE") != nullptr;
+    static int traced = 0;
+    if (trace && traced < 40 && (t_batch.waiting || t_batch.state != CompositeBatch::State::Outside))
+    {
+        ++traced;
+        std::fprintf(stderr, "[composite]   run ended by %s @%08x cursor %08x (state %d)\n", what, address, cursor,
+                     int(t_batch.state));
+    }
+    flushComposites();
+}
+
+bool uploadOrFlush(const uint8_t *data, uint32_t size)
+{
+    uint32_t first, last;
+    if (rg::nativefx::uploadPages(data, size, first, last))
+        return true;
+    // A packet that only flushes the texture cache (TEXFLUSH: no state, no
+    // drawing).
+    if (size < 32u)
+        return false;
+    uint64_t tag, regs;
+    std::memcpy(&tag, data, 8);
+    std::memcpy(&regs, data + 8, 8);
+    const uint32_t nloop = static_cast<uint32_t>(tag & 0x7FFFu);
+    bool flushOnly = (tag >> 58) == 0x4u && (regs & 0xFu) == 0xEu && nloop != 0u && 16u + nloop * 16u <= size;
+    for (uint32_t i = 0; flushOnly && i < nloop; ++i)
+        flushOnly = data[16u + i * 16u + 8u] == 0x3Fu;
+    return flushOnly;
+}
+
+// A packet of a composite (its place in the list's EE memory, or for what a
+// VU1 program kicked, the part being run): true when it was taken.
+bool compositePacket(GS &gs, const uint8_t *data, uint32_t size, uint32_t address)
+{
+    CompositeBatch &batch = t_batch;
+    batch.gs = &gs;
+    rg::nativefx::Place place;
+    // What a VU1 program kicked: the part whose list holds the MSCAL.
+    uint32_t cursor = ~0u;
+    if (address == ~0u && g_vif1Memory)
+        cursor = listAddress(g_vif1Memory->vif1Cursor());
+    if (address != ~0u)
+        place = rg::nativefx::placeAt(address);
+    else if (cursor != ~0u)
+        place = rg::nativefx::placeAt(cursor);
+    // Until its tail, a head goes on through what it refers to: the model's
+    // packets from the model's memory, and what its VU1 programs kick.
+    // (Every object marked has a tail.)
+    if (batch.state == CompositeBatch::State::Head && place.effect == rg::nativefx::Effect::None)
+        place = {rg::nativefx::Effect::CompositeHead, batch.unit};
+    {
+        static const bool trace = std::getenv("RG_COMPOSITE_TRACE") != nullptr;
+        static int traced = 0;
+        if (trace && traced < 400 && (place.effect != rg::nativefx::Effect::None || batch.state != CompositeBatch::State::Outside))
+        {
+            ++traced;
+            std::fprintf(stderr, "[composite]   %s unit %u (state %d unit %u decided %d) @%08x cursor %08x %u bytes\n",
+                         rg::nativefx::name(place.effect), place.unit, int(batch.state), batch.unit, int(batch.decided),
+                         address, cursor, size);
+        }
+    }
+    if (place.effect == rg::nativefx::Effect::CompositeHead)
+    {
+        if (batch.state != CompositeBatch::State::Head || batch.unit != place.unit)
+        {
+            endObject();
+            batch.state = CompositeBatch::State::Head;
+            batch.unit = place.unit;
+            batch.decided = false;
+        }
+        batch.uploading = false;
+        if (!batch.decided)
+        {
+            if (address != ~0u && rg::nativefx::placeAt(address).effect == rg::nativefx::Effect::CompositeHead)
+            {
+                batch.head.emplace_back(data, data + size);
+                return true;
+            }
+            decideHead();
+        }
+        sendPacket(gs, data, size);
+        return true;
+    }
+    // (Unit 0: the fixed chain every tail calls.)
+    if (place.effect == rg::nativefx::Effect::CompositeTail && (place.unit == batch.unit || place.unit == 0u) &&
+        (batch.state == CompositeBatch::State::Head || batch.state == CompositeBatch::State::Tail))
+    {
+        if (batch.state == CompositeBatch::State::Head)
+        {
+            if (!batch.decided)
+                decideHead();
+            if (batch.routed)
+                sendCommand(gs, GSNativeEffect::kRouteEnd);
+            batch.state = CompositeBatch::State::Tail;
+        }
+        if (batch.routed)
+            batch.tail.emplace_back(data, data + size);
+        else
+            sendPacket(gs, data, size);
+        return true;
+    }
+    // The upload's data, as an IMAGE packet.
+    if (batch.uploading && size >= 16u)
+    {
+        uint64_t tag;
+        std::memcpy(&tag, data, 8);
+        if (((tag >> 58) & 3u) == 2u)
+        {
+            sendPacket(gs, data, size);
+            return true;
+        }
+    }
+    batch.uploading = false;
+    // Between objects the caller uploads textures (CLUTs) and flushes the
+    // texture cache: on ahead of the waiting tails, which read only their
+    // layers (each tail's packets set every register it draws with).
+    if (batch.state != CompositeBatch::State::Head && (batch.waiting || batch.state == CompositeBatch::State::Tail) &&
+        uploadOrFlush(data, size))
+    {
+        endObject();
+        uint32_t first, last;
+        batch.uploading = rg::nativefx::uploadPages(data, size, first, last);
+        sendPacket(gs, data, size);
+        return true;
+    }
+    compositeOther(rg::nativefx::name(place.effect), address, cursor);
+    return false;
+}
+
+void deliverPacket(GS &gs, const uint8_t *data, uint32_t size)
+{
+    // Step 5: an effect's packets, held until the effect's run ends. A
+    // packet outside the held run ends it first, before a composite can
+    // take the packet: the effect goes on ahead of what follows it.
+    rg::nativefx::Effect effect = rg::nativefx::Effect::None;
+    uint32_t unit = 0u;
+    const bool effects = nativeEffects() && t_onVif1Thread;
+    // The packet's place in the list, for the effects and the composites
+    // (which are on only with the effects).
+    const uint32_t address = effects ? listAddress(data) : ~0u;
+    if (effects)
+    {
+        const rg::nativefx::Place place = address == ~0u ? rg::nativefx::Place{} : rg::nativefx::placeAt(address);
+        effect = place.effect;
+        unit = effect == rg::nativefx::Effect::ColorFilter ? place.unit : 0u;
+        if (effect != t_held.effect || unit != t_held.unit)
+        {
+            flushEffect();
+        }
+    }
+    if (composites() && t_onVif1Thread && compositePacket(gs, data, size, address))
+    {
+        return;
+    }
+    if (effects)
+    {
+        if (effect == rg::nativefx::Effect::ShadowSetup)
+        {
+            rg::nativefx::observe(effect, data, size);
+        }
+        else if (effect != rg::nativefx::Effect::None)
+        {
+            t_held.effect = effect;
+            t_held.unit = unit;
+            t_held.gs = &gs;
+            t_held.packets.emplace_back(data, data + size);
+            return;
+        }
+    }
+    // The flip's copy, from the game thread: after the lists in flight, as
+    // the GS would get it.
+    if (!t_onVif1Thread && rg::nativefx::flipNative())
+    {
+        thread_local GSNativeEffect effect;
+        thread_local std::vector<std::vector<uint8_t>> withheld;
+        if (rg::nativefx::flipPacket(data, size, effect, withheld))
+        {
+            g_thread->drain();
+            rg::nativeproducer::noteEffect(effect);
+            const bool drawn = rg::nativeproducer::effect(effect);
+            if (drawn)
+            {
+                for (const std::vector<uint8_t> &packet : withheld)
+                {
+                    sendPacket(gs, packet.data(), static_cast<uint32_t>(packet.size()));
+                }
+            }
+            else
+            {
+                sendPacket(gs, data, size);
+            }
+            countEffect(drawn, rg::nativefx::Effect::Flip, "the producer cannot draw it", {});
+            return;
+        }
+    }
+    sendPacket(gs, data, size);
+}
+
+void deliverMesh(GS &gs, const GSNativeMesh &mesh, const uint8_t *vu1Data)
+{
+    // A held effect goes on first: a composite's head decided here sends
+    // its packets.
+    if (nativeEffects() && t_onVif1Thread)
+    {
+        flushEffect();
+    }
+    if (composites() && t_onVif1Thread)
+    {
+        t_batch.gs = &gs;
+        if (t_batch.state == CompositeBatch::State::Head)
+        {
+            if (!t_batch.decided)
+                decideHead();
+        }
+        else
+        {
+            compositeOther("a mesh");
+        }
+    }
+    // Steps 4a and 4c of docs/NATIVE-PIPELINE.md: a VU1 program's mesh as a
+    // native mesh draw, under the draw state the GS would draw it with; made
+    // one, it does not go to the GS at all.
+    if (vu1Data && meshesToProducer())
+    {
+        if (g_stage && !t_onVif1Thread)
+            g_thread->drain();
+        const GSDrawState state = rg::drawstate::current();
+        if (rg::nativeproducer::mesh(mesh, &state, vu1Data, 0u))
+            return;
+        // Refused here only for a buffer the game never named, or a camera
+        // without an inverse (both counted): with no GS behind the pipeline
+        // nothing can draw it, so it goes where the absorbed packets go, not
+        // to the tripwire.
+        if (absorbing())
+            return;
+        // runVu1 built it without its vertices' depth, which the GS takes.
+        thread_local GSNativeMesh withDepth;
+        withDepth = mesh;
+        rg::vu1native::setDepth(withDepth);
+        meshToGs(gs, withDepth);
+        return;
+    }
+    meshToGs(gs, mesh);
 }
 // The thread that runs guest code, as the first hooked DMA call sees it.
 std::thread::id g_gameThread;
@@ -1157,8 +2774,16 @@ void send(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, PS2Runtime::Re
         const uint32_t qwc = getRegU32(ctx, 6) & 0xFFFFu;
         try
         {
-            list.data.reserve(qwc * 16u);
-            appendBytes(memory, list.data, address, qwc * 16u);
+            uint8_t *const bytes = list.data.prepare(qwc * 16u);
+            if (qwc != 0u)
+            {
+                copyBytes(memory, bytes, address, qwc * 16u);
+            }
+            list.data.setSize(qwc * 16u);
+            if (nativeEffects())
+            {
+                list.origins.emplace_back(0u, address);
+            }
         }
         catch (const std::exception &)
         {
@@ -1170,7 +2795,7 @@ void send(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, PS2Runtime::Re
         static uint32_t listNumber = 0u;
         list.number = ++listNumber;
         gatherChain(memory, address, (chcr & kChcrTte) != 0u, (chcr & kChcrTie) != 0u, list.data,
-                    g_capture ? &list.origins : nullptr);
+                    (g_capture || nativeEffects()) ? &list.origins : nullptr);
     }
     reportFinished(rdram, ctx, runtime);
     g_thread->submit(std::move(list));
@@ -1206,7 +2831,31 @@ template <size_t Index>
 void gsWaiter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     g_thread->drain();
+    // Step 7a (docs/NATIVE-PIPELINE.md): under the native pipeline's 2D the
+    // stub's register writes (its draw environments, and the clear sprite)
+    // are taken instead of written to the GS (patch 0034), and go through
+    // the converter as one A+D packet, in order with the lists just drained:
+    // the mirror follows them, and the clear is a 2D piece like any other.
+    // The GS's own clear shortcut is dropped.
+    if (native2D())
+    {
+        thread_local GS::RegisterSink writes;
+        writes.clear();
+        GS::setRegisterSink(&writes);
+        g_gsWaiters[Index].second(rdram, ctx, runtime);
+        GS::setRegisterSink(nullptr);
+        if (!writes.empty())
+        {
+            const std::vector<uint8_t> packet = rg::native2d::registerPacket(writes);
+            sendPacket(runtime->gs(), packet.data(), static_cast<uint32_t>(packet.size()));
+        }
+        return;
+    }
     g_gsWaiters[Index].second(rdram, ctx, runtime);
+    // The stubs write the front end's registers themselves (sceGsPutDrawEnv,
+    // sceGsSwapDBuff's environments and clear): the native pipeline's
+    // draw-state mirror reads them back.
+    rg::drawstate::readBack(runtime->gs());
 }
 
 template <size_t... I>
@@ -1229,6 +2878,23 @@ bool hook(PS2Runtime &runtime, uint32_t address, PS2Runtime::RecompiledFunction 
 
 } // namespace
 
+void noteLevel(uint32_t phys, uint32_t bytes)
+{
+    // Only levels whose withheld bytes nothing reads (the upload check's are
+    // hashed again from them), and only while lists run on the VIF1 thread
+    // (send clears the notes).
+    if (!g_thread || bytes <= checkedUploadLimit() || !holesOn())
+    {
+        return;
+    }
+    if (t_notes.size() >= 4096u)
+    {
+        t_notes.clear();
+    }
+    t_notes.push_back({phys, bytes});
+    t_notesSorted = false;
+}
+
 void install(PS2Runtime &runtime)
 {
     const char *mode = std::getenv("RG_VIF1_THREAD");
@@ -1244,6 +2910,7 @@ void install(PS2Runtime &runtime)
     }
     g_thread = new Vif1Thread(runtime);
     g_runtime = &runtime;
+    g_vif1Memory = &runtime.memory();
 
     // GS packets from the VIF1 thread and from the game's own GIF transfers
     // reach the GS through PS2Memory. Its GifArbiter queues them unlocked and
@@ -1262,6 +2929,10 @@ void install(PS2Runtime &runtime)
     // game's own GIF transfers, after the drain every DMA start does) straight
     // to the GS, behind whatever the stage still holds.
     memory.setGifPacketCallback([&gs = runtime.gs()](const uint8_t *data, uint32_t size) {
+        // Guard 2: a hole never reaches anything as a packet unfilled. A
+        // clean stream sends none (the builder's pixels arrive as image data,
+        // below), but an image still pending from an earlier list would.
+        guardHoles(data, size, 0u, 0u, true);
         // A program's XGKICK, while RG_VU1_REPLAY records the run.
         static const bool replay = rg::vu1replay::enabled();
         if (replay && t_onVif1Thread)
@@ -1282,6 +2953,45 @@ void install(PS2Runtime &runtime)
     // A texture split over DIRECT packets continues in place, without the
     // copy behind a synthesized IMAGE tag.
     memory.setGifImageCallback([&gs = runtime.gs()](const uint8_t *data, uint32_t size) {
+        // A held effect goes on first: a composite's head decided here sends
+        // its packets.
+        if (t_onVif1Thread)
+        {
+            flushEffect();
+        }
+        if (composites() && t_onVif1Thread)
+        {
+            t_batch.gs = &gs;
+            if (t_batch.state == CompositeBatch::State::Head)
+            {
+                if (!t_batch.decided)
+                    decideHead();
+            }
+            else if (!t_batch.uploading)
+            {
+                compositeOther("an image");
+            }
+        }
+        if (uploadsTaken())
+        {
+            // Guard 1, after the flushes above (a held packet sets the upload
+            // being withheld): of a hole here, only what an unchecked
+            // withheld upload drops below stays unfilled; nothing reads that.
+            const uint32_t taken = std::min(t_upload.imageBytes, size);
+            const bool unchecked = !checkingUploads() || t_upload.expectBytes == 0u;
+            guardHoles(data, size, unchecked && holeMode() != HoleMode::Fill ? taken : 0u, unchecked ? 0u : taken,
+                       false);
+            // A withheld upload's rest goes no further; another's is
+            // gathered for the producer on its way.
+            const uint32_t withheld = withheldContinuation(data, size);
+            data += withheld;
+            size -= withheld;
+            if (size == 0u)
+                return;
+            feedCapture(data, size);
+            if (absorbing())
+                return;
+        }
         if (g_stage && t_onVif1Thread)
         {
             g_stage->image(data, size);
@@ -1371,9 +3081,12 @@ std::string busyReport()
         lastCompiled = compiled;
         if (newInterpreted != 0u)
         {
-            char more[96];
-            std::snprintf(more, sizeof(more), " | vu1 interpreted %llu pairs (%.0f%%)",
-                          static_cast<unsigned long long>(newInterpreted),
+            // Per second, and as a share of the pairs the VU1 ran at all: the
+            // chunks done natively never run it, so a high share of a small
+            // count is no load (2026-11-01: 44% was 14k pairs a second).
+            char more[128];
+            std::snprintf(more, sizeof(more), " | vu1 interpreted %.1fk pairs/s (%.0f%% of what the VU1 ran)",
+                          wall > 0.0 ? static_cast<double>(newInterpreted) / wall / 1000.0 : 0.0,
                           100.0 * static_cast<double>(newInterpreted) /
                               static_cast<double>(newInterpreted + newCompiled));
             return std::string(text) + more;

@@ -2,6 +2,8 @@
 
 #include "ui/ui_style.h"
 
+#include <imgui_internal.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
@@ -52,16 +54,19 @@ bool toggle(const char *id, bool *value) {
     const float t = animate(ImGui::GetItemID(), *value ? 1.0f : 0.0f);
     const bool hovered = ImGui::IsItemHovered();
 
+    // Faded with the style's alpha, as ImGui's own items are under
+    // BeginDisabled() (Rogue Galaxy: added).
     ImDrawList *list = ImGui::GetWindowDrawList();
     const ImVec2 min(pos.x, pos.y + (frame - height) * 0.5f);
     const ImVec2 max(min.x + width, min.y + height);
     const ImU32 off = IM_COL32(255, 255, 255, hovered ? 48 : 34);
-    list->AddRectFilled(min, max, mix(off, withAlpha(palette::kGold, 0.92f), t), height * 0.5f);
-    list->AddRect(min, max, IM_COL32(255, 255, 255, 70), height * 0.5f, 1.0f);
+    list->AddRectFilled(min, max, ImGui::GetColorU32(mix(off, withAlpha(palette::kGold, 0.92f), t)), height * 0.5f);
+    list->AddRect(min, max, ImGui::GetColorU32(IM_COL32(255, 255, 255, 70)), height * 0.5f, 1.0f);
     const float radius = height * 0.5f - 3.0f;
     const ImVec2 knob(min.x + height * 0.5f + (width - height) * t, min.y + height * 0.5f);
-    list->AddCircleFilled(ImVec2(knob.x, knob.y + 1.0f), radius, IM_COL32(0, 0, 10, 90));
-    list->AddCircleFilled(knob, radius, mix(IM_COL32(205, 210, 230, 255), IM_COL32(255, 255, 255, 255), t));
+    list->AddCircleFilled(ImVec2(knob.x, knob.y + 1.0f), radius, ImGui::GetColorU32(IM_COL32(0, 0, 10, 90)));
+    list->AddCircleFilled(knob, radius,
+                          ImGui::GetColorU32(mix(IM_COL32(205, 210, 230, 255), IM_COL32(255, 255, 255, 255), t)));
     return pressed;
 }
 
@@ -72,7 +77,9 @@ bool segmented(const char *id, int *value, const char *const *labels, int count,
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     const float rounding = ImGui::GetStyle().FrameRounding;
     ImDrawList *list = ImGui::GetWindowDrawList();
-    list->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height), IM_COL32(255, 255, 255, 16), rounding);
+    // Its colors faded with the style's alpha, under BeginDisabled() too.
+    list->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height), ImGui::GetColorU32(IM_COL32(255, 255, 255, 16)),
+                        rounding);
 
     const float segment = width / static_cast<float>(count);
     bool changed = false;
@@ -93,14 +100,14 @@ bool segmented(const char *id, int *value, const char *const *labels, int count,
 
         const ImVec2 min(at.x + 2.0f, at.y + 2.0f), max(at.x + segment - 2.0f, at.y + height - 2.0f);
         if (chosen) {
-            list->AddRectFilled(min, max, IM_COL32(244, 203, 82, 50), rounding - 1.0f);
-            list->AddRect(min, max, palette::kGold, rounding - 1.0f, 1.5f);
+            list->AddRectFilled(min, max, ImGui::GetColorU32(IM_COL32(244, 203, 82, 50)), rounding - 1.0f);
+            list->AddRect(min, max, ImGui::GetColorU32(palette::kGold), rounding - 1.0f, 1.5f);
         } else if (hovered && usable) {
             list->AddRectFilled(min, max, palette::kHover, rounding - 1.0f);
         }
         const ImU32 color = chosen ? palette::kGold : usable ? palette::kText : withAlpha(palette::kTextMuted, 0.6f);
         list->PushClipRect(min, max, true);
-        centeredText(list, min, max, color, labels[index]);
+        centeredText(list, min, max, ImGui::GetColorU32(color), labels[index]);
         list->PopClipRect();
     }
     ImGui::SetCursorScreenPos(pos);
@@ -127,7 +134,53 @@ void sectionHeader(const char *title) {
                                             withAlpha(palette::kGold, 0.28f), 1.0f);
 }
 
+// The settings table's right edge on the screen: a row's help text runs to
+// it, under the row's control. And whether the last row has a help text, and
+// where it ended: its left, and the line under it (on the screen: above 0
+// once the row has scrolled past the window's top).
+static float s_settingsRight = 0.0f;
+static bool s_helpShown = false;
+static ImVec2 s_helpEnd(0.0f, 0.0f);
+static float s_rowTop = 0.0f;
+static bool s_rowOpen = false;
+
+// The row just drawn, once its control and notes are in: when the keyboard
+// or the pad has its control picked and its help ends under the pane's
+// bottom, the pane scrolls until the help shows. The menu's own scrolling
+// stops at the control, and the help is under it (Developer tools, the last
+// row of its page, hid the six lines that say its buttons).
+static void showPickedRow() {
+    if (!s_rowOpen)
+        return;
+    s_rowOpen = false;
+    ImGuiContext &g = *GImGui;
+    ImGuiWindow *window = g.CurrentWindow;
+    if (!s_helpShown || !g.NavCursorVisible || g.NavId == 0 || g.NavWindow != window)
+        return;
+    const ImRect picked = ImGui::WindowRectRelToAbs(window, window->NavRectRel[g.NavLayer]);
+    if (picked.Min.y < s_rowTop || picked.Min.y >= s_helpEnd.y)
+        return;
+    const float under = s_helpEnd.y + em(0.3f) - window->InnerClipRect.Max.y;
+    // Never so far that the control itself leaves by the top.
+    if (under > 0.0f && picked.Min.y - under >= window->InnerClipRect.Min.y)
+        ImGui::SetScrollY(window->Scroll.y + under);
+}
+
+// A text that leaves its column: drawn on the table's background channel,
+// whose clip is the whole table's, so the columns keep their own for
+// everything else (a label wider than its column is still cut at it).
+static void acrossTable(ImU32 colour, const char *text) {
+    ImGui::PushTextWrapPos(s_settingsRight - ImGui::GetWindowPos().x + ImGui::GetScrollX());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(colour));
+    ImGui::TablePushBackgroundChannel();
+    ImGui::TextUnformatted(text);
+    ImGui::TablePopBackgroundChannel();
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+}
+
 bool beginSettings(const char *id) {
+    s_settingsRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_None))
         return false;
     const float available = ImGui::GetContentRegionAvail().x;
@@ -138,8 +191,11 @@ bool beginSettings(const char *id) {
 }
 
 void settingRow(const char *label, const char *help, const char *chipText) {
+    showPickedRow();
     ImGui::TableNextRow(ImGuiTableRowFlags_None, ImGui::GetFrameHeight() + em(0.35f));
     ImGui::TableNextColumn();
+    s_rowTop = ImGui::GetCursorScreenPos().y;
+    s_rowOpen = true;
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
     if (chipText) {
@@ -147,19 +203,45 @@ void settingRow(const char *label, const char *help, const char *chipText) {
         chip(chipText, palette::kWarn);
     }
     if (help) {
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.84f);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(palette::kTextMuted));
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(help);
-        ImGui::PopTextWrapPos();
-        ImGui::PopStyleColor();
+        // The label's size, muted: short texts read at a glance (they were
+        // long and at 0.84 of it). Under the label and the control, across
+        // the table's whole width (in the label's column alone a sentence
+        // broke every three words; the user, 2026-12-07).
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase);
+        acrossTable(palette::kTextMuted, help);
         ImGui::PopFont();
+        s_helpShown = true;
+        s_helpEnd = ImVec2(ImGui::GetItemRectMin().x, ImGui::GetCursorScreenPos().y);
+        // Room under the help, before the next setting: the help read as
+        // close to the label under it as to its own (the user, 2026-12-07).
+        ImGui::Dummy(ImVec2(0.0f, em(0.6f)));
+    } else {
+        s_helpShown = false;
     }
     ImGui::TableNextColumn();
     ImGui::SetNextItemWidth(-FLT_MIN);
 }
 
-void endSettings() { ImGui::EndTable(); }
+void settingNote(ImU32 colour, const char *text) {
+    if (s_helpShown) {
+        ImGui::SetCursorScreenPos(ImVec2(s_helpEnd.x, std::max(s_helpEnd.y, ImGui::GetCursorScreenPos().y)));
+        acrossTable(colour, text);
+        s_helpEnd.y = ImGui::GetCursorScreenPos().y;
+    } else {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(colour));
+        ImGui::TextUnformatted(text);
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+    }
+    // Room before the next setting, as under a help text.
+    ImGui::Dummy(ImVec2(0.0f, em(0.6f)));
+}
+
+void endSettings() {
+    showPickedRow();
+    ImGui::EndTable();
+}
 
 bool navItem(const char *label, Icon kind, bool selected) {
     const float height = em(2.3f);
@@ -275,9 +357,9 @@ void chip(const char *text, ImU32 color) {
     const ImVec2 min(at.x, std::floor(at.y + (frame - height) * 0.5f));
     const ImVec2 max(min.x + width, min.y + height);
     ImDrawList *list = ImGui::GetWindowDrawList();
-    list->AddRectFilled(min, max, withAlpha(color, 0.14f), height * 0.5f);
-    list->AddRect(min, max, withAlpha(color, 0.75f), height * 0.5f, 1.0f);
-    centeredText(list, min, max, color, text);
+    list->AddRectFilled(min, max, ImGui::GetColorU32(withAlpha(color, 0.14f)), height * 0.5f);
+    list->AddRect(min, max, ImGui::GetColorU32(withAlpha(color, 0.75f)), height * 0.5f, 1.0f);
+    centeredText(list, min, max, ImGui::GetColorU32(color), text);
     ImGui::PopFont();
 }
 

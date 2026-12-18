@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "runtime/gs/gs_types.h"
@@ -19,19 +20,30 @@
 //
 // Done: every program the recordings hold (docs/VU1-NATIVE.md, "Status"):
 // the strip programs, composed from a piece per slot (A; B plain or skinned;
-// C vertex colors, one color, lit, lit vertex colors; D: none, guard band,
-// guard band and backfaces, each with or without the scaled depth and
-// bounds; F scroll or sphere map), and the programs whose pieces draw by
-// themselves (Kind): the outlines, the shadow volumes, the overlay sprites,
-// the object setup, the particles and the projected texture. Not done, so
-// left to the VU1 chunk by chunk: clipping (slot E), in every mode (the
-// GPU's clipping across the eye plane differed on one driver), the paths no
-// recording took, and the pieces no recording reached.
+// C vertex colors, one color, lit, lit vertex colors, those with four point
+// lights; D: none, guard band, guard band and backfaces, each with or
+// without the scaled depth and bounds, and the beam's; F scroll, sphere map,
+// wave, reflection map, ramp, the beam's), and the programs whose pieces
+// draw by themselves (Kind): the outlines, the shadow volumes, the overlay
+// sprites, the object setup, the particles and the projected texture. The
+// pieces no recording holds (the ramp and swell Fs, the point-light Cs, the
+// depth-only affine D, the float-skinning Bs, the untextured float-color D) are written from the code and checked against the interpreter
+// only (docs/VU1-NATIVE.md, "Pieces written from the code alone"); their
+// program names say "unverified". So are the triangle lists of the backface
+// D pieces and of the projected texture, and the shadow skinning's four
+// bones. Not done, so left to the VU1 chunk by chunk: clipping (slot E)
+// where the GPU does not clip, 87.y & 0x100 in the vertex-color Cs, lists
+// not of whole triangles, and the pieces nothing reached.
 //
 // The arithmetic per vertex is the runtime's (gsNativeMeshPoint in
 // runtime/gs/gs_types.h), whichever way a chunk goes out.
 namespace rg::vu1native
 {
+
+// GSNativeMesh::Header::clips of a program whose slot E draws nothing of a
+// triangle with a corner past the far plane (the projected texture's,
+// 860dd144), where the others cut it there (1).
+constexpr uint32_t kClipsNotFar = 2u;
 
 // How the D piece sets ADC on a strip's vertices.
 enum class Cull : uint8_t
@@ -48,6 +60,8 @@ enum class Color : uint8_t
     Material,  // the material color alone
     Lit,       // four directional lights on the normal, and an ambient
     LitVertex, // that, times the vertex's int16 color / 32768 * 256
+    LitPointVertex, // LitPoint times the vertex's int16 color (e3bca52a; from the code only)
+    LitPoint,  // Lit, and four point lights from quads 44-51 (127ca0b4; from the code only)
 };
 
 // What the F piece does to the UVs.
@@ -55,6 +69,11 @@ enum class Uv : uint8_t
 {
     Plain,     // nothing, unless quad 88.xy scrolls them (declined)
     SphereMap, // replaced by the normal in view space, as (n.xy + 1) / 2
+    Reflect,   // replaced by the view vector reflected in the normal, as (r.x + 1) / 2 and (r.z + 1) / 2 (ad209cd3)
+    Swell,     // the positions pushed out along the normals, fading with depth (a04c11ce; from the code only)
+    Beam,      // the UVs a projection of the position through quads 72-75 (b1d29245)
+    Ramp,      // the UVs replaced by ((normal . quads 100-102.x) + 1) / 2, 0 (0594a063; from the code only)
+    Wave,      // the UVs stay; each position turned in x and y about (0, quad 84.x) by an angle growing with y (9df36d6a)
 };
 
 // What the program draws: the A piece decides (it calls the others).
@@ -91,13 +110,24 @@ struct Program
     uint8_t maxBones = 0;
     Kind kind = Kind::Strip;
     Uv uv = Uv::Plain;
+    // With depthBounds: the D piece keeps the bounds in quads 98 and 99 (false: only the depth).
+    bool bounds = true;
+    // The D piece leaves ST as the UV and writes Q = 1 (2feaa9a1); the GPU mesh cannot say so.
+    bool affine = false;
+    // The color is (128, 128, 128) with the vertex's alpha (the beam's D, 1bd1b5c0).
+    bool white = false;
+    // B only skins floats the EE uploaded (positions, normals and UVs are not int16); normals too when skinNormals.
+    bool rawFloats = false;
+    bool skinNormals = true;
+    // D reads the colors as floats from the colors section and writes no ST (312d076b).
+    bool rawColor = false;
 };
 
 // Whether buildMesh can make the program's chunks a GSNativeMesh; if not,
 // the GPU path sends buildChunk's packets.
 inline bool hasMesh(const Program &program)
 {
-    return program.kind == Kind::Strip;
+    return (program.kind == Kind::Strip && !program.affine && !program.rawColor) || program.kind == Kind::Projector;
 }
 
 // Whether the program draws in its MSCAL (the overlay sprites) rather than
@@ -115,8 +145,8 @@ const Program *identify(const uint8_t *code, uint32_t startPC);
 
 // Why the chunk an MSCNT runs (its header at `top`, in quadwords) is left to
 // the VU1, or null when it is done natively. `clips`: what draws it clips
-// triangles itself (the GPU), so slot E's chunks are done too; the VIF1
-// thread passes false in every mode, `gpu` too (src/vif1_thread.cpp).
+// triangles itself (the GPU), so slot E's chunks are done too, for the
+// programs with a mesh (hasMesh) only.
 const char *declineChunk(const Program &program, const uint8_t *data, uint32_t top, bool clips = false);
 
 // Which of the pieces this file knows the code at `startPC` has, slot by
@@ -129,8 +159,11 @@ std::string describePieces(const uint8_t *code, uint32_t startPC);
 // may read: the bounds in quads 98 and 99 for the programs with
 // `depthBounds`. `apply` writes it where the VU1 did not run (skip, gpu);
 // `matches` says whether the VU1 left the same (check), from the data
-// memory before the run and after it.
-void applyMemoryEffects(const Program &program, uint8_t *data, uint32_t top);
+// memory before the run and after it. `decoded`: the chunk's mesh as
+// buildMesh just made it from this memory, when it has one; the bounds then
+// come from it instead of a second decode.
+void applyMemoryEffects(const Program &program, uint8_t *data, uint32_t top,
+                        const GSNativeMesh *decoded = nullptr);
 bool memoryEffectsMatch(const Program &program, const uint8_t *before, uint32_t top, const uint8_t *after);
 
 // The GS packets the program kicks for that chunk, in order.
@@ -139,9 +172,12 @@ void buildChunk(const Program &program, const uint8_t *data, uint32_t top,
 
 // The chunk as a mesh: the packets that set the GS state it draws under
 // (FOGCOL, PRIM and PRMODE), to go first, and the strip itself, for
-// GS::submitNativeMesh.
+// GS::submitNativeMesh. Without `depth` the vertices' depth is left unset
+// (-1): the native pipeline's mesh draw never reads it; setDepth fills it
+// in later where one goes to the GS after all.
 void buildMesh(const Program &program, const uint8_t *data, uint32_t top,
-               std::vector<std::vector<uint8_t>> &packets, GSNativeMesh &mesh);
+               std::vector<std::vector<uint8_t>> &packets, GSNativeMesh &mesh, bool depth = true);
+void setDepth(GSNativeMesh &mesh);
 
 // RG_VU1_NATIVE, in the game (src/vif1_thread.cpp), for the chunks done
 // natively: `check` runs the VU1 as before and compares its packets with the
@@ -168,7 +204,9 @@ class Monitor
 public:
     explicit Monitor(Mode mode) : m_mode(mode) {}
 
-    void native(const Program &program) { ++m_native[program.name]; }
+    // Counted by the program, not its name: a string built and looked up
+    // for every chunk showed in the VIF1 thread's profile.
+    void native(const Program &program) { ++m_native[&program]; }
     void declined(const Program &program, const char *reason);
     // What differs (the first of: vertex count, ADC or a register, position,
     // Z, color, UV, STQ, fog), or null when nothing does beyond the tolerance.
@@ -185,7 +223,8 @@ public:
 
 private:
     Mode m_mode;
-    std::map<std::string, uint64_t> m_native;
+    std::unordered_map<const Program *, uint64_t> m_native;
+    uint32_t m_calls = 0u;
     std::map<std::string, uint64_t> m_declined;
     std::map<std::string, uint64_t> m_kinds;
     uint64_t m_checked = 0u;

@@ -1,5 +1,7 @@
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
 
+#include "gfx/native/native_pipeline.h"
+
 #include "gfx/backends/sdlgpu/sdlgpu_device.h"
 #include "gfx/backends/sdlgpu/sdlgpu_input.h"
 #include "gfx/backends/sdlgpu/sdlgpu_targets.h"
@@ -30,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 // Debug accounting published by ps2xRuntime's GIF frontend (gs_frontend.cpp).
@@ -498,6 +501,19 @@ bool spriteTexelRect(const GSPrimitiveBatch &batch, GsRegion &region) {
         region.x1 = state.textureWidth;
     if (region.y1 == state.textureHeight + 1u)
         region.y1 = state.textureHeight;
+    // Under CLAMP the texels past the texture's far edge are its last column
+    // or row again: a sprite's region ends at the edge, and the host's picture
+    // is drawn with a clamp of its own (largerClamp) that repeats that column
+    // or row as the GS does, cleared where the console's shown one is clear
+    // (GsTextureCache::replacement, from the sprite's sampled texels; Rogue
+    // Galaxy's "Defense Status" in Allies: a sprite 24 texels wider than what
+    // is left of its picture's texture). Triangles, whose sampled texels are
+    // not worked out, still go without.
+    const GsClampState clamp = gsDecodeClamp(state.context.clamp);
+    if (sprite && clamp.wrapU == kWrapClamp && region.x0 < state.textureWidth && region.x1 > state.textureWidth)
+        region.x1 = state.textureWidth;
+    if (sprite && clamp.wrapV == kWrapClamp && region.y0 < state.textureHeight && region.y1 > state.textureHeight)
+        region.y1 = state.textureHeight;
     return !region.empty() && region.x1 <= state.textureWidth && region.y1 <= state.textureHeight;
 }
 
@@ -781,7 +797,20 @@ bool batchTraceEnabled() {
     return enabled;
 }
 
+// notePresentationFlip's note, for the frame the presenting thread shows next.
+struct FlipNote {
+    bool set = false;
+    std::chrono::steady_clock::time_point flipped{};
+    std::chrono::steady_clock::time_point taken{};
+};
+thread_local FlipNote t_flipNote;
+
 } // namespace
+
+void notePresentationFlip(std::chrono::steady_clock::time_point flipped,
+                          std::chrono::steady_clock::time_point taken) {
+    t_flipNote = FlipNote{true, flipped, taken};
+}
 
 
 void setStatsExtraLine(std::function<std::string()> provider) {
@@ -804,6 +833,10 @@ void setPresentObserver(std::function<void(double)> observer) {
 struct SdlGpuBackend::Impl {
     mutable std::mutex mutex;
     SdlGpuDevice device;
+    // The native pipeline's renderer (docs/NATIVE-PIPELINE.md, Rogue Galaxy:
+    // added), when native::enabled(): it shares this backend's device and
+    // presenter.
+    native::Renderer nativeRenderer;
     GsVram vram;
     std::unique_ptr<GsTransferEngine> transfer;
     GSTransferCommand transferCommand{};
@@ -1143,6 +1176,10 @@ struct SdlGpuBackend::Impl {
     // The texels of the first copy (its glyph's).
     GsRegion borderGlyph{};
     bool borderRounded = false;
+    // The marks of the border copies just before the primitive being
+    // submitted (0: none came): its glyph, when it samples their texels.
+    int32_t borderBefore = 0;
+    int32_t borderMarks = 0;
     bool borderRequest = false;
     bool borderDrawn = false;
     // A shadow copy's quad is being drawn, from the shadow version, as a
@@ -1182,9 +1219,13 @@ struct SdlGpuBackend::Impl {
             sampled = borderShown;
         else if (batch.state.prim.type != GS_PRIM_SPRITE || !spriteSampledTexels(batch, sampled))
             sampled = region;
+        // The glyph of the all-black border just drawn (RegionRequest::overBlack).
+        const bool overBlack = !border && !shadow && borderBefore == 1 && region.x0 == borderGlyph.x0 &&
+                               region.y0 == borderGlyph.y0 && region.x1 == borderGlyph.x1 &&
+                               region.y1 == borderGlyph.y1;
         std::string error;
-        SDL_GPUTexture *larger =
-            textures->replacement(batch.state, region, sampled, target.scale, border, shadow, bold, scale, nearest, error);
+        SDL_GPUTexture *larger = textures->replacement(batch.state, region, sampled, target.scale, border, shadow, bold,
+                                                       overBlack, scale, nearest, error);
         if (!error.empty())
             setError(std::move(error));
         return larger;
@@ -1387,6 +1428,9 @@ struct SdlGpuBackend::Impl {
         size_t slot;
         PresentationFrame frame;
         bool haveFrame = false, gsActive = false, download = false;
+        // The native pipeline's scene, not the GS's display (Rogue Galaxy:
+        // added): shown under pipelineFramesInFlight.
+        bool pipeline = false;
         PreparedFrame(std::shared_ptr<PresentationPool> pool, size_t slot)
             : pool(std::move(pool)), slot(slot) {}
         ~PreparedFrame() override {
@@ -1422,6 +1466,24 @@ struct SdlGpuBackend::Impl {
     float mapPanelLast[2] = {-1e9f, -1e9f};
     std::atomic<uint32_t> shownFbpA{0xffffffffu}, shownFbpB{0xffffffffu};
     size_t lastDisplayedSlot = SIZE_MAX;
+    // How many of the native pipeline's frames the GPU may still be drawing
+    // when the presenting thread records the next (Rogue Galaxy: added;
+    // DQ8_GFX_FRAMES_IN_FLIGHT). With 1 that thread waits for a frame's
+    // drawing before it shows it, and records the next only after: the GPU
+    // idles while the frame is recorded and the CPU while it is drawn, so a
+    // frame costs the sum. With 2 it waits for the frame before instead and
+    // shows this one at once (its compose follows its drawing on the GPU's
+    // queue): the next is recorded while the GPU draws this one, and a frame
+    // costs the larger of the two, for up to a frame more between the game
+    // and the screen when the GPU is the limit. The GS display always waits
+    // for its own frame.
+    const uint32_t pipelineFramesInFlight = [] {
+        const char *value = std::getenv("DQ8_GFX_FRAMES_IN_FLIGHT");
+        return value && std::atoi(value) == 1 ? 1u : 2u;
+    }();
+    // The slot of the native pipeline's frame shown last, whose drawing the
+    // next one waits for with two in flight.
+    size_t previousPipelineSlot = SIZE_MAX;
     std::chrono::steady_clock::time_point refreshHeldSince{};
     bool refreshHeldReported = false;
     // Anything shown, and the last frame the game itself presented.
@@ -1661,6 +1723,81 @@ struct SdlGpuBackend::Impl {
                 std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
         }
     };
+
+    // The moments of one present to the window: when the game flipped the
+    // frame and when the presenting thread took it (notePresentationFlip;
+    // with no flip, taken is begin), when this backend began showing it
+    // (after the GS worker reached the frame), the time spent waiting for its
+    // drawing on the GPU (and the slot's previous display; with two native
+    // frames in flight, the drawing of the frame before), the time the
+    // swapchain image took to come, and when the present went out.
+    struct PresentTimes {
+        std::chrono::steady_clock::time_point flipped{};
+        std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point taken = begin;
+        std::chrono::steady_clock::duration fence{};
+        std::chrono::steady_clock::duration acquire{};
+        std::chrono::steady_clock::time_point submitted{};
+    };
+
+    // DQ8_GFX_PRESENT_LOG=FILE: a CSV line per present to the window, for
+    // frame pacing; the stats line's "longest frame" is taken when a frame is
+    // prepared, before this part of its way to the screen (Rogue Galaxy:
+    // added). tools/bench/present_log.py reads it.
+    struct PresentLog {
+        std::FILE *file = nullptr;
+        std::mutex mutex;
+        std::chrono::steady_clock::time_point origin = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point flushed = origin;
+        PresentLog() {
+            const char *path = std::getenv("DQ8_GFX_PRESENT_LOG");
+            if (path == nullptr || *path == '\0')
+                return;
+            file = std::fopen(path, "w");
+            if (!file) {
+                std::fprintf(stderr, "[gfx] present log: cannot write %s\n", path);
+                return;
+            }
+            std::fputs("flip_ms,taken_ms,kind,worker_ms,fence_ms,acquire_ms,submitted_ms\n", file);
+            std::fprintf(stderr, "[gfx] present log in %s\n", path);
+        }
+        ~PresentLog() {
+            if (file)
+                std::fclose(file);
+        }
+        PresentLog(const PresentLog &) = delete;
+        PresentLog &operator=(const PresentLog &) = delete;
+
+        // One line. Flushed about once a second, not at every present: the
+        // presenting thread writes it, and a call into the system there
+        // would move the times it measures. A game stopped by a signal keeps
+        // all but its last second. kind: flip (a frame the game flipped), vblank (shown at a vsync with
+        // no flip: loading, movies, RG_PRESENT=vblank), refresh (the last
+        // frame again, under a fresh overlay).
+        void write(const char *kind, const PresentTimes &times) {
+            if (!file)
+                return;
+            using Clock = std::chrono::steady_clock;
+            // -1 for a moment that did not happen: no flip, or nothing went
+            // to the window (hidden, minimised, no picture).
+            const auto since = [&](Clock::time_point at) {
+                return at == Clock::time_point{} ? -1.0
+                                                 : std::chrono::duration<double, std::milli>(at - origin).count();
+            };
+            const auto length = [](Clock::duration span) {
+                return std::chrono::duration<double, std::milli>(span).count();
+            };
+            std::lock_guard lock(mutex);
+            std::fprintf(file, "%.3f,%.3f,%s,%.3f,%.3f,%.3f,%.3f\n", since(times.flipped), since(times.taken), kind,
+                         length(times.begin - times.taken), length(times.fence), length(times.acquire),
+                         since(times.submitted));
+            if (times.begin - flushed >= std::chrono::seconds(1)) {
+                std::fflush(file);
+                flushed = times.begin;
+            }
+        }
+    };
+    PresentLog presentLog;
 
     bool setError(std::string message) {
         lastError = std::move(message);
@@ -2177,6 +2314,8 @@ struct SdlGpuBackend::Impl {
         r.misc[2] = depthScale;
         r.depth[0] = mesh.header.depthScale;
         r.depth[1] = mesh.header.depthMax;
+        if (mesh.header.clips)
+            std::memcpy(r.clipPlanes, mesh.header.clipPlanes, sizeof(r.clipPlanes));
     }
 
     // A native strip through submit(): a stand-in primitive covering the
@@ -2765,10 +2904,13 @@ struct SdlGpuBackend::Impl {
         }
         const int32_t marks = regionPack ? borderCopy(batch) : 0;
         if (marks == 0) {
+            borderBefore = borderIndex > 0u ? borderMarks : 0;
             borderIndex = 0u;
             submitOne(batch);
+            borderBefore = 0;
             return;
         }
+        borderMarks = marks;
         GSPrimitiveBatch copy = batch;
         for (uint8_t i = 0u; i < 2u; ++i)
             copy.vertices[i].y += float(marks) / 16.0f;
@@ -2971,6 +3113,7 @@ struct SdlGpuBackend::Impl {
 
         const uint32_t neededWidth = surfaceWidthFor(context);
         const uint32_t neededHeight = static_cast<uint32_t>(context.scissor.y1) + 1u;
+
         std::string error;
         GsSurface *color = targets->acquire(context.frame.fbp << 5u, context.frame.fbw,
                                             context.frame.psm, false, neededWidth,
@@ -3872,6 +4015,7 @@ struct SdlGpuBackend::Impl {
                 ++stats.batches;
             }
         }
+        noteDepthUse(draw, draw.written, context);
         // What the next primitive may reuse (submitSameState).
         last.valid = !pastOne && !feedbackRecorded && !draw.feedback && !draw.destination && !draw.source &&
                      !clearsWhole &&
@@ -4755,6 +4899,8 @@ struct SdlGpuBackend::Impl {
             longestPresentGap = 0.0;
             line += buf;
             statsPrintf("%s\n", line.c_str());
+            if (native::enabled())
+                statsPrintf("%s", nativeRenderer.statsLine().c_str());
         }
 
         previous = stats;
@@ -5204,7 +5350,7 @@ struct SdlGpuBackend::Impl {
     // Called with the backend lock released: acquiring a swapchain texture
     // waits for the display, and holding the lock across that wait blocks
     // every Submit and transfer the EE thread makes for the whole frame.
-    bool showInWindow(PresentationSlot *slot, std::string &error) {
+    bool showInWindow(PresentationSlot *slot, std::string &error, PresentTimes *times = nullptr) {
         if (!window || (slot && !slot->texture))
             return true;
         const auto fail = [&](const char *context) {
@@ -5212,10 +5358,13 @@ struct SdlGpuBackend::Impl {
             return false;
         };
         if (slot && slot->displayed) {
+            const auto waitStart = std::chrono::steady_clock::now();
             if (!SDL_WaitForGPUFences(device.handle(), true, &slot->displayed, 1))
                 return fail("SDL_WaitForGPUFences(previous display): ");
             SDL_ReleaseGPUFence(device.handle(), slot->displayed);
             slot->displayed = nullptr;
+            if (times)
+                times->fence += std::chrono::steady_clock::now() - waitStart;
         }
         applyPresentMode();
 
@@ -5228,6 +5377,7 @@ struct SdlGpuBackend::Impl {
         SDL_GPUTexture *swapchain = nullptr;
         uint32_t swapchainWidth = 0u;
         uint32_t swapchainHeight = 0u;
+        const auto acquireStart = std::chrono::steady_clock::now();
         if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchain,
                                                    &swapchainWidth, &swapchainHeight)) {
             SDL_CancelGPUCommandBuffer(commands);
@@ -5251,6 +5401,8 @@ struct SdlGpuBackend::Impl {
                 swapchainHeight = uint32_t(h);
             }
         }
+        if (times)
+            times->acquire = lastShown - acquireStart;
         if (!swapchain || swapchainWidth == 0u || swapchainHeight == 0u) {
             // Minimised or otherwise unavailable this frame; nothing to show.
             if (!submitAfterPending([&] { return SDL_SubmitGPUCommandBuffer(commands); }))
@@ -5345,6 +5497,8 @@ struct SdlGpuBackend::Impl {
             submitAfterPending([&] { return SDL_SubmitGPUCommandBufferAndAcquireFence(commands); });
         if (!displayed)
             return fail("SDL_SubmitGPUCommandBufferAndAcquireFence(present): ");
+        if (times)
+            times->submitted = std::chrono::steady_clock::now();
         if (slot)
             slot->displayed = displayed;
         else
@@ -5406,13 +5560,17 @@ struct SdlGpuBackend::Impl {
             }
         }
         // One prepared and not displayed yet: its drawing has to be done.
+        PresentTimes times;
         if (slot && !tookLease && slot->prepared &&
             !SDL_WaitForGPUFences(device.handle(), true, &slot->prepared, 1)) {
             std::fprintf(stderr, "[gfx] window refresh: SDL_WaitForGPUFences(prepared): %s\n", SDL_GetError());
             return;
         }
+        times.fence = std::chrono::steady_clock::now() - times.begin;
         std::string error;
-        const bool shown = showInWindow(slot, error);
+        const bool shown = showInWindow(slot, error, presentLog.file ? &times : nullptr);
+        if (shown)
+            presentLog.write("refresh", times);
         if (slot && tookLease) {
             std::lock_guard lock(presentationPool->mutex);
             slot->leased = false;
@@ -5523,7 +5681,11 @@ struct SdlGpuBackend::Impl {
     struct PresentStage {
         bool haveFrame = false;
         bool gsActive = false;
+        // The picture is on the GPU (no host pixels to compose).
         bool native = false;
+        // The native pipeline's scene (presentNative), not the GS's display
+        // (Rogue Galaxy: added; native is set for both).
+        bool pipeline = false;
         bool download = false;
         bool dualCircuit = false;
         GsPmodeState pmode{};
@@ -5639,6 +5801,38 @@ struct SdlGpuBackend::Impl {
         }
     }
 
+    // The native renderer's scene into the present source, recorded before
+    // the copy (copyToPresentSource submits what is pending first).
+    bool presentNative(PresentStage &stage) {
+        std::string error;
+        SDL_GPUCommandBuffer *commands = device.pendingCommands(error, "native pipeline");
+        if (!commands)
+            return setError(std::move(error));
+        native::Renderer::Frame out;
+        if (!nativeRenderer.render(device.handle(), commands, std::max<uint32_t>(scale, 1u), out, error))
+            return setError(std::move(error));
+        if (!copyToPresentSource(out.texture, out.width, out.height))
+            return false;
+        PresentationFrame &frame = stage.frame;
+        frame.width = out.width;
+        frame.height = out.height;
+        frame.rowPitchBytes = 0u;
+        frame.displayFbp = 0u;
+        frame.sourceFbp = 0u;
+        frame.mode = GSPresentationMode::BackendNative;
+        // Screenshots latch host pixels: the slot is read back for them, as
+        // the GPU composition's is.
+        if (gsScreenshotEnabled()) {
+            stage.download = true;
+            frame.mode = GSPresentationMode::HostPixels;
+            frame.rowPitchBytes = out.width * 4u;
+        }
+        stage.native = true;
+        stage.pipeline = true;
+        stage.haveFrame = true;
+        return true;
+    }
+
     void acquirePresentation(const GSPresentationRequest &request, PresentStage &stage) {
         PresentationFrame &frame = stage.frame;
         ++stats.presents;
@@ -5654,6 +5848,13 @@ struct SdlGpuBackend::Impl {
                          stats.transferBytes != previousPresentTransfers;
         previousPresentDraws = stats.drawCalls;
         previousPresentTransfers = stats.transferBytes;
+
+        // The native pipeline shows its own scene, not what the GS's display
+        // registers name (Rogue Galaxy: added; RG_NATIVE_PIPELINE).
+        if (window != nullptr && native::enabled()) {
+            presentNative(stage);
+            return;
+        }
 
         const GsPmodeState pmode = gsDecodePmode(request.pmode);
         const GsSmode2State smode2 = gsDecodeSmode2(request.smode2);
@@ -6006,6 +6207,7 @@ SdlGpuBackend::~SdlGpuBackend() {
         for (Impl::ScratchTexture &scratch : m_impl->sceneScratch)
             m_impl->releaseScratch(scratch);
         m_impl->releaseSideImage();
+        m_impl->nativeRenderer.release(m_impl->device.handle());
         if (m_impl->window) {
             SDL_ReleaseWindowFromGPUDevice(m_impl->device.handle(), m_impl->window);
             SDL_DestroyWindow(m_impl->window);
@@ -6306,8 +6508,39 @@ PresentationFrame SdlGpuBackend::Present(const GSPresentationRequest &request) {
 }
 
 GSPresentationTicket SdlGpuBackend::PreparePresentation(const GSPresentationRequest &request) {
+    return prepare(&request);
+}
+
+bool SdlGpuBackend::nativePipelineUsable(std::string &error) {
+    std::lock_guard lock(m_impl->mutex);
+    if (!m_impl->device.valid()) {
+        error = "no GPU device";
+        return false;
+    }
+    return m_impl->nativeRenderer.usable(m_impl->device.handle(), error);
+}
+
+PresentationFrame SdlGpuBackend::presentNativeFrame() {
+    return DisplayPreparedPresentation(prepare(nullptr));
+}
+
+void SdlGpuBackend::serveNativeReads() {
+    if (!native::colorReadsWaiting() && !m_impl->nativeRenderer.dumpPending())
+        return;
+    std::lock_guard lock(m_impl->mutex);
+    if (!native::enabled() || !m_impl->device.valid())
+        return;
+    // What is pending goes to the GPU first.
+    std::string error;
+    if (!m_impl->device.submitPending(error))
+        std::fprintf(stderr, "[native-pipeline] before colour reads: %s\n", error.c_str());
+    m_impl->nativeRenderer.serveColorReads(m_impl->device.handle());
+}
+
+// Null `request`: the native pipeline's present, not the GS's.
+GSPresentationTicket SdlGpuBackend::prepare(const GSPresentationRequest *request) {
     auto prepared = m_impl->leasePresentation();
-    prepared->sourceVsyncTick = request.vsyncTick;
+    prepared->sourceVsyncTick = request ? request->vsyncTick : 0u;
     auto &slot = prepared->pool->slots[prepared->slot];
     Impl::PresentStage stage;
     {
@@ -6326,7 +6559,13 @@ GSPresentationTicket SdlGpuBackend::PreparePresentation(const GSPresentationRequ
         m_impl->lastError.clear();
         m_impl->applyRequestedScale();
         m_impl->applyEffectsLevel();
-        m_impl->acquirePresentation(request, stage);
+        if (request) {
+            m_impl->acquirePresentation(*request, stage);
+        } else if (m_impl->window != nullptr) {
+            ++m_impl->stats.presents;
+            stage.gsActive = true;
+            m_impl->presentNative(stage);
+        }
         m_impl->finishPresentation(stage);
         if (!m_impl->lastError.empty())
             throw std::runtime_error(m_impl->lastError);
@@ -6334,6 +6573,7 @@ GSPresentationTicket SdlGpuBackend::PreparePresentation(const GSPresentationRequ
     prepared->haveFrame = stage.haveFrame;
     prepared->gsActive = stage.gsActive;
     prepared->download = stage.download;
+    prepared->pipeline = stage.pipeline;
     prepared->frame = std::move(stage.frame);
     {
         std::lock_guard lock(prepared->pool->mutex);
@@ -6353,13 +6593,41 @@ PresentationFrame SdlGpuBackend::DisplayPreparedPresentation(const GSPresentatio
             throw std::runtime_error("SDL GPU presentation cancelled");
     }
     auto &slot = prepared->pool->slots[prepared->slot];
+    // Taken for this frame alone, shown or not.
+    const FlipNote note = std::exchange(t_flipNote, FlipNote{});
     if (prepared->haveFrame && m_impl->window != nullptr) {
-        if (slot.prepared && !SDL_WaitForGPUFences(m_impl->device.handle(), true, &slot.prepared, 1))
+        Impl::PresentTimes times;
+        if (note.set) {
+            times.flipped = note.flipped;
+            times.taken = note.taken;
+        }
+        static bool told = false;
+        if (prepared->pipeline && !told) {
+            told = true;
+            std::fprintf(stderr, "[gfx] native frames in flight: %u\n", m_impl->pipelineFramesInFlight);
+        }
+        // With two of the native pipeline's frames in flight, the drawing of
+        // the frame shown before this one (pipelineFramesInFlight). None when
+        // this frame took that one's slot: leasing it waited for its fences.
+        // Only the presenting thread prepares and shows the pipeline's
+        // frames, so no other thread touches that slot meanwhile.
+        SDL_GPUFence **drawn = &slot.prepared;
+        if (prepared->pipeline && m_impl->pipelineFramesInFlight > 1u) {
+            const size_t before = m_impl->previousPipelineSlot;
+            drawn = before < prepared->pool->slots.size() && before != prepared->slot
+                        ? &prepared->pool->slots[before].prepared
+                        : nullptr;
+        }
+        if (drawn && *drawn && !SDL_WaitForGPUFences(m_impl->device.handle(), true, drawn, 1))
             throw std::runtime_error(std::string("SDL_WaitForGPUFences(snapshot): ") + SDL_GetError());
+        times.fence = std::chrono::steady_clock::now() - times.begin;
         std::string error;
-        if (!m_impl->showInWindow(&slot, error))
+        if (!m_impl->showInWindow(&slot, error, m_impl->presentLog.file ? &times : nullptr))
             throw std::runtime_error(error);
+        m_impl->presentLog.write(note.set ? "flip" : "vblank", times);
         m_impl->lastDisplayedSlot = prepared->slot;
+        if (prepared->pipeline)
+            m_impl->previousPipelineSlot = prepared->slot;
         m_impl->lastGameFrame = m_impl->lastShown;
         m_impl->updatePerformanceTitle(prepared->gsActive);
     }

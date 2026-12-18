@@ -88,6 +88,7 @@ add_executable(roguegalaxy
     art_fixes.cpp
     battle_rates.cpp
     button_art.cpp
+    button_drawings.cpp
     button_glyphs.cpp
     camera_view.cpp
     dc_balance.cpp
@@ -97,7 +98,9 @@ add_executable(roguegalaxy
     ee_fpu.cpp
     flip_pacing.cpp
     font_trace.cpp
+    gs_tripwire.cpp
     free_camera.cpp
+    mouse_camera.cpp
     movie_audio.cpp
     quick_scenes.cpp
     return_hook.cpp
@@ -147,6 +150,7 @@ add_executable(roguegalaxy
     opening.cpp
     process_priority.cpp
     text_language.cpp
+    insectron_layouts.cpp
     voice_language.cpp
     widescreen.cpp
     hud_size.cpp
@@ -166,8 +170,17 @@ add_executable(roguegalaxy
     square_minimap.cpp
     scene_blur.cpp
     transporter_reward.cpp
+    team_command.cpp
+    typeface_letters.cpp
     vif1_thread.cpp
     vu1_native.cpp
+    draw_state_mirror.cpp
+    native_capture.cpp
+    native_2d.cpp
+    native_effects.cpp
+    native_producer.cpp
+    native_regions.cpp
+    native_wholes.cpp
     gif_events.cpp
     vu0_flags.cpp
     vu0_native.cpp
@@ -181,7 +194,10 @@ add_executable(roguegalaxy
     debug/hw_watch.cpp
     debug/input_script.cpp
     debug/pos_trace.cpp
+    debug/burning_strike.cpp
+    debug/challenge.cpp
     debug/encounter.cpp
+    debug/force_return.cpp
     debug/jump_trace.cpp
     debug/renderdoc_trigger.cpp
     debug/sampler.cpp
@@ -189,6 +205,141 @@ add_executable(roguegalaxy
     debug/selftest.cpp
     debug/vu1_replay.cpp
 )
+# The typefaces the Latin letters are redrawn from above 1x (typeface_letters.cpp),
+# inside the executable: SIL Open Font License,
+# thirdparty/fonts/rogue-letters/OFL.txt (the message font's, the menus',
+# the names' and the title screen's, made from Andika, which itself is no
+# longer inside: thirdparty/fonts/andika is what the tools build them from;
+# the digits', made from
+# Michroma; the members' names', made from Archivo Black); the
+# Factory title's, "LEVEL UP !" and the Battle Recorder's (its titles' and
+# its list words') and "Press", made from TeX Gyre Heros, and "Story", made
+# from TeX Gyre Termes: GUST Font License,
+# thirdparty/fonts/rogue-letters/GUST-FONT-LICENSE.txt; TeX Gyre Heros itself
+# (words of another family than the menu font's):
+# thirdparty/fonts/tex-gyre/GUST-FONT-LICENSE.txt.
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/embed_file.cmake")
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLetters-Regular.ttf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_regular.cpp" rg_typeface_rogue_letters_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersMenu-Regular.ttf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_menu_regular.cpp" rg_typeface_rogue_letters_menu_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersParty-Regular.ttf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_party_regular.cpp" rg_typeface_rogue_letters_party_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersNames-Regular.ttf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_names_regular.cpp" rg_typeface_rogue_letters_names_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersTitle-Regular.ttf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_title_regular.cpp" rg_typeface_rogue_letters_title_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersFactory-Regular.ttf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_factory_regular.cpp"
+    rg_typeface_rogue_letters_factory_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/tex-gyre/texgyreheros-bold.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_tex_gyre_heros_bold.cpp" rg_typeface_tex_gyre_heros_bold)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/tex-gyre/texgyreheros-regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_tex_gyre_heros_regular.cpp" rg_typeface_tex_gyre_heros_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersDigits-Regular.ttf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_digits_regular.cpp" rg_typeface_rogue_letters_digits_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/tex-gyre/texgyreheroscn-bold.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_tex_gyre_heros_cn_bold.cpp" rg_typeface_tex_gyre_heros_cn_bold)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersLevel-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_level_regular.cpp" rg_typeface_rogue_letters_level_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersColumn-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_column_regular.cpp" rg_typeface_rogue_letters_column_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersMainMenu-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_main_menu_regular.cpp" rg_typeface_rogue_letters_main_menu_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersStory-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_story_regular.cpp" rg_typeface_rogue_letters_story_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersPress-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_press_regular.cpp" rg_typeface_rogue_letters_press_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersWarning-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_warning_regular.cpp" rg_typeface_rogue_letters_warning_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersAttack-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_attack_regular.cpp" rg_typeface_rogue_letters_attack_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersBattle-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_battle_regular.cpp" rg_typeface_rogue_letters_battle_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersGameOver-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_game_over_regular.cpp" rg_typeface_rogue_letters_game_over_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersSuggestions-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_suggestions_regular.cpp" rg_typeface_rogue_letters_suggestions_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersStatus-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_status_regular.cpp" rg_typeface_rogue_letters_status_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersDown-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_down_regular.cpp" rg_typeface_rogue_letters_down_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersShop-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_shop_regular.cpp" rg_typeface_rogue_letters_shop_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersInfinity-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_infinity_regular.cpp" rg_typeface_rogue_letters_infinity_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersMoney-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_money_regular.cpp" rg_typeface_rogue_letters_money_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersLabels-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_labels_regular.cpp" rg_typeface_rogue_letters_labels_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersBigDigits-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_big_digits_regular.cpp" rg_typeface_rogue_letters_big_digits_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersPause-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_pause_regular.cpp" rg_typeface_rogue_letters_pause_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersOperating-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_operating_regular.cpp" rg_typeface_rogue_letters_operating_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersWeapons-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_weapons_regular.cpp" rg_typeface_rogue_letters_weapons_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersTabs-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_tabs_regular.cpp" rg_typeface_rogue_letters_tabs_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersL3-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_l3_regular.cpp" rg_typeface_rogue_letters_l3_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersQuestion-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_question_regular.cpp" rg_typeface_rogue_letters_question_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersQuestions-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_questions_regular.cpp" rg_typeface_rogue_letters_questions_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersBonus-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_bonus_regular.cpp" rg_typeface_rogue_letters_bonus_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersAcquired-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_acquired_regular.cpp" rg_typeface_rogue_letters_acquired_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersSkills-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_skills_regular.cpp" rg_typeface_rogue_letters_skills_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersEndExp-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_end_exp_regular.cpp" rg_typeface_rogue_letters_end_exp_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/rogue-letters/RogueLettersAbilities-Regular.otf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_abilities_regular.cpp" rg_typeface_rogue_letters_abilities_regular)
+rg_embed_file("${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/fonts/kenney-input/kenney_input_keyboard_mouse.ttf"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_kenney_input_keyboard_mouse.cpp" rg_typeface_kenney_input_keyboard_mouse)
+target_sources(roguegalaxy PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_kenney_input_keyboard_mouse.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_menu_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_names_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_party_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_title_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_factory_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_tex_gyre_heros_bold.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_tex_gyre_heros_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_digits_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_tex_gyre_heros_cn_bold.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_story_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_press_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_level_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_column_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_main_menu_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_warning_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_attack_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_battle_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_game_over_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_suggestions_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_status_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_down_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_shop_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_infinity_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_money_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_labels_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_big_digits_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_pause_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_operating_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_weapons_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_tabs_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_l3_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_question_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_questions_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_bonus_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_acquired_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_skills_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_end_exp_regular.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/typeface_rogue_letters_abilities_regular.cpp")
 target_include_directories(roguegalaxy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Stricter compiler checks for Dorgenark's own code: this target's files only
@@ -221,6 +372,31 @@ endif()
 if(WIN32)
     # update_check.cpp asks GitHub through WinHTTP.
     target_link_libraries(roguegalaxy PRIVATE winhttp)
+    # Its manifest makes UTF-8 its code page (roguegalaxy.manifest says why),
+    # in a .res file that launcher/make_resources.py writes, as the
+    # launcher's below. Python is required: without the manifest the game
+    # stops at boot in a folder named in letters the system's code page
+    # lacks, which Install.bat no longer turns away.
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    # It needs only the files it names. Otherwise a custom command waits for
+    # every library its target links, the runtime with its compiled VU code
+    # among them, and every object of a target waits for its custom
+    # commands: all of src/ compiled after the last VU shard, at the end of
+    # a first build (the shaders did the same before,
+    # thirdparty/dq8-gfx/cmake/Dq8Shaders.cmake). CMake 3.27 and later.
+    set(rg_depends_explicit_only)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.27)
+        set(rg_depends_explicit_only DEPENDS_EXPLICIT_ONLY)
+    endif()
+    set(rg_game_resources "${CMAKE_CURRENT_BINARY_DIR}/roguegalaxy_resources.res")
+    add_custom_command(OUTPUT "${rg_game_resources}"
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/launcher/make_resources.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/roguegalaxy.manifest" "${rg_game_resources}"
+        DEPENDS launcher/make_resources.py roguegalaxy.manifest
+        ${rg_depends_explicit_only}
+        VERBATIM)
+    set_source_files_properties("${rg_game_resources}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+    target_sources(roguegalaxy PRIVATE "${rg_game_resources}")
 endif()
 target_link_libraries(roguegalaxy PRIVATE rg_rcheevos)
 target_compile_definitions(roguegalaxy PRIVATE RG_APP_VERSION="${PROJECT_VERSION}")
@@ -239,23 +415,37 @@ add_executable(rg_vu1_oracle EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/tools/vu1/oracle/rg_vu1_oracle.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/gif_events.cpp"
     "${CMAKE_SOURCE_DIR}/tools/vu1/oracle/native.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/vu1_native.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/vu1_native.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native_renderer.cpp")
 target_include_directories(rg_vu1_oracle PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/debug" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(rg_vu1_oracle PRIVATE ps2_runtime)
-# The commit this build is from, for the menu's About window (as of the last
-# configure): the REVISION file of a release's source archive, which is no
-# git checkout (tools/release/source_zip.py), or else git. Changed files make
-# it "-dirty", but not the framework's checkout, which configure always
-# changes with patches/ps2recomp.
-if(EXISTS "${CMAKE_SOURCE_DIR}/REVISION")
-    file(STRINGS "${CMAKE_SOURCE_DIR}/REVISION" RG_REVISION LIMIT_COUNT 1)
-    set(RG_REVISION_RESULT 0)
-else()
-    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+# tools/vu1/oracle/vu0_check.cpp: the native VU0 program against the VU0 on
+# synthetic inputs. cmake --build build/game --target rg_vu0_check
+add_executable(rg_vu0_check EXCLUDE_FROM_ALL
+    "${CMAKE_SOURCE_DIR}/tools/vu1/oracle/vu0_check.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vu0_native.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native_renderer.cpp")
+target_include_directories(rg_vu0_check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(rg_vu0_check PRIVATE ps2_runtime)
+# The commit this build is from, for the menu's About window, in
+# rg_revision.h: the REVISION file of a release's source archive, which is
+# no git checkout (tools/release/source_zip.py), or else git as of the last
+# configure. Every build reads REVISION again (cmake/revision_header.cmake),
+# as Update.bat writes only the files that changed, which may leave the
+# CMake files as they were: the About window then showed the version before
+# (2026-11-28). The header changes only with the revision, and only
+# graphics.cpp, which shows it, is compiled again. Changed files make git's
+# name "-dirty", but not the framework's checkout, which configure always
+# changes with patches/ps2recomp (`git describe --dirty` counts that too).
+set(RG_REVISION "")
+if(NOT EXISTS "${CMAKE_SOURCE_DIR}/REVISION")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --always
                     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
                     OUTPUT_VARIABLE RG_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE
-                    ERROR_QUIET RESULT_VARIABLE RG_REVISION_RESULT)
-    if(RG_REVISION_RESULT EQUAL 0 AND NOT RG_REVISION STREQUAL "")
+                    ERROR_QUIET RESULT_VARIABLE rg_revision_result)
+    if(NOT rg_revision_result EQUAL 0)
+        set(RG_REVISION "")
+    elseif(NOT RG_REVISION STREQUAL "")
         execute_process(COMMAND "${GIT_EXECUTABLE}" status --porcelain --untracked-files=no --ignore-submodules=dirty
                         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
                         OUTPUT_VARIABLE rg_changed OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
@@ -264,10 +454,15 @@ else()
         endif()
     endif()
 endif()
-if(NOT RG_REVISION_RESULT EQUAL 0 OR RG_REVISION STREQUAL "")
-    set(RG_REVISION "unknown")
-endif()
-target_compile_definitions(roguegalaxy PRIVATE RG_REVISION="${RG_REVISION}")
+set(rg_revision_header "${CMAKE_CURRENT_BINARY_DIR}/rg_revision/rg_revision.h")
+add_custom_target(rg_revision
+    COMMAND "${CMAKE_COMMAND}" "-DREVISION_FILE=${CMAKE_SOURCE_DIR}/REVISION" "-DFALLBACK=${RG_REVISION}"
+            "-DHEADER=${rg_revision_header}" -P "${CMAKE_SOURCE_DIR}/cmake/revision_header.cmake"
+    BYPRODUCTS "${rg_revision_header}"
+    COMMENT "The revision for the About window"
+    VERBATIM)
+add_dependencies(roguegalaxy rg_revision)
+set_property(SOURCE graphics.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/rg_revision")
 if(RG_GS_SDLGPU)
     target_link_libraries(roguegalaxy PRIVATE dq8_gfx_sdlgpu dq8_ui)
     target_compile_definitions(roguegalaxy PRIVATE RG_HAS_SDLGPU=1)
@@ -313,7 +508,7 @@ endif()
 # debug\ launchers and for runs from a terminal. Plain C linked statically, so it
 # needs no DLL beside it. Its icon and manifest are a .res file that
 # launcher/make_resources.py writes and the linker takes as it is (it says
-# why not windres); without Python the launcher is built without them.
+# why not windres), with the Python found for the game's above.
 if(WIN32)
     set(rg_launcher_sources launcher/launcher.c)
     find_package(Python3 COMPONENTS Interpreter)

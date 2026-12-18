@@ -55,7 +55,10 @@ import zlib
 from datetime import date
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+# Not resolve(): Install.bat may run this through a short name for a long
+# folder (a junction, tools/install/short-name.ps1), which resolve() would
+# turn back into the long path the build tools cannot use.
+ROOT = Path(os.path.abspath(__file__)).parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 from disc.iso9660 import SECTOR, Entry, IsoImage  # noqa: E402
@@ -338,10 +341,13 @@ def cmd_director_cut_balance(args: argparse.Namespace) -> int:
             sys.exit(
                 f"{args.iso} is not the Japanese Director's Cut (SCPS-17013): its {known['name']} does not match."
             )
-        try:
-            report = balance.build_files(iso, files, out)
-        except ValueError as error:
-            sys.exit(f"{args.iso}: {error}.")
+        report = []
+        # The enemy files too, unless only the tables are wanted (a European text's).
+        if not getattr(args, "tables_only", False):
+            try:
+                report = balance.build_files(iso, files, out)
+            except ValueError as error:
+                sys.exit(f"{args.iso}: {error}.")
     # tables.txt last: with it there, the balance is whole.
     report += balance.build(pack, disc, out)
     for line in report:
@@ -396,6 +402,8 @@ def cmd_extract_european(args: argparse.Namespace) -> int:
             print(f"{(n + 1) * 100 // len(languages):3d}%  {code.upper()}: {report.files} files", flush=True)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"built {', '.join(c.upper() for c in languages)} into {out} in {time.time() - started:.0f} s")
+    # The Director's Cut balance, when it is there, for these texts' own tables.
+    balance_languages(args.version, disc)
     return 0
 
 
@@ -626,11 +634,11 @@ def cmd_recompile(args: argparse.Namespace) -> int:
     spec = load_toml(config_dir(args.version) / "funcmap.toml")
     logs = ROOT / "build" / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    generated = (ROOT / "build" / "generated").resolve()
+    generated = Path(os.path.abspath(ROOT / "build" / "generated"))
     failed = 0
     for image, ispec in spec["image"].items():
         cfg_path = config_dir(args.version) / "recomp" / f"{image}.toml"
-        out = (ROOT / load_toml(cfg_path)["general"]["output"]).resolve()
+        out = Path(os.path.abspath(ROOT / load_toml(cfg_path)["general"]["output"]))
         if generated not in out.parents:
             sys.exit(f"{cfg_path.name}: output {out} is not under {generated}; refusing to clear it")
         # ps2_recomp writes into a staging folder; only files whose bytes
@@ -857,7 +865,14 @@ def sync_tree(src: Path, dst: Path) -> tuple[int, int]:
 
 TOOLS_BUILD = ROOT / "build" / "tools"
 GAME_BUILD = ROOT / "build" / "game"
-COMPILERS = ["-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"]
+COMPILERS = [f"-DCMAKE_C_COMPILER={os.environ.get('CC') or 'clang'}",
+             f"-DCMAKE_CXX_COMPILER={os.environ.get('CXX') or 'clang++'}"]
+GAME_EXE = "roguegalaxy.exe" if os.name == "nt" else "roguegalaxy"
+# On Windows FindPython3 looks in the registry before PATH; the game's build
+# needs Python (make_resources.py, src/CMakeLists.txt), and the one on PATH
+# is the one Install.bat gives the build, not another version installed in
+# Windows. Nothing is pinned, so a Python removed later is looked for again.
+GAME_PYTHON = ["-DPython3_FIND_REGISTRY=LAST"] if os.name == "nt" else []
 
 
 def run_step(what: str, command: list[str]) -> None:
@@ -925,7 +940,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     reset_future_times()
     if not configured(GAME_BUILD):
         run_step("configure build/game", [
-            "cmake", "-S", str(ROOT), "-B", str(GAME_BUILD), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *COMPILERS])
+            "cmake", "-S", str(ROOT), "-B", str(GAME_BUILD), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *COMPILERS,
+            *GAME_PYTHON])
     run_step("build the game", ["cmake", "--build", str(GAME_BUILD)])
     make_map_icons()  # first: the Help sheets' legend shows them
     make_help_sheets()
@@ -978,7 +994,7 @@ def make_help_sheets() -> None:
 
 
 def cmd_portable(args: argparse.Namespace) -> int:
-    """The built game in a folder of its own, to copy to another machine (a Steam Deck, through Proton)."""
+    """The built Windows game in a folder of its own, to copy to another machine."""
     out = Path(args.out).resolve()
     game_dir = GAME_BUILD / "src"
     launcher = ROOT / "Dorgenark.exe"
@@ -995,7 +1011,8 @@ def cmd_portable(args: argparse.Namespace) -> int:
         shutil.copy2(dll, out / "build" / "game" / "src")
     # The memory cards only when asked: the copy's saves then go their own way.
     skip = () if args.saves else ("mc0", "mc1")
-    print(f"== copying disc/ (about 6.3 GiB){' with the memory cards' if args.saves else ''}", flush=True)
+    print(f"== copying disc/ (about 6.2 GiB, more with the undub or the European texts)"
+          f"{' with the memory cards' if args.saves else ''}", flush=True)
     shutil.copytree(disc, out / "disc", ignore=lambda folder, names: [n for n in names
                                                                        if Path(folder) == disc and n in skip])
     icons = ROOT / "textures" / "map-icons"
@@ -1009,20 +1026,69 @@ def cmd_portable(args: argparse.Namespace) -> int:
     return 0
 
 
+def undub_image(disc: Path) -> str | None:
+    """The Japanese disc image the undub was installed from, when it is still where it was."""
+    try:
+        image = json.loads((disc / "JA" / "manifest.json").read_text(encoding="utf-8")).get("image")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return image if isinstance(image, str) and Path(image).is_file() else None
+
+
+def balance_languages(version: str, disc: Path) -> str:
+    """The Director's Cut balance's tables for each text that lacks them (a European text in
+    <disc>/EU made or built again after the balance, or a table gone), from the Japanese tables
+    the balance keeps, or else from the Japanese image the undub came from. Returns "none"
+    (nothing to do, or no balance), "made", "needs disc" or "failed"; a European text left
+    without them is taken out of tables.txt, so the game's log says so. Never stops the step
+    it is part of."""
+    from disc import balance
+
+    out = disc / "JA" / "balance"
+    stale: list[str] = []
+    try:
+        if not (out / "tables.txt").is_file():
+            return "none"
+        stale = balance.languages_stale(disc, out)
+        if not stale:
+            return "none"
+        print(f"== the Director's Cut balance's tables for the text in {', '.join(stale)}", flush=True)
+        report = balance.rebuild(disc, out)
+        if report is not None:
+            for line in report:
+                print(f"   {line}", flush=True)
+            return "made"
+        # The kept Japanese tables missing or damaged: the four from the image, not the enemy files.
+        image = undub_image(disc)
+        if image:
+            print("   from the Japanese disc image the undub came from", flush=True)
+            if make_balance(argparse.Namespace(version=version, iso=image, disc=str(disc), tables_only=True)):
+                return "made"
+        balance.forget(out, stale)
+        print("   they need your Japanese disc once more: run Install-Undub.bat (the voices it copied stay)")
+        return "needs disc"
+    except Exception as error:  # a damaged balance or text: whatever reading them raises
+        print(f"   not made: {type(error).__name__}: {error}")
+        try:
+            balance.forget(out, stale)
+        except Exception:
+            pass
+        return "failed"
+
+
 def balance_for_undub(version: str, disc: Path) -> None:
-    """An undub installed before the Director's Cut balance (or its enemy files) existed
-    gets them, from the Japanese image it came from when that is still where it was;
-    never stops the install."""
+    """An undub installed before the Director's Cut options existed gets their files, from the
+    Japanese image it came from when that is still where it was, and a balance whose texts lack
+    tables gets them; never stops the install."""
     ja = disc / "JA"
     whole = all((ja / "balance" / name).is_file() for name in ("tables.txt", "files.idx", "files.dat"))
-    if not (ja / "manifest.json").is_file() or whole:
+    if whole or not (ja / "manifest.json").is_file():
+        balance_languages(version, disc)
         return
-    try:
-        image = json.loads((ja / "manifest.json").read_text(encoding="utf-8")).get("image")
-    except (OSError, ValueError):
-        image = None
-    if not image or not Path(image).is_file():
+    image = undub_image(disc)
+    if not image:
         print("== the Director's Cut options need your Japanese disc once: run Install-Undub.bat")
+        balance_languages(version, disc)
         return
     print("== the Director's Cut options' files, from the Japanese disc image the undub came from", flush=True)
     if not make_balance(argparse.Namespace(version=version, iso=image, disc=str(disc))):
@@ -1042,7 +1108,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         print("== verify the dump", flush=True)
         if cmd_verify(argparse.Namespace(version=args.version, iso=args.iso, full=False)):
             sys.exit("the dump is not the one this project supports (docs/DISC.md)")
-        print("== extract it into disc/ (about 6.3 GiB)", flush=True)
+        print("== extract it into disc/ (about 6.2 GiB)", flush=True)
         # Over whatever an interrupted or failed extraction left (the
         # manifest is written last, when nothing was wrong); files that are
         # not the disc's, the memory cards, stay as they are.
@@ -1134,7 +1200,7 @@ def main() -> int:
     p.add_argument("--iso", help="your dump of the game (not needed once disc/ is extracted)")
     p.set_defaults(func=cmd_install)
 
-    p = sub.add_parser("portable", help="copy the built game to a folder of its own (for a Steam Deck, through Proton)")
+    p = sub.add_parser("portable", help="copy the built Windows game to a folder of its own, to take to another machine")
     p.add_argument("--out", required=True, help="a new or empty folder")
     p.add_argument("--saves", action="store_true", help="also copy the memory cards (disc/mc0, disc/mc1)")
     p.set_defaults(func=cmd_portable)

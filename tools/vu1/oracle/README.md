@@ -29,12 +29,15 @@ tools/vu1/oracle/capture.sh field1 2700 40
 build/game/src/rg_vu1_oracle build/run/field1.vu1r --candidate all --show diff
 ```
 
-Options: `--candidate compiled|interpreter|all`; `--runs N` reads only the
-first N runs; `--program HASH:PC` counts only one program; `--show RUN`
-prints one run's events beside the recorded ones, from its first difference;
-`--tol-xy`, `--tol-z`, `--tol-rgba`, `--tol-uv` (in the GS's own units:
-1/16 pixel, Z units, levels, 1/16 texel) and `--tol-stq` (relative) widen
-what counts as equal. Exit status 1 when anything differs.
+Options: `--candidate compiled|interpreter|all|native`; `--runs N` reads
+only the first N runs; `--program HASH:PC` counts only one program;
+`--show RUN` prints one run's events beside the recorded ones, from its
+first difference (`--show diff`: the first differing run of each program);
+`--time` adds the cost a run; `--inventory` lists the programs by their
+share of the vertices, with the pieces each has; `--tol-xy`, `--tol-z`,
+`--tol-rgba`, `--tol-uv` (in the GS's own units: 1/16 pixel, Z units,
+levels, 1/16 texel) and `--tol-stq` (relative) widen what counts as equal.
+Exit status 1 when anything differs.
 
 A row of the table is a program: the code image (FNV-1a of the 16 KiB of
 micro memory) and the entry of the MSCAL that started it. The MSCNT
@@ -43,6 +46,23 @@ vertices, so every recorded run starts from its own recorded data memory.
 `same` and `differ` count runs; `regs` counts runs whose VF, VI, ACC, Q, P
 and I registers ended differently; the `max` columns are the largest
 differences seen, within the tolerance or not.
+
+## Pieces no recording holds (synthetic mode)
+
+`--synth-code FILE:START:END` copies bytes START..END (hex) of a 16 KiB image
+(`tools/vu1/piece.py` writes one from the executable) over the code image of
+the `--program` filtered, `--synth-quad N:x,y,z,w` sets a data quad in each
+of its runs, and the reference becomes the interpreter's run of the result
+instead of the recorded kicks. With `--candidate native` that checks a
+native piece against the VU1 on real vertices without a scene that runs it.
+`--synth-floats` turns each chunk's int16 positions, normals and UVs into the
+floats B would have made (`--synth-float-colors`: the colors too), for pieces
+that take floats. `--synth-list` makes each chunk a triangle list (PRIM
+type 3 in TOP.x, the count in TOP.y and the tag's NLOOP in TOP.z cut to
+whole triangles), for the list paths of the pieces that have their own;
+`--synth-bones ENTRY` enters the skinning B at ENTRY pairs (76.z set,
+TOP+1.w) with each vertex's weights widened to four bones. `tools/vu1/ssa.py` runs the code symbolically (named temporaries) to read
+what a pipelined piece computes.
 
 ## The first recording (2026-10-28)
 
@@ -73,11 +93,12 @@ nothing):
 
 ## Adding a native candidate
 
-Derive from `Candidate` in `rg_vu1_oracle.cpp`: `accepts()` says which
-programs it replaces (by `Run::programHash` and `programPC`), `run()` turns
-a run's recorded inputs (`Run::data`, `Run::state`, `RunHeader`) into
-`GifEvent`s. Register it beside the two VU1 engines. Its runs are compared
-with the recording and the others are left out of its table.
+Derive from `Candidate` in `oracle.h` (as `native.cpp` does): `accepts()`
+says which programs it replaces (by `Run::programHash` and `programPC`),
+`run()` turns a run's recorded inputs (`Run::data`, `Run::state`,
+`RunHeader`) into `GifEvent`s. Register it beside the two VU1 engines. Its
+runs are compared with the recording and the others are left out of its
+table.
 
 ## Reading a program
 
@@ -134,4 +155,5 @@ transformed by `gs_native.vert`, the clipping chunks included, since the GPU
 clips) in 54. Triangle lists (PRIM 3), which the guard-band piece runs
 through its strip code, followed: as meshes on the GPU too, 57 pixels, and
 no chunk of these programs left on the VU1 (the backface piece's own list
-path, which the field never ran, is still declined).
+path, which the field never ran, was still declined; it is native since
+2026-11-01, checked with `--synth-list`).

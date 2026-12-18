@@ -115,6 +115,8 @@ bool menuShown()
 }
 // The picture's width over its height, from the presenting thread.
 std::atomic<float> g_aspect{16.0f / 9.0f};
+// Wider than 4:3, past the rounding of a window's shape (shownWide).
+constexpr float kShownWide = 4.0f / 3.0f + 0.01f;
 
 // What the game's views take for the shape: its height over its width.
 float projection()
@@ -329,6 +331,11 @@ bool menuStandardNow()
 void setMenusStandard(bool standard)
 {
     g_menusStandard.store(standard, std::memory_order_relaxed);
+}
+
+bool shownWide()
+{
+    return g_aspect.load(std::memory_order_relaxed) > kShownWide;
 }
 
 void setEnabled(bool enable)
