@@ -19,7 +19,8 @@ class PS2Runtime;
 //
 // The menu's game number `draw_distance`, a percentage, scales the far
 // distances and the fog as they are read; the near ones stay. Above 100% it also
-// widens how far chests show (1000), never the people's range (see the .cpp). The fog thins
+// widens how far chests (1000) and, by its square, people (700, their models 500) show, the 30
+// places going to the nearest (see the .cpp). The fog thins
 // in step, so what comes into view has the haze the game gave the same share
 // of the distance. From the next map loaded.
 namespace rg::drawdistance
