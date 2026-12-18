@@ -96,7 +96,7 @@ constexpr const char *kTextures[] = {"Off", "2x", "4x", "8x", "16x"};
 constexpr const char *kEffects[] = {"Low", "Medium", "High"};
 constexpr const char *kSharpen[] = {"Off", "Low", "High"};
 constexpr Row kGraphics[] = {
-    choice("graphics_quality", "Quality", kQuality, "Sets the next nine rows. Low suits older PCs."),
+    choice("graphics_quality", "Quality", kQuality, "Sets the next ten rows. Low suits older PCs."),
     number("resolution", "Resolution", "x", "Sharper picture; high needs a strong PC."),
     choice("ambient_occlusion", "Occlusion", kOcclusion, "Ambient occlusion: soft shade in corners."),
     toggle("smooth_edges", "Smooth Edges", "Softens jagged outlines. Costs little."),
@@ -104,8 +104,9 @@ constexpr Row kGraphics[] = {
     choice("effects_quality", "Effects", kEffects, "How fine glows and spell effects are."),
     choice("sharpening", "Sharpening", kSharpen, "Crisper textures and edges. Costs little."),
     toggle("reflections", "Reflections", "Water mirrors what is around it."),
-    toggle("close_shadows", "Close Shadows", "Small sun shadows under feet, steps and stones."),
+    toggle("close_shadows", "Sun Shadows", "People and buildings cast real shadows."),
     toggle("soft_light", "Soft Light", "Bright places light up what is beside them."),
+    toggle("light_shafts", "Light Shafts", "Sunlight shows in the air past walls and trees."),
     number("draw_distance", "Draw Distance", "%", "How far away things are drawn."),
     toggle("distance_blur", "Distance Blur", "Blurs what is far away, as the game did."),
     toggle("color_boost", "Color Boost", "Brighter, richer colors."),

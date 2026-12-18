@@ -2314,6 +2314,9 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
     float winding = listCull ? -h.winding : h.winding;
     uint64_t skipped = 0u, clipped = 0u;
     draw.indices.reserve(mostIndices);
+    // All that is left out: what faces away, and what the camera cannot see. The sun can.
+    const bool keepAway = drawState && drawState->context.zbuf.zmask == 0u &&
+                          native::g_keepAway.load(std::memory_order_relaxed);
     for (uint32_t k = 1; k < count; ++k)
     {
         const bool judged = !listCull || k % 3u == 2u;
@@ -2373,6 +2376,11 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
             continue;
         if (skip)
         {
+            if (keepAway && draw.away.empty())
+                draw.away.reserve(mostIndices);
+            if (keepAway)
+                for (uint32_t i = k - 2u; i <= k; ++i)
+                    draw.away.push_back(i);
             ++(drawnCut ? clipped : skipped);
             continue;
         }

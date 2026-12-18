@@ -56,6 +56,12 @@ the USA version (SCUS-97490) to play.
 - Easier Insector catching and raising
 - Use items from storage directly in the Revelation Flow
 
+**Graphics**
+- Real sun shadows from people, monsters, buildings and trees, and light shafts
+  (turn on Native Renderer)
+- Water reflections, soft shade and light, smooth edges and sharpening
+- Quality presets for slower and faster PCs
+
 **Comfort**
 - Xbox, PlayStation and keyboard button prompts
 - Button lists and hints on screen, which you can hide
@@ -93,6 +99,8 @@ the [full list of options](docs/OPTIONS.md).
   resolution helps.
 - The game hasn't been tested from start to finish yet. Save often and use
   more than one slot.
+- Native Renderer is new and off by default. Dungeons and story scenes
+  have had little testing with it.
 - Roaming Battles and the French, German, Spanish and Italian texts are
   experimental.
 

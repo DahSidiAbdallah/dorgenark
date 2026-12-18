@@ -819,6 +819,10 @@ void setStatsExtraLine(std::function<std::string()> provider) {
 
 static std::mutex g_sceneViewMutex;
 static SdlGpuSceneView g_sceneView;
+static std::atomic<bool> g_sunShadowsWanted{true}, g_sunShadowsDrawn{false};
+bool sunShadowsShown() {
+    return g_sunShadowsWanted.load(std::memory_order_relaxed) && g_sunShadowsDrawn.load(std::memory_order_relaxed);
+}
 static SdlGpuSceneView sceneView() {
     std::lock_guard lock(g_sceneViewMutex);
     return g_sceneView;
@@ -1547,8 +1551,8 @@ struct SdlGpuBackend::Impl {
     std::atomic<int> ambientOcclusion{1}, textureFiltering{2}, effectsLevel{1};
     std::atomic<bool> smoothEdges{true};
     std::atomic<int> sharpening{1};
-    std::atomic<bool> reflections{true}, closeShadows{true}, softLight{true};
-    ScratchTexture lightScratch[2];
+    std::atomic<bool> reflections{true}, closeShadows{true}, softLight{true}, lightShafts{true};
+    ScratchTexture lightScratch[2], shaftScratch[2];
     SdlGpuBackend::MapReliefQuery mapReliefQuery = nullptr;
     int effectsShown = 1;
     std::vector<uint32_t> effectBases;
@@ -1572,7 +1576,76 @@ struct SdlGpuBackend::Impl {
 
     bool newLight() const {
         return reflections.load(std::memory_order_relaxed) || closeShadows.load(std::memory_order_relaxed) ||
-               softLight.load(std::memory_order_relaxed);
+               softLight.load(std::memory_order_relaxed) || lightShafts.load(std::memory_order_relaxed);
+    }
+    bool sunWanted() const {
+        return closeShadows.load(std::memory_order_relaxed) || lightShafts.load(std::memory_order_relaxed);
+    }
+
+    // Where the sun looks from, for the native renderer's map of depths: one box of 34 m
+    // about the people near the camera, 1.7 cm a texel, and one of 200 m for the buildings.
+    // Both move by whole texels, or the shadows' edges would crawl as the camera does.
+    bool sunView(const float seen[16], native::SunView &out) {
+        SdlGpuSceneView view = sceneView();
+        if (!sunWanted() || sceneFailed || (view.sun[0] == 0.0f && view.sun[1] == 0.0f && view.sun[2] == 0.0f) ||
+            view.sun[1] < 0.15f)
+            return false;
+        asDrawn(view, seen);
+        const float *sun = view.sun;
+        const float flat = std::sqrt(sun[1] * sun[1] + sun[2] * sun[2]);
+        // across: level and square to the sun's way; down: square to both.
+        const float across[3] = {flat > 0.05f ? 0.0f : 1.0f, flat > 0.05f ? sun[2] / flat : 0.0f,
+                                 flat > 0.05f ? -sun[1] / flat : 0.0f};
+        const float down[3] = {sun[1] * across[2] - sun[2] * across[1], sun[2] * across[0] - sun[0] * across[2],
+                               sun[0] * across[1] - sun[1] * across[0]};
+        std::copy_n(across, 3, out.across);
+        std::copy_n(down, 3, out.down);
+        float ahead[2] = {view.axes[6], view.axes[8]};
+        const float level = std::max(std::hypot(ahead[0], ahead[1]), 1.0e-3f);
+        constexpr float kDepth = 4000.0f;
+        const float half[2] = {340.0f, 2000.0f}, before[2] = {260.0f, 1500.0f};
+        for (int box = 0; box < 2; ++box) {
+            const float at[3] = {view.eye[0] + ahead[0] / level * before[box], view.eye[1],
+                                 view.eye[2] + ahead[1] / level * before[box]};
+            const float texel = 2.0f * half[box] / float(native::SunView::kSize);
+            const float u = at[0] * across[0] + at[1] * across[1] + at[2] * across[2];
+            const float v = at[0] * down[0] + at[1] * down[1] + at[2] * down[2];
+            out.boxes[box][0] = std::floor(u / texel) * texel;
+            out.boxes[box][1] = std::floor(v / texel) * texel;
+            out.boxes[box][2] = 1.0f / half[box];
+            out.boxes[box][3] = 0.0f;
+        }
+        for (int i = 0; i < 3; ++i) {
+            out.along[i] = -sun[i] / (2.0f * kDepth);
+            out.along[3] += sun[i] * view.eye[i] / (2.0f * kDepth);
+        }
+        out.along[3] += 0.5f;
+        return true;
+    }
+
+    // The view's axes and place as the scene was drawn with: the game's own may be a frame
+    // on by now, and what is laid on the world by them would slide as the camera turns.
+    static void asDrawn(SdlGpuSceneView &view, const float seen[16]) {
+        float axes[9], eye[3] = {};
+        for (int axis = 0; axis < 3; ++axis) {
+            float size = 0.0f, same = 0.0f;
+            for (int i = 0; i < 3; ++i)
+                size += seen[i * 4 + axis] * seen[i * 4 + axis];
+            size = std::sqrt(size);
+            if (!(size > 1.0e-6f))
+                return;
+            for (int i = 0; i < 3; ++i)
+                same += view.axes[axis * 3 + i] * seen[i * 4 + axis] / size;
+            if (std::fabs(same) < 0.8f)
+                return; // not this view, or a cut to another
+            const float by = (same < 0.0f ? -1.0f : 1.0f) / size;
+            for (int i = 0; i < 3; ++i) {
+                axes[axis * 3 + i] = seen[i * 4 + axis] * by;
+                eye[i] -= seen[12 + axis] * by * axes[axis * 3 + i];
+            }
+        }
+        std::copy_n(axes, 9, view.axes);
+        std::copy_n(eye, 3, view.eye);
     }
 
     // Ambient occlusion and smoothed edges over the scene just drawn.
@@ -1628,7 +1701,7 @@ struct SdlGpuBackend::Impl {
     bool finishPasses(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *color, SDL_GPUTexture *copy,
                       SDL_GPUTexture *depth, uint32_t colorWidth, uint32_t colorHeight, uint32_t scale,
                       const GsRegion &area, const SdlGpuSceneView &view, float highest, bool shade, bool smooth,
-                      int sharpen) {
+                      int sharpen, SDL_GPUTexture *sunMap = nullptr, const native::SunView &sunFrom = {}) {
         const int occlusion = ambientOcclusion.load(std::memory_order_relaxed);
         const bool redraw = smooth || sharpen > 0 || newLight();
         std::string error;
@@ -1662,16 +1735,27 @@ struct SdlGpuBackend::Impl {
         }
         const bool viewed = view.b != 0.0f && view.focalX > 0.0f && view.focalY > 0.0f;
         const bool sunny = view.sun[0] != 0.0f || view.sun[1] != 0.0f || view.sun[2] != 0.0f;
-        const bool shadows = viewed && sunny && closeShadows.load(std::memory_order_relaxed);
+        const bool shadows = viewed && sunny && sunMap && closeShadows.load(std::memory_order_relaxed);
         const bool bounce = viewed && softLight.load(std::memory_order_relaxed);
-        SDL_GPUTexture *lit = dummyTexture;
+        g_sunShadowsDrawn.store(shadows, std::memory_order_relaxed);
+        const bool shafts = viewed && sunny && sunMap && lightShafts.load(std::memory_order_relaxed);
+        // The sun's map, for the shaders: its axes, then its boxes.
+        float sunMapped[20] = {};
+        for (int i = 0; i < 3; ++i) {
+            sunMapped[i] = sunFrom.across[i];
+            sunMapped[4 + i] = sunFrom.down[i];
+        }
+        std::copy_n(sunFrom.along, 4, sunMapped + 8);
+        std::copy_n(sunFrom.boxes[0], 4, sunMapped + 12);
+        std::copy_n(sunFrom.boxes[1], 4, sunMapped + 16);
+        SDL_GPUTexture *lit = dummyTexture, *beams = dummyTexture;
         const uint32_t lightScale = std::min(scale, 2u);
         if (shadows || bounce) {
             const uint32_t width = colorWidth / scale * lightScale, height = colorHeight / scale * lightScale;
             for (ScratchTexture &scratch : lightScratch)
                 if (!ensureScratch(scratch, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
                     return failed();
-            float uniforms[20] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 0.0f,
+            float uniforms[52] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 0.0f,
                                   1.0f / float(lightScale), float(scale), shadows ? 1.0f : 0.0f, bounce ? 1.0f : 0.0f,
                                   float(area.x0), float(area.y0), float(area.x1), float(area.y1)};
             for (int axis = 0; axis < 3; ++axis)
@@ -1679,21 +1763,47 @@ struct SdlGpuBackend::Impl {
                     uniforms[16 + axis] += view.axes[axis * 3 + i] * view.sun[i];
             uniforms[19] = sunny ? 1.0f : 0.0f;
             const SDL_Rect box = boxAt(lightScale);
-            SDL_GPUTexture *first[2] = {copy, depth}, *second[2] = {lightScratch[0].texture, depth};
+            SDL_GPUTexture *first[3] = {copy, depth, nullptr}, *second[3] = {lightScratch[0].texture, depth, nullptr};
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[0].texture, width, height,
-                                      box, first, 2u, uniforms, error))
+                                      box, first, 3u, uniforms, error))
                 return failed();
             uniforms[7] = 1.0f;
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[1].texture, width, height,
-                                      box, second, 2u, uniforms, error))
+                                      box, second, 3u, uniforms, error))
                 return failed();
             lit = lightScratch[1].texture;
+        }
+        if (shafts) {
+            // Soft by nature: at the game's own size.
+            const uint32_t width = colorWidth / scale, height = colorHeight / scale;
+            for (ScratchTexture &scratch : shaftScratch)
+                if (!ensureScratch(scratch, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
+                    return failed();
+            float uniforms[52] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 2.0f,
+                                  1.0f, float(scale), 0.0f, 0.0f,
+                                  float(area.x0), float(area.y0), float(area.x1), float(area.y1)};
+            std::copy_n(view.sun, 3, uniforms + 16); // in the world, for these
+            for (int axis = 0; axis < 3; ++axis) {
+                std::copy_n(view.axes + axis * 3, 3, uniforms + 20 + axis * 4);
+                uniforms[23 + axis * 4] = view.eye[axis];
+            }
+            std::copy_n(sunMapped, 20, uniforms + 32);
+            const SDL_Rect box = boxAt(1u);
+            SDL_GPUTexture *first[3] = {copy, depth, sunMap}, *second[3] = {shaftScratch[0].texture, depth, nullptr};
+            if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, shaftScratch[0].texture, width, height,
+                                      box, first, 3u, uniforms, error))
+                return failed();
+            uniforms[7] = 1.0f;
+            if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, shaftScratch[1].texture, width, height,
+                                      box, second, 3u, uniforms, error))
+                return failed();
+            beams = shaftScratch[1].texture;
         }
         // DQ8_GFX_SHOW_SHADE=1, with smooth edges on: the occlusion by itself.
         static const bool shadeAlone = std::getenv("DQ8_GFX_SHOW_SHADE") != nullptr;
         // centre.w: the sharpening and the scale times 100.
         const float extras = float(sharpen) + 100.0f * float(scale);
-        float uniforms[80] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
+        float uniforms[100] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
                                     float(openScale) / float(scale), smooth ? 2.0f : redraw ? 1.0f : 0.0f, shade ? 1.0f : 0.0f, shadeAlone ? 1.0f : 0.0f,
                                     float(area.x0 * scale), float(area.y0 * scale), float(area.x1 * scale),
                                     float(area.y1 * scale)};
@@ -1708,15 +1818,20 @@ struct SdlGpuBackend::Impl {
         }
         uniforms[32] = float(SDL_GetTicks() % 1000000u) * 0.001f;
         uniforms[33] = float(lightScale) / float(scale);
+        // RG_SUN_ALONE=1: where a shadow may lie (red), the shadows (green), the shafts (blue).
+        static const bool sunAlone = std::getenv("RG_SUN_ALONE") != nullptr;
+        uniforms[35] = sunAlone && shadows ? 1.0f : 0.0f;
+        uniforms[34] = shafts ? 1.0f / float(scale) : 0.0f;
+        std::copy_n(sunMapped, 20, uniforms + 76);
         for (int i = 0; i < view.waterCount; ++i) {
             const SdlGpuSceneView::Water &water = view.waters[i];
             const float rect[4] = {water.x0, water.z0, water.x1, water.z1};
             std::copy_n(rect, 4, uniforms + 36 + i * 4);
             uniforms[68 + i] = water.y;
         }
-        SDL_GPUTexture *const sources[4] = {copy, open, depth, lit};
+        SDL_GPUTexture *const sources[6] = {copy, open, depth, lit, beams, shadows ? sunMap : nullptr};
         if (!device.drawScenePass(commands, redraw ? SdlGpuDevice::ScenePass::Smooth : SdlGpuDevice::ScenePass::Multiply,
-                                  color, colorWidth, colorHeight, boxAt(scale), sources, 4u,
+                                  color, colorWidth, colorHeight, boxAt(scale), sources, 6u,
                                   uniforms, error))
             return failed();
         return true;
@@ -1733,9 +1848,10 @@ struct SdlGpuBackend::Impl {
             return;
         // Its depth begins at depthBase, where the GS's begins at 0.
         view.a -= end.depthBase;
+        asDrawn(view, end.view);
         const GsRegion area{0u, 0u, static_cast<uint32_t>(end.area.x1), static_cast<uint32_t>(end.area.y1)};
         finishPasses(end.commands, end.color, end.copy, end.depth, end.width, end.height, end.scale, area, view,
-                     end.depthRange, shade, smooth, sharpen);
+                     end.depthRange, shade, smooth, sharpen, end.sun, end.sunView);
     }
 
     // What the native renderer draws by the player's options this frame.
@@ -1756,6 +1872,9 @@ struct SdlGpuBackend::Impl {
         if (ambientOcclusion.load(std::memory_order_relaxed) > 0 || smoothEdges.load(std::memory_order_relaxed) ||
             sharpening.load(std::memory_order_relaxed) > 0 || newLight())
             look.finishScene = [this](const native::SceneEnd &end) { finishNativeScene(end); };
+        if (sunWanted())
+            look.sunView = [this](const float seen[16], native::SunView &out) { return sunView(seen, out); };
+        native::g_keepAway.store(sunWanted() && sceneView().sun[1] > 0.0f, std::memory_order_relaxed);
         nativeRenderer.setLook(std::move(look));
     }
 
@@ -6940,6 +7059,8 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->reflections.store(options.reflections, std::memory_order_relaxed);
     m_impl->closeShadows.store(options.closeShadows, std::memory_order_relaxed);
     m_impl->softLight.store(options.softLight, std::memory_order_relaxed);
+    m_impl->lightShafts.store(options.lightShafts, std::memory_order_relaxed);
+    g_sunShadowsWanted.store(options.closeShadows, std::memory_order_relaxed);
     m_impl->textureFiltering.store(options.textureFiltering, std::memory_order_relaxed);
     m_impl->effectsLevel.store(options.effects, std::memory_order_relaxed);
 }

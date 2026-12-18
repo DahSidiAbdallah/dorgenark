@@ -8,6 +8,8 @@ layout(set = 2, binding = 0) uniform sampler2D frame; // a copy of it, linear
 layout(set = 2, binding = 1) uniform sampler2D occlusion;
 layout(set = 2, binding = 2) uniform sampler2D depth;
 layout(set = 2, binding = 3) uniform sampler2D light; // scene_light.frag's
+layout(set = 2, binding = 4) uniform sampler2D shafts; // its pass 2's
+layout(set = 2, binding = 5) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // w: sharpening + 100 * scale
@@ -15,9 +17,11 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 bounds;     // in the frame's pixels
     vec4 extras;     // frame pixels to a GS pixel, waters, 1 with shadows, 1 with light
     vec4 ways[3];    // the view's right, down and ahead in the world; w: where it looks from
-    vec4 clock;      // x: seconds, y: the light pass's pixels to a frame pixel
+    vec4 clock;      // x: seconds, y: the light pass's pixels to a frame pixel, z: the shafts', 0 without; w: 1 shows the sun's passes alone
     vec4 waters[8];  // x0, z0, x1, z1 in the world
     vec4 levels[2];  // their heights
+    vec4 sunAxes[3]; // the sun's map: across, down, depth, in the world
+    vec4 sunBoxes[2]; // the fine box and the wide: centre, 1 / half its width
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -92,12 +96,12 @@ vec3 sharpened(vec2 p, vec3 c, float amount, float step) {
     return clamp(c + k * (c - 0.25 * (n + s + e + w)), max(low - spread, 0.0), min(high + spread, 1.0));
 }
 
-// The light pass, put back to full size as the occlusion is.
-vec4 lightAt(vec2 p) {
+// A pass of the light's, put back to full size as the occlusion is.
+vec4 lightAt(sampler2D light, float by, vec2 p) {
     float w = distanceOf(p);
     if (w > 1.0e5)
-        return vec4(0.0, 0.0, 0.0, 1.0);
-    float by = params.clock.y, frameOf = 1.0 / by;
+        return textureLod(light, p * by / vec2(textureSize(light, 0)), 0.0);
+    float frameOf = 1.0 / by;
     vec2 q = p * by - 0.5;
     ivec2 base = ivec2(floor(q)), last = textureSize(light, 0) - 1;
     vec2 f = q - vec2(base);
@@ -112,6 +116,35 @@ vec4 lightAt(vec2 p) {
         total += weight;
     }
     return sum / total;
+}
+
+// The sun's shadow at a pixel: 1 all of it. `room`: scene_light.frag's.
+float shaded(vec2 p, float room) {
+    float w = distanceOf(p);
+    if (w > 3400.0 || room < 0.02)
+        return 0.0;
+    vec3 v = vec3((p / params.extras.x - params.centre.xy) / params.projection.zw, 1.0) * w;
+    vec3 at = vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w) + params.ways[0].xyz * v.x +
+              params.ways[1].xyz * v.y + params.ways[2].xyz * v.z;
+    vec2 on = vec2(dot(params.sunAxes[0].xyz, at), dot(params.sunAxes[1].xyz, at));
+    vec2 size = vec2(textureSize(sunMap, 0));
+    float lit = 1.0;
+    for (int box = 0; box < 2; ++box) {
+        vec2 c = (on - params.sunBoxes[box].xy) * params.sunBoxes[box].z;
+        if (max(abs(c.x), abs(c.y)) > 0.98)
+            continue;
+        // Nearer the sun by this much is something else and not the surface itself.
+        float apart = mix(9.0, box == 0 ? 0.9 : 3.0, smoothstep(0.45, 0.85, room)) + w * 0.0008;
+        float far = dot(params.sunAxes[2].xyz, at) + params.sunAxes[2].w - apart * length(params.sunAxes[2].xyz);
+        vec2 uv = vec2((c.x * 0.5 + 0.5 + float(box)) * 0.5, c.y * 0.5 + 0.5);
+        lit = 0.0;
+        for (int i = 0; i < 9; ++i)
+            lit += textureLod(sunMap, vec3(uv + vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 1.1 / size, far), 0.0) *
+                   (i == 4 ? 4.0 : (i & 1) == 1 ? 2.0 : 1.0);
+        lit /= 16.0;
+        break;
+    }
+    return (1.0 - lit) * smoothstep(0.02, 0.40, room) * (1.0 - smoothstep(2200.0, 3400.0, w));
 }
 
 // Small waves: how the surface leans at a place in the world.
@@ -238,15 +271,23 @@ void main() {
         if (sharpen > 0.5)
             color = sharpened(p, color, sharpen > 1.5 ? 1.6 : 0.9, step);
         if (params.extras.z + params.extras.w > 0.5) {
-            vec4 lit = lightAt(p);
+            vec4 lit = lightAt(light, params.clock.y, p);
+            if (distanceOf(p) > 1.0e5)
+                lit = vec4(0.0);
             float bright = luma(color);
-            // What lies in shade already has no sun left to lose.
-            color *= 1.0 - 0.45 * (1.0 - lit.a) * smoothstep(0.10, 0.40, bright);
+            // What lies in shade already has no sun left to lose. The sky still lights it, so
+            // it turns a little blue.
+            if (params.extras.z > 0.5)
+                color *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), shaded(p, lit.a) * smoothstep(0.06, 0.34, bright));
             // Thrown back by the surface's own colour; the brightest have no room for it.
             color += 0.8 * lit.rgb * (color + 0.04) * (1.0 - 0.8 * bright);
         }
         if (params.extras.y > 0.5)
             color = reflected(p, color);
+        if (params.clock.z > 0.0) {
+            float beam = lightAt(shafts, params.clock.z, p).r;
+            color += (1.0 - color) * vec3(1.0, 0.93, 0.78) * 0.36 * beam;
+        }
     }
     // Occlusion fades out on bright pixels: a spell's glow and the light it throws are
     // drawn over the scene, and shaded by the walls and floor behind them they showed
@@ -256,6 +297,10 @@ void main() {
         float light = max(color.r, max(color.g, color.b));
         // (The occlusion alone starts from white: shown whole.)
         color *= params.sizes.w > 0.5 ? shade : mix(shade, 1.0, smoothstep(0.7, 0.95, light));
+    }
+    if (params.clock.w > 0.5) {
+        float room = distanceOf(p) > 1.0e5 ? 0.0 : lightAt(light, params.clock.y, p).a;
+        color = vec3(room * 0.5, shaded(p, room), params.clock.z > 0.0 ? lightAt(shafts, params.clock.z, p).r : 0.0);
     }
     outColor = vec4(color, 1.0);
 }

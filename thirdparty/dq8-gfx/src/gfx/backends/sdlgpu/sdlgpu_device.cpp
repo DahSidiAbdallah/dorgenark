@@ -470,6 +470,12 @@ void SdlGpuDevice::destroy() {
     m_sidesFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
     if (m_linearSampler)
         SDL_ReleaseGPUSampler(m_device, m_linearSampler);
+    if (m_sunSampler)
+        SDL_ReleaseGPUSampler(m_device, m_sunSampler);
+    if (m_noSun)
+        SDL_ReleaseGPUTexture(m_device, m_noSun);
+    m_sunSampler = nullptr;
+    m_noSun = nullptr;
     m_linearSampler = nullptr;
     releaseIndex8();
     releaseLocalCopy();

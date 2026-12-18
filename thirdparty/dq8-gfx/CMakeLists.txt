@@ -65,7 +65,9 @@ foreach(shader IN ITEMS
         "native_view.vert;vert;kNativeViewVertSpirv"
         "native_view.frag;frag;kNativeViewFragSpirv"
         "native_mesh.vert;vert;kNativeMeshVertSpirv"
-        "native_map.vert;vert;kNativeMapVertSpirv")
+        "native_map.vert;vert;kNativeMapVertSpirv"
+        "sun_shadow.vert;vert;kSunShadowVertSpirv"
+        "sun_shadow.frag;frag;kSunShadowFragSpirv")
     list(GET shader 0 file)
     list(GET shader 1 stage)
     list(GET shader 2 symbol)

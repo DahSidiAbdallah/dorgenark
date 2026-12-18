@@ -1,26 +1,30 @@
 #version 450
 
 // Light the game leaves out, found from the finished scene's colours and depth (Rogue Galaxy:
-// added). Pass 0, for each point: whether something close by stands between it and the sun, the
-// small shadows under feet, steps and stones that the game's own (people only, on the ground)
-// do not have; and the light the surfaces around it throw back on it, in their colour. Pass 1
-// averages both over the 4x4 of the sampling pattern, but not across a step in depth.
+// added). Pass 0, for each point: the light the surfaces around it throw back on it, in their
+// colour, and how far the sun's shadow may lie on it. Pass 1 averages what a pass found over
+// the 4x4 of the sampling pattern, but not across a step in depth. Pass 2, for each way one
+// looks: how much sunlit air lies along it, so that what stands before the sun leaves shafts.
 //
-// Out: rgb the light thrown back (over BOUNCE_RANGE), a how much of the sun reaches it.
+// Out: 0, rgb the light thrown back (over BOUNCE_RANGE), a the shadow's room; 2, r the shafts.
 layout(set = 2, binding = 0) uniform sampler2D source; // pass 0: the scene, linear; 1: pass 0's
 layout(set = 2, binding = 1) uniform sampler2D depth;
+layout(set = 2, binding = 2) uniform sampler2DShadow sunMap; // pass 2: native_meshes.cpp drawSun
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // z: the depth's highest; w: the pass
     vec4 sizes;      // GS pixels a pixel here covers, the depth's pixels to a GS pixel, 1 shadows, 1 light
     vec4 bounds;     // GS pixels
-    vec4 sun;        // the way to it, in the view (right, down, ahead); w: 0 for none
+    vec4 sun;        // the way to it, in the view (right, down, ahead), for pass 2 in the world; w: 0 for none
+    vec4 ways[3];    // pass 2: the view's right, down and ahead in the world; w: where it looks from
+    vec4 sunAxes[3]; // the sun's map: across, down, depth
+    vec4 sunBoxes[2];
 } params;
 layout(location = 0) out vec4 outColor;
 
 const float BOUNCE_RANGE = 0.5;
 const float REACH = 70.0;       // of the light thrown back: 3.5 m
-const float SHADOW_REACH = 26.0; // 1.3 m
+const float SHAFT_REACH = 1900.0;
 const float FADE_FROM = 1200.0, FADE_TO = 2200.0;
 
 float distanceAt(vec2 gs) {
@@ -34,9 +38,39 @@ vec3 place(vec2 gs) { return placeAt(gs, distanceAt(gs)); }
 vec2 seen(vec3 p) { return p.xy * params.projection.zw / p.z + params.centre.xy; }
 bool inside(vec2 gs) { return all(greaterThan(gs, params.bounds.xy)) && all(lessThan(gs, params.bounds.zw)); }
 
+// Whether the sun reaches a place in the world: the fine box of its map, then the wide one.
+float sunReaches(vec3 at) {
+    vec2 on = vec2(dot(params.sunAxes[0].xyz, at), dot(params.sunAxes[1].xyz, at));
+    float far = dot(params.sunAxes[2].xyz, at) + params.sunAxes[2].w;
+    for (int box = 0; box < 2; ++box) {
+        vec2 c = (on - params.sunBoxes[box].xy) * params.sunBoxes[box].z;
+        if (max(abs(c.x), abs(c.y)) < 0.98)
+            return textureLod(sunMap, vec3((c.x * 0.5 + 0.5 + float(box)) * 0.5, c.y * 0.5 + 0.5, far - 0.0005), 0.0);
+    }
+    return 1.0;
+}
+
 void main() {
     vec2 gs = gl_FragCoord.xy * params.sizes.x;
     float w = distanceAt(gs);
+    if (params.centre.w > 1.5) {
+        vec3 v = vec3((gs - params.centre.xy) / params.projection.zw, 1.0);
+        vec3 way = params.ways[0].xyz * v.x + params.ways[1].xyz * v.y + params.ways[2].xyz * v.z;
+        vec3 eye = vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w);
+        float reach = min(w, SHAFT_REACH), lit = 0.0, all = 0.0;
+        ivec2 c = ivec2(gl_FragCoord.xy) & 3;
+        float off = (float((c.x * 5 + c.y * 3 + (c.x ^ c.y) * 7) & 15) + 0.5) / 16.0;
+        const int steps = 24;
+        for (int i = 0; i < steps; ++i) {
+            float along = reach * (float(i) + off) / float(steps);
+            float share = exp(-along / 1400.0);
+            lit += share * sunReaches(eye + way * along);
+            all += 1.0;
+        }
+        float toward = max(dot(normalize(way), params.sun.xyz), 0.0);
+        outColor = vec4(vec3(lit / all * (reach / SHAFT_REACH) * (0.03 + 0.97 * toward * toward)), 1.0);
+        return;
+    }
     if (params.centre.w > 0.5) {
         ivec2 at = ivec2(gl_FragCoord.xy), last = textureSize(source, 0) - 1;
         vec4 sum = vec4(0.0);
@@ -67,41 +101,22 @@ void main() {
     ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
     float turn = float((cell.x * 5 + cell.y * 3 + (cell.x ^ cell.y) * 7) & 15) / 16.0;
 
-    float facing = dot(normal, params.sun.xyz);
-    if (params.sizes.z > 0.5 && params.sun.w > 0.5 && facing > 0.08) {
-        // From a little off the surface, or it would shade itself.
-        vec3 from = p + normal * (0.5 + w * 0.004);
-        const int steps = 14;
-        float behind = 0.0;
-        for (int i = 0; i < steps; ++i) {
-            float along = (float(i) + 0.3 + turn * 0.7) / float(steps);
-            along *= along;
-            vec3 at = from + params.sun.xyz * (SHADOW_REACH * along);
-            vec2 on = seen(at);
-            if (at.z < 5.0 || !inside(on))
-                break;
-            // In front of the way to the sun, but not so far that it only looks to be in it.
-            float before = at.z - distanceAt(on);
-            if (before > 0.25 + w * 0.002 && before < 3.0 + 10.0 * along) {
-                behind = 1.0 - smoothstep(0.5, 1.0, along);
-                break;
-            }
+    // How far the sun's shadow (scene_finish.frag's) may lie here: not on what faces away from
+    // the sun. Where it is flat for 40 cm around, the ground and walls, up to 1; on people's
+    // clothes and steps less than half, which asks for more room between it and what shades it.
+    if (params.sizes.z > 0.5 && params.sun.w > 0.5) {
+        float facing = smoothstep(0.05, 0.30, dot(normal, params.sun.xyz));
+        vec2 around = clamp(4.0 * params.projection.zw / w, vec2(e * 2.0), vec2(40.0));
+        float level = 0.0;
+        // Along a flat surface 1 / distance goes evenly over the picture, so two steps along
+        // it change it twice as much as one.
+        for (int i = 0; i < 8 && facing > 0.0; ++i) {
+            float angle = 0.3927 + 0.7854 * float(i);
+            vec2 o = vec2(cos(angle), sin(angle)) * around;
+            float bent = 1.0 / w - 2.0 / distanceAt(gs + o) + 1.0 / distanceAt(gs + 2.0 * o);
+            level += abs(bent) * w * w < 0.35 + w * 0.0015 ? 1.0 : 0.0;
         }
-        // Only on what is flat for 40 cm around, the ground and walls: on people's clothes and
-        // skin these made grey blots. Along a flat surface 1 / distance goes evenly over the
-        // picture, so two steps along it change it twice as much as one.
-        if (behind > 0.0) {
-            vec2 around = clamp(4.0 * params.projection.zw / w, vec2(e * 2.0), vec2(40.0));
-            float level = 0.0;
-            for (int i = 0; i < 8; ++i) {
-                float angle = 0.3927 + 0.7854 * float(i);
-                vec2 o = vec2(cos(angle), sin(angle)) * around;
-                float bent = 1.0 / w - 2.0 / distanceAt(gs + o) + 1.0 / distanceAt(gs + 2.0 * o);
-                level += abs(bent) * w * w < 0.35 + w * 0.0015 ? 1.0 : 0.0;
-            }
-            behind *= smoothstep(2.0, 4.5, level);
-        }
-        outColor.a = 1.0 - behind * smoothstep(0.08, 0.35, facing) * fade;
+        outColor.a = facing * mix(0.45, 1.0, smoothstep(2.0, 4.5, level));
     }
 
     if (params.sizes.w > 0.5) {

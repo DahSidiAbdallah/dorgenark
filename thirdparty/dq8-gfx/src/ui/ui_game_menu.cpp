@@ -69,13 +69,13 @@ struct Quality {
     bool smoothEdges;
     int textureFiltering, effects;
     int sharpening;
-    bool reflections, closeShadows, softLight;
+    bool reflections, closeShadows, softLight, lightShafts;
 };
 constexpr Quality kQualities[] = {
-    {2u, 0, false, 0, 0, 0, false, false, false}, // Low: at 1x the button list can not be read
-    {2u, 1, true, 2, 1, 1, true, true, true}, // Medium: how a new install starts
-    {4u, 1, true, 3, 1, 1, true, true, true}, // High
-    {6u, 2, true, 4, 2, 2, true, true, true}, // Ultra
+    {2u, 0, false, 0, 0, 0, false, false, false, false}, // Low: at 1x the button list can not be read
+    {2u, 1, true, 2, 1, 1, true, true, true, true}, // Medium: how a new install starts
+    {4u, 1, true, 3, 1, 1, true, true, true, true}, // High
+    {6u, 2, true, 4, 2, 2, true, true, true, true}, // Ultra
 };
 constexpr int kCustomQuality = 4;
 int qualityOf(const Settings &s) {
@@ -85,7 +85,7 @@ int qualityOf(const Settings &s) {
             s.display.smoothEdges == q.smoothEdges && s.display.textureFiltering == q.textureFiltering &&
             s.display.effects == q.effects && s.display.sharpening == q.sharpening &&
             s.display.reflections == q.reflections && s.display.closeShadows == q.closeShadows &&
-            s.display.softLight == q.softLight)
+            s.display.softLight == q.softLight && s.display.lightShafts == q.lightShafts)
             return at;
     }
     return kCustomQuality;
@@ -146,6 +146,7 @@ const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
         {"reflections", display(&Display::reflections)},
         {"close_shadows", display(&Display::closeShadows)},
         {"soft_light", display(&Display::softLight)},
+        {"light_shafts", display(&Display::lightShafts)},
         {"graphics_quality", {0, kCustomQuality, 1, [](const Overlay &o) { return qualityOf(o.m_settings); },
                               [](Overlay &o, int value) {
                                   // Custom is what one's own choices make, never chosen: past it.
@@ -160,6 +161,7 @@ const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
                                   o.m_settings.display.reflections = q.reflections;
                                   o.m_settings.display.closeShadows = q.closeShadows;
                                   o.m_settings.display.softLight = q.softLight;
+                                  o.m_settings.display.lightShafts = q.lightShafts;
                                   o.m_backend.setDisplayOptions(o.m_settings.display);
                                   o.requestScale(q.resolution);
                               }}},

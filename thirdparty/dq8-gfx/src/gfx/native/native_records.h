@@ -268,6 +268,9 @@ struct MeshDraw
     Rect scissor;
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices; // triangles; empty: vertices are a strip
+    // With keepAway: the triangles left out for facing away from the camera.
+    // The sun sees them (Rogue Galaxy: added).
+    std::vector<uint32_t> away;
     bool hasNormals = false;
     bool floatDepth = false; // depth written as float (linear or reversed), not the game's integers
     // With material.fog: the fog factor F = clamp(fog[0] + fog[3] * w, at

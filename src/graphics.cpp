@@ -1509,13 +1509,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"japanese_voices", "Undub (Japanese voices)",
          "Japanese voices in scenes and movies. Needs your Japanese disc and a restart.",
          false, 0, 0, 0, "", 1, true, true, "language"},
-        // Off by default: the native renderer leaves out what the emulated path draws for
-        // us (sharpening, occlusion, brightness, the redesigned maps, button pictures,
-        // wide menus), Dah, 2026-12-18.
+        // Off by default until dungeons, story scenes and more graphics cards are tested.
         {"native_renderer", "Native renderer",
          "Draws the game with the PC's renderer instead of imitating the PS2's graphics chip. "
-         "Faster in heavy scenes, but without this game's graphics settings and redesigned "
-         "maps yet. Needs a restart.",
+         "Faster in heavy scenes, and needed for Sun Shadows and Light Shafts. Needs a restart.",
          false, 0, 0, 0, "", 1, true, true},
         {"typeface_letters", "Sharp letters",
          "Above 1x, the game's letters are drawn sharp from fonts made to look like them, instead of enlarged "

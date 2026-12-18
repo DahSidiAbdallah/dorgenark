@@ -59,8 +59,9 @@ differently in the project this one is built on.
 | Effects | How finely glows and spell effects are drawn: Low, Medium or High. |
 | Sharpening | Crisper textures and edges in the 3D picture: Off, Low or High. Medium and High use Low, Ultra High. Classic turns it off. |
 | Reflections | Water mirrors what stands around it, as far as it is in the picture. Low and Classic turn it off. |
-| Close Shadows | Small shadows from the sun under feet, steps and stones, and of people on walls close by. Only where the sun is. Low and Classic turn it off. |
+| Sun Shadows | People, buildings and trees cast one sharp shadow from the sun, in place of the game's soft ones. Only outdoors, and with the Native Renderer. Low and Classic turn it off. |
 | Soft Light | Bright ground and walls light up what is beside them, in their own color. Low and Classic turn it off. |
+| Light Shafts | Sunlight shows in the air past walls and trees. Only outdoors, and with the Native Renderer. Low and Classic turn it off. |
 | Draw Distance | How far away things are drawn, from the next map loaded. Above 100%, a place's next buildings are loaded earlier too, as far as the game's memory allows. |
 | Distance Blur | The game's own blur of what is far away. |
 | Color Boost | Brighter, richer colors. |
@@ -83,7 +84,7 @@ In these groups:
 | Faster camera rotation | The camera turns twice as fast. |
 | Draw distance | 1.0x to 4.0x the game's, from the next map loaded. |
 | Prompts | Automatic, Xbox, PlayStation or Keyboard: the buttons shown in the game's text, the pause, battle and the button guide. Automatic follows the keyboard or controller used last. |
-| Sharp letters | Above 1x, the game's letters are traced into smooth outlines, with a round black border or a solid shadow, instead of enlarged pixels; the Xbox buttons and the ® are drawn sharp too. On by default. |
+| Sharp letters | Above 1x, the game's letters are traced into smooth outlines, with a round black border or a solid shadow, instead of enlarged pixels; the Xbox buttons and the ® are drawn sharp too. Off by default. |
 | Free camera (F6) | The party stands still and the controller moves the camera. Start or F6 to leave. |
 
 **Convenience**

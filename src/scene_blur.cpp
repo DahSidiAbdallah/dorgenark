@@ -26,6 +26,20 @@ namespace
 constexpr uint32_t kDofDraw = 0x001CEFB0u;
 
 PS2Runtime::RecompiledFunction g_dofDraw = nullptr;
+
+// TaskDrawShadowMap and TaskDrawShadow: the game's shadows of people, each by a light of its
+// own. Left out while the sun's are drawn (scene_finish.frag): two shadows of one person,
+// lying apart, looked split (Dah 2026-12-18).
+constexpr uint32_t kShadowMap = 0x001F70F0u, kShadow = 0x001F7360u;
+PS2Runtime::RecompiledFunction g_shadowMap = nullptr, g_shadow = nullptr;
+template <PS2Runtime::RecompiledFunction *Original>
+void ownShadow(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (dq8::gfx::sunShadowsShown())
+        ctx->pc = getRegU32(ctx, 31); // skipped: back to the caller
+    else
+        (*Original)(rdram, ctx, runtime);
+}
 std::atomic<bool> g_depthBlur{true};
 
 // The scene ends here: what follows is blur, then the 2D. Told to the renderer by a sprite it
@@ -145,6 +159,9 @@ void install(PS2Runtime &runtime)
     {
         g_depthBlur.store(*value != '0', std::memory_order_relaxed);
     }
+    if (!rg::timing::hookFunction(runtime, kShadowMap, &ownShadow<&g_shadowMap>, g_shadowMap) ||
+        !rg::timing::hookFunction(runtime, kShadow, &ownShadow<&g_shadow>, g_shadow))
+        std::fprintf(stderr, "[rg] sun shadows: a hook is missing, see above\n");
     if (!rg::timing::hookFunction(runtime, kDofDraw, &dofDraw, g_dofDraw))
     {
         std::fprintf(stderr, "[rg] depth blur: the hook is missing, see above\n");

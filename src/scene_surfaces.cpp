@@ -160,8 +160,16 @@ void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::
     const float d[3] = {sun[0] - eye[0], sun[1] - eye[1], sun[2] - eye[2]};
     const float far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (far > 2000.0f && far < 12000.0f)
-        for (int i = 0; i < 3; ++i)
-            view.sun[i] = d[i] / far;
+    {
+        // Held until it has moved a degree: it follows the camera's height a little, and the
+        // edges of the shadows would crawl with it.
+        static float held[3] = {};
+        const float same = (held[0] * d[0] + held[1] * d[1] + held[2] * d[2]) / far;
+        if (same < 0.99985f)
+            for (int i = 0; i < 3; ++i)
+                held[i] = d[i] / far;
+        std::copy_n(held, 3, view.sun);
+    }
     static int frames = 0;
     if (log && frames++ % 60 == 0)
         std::fprintf(stderr, "[surfaces] eye %.0f %.0f %.0f right %.2f %.2f %.2f down %.2f %.2f %.2f ahead %.2f %.2f %.2f sun %.0f %.0f %.0f\n",

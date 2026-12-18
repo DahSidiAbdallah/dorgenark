@@ -78,6 +78,7 @@ constexpr Setting kSettings[] = {
     {"reflections", 1, 0},
     {"close_shadows", 1, 0},
     {"soft_light", 1, 0},
+    {"light_shafts", 1, 0},
     {"action_gauge", 200, 100},
     {"encounter_rate", 100, 100},
     {"challenge_chance", 100, 100},

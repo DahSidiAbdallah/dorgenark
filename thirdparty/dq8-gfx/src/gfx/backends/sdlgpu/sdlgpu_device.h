@@ -346,6 +346,8 @@ private:
     bool m_framebufferFetch = false;
     bool m_depthReadable = false;
     SDL_GPUGraphicsPipeline *m_scenePipelines[4] = {}; // by ScenePass
+    SDL_GPUSampler *m_sunSampler = nullptr;
+    SDL_GPUTexture *m_noSun = nullptr;
     bool createIndex8(std::string &error);
     void releaseIndex8();
 

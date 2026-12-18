@@ -385,7 +385,7 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
         fragmentInfo.entrypoint = "main";
         fragmentInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
         fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        fragmentInfo.num_samplers = light ? 2u : occlusion ? 1u : 4u;
+        fragmentInfo.num_samplers = light ? 3u : occlusion ? 1u : 6u;
         fragmentInfo.num_uniform_buffers = 1u;
         SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
         SDL_GPUShader *fragment = vertex ? SDL_CreateGPUShader(m_device, &fragmentInfo) : nullptr;
@@ -440,6 +440,29 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
             return false;
         }
     }
+    // The sun's map comes last, read by comparing. Without one, a texel of depth stands in.
+    const bool sun = light || !occlusion;
+    if (sun && !m_sunSampler) {
+        SDL_GPUSamplerCreateInfo samplerInfo{};
+        samplerInfo.min_filter = samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+        samplerInfo.address_mode_u = samplerInfo.address_mode_v = samplerInfo.address_mode_w =
+            SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        samplerInfo.enable_compare = true;
+        samplerInfo.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+        m_sunSampler = SDL_CreateGPUSampler(m_device, &samplerInfo);
+        SDL_GPUTextureCreateInfo none{};
+        none.type = SDL_GPU_TEXTURETYPE_2D;
+        none.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        none.format = SDL_GPUTextureSupportsFormat(m_device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, none.type, none.usage)
+                          ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+                          : SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+        none.width = none.height = none.layer_count_or_depth = none.num_levels = 1u;
+        m_noSun = SDL_CreateGPUTexture(m_device, &none);
+        if (!m_sunSampler || !m_noSun) {
+            error = std::string("sun map sampler: ") + SDL_GetError();
+            return false;
+        }
+    }
     SDL_GPUColorTargetInfo targetInfo{};
     targetInfo.texture = target;
     targetInfo.load_op = occlusion ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_LOAD;
@@ -453,9 +476,11 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
     const SDL_GPUViewport viewport{0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
     SDL_SetGPUViewport(pass, &viewport);
     SDL_SetGPUScissor(pass, &scissor);
-    SDL_GPUTextureSamplerBinding bindings[4] = {};
+    SDL_GPUTextureSamplerBinding bindings[6] = {};
     for (uint32_t index = 0u; index < sourceCount; ++index)
         bindings[index] = {sources[index], (!occlusion || light) && index == 0u ? m_linearSampler : m_sampler};
+    if (sun)
+        bindings[sourceCount - 1u] = {sources[sourceCount - 1u] ? sources[sourceCount - 1u] : m_noSun, m_sunSampler};
     SDL_BindGPUFragmentSamplers(pass, 0u, bindings, sourceCount);
     SDL_PushGPUFragmentUniformData(commands, 0u, uniforms.data(), static_cast<uint32_t>(uniforms.size_bytes()));
     SDL_DrawGPUPrimitives(pass, 3u, 1u, 0u, 0u);

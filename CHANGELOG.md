@@ -1,5 +1,93 @@
 # Changelog
 
+## 0.7.0 (beta)
+
+A graphics update. There is a new renderer that is faster in busy places, the
+sun casts real shadows, water mirrors what is around it, and the Factory runs
+at 60 FPS.
+
+You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
+`.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
+
+### Install
+
+1. Download **Dorgenark-0.7.0.zip** below (not "Source code").
+2. Extract it to a short path, such as `C:\`.
+3. Run `Install.bat` and choose your `.iso`.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Run `Dorgenark.exe` to play.
+
+### Update
+
+From 0.5.2 or later, double-click `Update.bat` in your game folder: it
+downloads this release. From 0.5.0 or 0.5.1, download
+**Dorgenark-0.7.0.zip** below and drop it onto `Update.bat`. Your saves and
+settings stay. With [RecompLauncher](https://recomplauncher.com), the
+launcher updates it.
+
+### New
+
+**Native Renderer** (Settings > Graphics, off by default, needs a restart)
+
+- Draws the game directly with your graphics card instead of imitating the
+  PS2's graphics chip. It is faster in busy places such as Salgin. It comes
+  from Rogue Galaxy Recompiled by victor-takai. Dorgenark's maps, icons and
+  graphics options now work with it.
+- Sun Shadows and Light Shafts need it, so turn it on to see them.
+
+**Light and shadows** (Settings > Graphics)
+
+- Sun Shadows: people, monsters, buildings and trees cast real shadows
+  outdoors, in place of the game's soft ones.
+- Light Shafts: sunlight shows in the air past walls and trees.
+- Reflections: water mirrors what stands around it.
+- Soft Light: bright ground and walls light up what is beside them.
+- Brightness: makes the whole picture lighter or darker.
+- Quality sets these too, except Brightness. Low and Classic turn them off.
+
+**Sharp Letters** (Settings > Graphics, off by default)
+
+- The game's text drawn sharp above 1x, also from Rogue Galaxy Recompiled
+  and extended to the Insectron and Toady pages.
+
+**Factory at 60 FPS**
+
+- The camera, the arrow and the machine you carry move smoothly. It has its
+  own switch, and Classic turns it off.
+
+### Changed
+
+- Draw Distance above 100% also shows people from farther away, and loads a
+  place's next buildings earlier, so they no longer pop in.
+- Occlusion no longer darkens bright effects, and Modern uses its High level.
+- Modern no longer turns Sharpening on. You can still choose it yourself.
+- The Insectron and Toady icons light up like the other menus' icons.
+
+### Fixed
+
+- The Teleport page's map left out people in other mazes, and some
+  quarries' "?".
+- From Rogue Galaxy Recompiled: sharper button pictures, screen fades and
+  glows closer to the console, and less work for the processor.
+
+### Known issues
+
+- Native Renderer is new. It was played in towns, fields and battles on one
+  PC. Dungeons and story scenes have had little testing with it. If
+  something looks wrong, turn it off and restart.
+- Sun Shadows: a tree or building has no shadow until it has been on screen
+  once. Leaves and grass that sway can lose their shadow at the edge of the
+  screen. The flickering is fixed in Salgin, but hasn't been checked again in
+  forests.
+- Reflections are faint, and only show what is already in the picture.
+- Factory at 60 FPS: a full production run hasn't been tested. Turn it off if
+  something goes wrong there.
+- With Native Renderer off, Occlusion can leave dark smears on some special
+  moves.
+- Kisala's mouth sometimes stays still for a few seconds during a cutscene
+  line.
+- Some areas can still drop below 60 FPS at 5x resolution and above.
+
 ## 0.6.0 (beta)
 
 The biggest update so far. Insectron and Toady

@@ -81,9 +81,12 @@ struct SdlGpuDisplayOptions {
     int sharpening = 1;
     // Worked out from the scene's depth: what water mirrors, shadows up close, and the light
     // surfaces throw on each other (scene_light.frag).
-    bool reflections = true, closeShadows = true, softLight = true;
+    bool reflections = true, closeShadows = true, softLight = true, lightShafts = true;
     bool operator==(const SdlGpuDisplayOptions &) const = default;
 };
+
+// Whether the scene last finished has the sun's shadows, which the game's own would double.
+bool sunShadowsShown();
 
 // How the scene now drawn is seen, for what is worked out from its depth
 // (Rogue Galaxy: added): a point `distance` away has z = a + b / distance in

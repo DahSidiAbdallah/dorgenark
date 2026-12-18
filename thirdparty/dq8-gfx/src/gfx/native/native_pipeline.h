@@ -12,6 +12,7 @@
 
 #include "gfx/native/native_records.h"
 
+#include <atomic>
 #include <SDL3/SDL_gpu.h>
 
 #include <array>
@@ -114,6 +115,20 @@ void setProducerStats(std::function<std::string()> line);
 
 // Where the 3D scene ends in a frame (the game's marker, kSceneEnd), for the
 // owner's finishing passes over it: shading, smooth edges, sharpening.
+// Whether the producers keep what faces away from the camera (MeshDraw::away),
+// for the sun's shadows (Rogue Galaxy: added).
+inline std::atomic<bool> g_keepAway{false};
+
+// Where the sun looks from: a map of depths along its way, in two boxes side
+// by side in one texture, a fine one near the camera and a wide one.
+struct SunView
+{
+    static constexpr uint32_t kSize = 2048; // of each box's map, a side
+    float across[3] = {}, down[3] = {};     // the map's axes in the world
+    float along[4] = {};                    // a place's depth, 0-1: xyz . place + w
+    float boxes[2][4] = {};                 // centre by the axes, 1 / half its width
+};
+
 inline constexpr float kSceneEnd[3] = {91.0f, 51.0f, 199.0f};
 struct SceneEnd
 {
@@ -126,6 +141,9 @@ struct SceneEnd
     Rect area; // the scene's, in game pixels
     // The game's window depth of a depth d here: depthBase + depthRange * d.
     float depthBase = 0.0f, depthRange = 1.0f;
+    float view[16] = {};           // the scene's world to view, row vectors; all 0: unknown
+    SDL_GPUTexture *sun = nullptr; // the depths the sun sees, with sunView; none: no sun
+    SunView sunView;
 };
 
 // The player's picture options, as the owner has them for this frame.
@@ -137,6 +155,8 @@ struct Look
     bool smoothTextures = false; // every texture of the scene filtered, whatever the game asks
     uint32_t anisotropicTaps = 0;
     std::function<void(const SceneEnd &)> finishScene; // none: nothing to finish
+    // Fills where the sun looks from, given the scene's world to view; false: no sun.
+    std::function<bool(const float view[16], SunView &)> sunView;
 };
 
 // The readiness counters, docs/NATIVE-PIPELINE.md's R1-R5, over the mesh
@@ -241,6 +261,8 @@ private:
     bool uploadMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, std::string &error);
     // The frame's draws in order, a render pass per run of draws into one
     // target (step 5a).
+    bool drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget, const SunView &sun,
+                 std::string &error);
     bool drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, uint32_t scale, std::string &error);
     void drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, size_t first,
                     size_t last, Id target, bool depthAttached, float targetW, float targetH, uint32_t scale,
@@ -326,6 +348,32 @@ private:
     SDL_GPUShader *m_meshFragments[2][2][3]{};
     // The maps' look (gs_draw.frag's map code): made when a map is first
     // drawn. [the blend's factor in a second output].
+    SDL_GPUGraphicsPipeline *m_sunPipeline = nullptr;
+    // What stands still, kept for the sun when the camera turns from it: the game then
+    // draws it no more, and its shadow would go out with it. By its model and first corners.
+    struct Standing
+    {
+        Material material;
+        float model[16] = {};
+        float middle[3] = {}, radius = 0.0f;
+        bool needed = false; // its shadow can fall into the picture
+        uint32_t firstIndex = 0, indices = 0;
+        int32_t vertexOffset = 0;
+        uint32_t seenFor = 0; // frames on end
+        uint64_t lastSeen = 0;
+        bool kept = false;
+    };
+    static constexpr uint32_t kStandingVertices = 600000u, kStandingIndices = 2400000u;
+    std::unordered_map<uint64_t, Standing> m_standing;
+    SDL_GPUBuffer *m_standingVertices = nullptr, *m_standingIndices = nullptr;
+    uint32_t m_standingVertexCount = 0, m_standingIndexCount = 0;
+    uint64_t m_sunFrame = 0;
+    float m_sunEye[3] = {};
+    std::vector<const Standing *> m_standingOf; // per frame mesh; null: not kept
+    void keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
+                      const SunView &sun);
+    SDL_GPUTexture *m_sunMap = nullptr;
+    bool m_sunFailed = false;
     SDL_GPUShader *m_mapVertex = nullptr;
     SDL_GPUShader *m_mapFragments[2]{};
     Look m_look;
