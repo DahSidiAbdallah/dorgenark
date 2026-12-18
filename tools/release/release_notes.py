@@ -69,7 +69,7 @@ def main() -> int:
     text = args.changelog.read_text(encoding="utf-8")
     body = absolute_links(unwrap(section(text, args.version)), tag)
     picture = (f'<p align="center"><img src="{RAW}/{tag}/{PICTURE}" '
-               f'width="180" alt="Dorgenark"></p>\n\n')
+               f'width="420" alt="Dorgenark"></p>\n\n')
     out = args.out or ROOT / "build" / "release" / f"Dorgenark-{args.version}-notes.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(picture + body, encoding="utf-8", newline="\n")
