@@ -262,7 +262,7 @@ void start()
               "where you were. Times are minutes:seconds since the game started.\n"
               "Saw a graphics glitch? Press F5: it writes a GLITCH MARK here with the time, the place and\n"
               "what was on screen, and saves a screenshot like F12 does.\n"
-              "It only reads the game: it changes nothing. Send this file to Claude after playing.\n\n";
+              "It only reads the game: it changes nothing. Attach this file when you report a bug.\n\n";
     if (const std::string crash = crashBefore(); !crash.empty())
     {
         header += "The game crashed the time before. The crash report's first lines:\n" + crash + "\n";
