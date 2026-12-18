@@ -2,8 +2,10 @@
 
 ## 0.6.0 (beta)
 
-Orb people on the maps, Travel that says why it waits, switches for the
-control guide, a bug watchdog and many fixes.
+The biggest update so far. Insectron and Toady
+are in the main menu, you can give your allies orders, there are graphics
+options for slower and faster PCs, the maps have been reworked, and a
+Classic switch gives you the PS2 game back.
 
 You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
 `.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
@@ -26,64 +28,135 @@ launcher updates it.
 
 ### New
 
-- People who can give you an orb show on the minimap, the full map and the
-  Teleport map. They leave every map once you have their reward: the Info
-  Edge memo (blue orbs) or the factory blueprint hint (orange orbs). Load
-  an earlier save and they come back.
-- The maps keep the people, orbs, chests and "?" circles of every district
-  you have visited, and show them from any other district, the Teleport
-  page and the main menu's map.
-- Every red "?" circle the game shows is on the maps, quests' too, not only
-  quarries'. A quarry's "?" leaves once its beast is beaten.
-- When Travel (R1 at a transporter) has to wait for the story, your
+**Modern or Classic**
+
+- Settings > Remaster > Play Style. Modern has everything Dorgenark adds.
+  Classic plays and looks like the PS2 game, with the original corner map
+  at its own size and place. Every change also has its own switch, and
+  going back to Modern brings back your own settings.
+
+**Insectron and Toady**
+
+- Both have their own row in the main menu once you have them in the
+  story. Until then the rows show as "? ? ?".
+- Insectron: set a trap where you stand and collect it later from
+  anywhere. A message tells you when a trap has caught something. Sort,
+  filter, feed, match and release your Insectors, and see all 138 in a
+  collection with their own pictures.
+- Toady: see which weapons you can fuse now and which are almost ready,
+  compare the result with the weapon in hand, and track the ones you want.
+  A tracked weapon says New once it is ready.
+- The Alchemax Almanac shows what Toady will really eat, with a Ready now
+  list and plain next steps.
+- Help pages for Insectron (6 pages) and Toady (4 pages).
+
+**Battles**
+
+- Orders for your allies: hold Guard and press a direction for all-out,
+  step back, fight separately or same target, and Heal Up.
+- Allies learn what gets through an enemy's shield: a charged attack, a
+  jump attack or their second weapon, and keep what works.
+- Two more combo moves. Locked on, shoot, then push toward the enemy and
+  press Attack to dash in, and pull away for the heavy finisher.
+- A blow struck while sprinting carries the run into the enemy.
+- Nearer Lock-On keeps a target you chose yourself.
+- Nothing of ours pops up over a battle. New moves are explained in the
+  Help pages instead.
+
+**Graphics** (Settings > Graphics)
+
+- Quality presets (Low, Medium, High, Ultra), or set each one yourself:
+  resolution, ambient occlusion (soft shade in corners, under ledges and
+  around people), smooth edges, texture filtering (up to 16x anisotropic),
+  effects quality and sharpening.
+
+**Maps and exploring**
+
+- The redesigned full map uses the whole height of the screen and lists
+  the quarries in a line at the top. It runs at full speed now, even on
+  the biggest maps.
+- The corner map stands still and the arrow moves, at the original size.
+  Water is blue, ways into buildings are doors, and stairs show as steps.
+- The people, orbs and chests of every district you have visited show
+  from any other district, the Teleport page and the main menu's map.
+- People who can give you an orb show on the maps. They leave once you
+  have their reward: the Info Edge memo (blue orbs) or the factory
+  blueprint hint (orange orbs). Load an earlier save and they come back.
+- Every red "?" circle the game shows is on the maps, not only quarries'.
+  A quarry's "?" leaves once its beast is beaten.
+- Map marks are kept with their own save.
+- When you try to leave with Travel before the story allows it, your
   companions say why: visit the helm first, stay on this planet, or the
-  course is already set. There are lines for all 40 story moments, in each
-  character's voice, and none of them tells what comes later.
-- Control Guide: Explore and Control Guide: Battle (View page) hide the
-  list of buttons in the top right corner. The minimap, the compass and the
-  rest stay. Both are on by default.
-- Bug watchdog (System, on by default): while you play, it writes anything
-  that looks wrong (items, Zehn, a person marked twice on the minimap,
-  stutters, frame-rate dips) to `build\watchdog-report.txt`, with where you
-  were. F5 adds a glitch mark and a screenshot. It only reads the game.
-- `orb-status.txt`, beside your memory card: one line for each orb person
-  you have seen, with their orbs, whether you have the reward and which map
-  shows them.
+  course is already set. There are lines for every story moment, each in
+  the character's own voice, and none of them tells what comes later. The
+  camera turns to whoever speaks.
+- Finding every transporter on a planet shows its reward in the game's own
+  message box.
+- The camera can go down to the floor when you look up, and no longer
+  swings back behind you while you sprint.
 
-### Improved
+**Menus**
 
-- Finding every transporter on a planet shows its reward (the Zehn, and the
-  people and orbs on that planet's maps) in the game's own message box.
-- Revelation Flow: an item kept only in the Item Storage can be placed even
-  with a full bag, and the picker says "from storage" next to it.
-- Exchange Points' "Press X button" shows your controller's button instead
-  of the PlayStation cross.
-- A shoulder button bound to a face button's action (or the other way
-  round) is shown as a key with its name, not the wrong symbol.
-- With fast travel off, the full map still has the quarries' line.
+- Mark and move many items at once in Items and in Item Storage. In Item
+  Storage, LT and RT change side, and View sorts.
+- Button hints beside the menus, with your controller's or keyboard's
+  buttons. Menus: Off hides them, and the buttons still work.
+- Button pictures on Exchange Points and the loading screens match your
+  controller or keyboard.
+- Revelation Flow: an item kept only in the Item Storage can be placed
+  even with a full bag, and the picker says "from storage" next to it.
+- Control Guide switches for exploring and for battles hide the list of
+  buttons in the top right corner.
+- Bug Watchdog (Settings > System, on by default): while you play, it notes
+  anything that looks wrong in `watchdog-report.txt`. F5 adds a glitch mark
+  with a screenshot. It only reads the game.
+- `orb-status.txt`, beside your memory card, lists every orb person you
+  have seen and whether you have their reward.
+
+### Changed
+
+- "Choose a transporter" on the full map is gone. Use the transporters
+  themselves.
+- Fast Travel's row is gone from Settings and the Help pages with it.
 
 ### Fixed
 
-- A shopkeeper or another person shown twice on the minimap.
-- A beaten quarry's "?" staying on the maps when you beat it from another
-  part of the map, and a district losing its "?" circles or all its marks.
-- The Teleport page's nearest transporter taken from another area's list.
-- Items Never Run Out: throwing an item away, moving a stack or the story
-  taking an item no longer makes extra stacks.
-- Moving an item onto a stack that is already full no longer fails.
-- Experience and money scaling sometimes skipped after a battle.
-- A follower's sprint speed carried into battle.
-- Lock-on: a target the new marker can't follow keeps the game's marker.
-- Autosave at transporters now works right after the first manual save,
-  without a restart. If the PC saves can't start fully, autosave turns off
+- Shops could be empty with Draw Distance above 100%.
+- Opening a save could show another save's map marks.
+- The Autosave row could be overwritten by hand in the Save list.
+- Autosave at transporters didn't work until a restart after the first
+  manual save. If the PC saves can't start fully, autosave now turns off
   instead of writing into File 1.
-- Start + Select now opens the settings menu on an Xbox controller.
-- RetroAchievements are checked once a frame, and not while paused.
-- A newer texture pack's map marker dropped by an older pack.
+- A shopkeeper or another person could show twice on the maps.
+- A beaten quarry's "?" stayed on the maps when beaten from another part of
+  the map, and a district could lose its "?" circles or all its marks.
+- The Teleport page's nearest transporter could come from another area.
+- The full map dropped the frame rate, and some maps' walls (Vedan
+  Spaceport, Juraika and others) showed as loose cyan lines.
+- A transporter's menu could scroll by itself.
+- Opening Toady's page stopped the music for a moment, and something
+  flashed before his screen.
+- A blue panel flashed on the left as the Items page opened.
+- Items Never Run Out made extra stacks when throwing an item away, moving
+  a stack or when the story took an item.
+- Moving an item onto a stack that was already full failed.
+- Experience and money scaling were sometimes skipped after a battle.
+- A follower's sprint speed carried into battle.
+- Lock-on: a target the new marker couldn't follow lost its marker.
+- RetroAchievements checked too often, and while the game was paused.
+- Wrong, blurry or old button pictures on several screens, and a shoulder
+  button bound to a face button's action showed the wrong symbol.
+- Start + Select didn't open the settings menu on an Xbox controller.
+- An older texture pack could hide the new map icons.
+- From [Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp)
+  by victor-takai: the main menu's round view shows its real colours,
+  screen fades and glows draw as on the console, a load no longer leaves
+  walls or floors out, the 60 fps mode keeps its speed on a busy frame, and
+  the game needs less of the processor.
 
 ### For developers
 
-- Strict compiler warnings for Dorgenark's own code, and 148 feature tests
+- Strict compiler warnings for Dorgenark's own code, and 184 feature tests
   that run without the game (`run-tests.bat`), on every pull request on
   Linux and Windows.
 - `setup.py story-texts`, `orb-people` and `orb-rewards` write what the
@@ -99,7 +172,7 @@ launcher updates it.
   yet: at the story point tested, the game doesn't place him in Salgin.
 - Kisala's mouth sometimes stays still for a few seconds during a cutscene
   line. Still being looked into.
-- Some areas run slowly, especially at 5x resolution and above.
+- Some areas can still drop below 60 fps at 5x resolution and above.
 - The game hasn't been tested from start to finish yet.
 - Roaming Battles is experimental and off by default.
 
