@@ -639,6 +639,8 @@ bool revealedOnThisPage(uint8_t *rdram, const R5900Context *ctx)
     return !known || person == page;
 }
 
+void forgetLive(const uint8_t *rdram, uint32_t record);
+
 void blockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     // A remembered copy is of the map being drawn (nextMark), though the page is named
@@ -667,6 +669,14 @@ void blockCheck(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     }
     g_blockCheck(rdram, ctx, runtime);
+    // The Teleport page (and the main menu's map) draws the party's own people only in the
+    // block its list has chosen, though one map can hold several blocks (the Labyrinth's
+    // mazes): one the game leaves out is not counted as drawn, so its remembered copy,
+    // which knows its own block and map, is drawn instead (Dah 2026-12-18: an orb person
+    // in the Maze of Decision missing with Maze of Chaos chosen).
+    if (getRegU32(ctx, 31) == kPeopleBlockCheckReturn && !g_active && !g_inField && getRegU32(ctx, 2) == 0u &&
+        g_watchRecord != 0u)
+        forgetLive(rdram, g_watchRecord);
 }
 
 void emitSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1699,6 +1709,23 @@ void noteLive(const uint8_t *rdram, uint32_t record)
 {
     if (record != 0u && record + kPersonBytes <= PS2_RAM_SIZE && g_mapLive.size() < 1024u)
         g_mapLive.push_back(logic::whoOf(rdram + record));
+}
+
+void forgetLive(const uint8_t *rdram, uint32_t record)
+{
+    g_passLive.erase(std::remove(g_passLive.begin(), g_passLive.end(), record), g_passLive.end());
+    if (record + kPersonBytes > PS2_RAM_SIZE)
+        return;
+    const logic::Who who = logic::whoOf(rdram + record);
+    for (auto at = g_mapLive.end(); at != g_mapLive.begin();)
+    {
+        --at;
+        if (at->id == who.id && at->kind == who.kind)
+        {
+            g_mapLive.erase(at);
+            break;
+        }
+    }
 }
 
 // A copy of someone the game's own lists drew (logic::copyOfLive): not drawn, as that

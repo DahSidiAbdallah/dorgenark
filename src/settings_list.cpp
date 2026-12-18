@@ -106,6 +106,7 @@ constexpr Row kGraphics[] = {
     number("draw_distance", "Draw Distance", "%", "How far away things are drawn."),
     toggle("distance_blur", "Distance Blur", "Blurs what is far away, as the game did."),
     toggle("color_boost", "Color Boost", "Brighter, richer colors."),
+    number("brightness", "Brightness", "%", "Lighter or darker picture, menus too."),
 };
 constexpr Row kView[] = {
     number("field_of_view", "Field of View", "", "How wide the camera sees."),

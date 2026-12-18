@@ -60,6 +60,8 @@ struct SdlGpuDisplayOptions {
     // PCSX2's Shade Boost, as the player had it there (Rogue Galaxy: added): brightness,
     // contrast and saturation a touch up, the picture clearer.
     bool colorBoost = true;
+    // The whole picture lighter or darker, as a gamma: 50 to 150, 100 the game's own.
+    int brightness = 100;
     // GS pixels left off each edge of the picture: the border a game leaves
     // undrawn or half drawn, which a television's overscan hid.
     uint32_t crop = 0u;

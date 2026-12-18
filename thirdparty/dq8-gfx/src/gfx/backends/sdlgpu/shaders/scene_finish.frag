@@ -92,5 +92,13 @@ void main() {
         if (sharpen > 0.5)
             color = sharpened(p, color, sharpen > 1.5 ? 1.6 : 0.9, step);
     }
-    outColor = vec4(params.sizes.z > 0.5 ? color * open(p) : color, 1.0);
+    // Occlusion fades out on bright pixels: a spell's glow and the light it throws are
+    // drawn over the scene, and shaded by the walls and floor behind them they showed
+    // dark smears across the effect (Dah 2026-12-18, a special move's sandy light).
+    if (params.sizes.z > 0.5) {
+        float shade = open(p);
+        float light = max(color.r, max(color.g, color.b));
+        color *= mix(shade, 1.0, smoothstep(0.7, 0.95, light));
+    }
+    outColor = vec4(color, 1.0);
 }

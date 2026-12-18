@@ -119,6 +119,7 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         // Read under its new name only: on now by default, as PCSX2's Anti-Blur.
         else if (key == "sharper_picture") parseBool(value, s.display.removeLineBlend);
         else if (key == "color_boost") parseBool(value, s.display.colorBoost);
+        else if (key == "brightness") parseNumber(value, s.display.brightness, 50, 150);
         else if (key == "ambient_occlusion") parseNumber(value, s.display.ambientOcclusion, 0, 2);
         else if (key == "smooth_edges") parseBool(value, s.display.smoothEdges);
         else if (key == "texture_filtering") parseNumber(value, s.display.textureFiltering, 0, 4);
@@ -190,6 +191,7 @@ std::string serializeSettings(const Settings &s) {
         << "\ninteger_scale = " << flag(s.display.integerScale)
         << "\nsharper_picture = " << flag(s.display.removeLineBlend)
         << "\ncolor_boost = " << flag(s.display.colorBoost)
+        << "\nbrightness = " << s.display.brightness
         << "\nambient_occlusion = " << s.display.ambientOcclusion
         << "\nsmooth_edges = " << flag(s.display.smoothEdges)
         << "\ntexture_filtering = " << s.display.textureFiltering

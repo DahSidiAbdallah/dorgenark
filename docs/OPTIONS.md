@@ -61,6 +61,7 @@ differently in the project this one is built on.
 | Draw Distance | How far away things are drawn, from the next map loaded. |
 | Distance Blur | The game's own blur of what is far away. |
 | Color Boost | Brighter, richer colors. |
+| Brightness | The whole picture lighter or darker, menus too (50 to 150%). |
 
 ## Game options
 

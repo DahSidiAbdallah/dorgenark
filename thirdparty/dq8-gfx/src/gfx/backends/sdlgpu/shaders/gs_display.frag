@@ -7,7 +7,7 @@ layout(set = 3, binding = 0) uniform DisplayParams {
     uvec4 circuit1; // native origin x/y, scaled output width/height
     uvec4 circuit2;
     uvec4 format; // PSM1, PSM2, ALP, BGCOLOR
-    vec4 boost; // brightness, contrast, saturation, on (Rogue Galaxy: added)
+    vec4 boost; // brightness, contrast, saturation, gamma or 0 for off (Rogue Galaxy: added)
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -51,6 +51,9 @@ void main() {
         vec3 grey = vec3(dot(bright, vec3(0.2125, 0.7154, 0.0721)));
         vec3 saturated = mix(grey, bright, params.boost.z);
         rgb = clamp(mix(vec3(0.5), saturated, params.boost.y), 0.0, 1.0);
+        // Brightness: a gamma, so black stays black and white white.
+        if (params.boost.w != 1.0)
+            rgb = pow(rgb, vec3(params.boost.w));
     }
     outColor = vec4(rgb, 1.0);
 }

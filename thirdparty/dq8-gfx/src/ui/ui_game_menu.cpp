@@ -133,6 +133,7 @@ const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
         {"sides", upTo(display(&Display::sides), 2)},
         {"sharper_picture", display(&Display::removeLineBlend)},
         {"color_boost", display(&Display::colorBoost)},
+        {"brightness", upTo(display(&Display::brightness), 150, 5, 50)},
         {"integer_scaling", display(&Display::integerScale)},
         {"ambient_occlusion", upTo(display(&Display::ambientOcclusion), 2)},
         {"smooth_edges", display(&Display::smoothEdges)},
