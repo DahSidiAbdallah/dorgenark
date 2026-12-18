@@ -69,12 +69,13 @@ struct Quality {
     bool smoothEdges;
     int textureFiltering, effects;
     int sharpening;
+    bool reflections, closeShadows, softLight;
 };
 constexpr Quality kQualities[] = {
-    {2u, 0, false, 0, 0, 0}, // Low: at 1x the button list can not be read
-    {2u, 1, true, 2, 1, 1}, // Medium: how a new install starts
-    {4u, 1, true, 3, 1, 1}, // High
-    {6u, 2, true, 4, 2, 2}, // Ultra
+    {2u, 0, false, 0, 0, 0, false, false, false}, // Low: at 1x the button list can not be read
+    {2u, 1, true, 2, 1, 1, true, true, true}, // Medium: how a new install starts
+    {4u, 1, true, 3, 1, 1, true, true, true}, // High
+    {6u, 2, true, 4, 2, 2, true, true, true}, // Ultra
 };
 constexpr int kCustomQuality = 4;
 int qualityOf(const Settings &s) {
@@ -82,7 +83,9 @@ int qualityOf(const Settings &s) {
         const Quality &q = kQualities[at];
         if (s.resolutionScale == q.resolution && s.display.ambientOcclusion == q.ambientOcclusion &&
             s.display.smoothEdges == q.smoothEdges && s.display.textureFiltering == q.textureFiltering &&
-            s.display.effects == q.effects && s.display.sharpening == q.sharpening)
+            s.display.effects == q.effects && s.display.sharpening == q.sharpening &&
+            s.display.reflections == q.reflections && s.display.closeShadows == q.closeShadows &&
+            s.display.softLight == q.softLight)
             return at;
     }
     return kCustomQuality;
@@ -140,6 +143,9 @@ const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
         {"texture_filtering", upTo(display(&Display::textureFiltering), 4)},
         {"effects_quality", upTo(display(&Display::effects), 2)},
         {"sharpening", upTo(display(&Display::sharpening), 2)},
+        {"reflections", display(&Display::reflections)},
+        {"close_shadows", display(&Display::closeShadows)},
+        {"soft_light", display(&Display::softLight)},
         {"graphics_quality", {0, kCustomQuality, 1, [](const Overlay &o) { return qualityOf(o.m_settings); },
                               [](Overlay &o, int value) {
                                   // Custom is what one's own choices make, never chosen: past it.
@@ -151,6 +157,9 @@ const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
                                   o.m_settings.display.textureFiltering = q.textureFiltering;
                                   o.m_settings.display.effects = q.effects;
                                   o.m_settings.display.sharpening = q.sharpening;
+                                  o.m_settings.display.reflections = q.reflections;
+                                  o.m_settings.display.closeShadows = q.closeShadows;
+                                  o.m_settings.display.softLight = q.softLight;
                                   o.m_backend.setDisplayOptions(o.m_settings.display);
                                   o.requestScale(q.resolution);
                               }}},
@@ -279,6 +288,14 @@ void Overlay::loadMenuArt() {
         std::vector<uint8_t> font = m_host.menuFont ? m_host.menuFont() : std::vector<uint8_t>();
         if (!font.empty())
             m_gameFont = addGameFont(std::move(font));
+        std::vector<uint8_t> sharp = m_host.sharpMenuFont ? m_host.sharpMenuFont() : std::vector<uint8_t>();
+        if (!sharp.empty())
+            m_sharpFont = addGameFont(std::move(sharp));
+    }
+    // Before the frame begins: the font the next frame is drawn with.
+    if (m_gameFont || m_sharpFont) {
+        const bool sharp = m_sharpFont && (!m_gameFont || (m_host.sharpLetters && m_host.sharpLetters()));
+        ImGui::GetIO().FontDefault = sharp ? m_sharpFont : m_gameFont;
     }
     if (m_artReady || !m_host.menuPictures)
         return;

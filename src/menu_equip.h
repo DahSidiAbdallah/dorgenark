@@ -33,6 +33,15 @@ namespace rg::menuequip
 // After loadELF().
 void install(PS2Runtime &runtime);
 
+// While one is held, the menu's fades and slides asked for go at the game's own speed.
+struct PlainSpeed
+{
+    PlainSpeed();
+    ~PlainSpeed();
+    PlainSpeed(const PlainSpeed &) = delete;
+    PlainSpeed &operator=(const PlainSpeed &) = delete;
+};
+
 void setQuickEquip(bool on);
 void setFastMenus(bool on);
 void setQuickItems(bool on);

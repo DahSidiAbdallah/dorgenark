@@ -37,6 +37,7 @@ struct Name
 {
     uint64_t texels = 0, clut = 0;
     uint32_t width = 0, height = 0;
+    bool sprite = false; // of its own palette alone
     bool operator==(const Name &) const = default;
 };
 struct NameHash
@@ -44,7 +45,7 @@ struct NameHash
     size_t operator()(const Name &n) const
     {
         uint64_t h = n.texels;
-        for (const uint64_t v : {n.clut, uint64_t(n.width) << 32 | n.height})
+        for (const uint64_t v : {n.clut, uint64_t(n.width) << 32 | n.height, uint64_t(n.sprite)})
             h = (h ^ v) * 1099511628211ull;
         return static_cast<size_t>(h ^ (h >> 32));
     }
@@ -56,13 +57,14 @@ struct Read
 {
     uint64_t texture = 0; // readOf
     native::Id palette = 0;
+    bool sprite = false;
     bool operator==(const Read &) const = default;
 };
 struct ReadHash
 {
     size_t operator()(const Read &r) const
     {
-        const uint64_t h = (r.texture ^ (uint64_t(r.palette) << 40)) * 0x9E3779B97F4A7C15ull;
+        const uint64_t h = (r.texture ^ (uint64_t(r.palette) << 40) ^ (uint64_t(r.sprite) << 39)) * 0x9E3779B97F4A7C15ull;
         return static_cast<size_t>(h ^ (h >> 32));
     }
 };
@@ -107,6 +109,12 @@ uint64_t readOf(const Source &t)
            uint64_t(log2of(t.height)) << 48;
 }
 
+// Whether the record holds less than the size the draw declares.
+bool partial(const Source &t)
+{
+    return t.width > t.heldWidth || t.height > t.heldHeight;
+}
+
 // The texels as PCSX2 hashes them (GsTextureCache::pcsx2TexelHash): for a T8
 // from 16x16 and a T4 from 32x16 up, the GS blocks that hold them, rows of
 // blocks in order, each as the GS lays its texels out; for a smaller one,
@@ -118,8 +126,17 @@ bool texelHash(const Source &t, std::vector<uint8_t> &bytes, uint64_t &hash)
     const uint32_t psm = t.psm & 0x3Fu, w = t.width, h = t.height;
     const bool four = psm == kT4 || psm == kT4hl || psm == kT4hh;
     if ((!four && psm != kT8 && psm != kT8h) || !t.indices || w == 0u || h == 0u || (w & (w - 1u)) != 0u ||
-        (h & (h - 1u)) != 0u || w > t.heldWidth || h > t.heldHeight)
+        (h & (h - 1u)) != 0u)
         return false;
+    if (partial(t))
+    {
+        // PCSX2's name takes in what else the GS holds past the art, which the
+        // record has not: a name of our own, no pack's, for its picture to be
+        // found by look.
+        hash = XXH3_64bits_withSeed(t.indices, size_t(t.heldWidth) * t.heldHeight,
+                                    uint64_t(w) << 32 | h | uint64_t(psm) << 56);
+        return t.heldWidth != 0u && t.heldHeight != 0u;
+    }
     const bool blocks = (psm == kT8 && w >= 16u && h >= 16u) || (psm == kT4 && w >= 32u && h >= 16u);
     if (!blocks)
     {
@@ -223,7 +240,7 @@ bool picture(const Source &t, native::Id &nextTexture, Picture &out)
 {
     State &s = state();
     sync(s);
-    const Read read{readOf(t), t.palette};
+    const Read read{readOf(t), t.palette, t.sprite};
     if (const auto known = s.answers.find(read); known != s.answers.end())
     {
         if (known->second.id == 0u)
@@ -233,7 +250,11 @@ bool picture(const Source &t, native::Id &nextTexture, Picture &out)
         return true;
     }
     Name name;
-    if (!nameOf(s, t, read.texture, name) || s.missing.contains(name))
+    name.sprite = t.sprite;
+    // A 2D picture that looks wrong in the packs, as the GS path leaves it out
+    // (skippedPackPicture).
+    constexpr uint64_t kSkipped = 0xD32EA5120D998554ull;
+    if (!nameOf(s, t, read.texture, name) || (t.sprite && name.texels == kSkipped) || s.missing.contains(name))
     {
         s.answers[read] = {};
         return false;
@@ -250,6 +271,28 @@ bool picture(const Source &t, native::Id &nextTexture, Picture &out)
     request.clut = name.clut;
     request.width = name.width;
     request.height = name.height;
+    request.exactPalette = t.sprite;
+    request.psm = t.psm & 0x3Fu;
+    request.shownX0 = std::min(t.shown[0], t.width);
+    request.shownY0 = std::min(t.shown[1], t.height);
+    request.shownX1 = std::min({t.shown[2], t.width, t.heldWidth});
+    request.shownY1 = std::min({t.shown[3], t.height, t.heldHeight});
+    if (request.shownX1 <= request.shownX0 || request.shownY1 <= request.shownY0)
+    {
+        request.shownX0 = request.shownY0 = 0u;
+        request.shownX1 = std::min(t.width, t.heldWidth);
+        request.shownY1 = std::min(t.height, t.heldHeight);
+    }
+    // Its pixels as the game shows them, asked for within the lookup.
+    request.pixels = [&t](std::vector<uint8_t> &out) {
+        out.assign(size_t(t.width) * t.height * 4u, uint8_t(0));
+        for (uint32_t y = 0; y < std::min(t.height, t.heldHeight); ++y)
+            for (uint32_t x = 0; x < std::min(t.width, t.heldWidth); ++x)
+            {
+                const uint32_t index = std::min<uint32_t>(t.indices[size_t(y) * t.heldWidth + x], t.entries - 1u);
+                std::copy_n(t.colors + size_t(index) * 4u, 4u, out.data() + (size_t(y) * t.width + x) * 4u);
+            }
+    };
     const uint32_t sampled = native::sampledFormats();
     if (sampled == 0u || s.madeBytes >= native::kLargerMost)
         return false; // no frame drawn yet (what the GPU takes is not known), or no room: asked again
@@ -318,7 +361,7 @@ void dump(const Source &t)
     State &s = state();
     sync(s);
     Name name;
-    if (!dumping() || !nameOf(s, t, readOf(t), name) || !s.dumped.insert(name).second)
+    if (!dumping() || partial(t) || !nameOf(s, t, readOf(t), name) || !s.dumped.insert(name).second)
         return;
     char path[512];
     std::snprintf(path, sizeof(path), "%s/%llx-%llx-%08x.pam", dumpDirectory(), (unsigned long long)name.texels,

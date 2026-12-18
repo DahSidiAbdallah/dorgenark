@@ -6,10 +6,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include "game_call.h"
 #include "gfx/backends/sdlgpu/sdlgpu_window.h"
 #include "ps2_runtime.h"
+#include "scene_surfaces.h"
 #include "scene_timing.h"
 
 namespace rg::sceneblur
@@ -62,7 +64,20 @@ bool sceneView(const uint8_t *rdram, dq8::gfx::SdlGpuSceneView &out)
     out.focalY = std::sqrt(std::max(dot(1, 1) - cy * cy * ww, 0.0f)) / unit;
     out.centreX = cx - (offset[0] - size[0] * 0.5f);
     out.centreY = cy - (offset[1] - size[1] * 0.5f);
-    return std::isfinite(out.b) && out.focalX > 1.0f && out.focalY > 1.0f;
+    const float across = out.focalX * unit, down = out.focalY * unit;
+    if (!(across > 0.0f) || !(down > 0.0f))
+        return false;
+    float far[3]; // the world's origin along each axis
+    for (int i = 0; i < 4; ++i)
+    {
+        const float ahead = m[i * 4 + 3];
+        const float along[3] = {(m[i * 4] - cx * ahead) / across, (m[i * 4 + 1] - cy * ahead) / down, ahead / unit};
+        for (int axis = 0; axis < 3; ++axis)
+            (i < 3 ? out.axes[axis * 3 + i] : far[axis]) = along[axis];
+    }
+    for (int i = 0; i < 3; ++i)
+        out.eye[i] = -(out.axes[i] * far[0] + out.axes[3 + i] * far[1] + out.axes[6 + i] * far[2]);
+    return std::isfinite(out.b) && std::isfinite(out.eye[0]) && out.focalX > 1.0f && out.focalY > 1.0f;
 }
 
 void markSceneEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -75,6 +90,7 @@ void markSceneEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (log && frames++ % 60 == 0)
         std::fprintf(stderr, "[scene] a %.1f b %.1f focal %.1f %.1f centre %.1f %.1f\n", view.a, view.b, view.focalX,
                      view.focalY, view.centreX, view.centreY);
+    rg::surfaces::describe(rdram, ctx, runtime, view);
     dq8::gfx::setSceneView(view);
     const uint32_t draw = callGame(rdram, ctx, runtime, 0x0015DE80u, {}); // GetDrawCtx
     if (draw == 0u)
@@ -101,9 +117,12 @@ void markSceneEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     callGame(rdram, ctx, runtime, 0x00141A20u, {draw});
 }
 
+bool g_marked = false; // this frame's scene, by its status task
+
 void dofDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    markSceneEnd(rdram, ctx, runtime);
+    if (!std::exchange(g_marked, false))
+        markSceneEnd(rdram, ctx, runtime);
     if (!g_depthBlur.load(std::memory_order_relaxed))
     {
         ctx->pc = getRegU32(ctx, 31); // skipped: back to the caller
@@ -113,6 +132,12 @@ void dofDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 }
 
 } // namespace
+
+void beforeStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    markSceneEnd(rdram, ctx, runtime);
+    g_marked = true;
+}
 
 void install(PS2Runtime &runtime)
 {

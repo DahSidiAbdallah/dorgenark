@@ -73,4 +73,91 @@ constexpr float flight(float y, int row)
     return y <= 0.0f ? y : y * float(newY(slotOf(row))) / float(oldY(row));
 }
 
+// The game flies an opened row's plate up to the page's title at this height.
+constexpr float kTitleY = 12.0f;
+// How much of its row's move a plate at height `y` takes: all of it in its row, none at the
+// title's place or above, in between on the way.
+constexpr float titleShare(float y, int row)
+{
+    const float rest = float(oldY(row));
+    if (y >= rest)
+        return 1.0f;
+    if (y <= kTitleY)
+        return 0.0f;
+    return (y - kTitleY) / (rest - kTitleY);
+}
+
+// What the game does with an opened row's icon (TopMenuSelectFlashStep, 0x295EC0), a step a
+// tick, with its own numbers: in the rail it flares up and settles, then goes out while a light
+// runs up the rail; when that is in the round frame, the icon there comes up from black, past
+// its own brightness, and settles.
+struct Light
+{
+    enum Stage
+    {
+        Off,
+        Flare,
+        Settle,
+        Travel,
+        Kindle,
+        Cool,
+        Lit
+    };
+    Stage stage = Off;
+    float rail = 1.0f, railAlpha = 1.0f;   // the icon in the rail: its brightness, and how much of it is left
+    float frame = 0.0f, frameAlpha = 0.0f; // the one in the round frame
+    static constexpr float kMost = 1.9f;
+
+    void start()
+    {
+        *this = Light{};
+        stage = Flare;
+    }
+    // Whether the icon in the rail is still flaring: the menu's rows stay until it has.
+    bool flaring() const { return stage == Flare || stage == Settle; }
+    // A tick; `arrived`, the light is in the round frame. True as it leaves the rail.
+    bool step(bool arrived)
+    {
+        if (stage >= Travel)
+            railAlpha = std::max(0.0f, railAlpha - 0.05f);
+        if (stage >= Kindle)
+            frameAlpha = std::min(1.0f, frameAlpha + 0.125f);
+        switch (stage)
+        {
+        case Flare:
+            rail = std::min(kMost, rail + 0.4f);
+            if (rail >= kMost)
+                stage = Settle;
+            break;
+        case Settle:
+            rail = std::max(1.0f, rail - 0.3f);
+            if (rail <= 1.0f)
+            {
+                stage = Travel;
+                return true;
+            }
+            break;
+        case Travel:
+            if (arrived)
+                stage = Kindle;
+            break;
+        case Kindle:
+            // Solid first, then white like a bulb, then at rest: as the game's own, filmed
+            // (2026-12-18; flaring as it faded in, the flash was over before it could be seen).
+            frame = frameAlpha < 0.75f ? 1.0f : std::min(kMost, frame + 0.15f);
+            if (frame >= kMost)
+                stage = Cool;
+            break;
+        case Cool:
+            frame = std::max(1.0f, frame - 0.11f);
+            if (frame <= 1.0f)
+                stage = Lit;
+            break;
+        default:
+            break;
+        }
+        return false;
+    }
+};
+
 } // namespace rg::menurows::logic

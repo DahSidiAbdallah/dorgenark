@@ -45,6 +45,39 @@ TEST(menu_rows_each_has_its_slot)
     CHECK(rows::newY(rows::kRows - 1) + 32 < 448);
     CHECK(rows::flight(float(rows::oldY(7)), 7) == float(rows::newY(9)));
     CHECK(rows::flight(0.0f, 7) == 0.0f);
+    // An opened row's plate, flown to the title, keeps none of its row's move.
+    CHECK(rows::titleShare(float(rows::oldY(3)), 3) == 1.0f);
+    CHECK(rows::titleShare(rows::kTitleY, 3) == 0.0f);
+    CHECK(rows::titleShare(-20.0f, 7) == 0.0f);
+    CHECK(rows::titleShare(rows::kTitleY + (float(rows::oldY(5)) - rows::kTitleY) / 2.0f, 5) == 0.5f);
+}
+
+TEST(menu_rows_icon_lights_up_as_the_games)
+{
+    rows::Light light;
+    CHECK(!light.step(true));
+    light.start();
+    int ticks = 0;
+    bool left = false;
+    for (; ticks < 30 && !left; ++ticks)
+        left = light.step(false);
+    CHECK(ticks == 6);
+    CHECK(light.rail == 1.0f);
+    for (int i = 0; i < 25; ++i)
+        CHECK(!light.step(false)); // it waits for the light to arrive
+    CHECK(light.frame == 0.0f);
+    CHECK(light.railAlpha == 0.0f);
+    float most = 0.0f;
+    for (int i = 0; i < 30; ++i)
+    {
+        light.step(true);
+        if (light.frame > 1.2f)
+            CHECK(light.frameAlpha > 0.8f); // it flares where it can be seen
+        most = light.frame > most ? light.frame : most;
+    }
+    CHECK(most == rows::Light::kMost);
+    CHECK(light.frame == 1.0f);
+    CHECK(light.frameAlpha == 1.0f);
 }
 
 TEST(menu_rows_pictures_share_a_palette)
@@ -112,18 +145,12 @@ TEST(menu_rows_the_mouse_reaches_every_row)
     CHECK(rows::towardsPointer(447, {3, rows::kNone}) == 0);
 }
 
-TEST(menu_rows_letters_keep_only_their_own_strokes)
+TEST(menu_rows_words_lie_clear_of_each_other)
 {
-    // A letter of two columns, its edge, and a brighter bit of the next one beyond a gap.
-    const int wide = 8;
-    const std::vector<uint8_t> cell = {
-        0, 2, 7, 7, 2, 0, 7, 7, //
-        0, 2, 7, 7, 2, 0, 0, 0, //
-        0, 2, 7, 7, 2, 0, 0, 0, //
-    };
-    const std::vector<bool> own = art::strokes(cell, wide);
-    CHECK(own[2] && own[3] && own[18] && own[19]);
-    CHECK(!own[1] && !own[6] && !own[7]);
+    CHECK(art::kInsectX + art::kInsectWidth < art::kToadyX);
+    CHECK(art::kToadyX + art::kToadyWidth <= art::kWidth);
+    CHECK(art::kWordTop >= art::kIcon && art::kLockedTop >= art::kWordTop + art::kWordHeight);
+    CHECK(art::kSheetLeft + art::kWidth <= 256 && art::kSheetTop + art::kHeight <= 128);
 }
 
 TEST(insectron_shows_by_kind)

@@ -125,6 +125,9 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         else if (key == "texture_filtering") parseNumber(value, s.display.textureFiltering, 0, 4);
         else if (key == "effects_quality") parseNumber(value, s.display.effects, 0, 2);
         else if (key == "sharpening") parseNumber(value, s.display.sharpening, 0, 2);
+        else if (key == "reflections") parseBool(value, s.display.reflections);
+        else if (key == "close_shadows") parseBool(value, s.display.closeShadows);
+        else if (key == "soft_light") parseBool(value, s.display.softLight);
         else if (key == "present") parseNamed(kPresentModes, value, s.display.presentMode);
     } else if (section == "sound") {
         if (key == "volume") parseNumber(value, s.volume, 0, 100);
@@ -197,6 +200,9 @@ std::string serializeSettings(const Settings &s) {
         << "\ntexture_filtering = " << s.display.textureFiltering
         << "\neffects_quality = " << s.display.effects
         << "\nsharpening = " << s.display.sharpening
+        << "\nreflections = " << flag(s.display.reflections)
+        << "\nclose_shadows = " << flag(s.display.closeShadows)
+        << "\nsoft_light = " << flag(s.display.softLight)
         << "\npresent = " << nameOf(kPresentModes, s.display.presentMode) << "\n\n"
         << "[sound]\nvolume = " << s.volume << "\nmuted = " << flag(s.muted)
         << "\nmute_in_background = " << flag(s.muteInBackground) << "\n\n"

@@ -1,5 +1,7 @@
 #include "scene_timing.h"
 
+#include "factory_sixty.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -87,7 +89,9 @@ constexpr uint32_t kFieldModes[] = {5u, 6u, 7u, 9u, 10u, 11u, 12u, 13u};
 // call). At 60 fps the machines, the menus and the cursor went at twice
 // the speed (the user, 2026-11-27). The whole mode flips at the console's
 // two vblanks instead, as the movies do, with whole steps (while the scale
-// is ours: the game only enters it after SceneOverlayModeOff).
+// is ours: the game only enters it after SceneOverlayModeOff). Since
+// 2026-12-18 only where factory_sixty.cpp is not at work: it runs those steps
+// on the logic frames and shows what they move on its way, at 60.
 constexpr uint32_t kFactoryMode = 16u;
 // The pad PadUpdate (0x1843A0) keeps: buttons held now at +0x4, held the
 // frame before at +0x5C, input disabled at +0x24C (PadIsTriggered, 0x1839F0).
@@ -295,7 +299,7 @@ void afterUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *, uint32_t scene
         // leave the Factory, and the flip decided from the mode after it
         // would give the Factory's first frame a half step in two vblanks.
         uint32_t mode = 0u;
-        g_factory = stepFix(StepFix::Factory) && readGuest(rdram, kGameMode, mode) && mode == kFactoryMode;
+        g_factory = stepFix(StepFix::Factory) && !rg::factory60::beginFrame() && readGuest(rdram, kGameMode, mode) && mode == kFactoryMode;
         // A frame flipped at two vblanks (a movie, the loading screen, the
         // Factory) keeps the 30 fps step; the last flip's 2 counts only
         // for a movie or the loading screen, the Factory's own being
@@ -656,6 +660,19 @@ LogicFrame logicFrame(const uint8_t *rdram, const R5900Context *)
 float logicAdvance(const uint8_t *rdram, const R5900Context *ctx)
 {
     return logicFrame(rdram, ctx) == LogicFrame::AsIs ? 1.0f : g_logicAdvance;
+}
+
+float logicFraction()
+{
+    return std::clamp(g_logicAccumulator, 0.0f, 1.0f);
+}
+
+void settleLogicPhase()
+{
+    if (g_logicDue && g_lastScale == 0.5f && g_logicAccumulator < 0.5f)
+    {
+        g_logicAccumulator = 0.0f;
+    }
 }
 
 void beforeFlip(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)

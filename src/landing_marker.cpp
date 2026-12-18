@@ -20,6 +20,7 @@
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "scene_timing.h"
+#include "scene_blur.h"
 #include "square_minimap.h"
 #include "lock_on.h"
 #include "combo_routes.h"
@@ -507,6 +508,7 @@ void drawStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     View view;
     if (g_stage == Stage::Idle)
     {
+        rg::sceneblur::beforeStatus(rdram, ctx, runtime);
         uint32_t mode = 0u, state = 0u;
         const bool wanted = g_texts != 0u && g_leader != 0u && read(rdram, kGameMode, mode) &&
                             (mode == kModeField || mode == kModeBattle) &&

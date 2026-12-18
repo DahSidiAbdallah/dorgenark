@@ -224,6 +224,9 @@ struct Material
     // The alpha stored gets its top bit (the GS's FBA); the test and the
     // blend take it without.
     bool alphaTopBit = false;
+    // Every pixel drawn stores an alpha of 255, whatever its own: an icon in
+    // the minimap's picture, told from the map by it (the map's look).
+    bool markAlpha = false;
     bool cullBack = false;
     bool fog = false;
     // The producer resolved every field from what the game meant, with no

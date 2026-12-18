@@ -88,7 +88,6 @@ add_executable(roguegalaxy
     art_fixes.cpp
     battle_rates.cpp
     button_art.cpp
-    button_drawings.cpp
     button_glyphs.cpp
     camera_view.cpp
     dc_balance.cpp
@@ -162,6 +161,7 @@ add_executable(roguegalaxy
     settings_pages.cpp
     sharp_letters.cpp
     shop_prices.cpp
+    factory_sixty.cpp
     step_fixes.cpp
     stick_response.cpp
     texture_pack.cpp
@@ -169,6 +169,7 @@ add_executable(roguegalaxy
     modern_controls.cpp
     square_minimap.cpp
     scene_blur.cpp
+    scene_surfaces.cpp
     transporter_reward.cpp
     team_command.cpp
     typeface_letters.cpp
@@ -391,8 +392,9 @@ if(WIN32)
     set(rg_game_resources "${CMAKE_CURRENT_BINARY_DIR}/roguegalaxy_resources.res")
     add_custom_command(OUTPUT "${rg_game_resources}"
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/launcher/make_resources.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/launcher/dorgenark.ico"
                 "${CMAKE_CURRENT_SOURCE_DIR}/roguegalaxy.manifest" "${rg_game_resources}"
-        DEPENDS launcher/make_resources.py roguegalaxy.manifest
+        DEPENDS launcher/make_resources.py launcher/dorgenark.ico roguegalaxy.manifest
         ${rg_depends_explicit_only}
         VERBATIM)
     set_source_files_properties("${rg_game_resources}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
@@ -484,23 +486,8 @@ if(MINGW)
     endforeach()
 endif()
 
-# The game's own window and file carry the launcher's icon, found by window_icon.cpp
-# as icon 1, and a manifest that makes UTF-8 its code page (roguegalaxy.manifest says
-# why; from upstream f34d23e): a .res file that launcher/make_resources.py writes.
-if(WIN32)
-    find_package(Python3 COMPONENTS Interpreter)
-    if(Python3_Interpreter_FOUND)
-        set(rg_game_resources "${CMAKE_CURRENT_BINARY_DIR}/game_resources.res")
-        add_custom_command(OUTPUT "${rg_game_resources}"
-            COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/launcher/make_resources.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/dorgenark.ico"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/roguegalaxy.manifest" "${rg_game_resources}"
-            DEPENDS launcher/make_resources.py launcher/dorgenark.ico roguegalaxy.manifest
-            VERBATIM)
-        set_source_files_properties("${rg_game_resources}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
-        target_sources(roguegalaxy PRIVATE "${rg_game_resources}")
-    endif()
-endif()
+# The game's own window and file carry the launcher's icon (icon 1, found by
+# window_icon.cpp), in the game's .res file above.
 
 # "Dorgenark.exe", the launcher to double-click: debug\Dorgenark.bat's
 # work without its terminal (launcher/launcher.c). It goes to the

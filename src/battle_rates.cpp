@@ -119,7 +119,6 @@ std::atomic<int> g_weaponGrowth{100};
 std::atomic<int> g_challengeChance{100};
 std::atomic<bool> g_challengesAnyLevel{false};
 std::atomic<bool> g_insectsNeverEscape{false};
-PS2Runtime::RecompiledFunction g_stateFlagTest = nullptr;
 // BattleCalcResults's argument while it runs, and whether its experience
 // has been scaled yet (the game thread's alone).
 uint32_t g_results = 0u;

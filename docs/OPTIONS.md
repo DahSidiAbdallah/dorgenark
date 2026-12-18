@@ -51,14 +51,17 @@ differently in the project this one is built on.
 
 | Option | |
 |---|---|
-| Quality | Low, Medium (how a new install starts), High or Ultra: sets the next six rows. Custom shows when they match none of them. Draw Distance and the rows after it stay as you set them. |
+| Quality | Low, Medium (how a new install starts), High or Ultra: sets the next nine rows. Custom shows when they match none of them. Draw Distance and the rows after it stay as you set them. |
 | Resolution | 1x to 8x the PS2's. Low and Medium use 2x, High 4x, Ultra 6x. At 1x small text is hard to read. |
 | Occlusion | Ambient occlusion: soft shade in corners and where things meet the ground. Off, On or High. Classic turns it off. |
 | Smooth Edges | Softens jagged outlines in the 3D picture; text and menus stay sharp. |
 | Texture Filter | Off to 16x: keeps floors and walls sharp when seen at a slant. |
 | Effects | How finely glows and spell effects are drawn: Low, Medium or High. |
 | Sharpening | Crisper textures and edges in the 3D picture: Off, Low or High. Medium and High use Low, Ultra High. Classic turns it off. |
-| Draw Distance | How far away things are drawn, from the next map loaded. |
+| Reflections | Water mirrors what stands around it, as far as it is in the picture. Low and Classic turn it off. |
+| Close Shadows | Small shadows from the sun under feet, steps and stones, and of people on walls close by. Only where the sun is. Low and Classic turn it off. |
+| Soft Light | Bright ground and walls light up what is beside them, in their own color. Low and Classic turn it off. |
+| Draw Distance | How far away things are drawn, from the next map loaded. Above 100%, a place's next buildings are loaded earlier too, as far as the game's memory allows. |
 | Distance Blur | The game's own blur of what is far away. |
 | Color Boost | Brighter, richer colors. |
 | Brightness | The whole picture lighter or darker, menus too (50 to 150%). |
@@ -122,6 +125,7 @@ The numbers are against the game's own, 1.0x.
 |---|---|
 | Items never run out | Using an item, in battle, the menus, the Revelation Flow or the Factory, leaves as many as before. Getting items still adds to them; selling keeps them too. |
 | Factory Autobuild | On by default; Square on the Factory's main menu turns it on and off too. With a production plan picked and its materials in the bag, Run succeeds: no parts, routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. Picking a plan also builds its factory on the floor, machines, conveyors, power and materials, in place of what stood there; a table stays empty while its material is missing. |
+| Factory at 60 FPS | On by default, and needs 60 FPS on. The Factory's camera, cursor, parts and menus move at 60 frames a second; its machines and timers keep their speed. Off, or in Classic, it has the game's own 30. |
 | Easy Insector care | On by default. Insectors eat whenever you feed them, with no wait between meals, and feeding or combining never uses up their life; their hungry marker always shows. The game also tells you when a trap has caught something, and why a spot won't take a trap. |
 | Battle hints | Off by default. When on and your attack lands for no damage, the battle's message window says what to try: a Charge Attack or a Jump Attack. |
 | Mouse control | On by default. In the field and in battle the mouse turns the camera, left click attacks and talks, right click fires the gun and the middle button jumps. In the main menu, Items, Allies, Settings, the title screen and the Load list the pointer moves the cursor; everywhere outside the field left click confirms, right click goes back and the wheel turns pages. |
@@ -137,7 +141,7 @@ The numbers are against the game's own, 1.0x.
 
 | Option | |
 |---|---|
-| Native renderer | Off by default. For development: the work on drawing the game with the PC's renderer, instead of through the emulation of the PS2's graphics chip, goes behind it. It changes nothing yet. Takes effect at the next start. |
+| Native renderer | Off by default. Draws the game directly with the PC's graphics card instead of through the emulation of the PS2's graphics chip, which is faster at high resolutions. The redesigned maps, occlusion, smooth edges, sharpening, brightness, texture filtering and texture packs work with it too; the effects' own resolution option does not apply, as everything is drawn at full resolution. Takes effect at the next start. |
 
 **Developers**
 

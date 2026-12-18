@@ -112,6 +112,33 @@ bool waitColorRead(uint32_t id, std::vector<uint8_t> &rgba, uint32_t timeoutMs);
 // A line of the producers' own counts, printed with the renderer's.
 void setProducerStats(std::function<std::string()> line);
 
+// Where the 3D scene ends in a frame (the game's marker, kSceneEnd), for the
+// owner's finishing passes over it: shading, smooth edges, sharpening.
+inline constexpr float kSceneEnd[3] = {91.0f, 51.0f, 199.0f};
+struct SceneEnd
+{
+    SDL_GPUCommandBuffer *commands = nullptr;
+    SDL_GPUTexture *color = nullptr; // what is finished, in place
+    SDL_GPUTexture *copy = nullptr;  // the same picture, to read
+    SDL_GPUTexture *depth = nullptr; // readable by a shader
+    uint32_t width = 0, height = 0;  // the textures', in host pixels
+    uint32_t scale = 1;
+    Rect area; // the scene's, in game pixels
+    // The game's window depth of a depth d here: depthBase + depthRange * d.
+    float depthBase = 0.0f, depthRange = 1.0f;
+};
+
+// The player's picture options, as the owner has them for this frame.
+struct Look
+{
+    bool maps = false; // the marked maps in their redrawn look (gs_draw.frag's mapRelief)
+    // The corner map's floor badge: the floor (0 none) and its radius.
+    float badgeFloor = 0.0f, badgeRadius = 0.0f;
+    bool smoothTextures = false; // every texture of the scene filtered, whatever the game asks
+    uint32_t anisotropicTaps = 0;
+    std::function<void(const SceneEnd &)> finishScene; // none: nothing to finish
+};
+
 // The readiness counters, docs/NATIVE-PIPELINE.md's R1-R5, over the mesh
 // draws drained.
 struct Readiness
@@ -138,6 +165,8 @@ public:
     // (ColorRead::open); waits for the GPU. Anything the owner has
     // pending must be submitted first.
     void serveColorReads(SDL_GPUDevice *device);
+    // Before render and serveColorReads, on their thread.
+    void setLook(Look look) { m_look = std::move(look); }
     // The triggered dump's colour targets, as PPM in build/run/targets
     // (colour, and alpha beside it), the frame after drawFrame asked.
     void dumpTargets(SDL_GPUDevice *device);
@@ -216,6 +245,12 @@ private:
     void drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, size_t first,
                     size_t last, Id target, bool depthAttached, float targetW, float targetH, uint32_t scale,
                     SDL_GPUTexture *copy, uint32_t copyW, uint32_t copyH);
+    // A copy of `color` as it is now, kept as kFeedbackCopy's target.
+    SDL_GPUTexture *copyTarget(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, SDL_GPUTexture *color,
+                               uint32_t width, uint32_t height, std::string &error);
+    // The map shader's uniforms for a marked map's draw (native_meshes.cpp).
+    struct MapUniforms;
+    void mapUniforms(const MeshDraw &draw, bool panel, float sourceW, float sourceH, uint32_t scale, MapUniforms &out);
     // m_gpuTargets' key for the copy a draw reading its own target reads.
     static constexpr Id kFeedbackCopy = 0xFFFFFFFFu;
     // A target's GPU texture (color, or depth), at least `minW` by `minH`
@@ -289,6 +324,16 @@ private:
     // By what a draw needs: [the blend's factor in a second output][no
     // discard][reads a texture, nothing, a target].
     SDL_GPUShader *m_meshFragments[2][2][3]{};
+    // The maps' look (gs_draw.frag's map code): made when a map is first
+    // drawn. [the blend's factor in a second output].
+    SDL_GPUShader *m_mapVertex = nullptr;
+    SDL_GPUShader *m_mapFragments[2]{};
+    Look m_look;
+    bool m_depthSampled = false; // a shader can read the depth targets
+    // The corner map's lower right corner on the frame, the last frame's
+    // and this one's so far, for its badge.
+    float m_panelLast[2] = {-1e9f, -1e9f}, m_panelNow[2] = {-1e9f, -1e9f};
+    uint64_t m_panelFrame = 0;
     bool m_dualSource = false;                   // pipelines using it can be made
     bool m_meshFailed = false;
     SDL_GPUTextureFormat m_depthFormat = SDL_GPU_TEXTUREFORMAT_INVALID;

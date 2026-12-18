@@ -13,6 +13,7 @@
 
 #include "game_call.h"
 #include "overlay/overlay_manager.h"
+#include "runtime/ee_scheduler.h"
 #include "ps2_runtime.h"
 #include "return_hook.h"
 #include "save_marks_logic.h"
@@ -308,33 +309,48 @@ void subItemValue(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 // a0 the save manager; v0 says whether its mode changed. Coming back here between
 // steps, by the return address: a step can stop for the scheduler and go on later.
+// A step that returns here without stopping comes back inside this call (the
+// mode's step is reached by a jump through a register, which runs in place since
+// patch 0056): its caller would take the save manager's entry for a stub's return
+// and go on as if the steps were done, so the next round starts here instead. That
+// cut the start-up check short and showed "No save data found" (2026-12-18).
 void dispatch(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (!g_repeating)
+    for (;;)
     {
-        if (!enabled())
+        if (!g_repeating)
         {
-            g_dispatch(rdram, ctx, runtime);
+            if (!enabled())
+            {
+                g_dispatch(rdram, ctx, runtime);
+                return;
+            }
+            g_repeating = true;
+            g_stepsLeft = kRepeat;
+            g_stepReturn = getRegU32(ctx, 31);
+            g_stepObject = getRegU32(ctx, 4);
+        }
+        else if (getRegU32(ctx, 2) != 0u || --g_stepsLeft <= 0)
+        {
+            g_repeating = false;
+            setReg(ctx, 31, g_stepReturn);
+            ctx->pc = g_stepReturn;
             return;
         }
-        g_repeating = true;
-        g_stepsLeft = kRepeat;
-        g_stepReturn = getRegU32(ctx, 31);
-        g_stepObject = getRegU32(ctx, 4);
+        else
+        {
+            setReg(ctx, 4, g_stepObject);
+        }
+        setReg(ctx, 31, kSaveModeDispatch);
+        const uint64_t unwinds = runtime->eeScheduler().guestUnwindSerial();
+        g_dispatch(rdram, ctx, runtime);
+        // A step that stopped for the scheduler goes back to it, as before.
+        if (ctx->pc != kSaveModeDispatch || runtime->isStopRequested() ||
+            runtime->eeScheduler().guestUnwoundSince(unwinds))
+        {
+            return;
+        }
     }
-    else if (getRegU32(ctx, 2) != 0u || --g_stepsLeft <= 0)
-    {
-        g_repeating = false;
-        setReg(ctx, 31, g_stepReturn);
-        ctx->pc = g_stepReturn;
-        return;
-    }
-    else
-    {
-        setReg(ctx, 4, g_stepObject);
-    }
-    setReg(ctx, 31, kSaveModeDispatch);
-    g_dispatch(rdram, ctx, runtime);
 }
 
 // a0 the message, -1 for none.

@@ -96,17 +96,22 @@ constexpr const char *kTextures[] = {"Off", "2x", "4x", "8x", "16x"};
 constexpr const char *kEffects[] = {"Low", "Medium", "High"};
 constexpr const char *kSharpen[] = {"Off", "Low", "High"};
 constexpr Row kGraphics[] = {
-    choice("graphics_quality", "Quality", kQuality, "Sets the next six rows. Low suits older PCs."),
+    choice("graphics_quality", "Quality", kQuality, "Sets the next nine rows. Low suits older PCs."),
     number("resolution", "Resolution", "x", "Sharper picture; high needs a strong PC."),
     choice("ambient_occlusion", "Occlusion", kOcclusion, "Ambient occlusion: soft shade in corners."),
     toggle("smooth_edges", "Smooth Edges", "Softens jagged outlines. Costs little."),
     choice("texture_filtering", "Texture Filter", kTextures, "Keeps floors and walls sharp at a slant."),
     choice("effects_quality", "Effects", kEffects, "How fine glows and spell effects are."),
     choice("sharpening", "Sharpening", kSharpen, "Crisper textures and edges. Costs little."),
+    toggle("reflections", "Reflections", "Water mirrors what is around it."),
+    toggle("close_shadows", "Close Shadows", "Small sun shadows under feet, steps and stones."),
+    toggle("soft_light", "Soft Light", "Bright places light up what is beside them."),
     number("draw_distance", "Draw Distance", "%", "How far away things are drawn."),
     toggle("distance_blur", "Distance Blur", "Blurs what is far away, as the game did."),
     toggle("color_boost", "Color Boost", "Brighter, richer colors."),
     number("brightness", "Brightness", "%", "Lighter or darker picture, menus too."),
+    toggle("native_renderer", "Native Renderer", "Smoother at high resolutions. Next start.", true),
+    toggle("typeface_letters", "Sharp Letters", "Text drawn sharp above 1x, from fonts."),
 };
 constexpr Row kView[] = {
     number("field_of_view", "Field of View", "", "How wide the camera sees."),
@@ -154,6 +159,7 @@ constexpr Row kGameplay[] = {
     toggle("insect_care", "Easy Insector Care", "Feed Insectors freely; life stays full."),
     toggle("insects_never_escape", "Insects Never Escape", "Every insect at a trap is caught."),
     toggle("factory_autobuild", "Factory Autobuild", "Builds a Factory plan with one press."),
+    toggle("factory_sixty", "Factory at 60 FPS", "Smoother. Off, the Factory's own 30."),
 };
 constexpr Row kExtras[] = {
     number("action_gauge", "Action Gauge", "%", "How fast the Action Gauge refills."),

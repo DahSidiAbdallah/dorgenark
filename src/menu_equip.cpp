@@ -457,6 +457,7 @@ PS2Runtime::RecompiledFunction g_storageGrid = nullptr;
 
 std::atomic<bool> g_quick{true};
 std::atomic<bool> g_fast{true};
+int g_plainSpeed = 0; // PlainSpeed's, on the game's thread
 std::atomic<bool> g_quickItems{true};
 std::atomic<bool> g_hintsShown{true};
 
@@ -1120,7 +1121,7 @@ void setAlpha(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // f13 the alpha's change per frame.
 void fadeAlpha(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (g_fast.load(std::memory_order_relaxed) && inMainMenu(rdram))
+    if (g_plainSpeed == 0 && g_fast.load(std::memory_order_relaxed) && inMainMenu(rdram))
     {
         ctx->f[13] *= kFastRate;
     }
@@ -1130,7 +1131,7 @@ void fadeAlpha(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // f16 the colour's change per frame.
 void fadeColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (g_fast.load(std::memory_order_relaxed) && inMainMenu(rdram))
+    if (g_plainSpeed == 0 && g_fast.load(std::memory_order_relaxed) && inMainMenu(rdram))
     {
         ctx->f[16] *= kFastRate;
     }
@@ -1142,7 +1143,7 @@ void moveWidget(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     // Not the Items page's blue panel: faster, it showed past the left edge for a few
     // frames as the page opened (2026-12-18).
-    if (getRegU32(ctx, 31) != kFromItemsPanelSlide && g_fast.load(std::memory_order_relaxed) && getRegU32(ctx, 8) == 0u && inMainMenu(rdram) && ctx->f[12] > 0.0f &&
+    if (g_plainSpeed == 0 && getRegU32(ctx, 31) != kFromItemsPanelSlide && g_fast.load(std::memory_order_relaxed) && getRegU32(ctx, 8) == 0u && inMainMenu(rdram) && ctx->f[12] > 0.0f &&
         ctx->f[12] <= 0.5f)
     {
         ctx->f[12] *= kFastRate;
@@ -2810,6 +2811,9 @@ void install(PS2Runtime &runtime)
         std::fprintf(stderr, "[rg] the equipment screens stay the game's\n");
     }
 }
+
+PlainSpeed::PlainSpeed() { ++g_plainSpeed; }
+PlainSpeed::~PlainSpeed() { --g_plainSpeed; }
 
 void setQuickEquip(bool on)
 {

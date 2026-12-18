@@ -48,7 +48,9 @@ layout(set = 3, binding = 0) uniform Material {
     uvec4 region;
     uvec4 wrap;
     // x: what a target's alpha is a fraction of, y: what the one written is
-    // (128 or 255), z: the one written gets its top bit (FBA)
+    // (128 or 255), z: 1 the one written gets its top bit (FBA), 2 it is 255
+    // wherever drawn (an icon in the map's picture), w: the taps an aslant
+    // texture may take (anisotropic filtering), 0 for one
     vec4 alpha;
 } material;
 
@@ -174,6 +176,36 @@ vec4 filterLayer(vec2 texel) {
     return mix(mix(t[0], t[1], w.x), mix(t[2], t[3], w.x), w.y);
 }
 
+// One read of a texture (not a target), at `texel` of the game's; `fetched`:
+// by hand, as the GS addresses it (a region, a tile of a sheet, or an index,
+// which is not a color, so filtering comes after the palette, as on the GS).
+vec4 readTexture(vec2 texel, bool fetched) {
+    if (!fetched)
+        return texture(image, (material.blend.y == 0.0 ? texel + kPointBias : texel) / material.size.zw);
+    ivec2 size = ivec2(material.size.zw);
+    if (READS == 1u && material.mode.w > 1u)
+        return fetchLarger(texel, size);
+    if (material.blend.y != 0.0)
+        return fetchFiltered(texel - 0.5, size);
+    ivec2 a = ivec2(floor(texel + kPointBias));
+    return fetchTexel(ivec2(wrapU(a.x, size), wrapV(a.y, size)));
+}
+
+// Anisotropic filtering, by hand (gs_draw.frag's sampleTexture): a floor or
+// wall seen aslant takes several reads along its pixel's longer side.
+vec4 readAslant(vec2 texel, vec2 dx, vec2 dy, bool fetched) {
+    float lx = length(dx), ly = length(dy);
+    float major = max(lx, ly), minor = max(min(lx, ly), 1.0e-4);
+    int taps = int(clamp(floor(major / max(minor, 1.0)), 1.0, material.alpha.w));
+    if (major <= 1.5 || taps <= 1)
+        return readTexture(texel, fetched);
+    vec2 axis = lx >= ly ? dx : dy;
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < taps; ++i)
+        sum += readTexture(texel + axis * ((float(i) + 0.5) / float(taps) - 0.5), fetched);
+    return sum / float(taps);
+}
+
 layout(location = 0) in vec2 inUv;
 layout(location = 1) noperspective in vec4 inColor;
 layout(location = 2) noperspective in float inFog;
@@ -205,6 +237,7 @@ void main() {
     // are given half a texel in, so at 1x it reads each one at its middle,
     // where between two it blurred (the shadows, the characters' edges).
     vec2 texel = inUv * material.size.xy;
+    vec2 acrossX = dFdx(texel), acrossY = dFdy(texel);
     // An unfiltered sprite with its texels given in integers (the text, the
     // icons) reads, on every host pixel of a game pixel, the texel the GS
     // reads for that one. Between them lies what the console never shows: a
@@ -241,25 +274,15 @@ void main() {
         // A region (a tile of a sheet) is fetched as the GS addresses it.
         bool region = READS != 3u && (material.wrap.x >= 2u || material.wrap.y >= 2u);
         bool fetched = READS == 2u || region;
-        if (fetched) {
-            // Fetched by hand: an index is not a color, so filtering comes
-            // after the palette, as on the GS.
-            ivec2 size = ivec2(material.size.zw);
-            if (READS == 1u && material.mode.w > 1u) {
-                t = fetchLarger(texel, size);
-            } else if (material.blend.y != 0.0) {
-                t = fetchFiltered(texel - 0.5, size);
-            } else {
-                ivec2 a = ivec2(floor(texel + kPointBias));
-                t = fetchTexel(ivec2(wrapU(a.x, size), wrapV(a.y, size)));
-            }
+        if (READS != 3u) {
+            t = material.alpha.w > 1.0 ? readAslant(texel, acrossX, acrossY, fetched) : readTexture(texel, fetched);
         } else {
             // The copy of a target read while drawn into can be larger than
             // it, with another's pixels past its edge.
-            if (READS == 3u && material.region.z != 0u)
+            if (material.region.z != 0u)
                 texel = min(texel, (vec2(material.region.xy) - 0.5) / float(material.region.z));
             bool point = material.blend.y == 0.0;
-            fetched = READS == 3u && !point && material.texa.x >= 0.0 && material.texa.y != 0.0;
+            fetched = !point && material.texa.x >= 0.0 && material.texa.y != 0.0;
             t = fetched ? filterLayer(texel)
                         : texture(image, (point ? texel + kPointBias : texel) / material.size.zw);
         }
@@ -298,6 +321,8 @@ void main() {
     // FBA: only what is stored. A weapon is drawn into its layer with alpha
     // 0 and FBA, and the layer is laid over the frame where alpha is set.
     float stored = material.alpha.z != 0.0 && c.a < 128.0 ? c.a + 128.0 : c.a;
+    if (material.alpha.z > 1.5)
+        stored = c.a > 0.0 ? 255.0 : 0.0;
     outColor = vec4(c.rgb / 255.0, stored / material.alpha.y);
 #ifdef DQ8_DUAL_SOURCE
     outFactor = vec4(min(c.a / 128.0, 1.0));

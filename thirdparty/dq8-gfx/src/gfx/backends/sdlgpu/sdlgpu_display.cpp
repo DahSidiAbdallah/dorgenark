@@ -6,6 +6,7 @@
 #include "present_fsr.frag.spv.h"
 #include "present_sides.frag.spv.h"
 #include "scene_ao.frag.spv.h"
+#include "scene_light.frag.spv.h"
 #include "scene_finish.frag.spv.h"
 #ifdef DQ8_GFX_HAS_MSL
 #include "gs_display.frag.msl.h"
@@ -367,10 +368,10 @@ bool SdlGpuDevice::drawFsr(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *targe
 
 bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind, SDL_GPUTexture *target,
                                  uint32_t width, uint32_t height, const SDL_Rect &scissor,
-                                 SDL_GPUTexture *const *sources, uint32_t sourceCount, const float uniforms[16],
+                                 SDL_GPUTexture *const *sources, uint32_t sourceCount, std::span<const float> uniforms,
                                  std::string &error) {
     SDL_GPUGraphicsPipeline *&pipeline = m_scenePipelines[static_cast<size_t>(kind)];
-    const bool occlusion = kind == ScenePass::Occlusion;
+    const bool light = kind == ScenePass::Light, occlusion = kind == ScenePass::Occlusion || light;
     if (!pipeline) {
         SDL_GPUShaderCreateInfo vertexInfo{};
         vertexInfo.code = reinterpret_cast<const uint8_t *>(kGsReinterpretVertSpirv);
@@ -379,12 +380,12 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
         vertexInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
         vertexInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
         SDL_GPUShaderCreateInfo fragmentInfo{};
-        fragmentInfo.code = reinterpret_cast<const uint8_t *>(occlusion ? kSceneAoFragSpirv : kSceneFinishFragSpirv);
-        fragmentInfo.code_size = occlusion ? sizeof(kSceneAoFragSpirv) : sizeof(kSceneFinishFragSpirv);
+        fragmentInfo.code = reinterpret_cast<const uint8_t *>(light ? kSceneLightFragSpirv : occlusion ? kSceneAoFragSpirv : kSceneFinishFragSpirv);
+        fragmentInfo.code_size = light ? sizeof(kSceneLightFragSpirv) : occlusion ? sizeof(kSceneAoFragSpirv) : sizeof(kSceneFinishFragSpirv);
         fragmentInfo.entrypoint = "main";
         fragmentInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
         fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        fragmentInfo.num_samplers = occlusion ? 1u : 3u;
+        fragmentInfo.num_samplers = light ? 2u : occlusion ? 1u : 4u;
         fragmentInfo.num_uniform_buffers = 1u;
         SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
         SDL_GPUShader *fragment = vertex ? SDL_CreateGPUShader(m_device, &fragmentInfo) : nullptr;
@@ -452,11 +453,11 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
     const SDL_GPUViewport viewport{0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
     SDL_SetGPUViewport(pass, &viewport);
     SDL_SetGPUScissor(pass, &scissor);
-    SDL_GPUTextureSamplerBinding bindings[3] = {};
+    SDL_GPUTextureSamplerBinding bindings[4] = {};
     for (uint32_t index = 0u; index < sourceCount; ++index)
-        bindings[index] = {sources[index], !occlusion && index == 0u ? m_linearSampler : m_sampler};
+        bindings[index] = {sources[index], (!occlusion || light) && index == 0u ? m_linearSampler : m_sampler};
     SDL_BindGPUFragmentSamplers(pass, 0u, bindings, sourceCount);
-    SDL_PushGPUFragmentUniformData(commands, 0u, uniforms, 16u * sizeof(float));
+    SDL_PushGPUFragmentUniformData(commands, 0u, uniforms.data(), static_cast<uint32_t>(uniforms.size_bytes()));
     SDL_DrawGPUPrimitives(pass, 3u, 1u, 0u, 0u);
     SDL_EndGPURenderPass(pass);
     return true;

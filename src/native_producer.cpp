@@ -23,6 +23,7 @@
 #include "flip_pacing.h"
 #include "native_regions.h"
 #include "native_wholes.h"
+#include "square_minimap.h"
 #include "vu1_native.h"
 
 #include <cmath>
@@ -1944,7 +1945,8 @@ namespace
 // Locked. A 3D draw's texture as a pack made for PCSX2 redraws it, when one
 // does (src/native_wholes.h). Sprites, the game's 2D, stay as they are, as on
 // the GS path.
-void drawWhole(State &s, const GSTex0Reg &t, native::Material &m)
+// `shown`: the texels a 2D draw shows; `sprite`: that it is of sprites.
+void drawWhole(State &s, const GSTex0Reg &t, native::Material &m, bool sprite = false, const uint32_t *shown = nullptr)
 {
     const bool wanted = rg::nativewholes::wanted();
     if ((!wanted && !rg::nativewholes::dumping()) || m.texture == 0u || m.palette == 0u)
@@ -1964,6 +1966,9 @@ void drawWhole(State &s, const GSTex0Reg &t, native::Material &m)
     source.heldHeight = held->second.height;
     source.colors = colors->second->data();
     source.entries = static_cast<uint32_t>(colors->second->size() / 4u);
+    source.sprite = sprite;
+    if (shown)
+        std::copy_n(shown, 4u, source.shown);
     if (rg::nativewholes::dumping())
         rg::nativewholes::dump(source);
     rg::nativewholes::Picture picture;
@@ -3175,8 +3180,85 @@ bool drawLarger(State &s, native::MeshDraw &draw, const GSContext &c, bool texel
     const auto into = s.targets.find(c.frame.fbp * 32u);
     const bool frame = draw.target == kSceneTarget || (into != s.targets.end() && into->second.id == draw.target &&
                                                        into->second.role == native::TargetRole::Display);
-    return rg::nativeregions::draw(draw, source, native::renderScale(), frame,
-                                   static_cast<float>(c.xyoffset.ofy) / 16.0f, s.nextTexture);
+    // The minimap's icons (a 64x64 PSMT4 sheet) go into a picture of its own
+    // before the frame: from the host's larger art there too, told from the
+    // map by the alpha they leave while the maps are redrawn.
+    const bool icons = (c.tex0.psm & 0x3Fu) == 0x14u && c.tex0.tw == 6u && c.tex0.th == 6u;
+    const uint32_t scale = native::renderScale();
+    draw.material.markAlpha = icons && !frame && rg::squareminimap::relief();
+    if (rg::nativeregions::draw(draw, source, icons ? std::max(scale, 2u) : scale, frame || icons,
+                                static_cast<float>(c.xyoffset.ofy) / 16.0f, s.nextTexture))
+        return true;
+    draw.material.markAlpha = false;
+    return false;
+}
+} // namespace
+
+namespace
+{
+// Whether a sprite (six vertices) is stretched: a bar or a frame's edge, a few
+// texels pulled long. A pack's picture does not go on those (the GS path's
+// stretchedSprite).
+bool stretchedSprite(const native::Vertex *v)
+{
+    const float du = std::abs(v[2].uv[0] - v[0].uv[0]), dv = std::abs(v[2].uv[1] - v[0].uv[1]);
+    const float dx = std::abs(v[2].position[0] - v[0].position[0]), dy = std::abs(v[2].position[1] - v[0].position[1]);
+    return (du < 6.0f && dx > du * 2.0f) || (dv < 6.0f && dy > dv * 2.0f) || dx > du * 2.5f || dy > dv * 2.5f;
+}
+
+// A 2D draw sent with a pack's picture of its whole texture, if there is one:
+// its stretched sprites as the game draws them, in runs so the order stays.
+void pushWithWhole(State &s, const GSTex0Reg &t, native::MeshDraw &draw, bool sprites)
+{
+    const auto withPicture = [&](native::MeshDraw &d) {
+        float u0 = 1e9f, v0 = 1e9f, u1 = -1e9f, v1 = -1e9f;
+        for (const native::Vertex &v : d.vertices)
+        {
+            u0 = std::min(u0, v.uv[0]);
+            u1 = std::max(u1, v.uv[0]);
+            v0 = std::min(v0, v.uv[1]);
+            v1 = std::max(v1, v.uv[1]);
+        }
+        uint32_t shown[4] = {};
+        if (u0 >= 0.0f && v0 >= 0.0f && u1 > u0 && v1 > v0 && u1 < 4096.0f && v1 < 4096.0f)
+        {
+            shown[0] = static_cast<uint32_t>(u0);
+            shown[1] = static_cast<uint32_t>(v0);
+            shown[2] = static_cast<uint32_t>(std::ceil(u1));
+            shown[3] = static_cast<uint32_t>(std::ceil(v1));
+        }
+        drawWhole(s, t, d.material, sprites, shown);
+    };
+    const size_t count = draw.vertices.size();
+    if (!sprites || count % 6u != 0u)
+    {
+        if (!sprites)
+            withPicture(draw);
+        native::push(std::move(draw));
+        return;
+    }
+    size_t end = 0;
+    for (size_t first = 0; first < count; first = end)
+    {
+        const bool stretched = stretchedSprite(&draw.vertices[first]);
+        for (end = first + 6u; end < count && stretchedSprite(&draw.vertices[end]) == stretched; end += 6u)
+            ;
+        if (first == 0u && end == count)
+        {
+            if (!stretched)
+                withPicture(draw);
+            native::push(std::move(draw));
+            return;
+        }
+        native::MeshDraw part = draw;
+        part.vertices.assign(draw.vertices.begin() + first, draw.vertices.begin() + end);
+        part.indices.clear();
+        for (uint32_t k = 0; k < end - first; ++k)
+            part.indices.push_back(k);
+        if (!stretched)
+            withPicture(part);
+        native::push(std::move(part));
+    }
 }
 } // namespace
 
@@ -3420,9 +3502,10 @@ bool piece(const GSNativeMesh &mesh, const GSDrawState *drawState, bool texels, 
         s.drawnSeq[seqKey] = ++s.sequence;
     if (!drawLarger(s, draw, c, texels))
     {
-        if (drawState->prim.tme && !sprites)
-            drawWhole(s, c.tex0, m);
-        native::push(std::move(draw));
+        if (!drawState->prim.tme || !rg::nativewholes::wanted())
+            native::push(std::move(draw));
+        else
+            pushWithWhole(s, c.tex0, draw, sprites);
     }
     return true;
 }

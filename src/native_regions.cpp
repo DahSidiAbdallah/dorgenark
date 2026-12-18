@@ -281,6 +281,8 @@ bool picture(State &s, const Source &t, const Rect &region, const Rect &sampled,
     request.height = h;
     request.x = region.x0;
     request.y = region.y0;
+    request.textureWidth = t.width;
+    request.textureHeight = t.height;
     request.rgba = s.shown.data();
     request.full = s.full.data();
     request.scale = scale;
@@ -368,6 +370,7 @@ void emit(native::MeshDraw &draw, const std::vector<native::Vertex> &vertices, c
             for (; end < parts.size() && !parts[end].larger && !parts[end].dropped; ++end)
                 count += parts[end].p.count;
             native::MeshDraw d = start(count);
+            d.material.markAlpha = false;
             for (; i < end; ++i)
                 d.vertices.insert(d.vertices.end(), vertices.begin() + parts[i].p.first,
                                   vertices.begin() + parts[i].p.first + parts[i].p.count);
@@ -406,6 +409,8 @@ void emit(native::MeshDraw &draw, const std::vector<native::Vertex> &vertices, c
         m.linear = !part.made.nearest;
         m.clampU = m.clampV = true;
         m.wrapU = m.wrapV = 1u;
+        if (m.markAlpha)
+            m.colorWrite |= 0x8u;
         push(d);
         ++i;
     }

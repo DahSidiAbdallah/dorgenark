@@ -206,6 +206,10 @@ struct HostServices {
     std::map<std::string, SavedSetting> savedSettings;
     std::function<bool(std::vector<MenuPicture> &)> menuPictures;
     std::function<std::vector<uint8_t>()> menuFont;
+    // The same letters drawn smooth, used while sharpLetters() says so: the game's own
+    // letters are then drawn from that font too.
+    std::function<std::vector<uint8_t>()> sharpMenuFont;
+    std::function<bool()> sharpLetters;
     // The page the game's main menu has open, if any (Rogue Galaxy: added).
     std::function<std::shared_ptr<const GamePage>()> gamePage;
     // The mouse has moved onto a part of it.
@@ -504,6 +508,7 @@ private:
     bool m_artReady = false;
     std::map<std::string, MenuTexture> m_art;
     ImFont *m_gameFont = nullptr;
+    ImFont *m_sharpFont = nullptr;
     ImFont *m_plainFont = nullptr;
     // The game's picture for the round glass, small (previewTarget()).
     SDL_GPUTexture *m_preview = nullptr;

@@ -285,7 +285,7 @@ bool presentNative(uint64_t frame)
 
 // `thread`: the guest thread that called the flip, taken before it, since
 // this may run where no thread is current (return_hook.h).
-void afterFlip(uint8_t *, R5900Context *, PS2Runtime *, uint32_t thread)
+void afterFlip(uint8_t *rdram, R5900Context *, PS2Runtime *runtime, uint32_t thread)
 {
     rg::nativefx::endFlip();
     if (thread == static_cast<uint32_t>(EeScheduler::kMainThreadId))

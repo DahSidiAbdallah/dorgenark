@@ -841,9 +841,51 @@ uint64_t hashRgba(const uint8_t *rgba, uint32_t texels)
 // pictures hold the same digits in palettes of their own (each language's)
 // and a menu font of their own, which the table has apart; its picture words
 // match no English one and stay the game's.
+bool ownPalette(uint64_t clut);
 bool piecePalette(uint64_t clut)
 {
-    return std::find(std::begin(kPiecePalettes), std::end(kPiecePalettes), clut) != std::end(kPiecePalettes);
+    return std::find(std::begin(kPiecePalettes), std::end(kPiecePalettes), clut) != std::end(kPiecePalettes) ||
+           ownPalette(clut);
+}
+
+// The port's own words (ownWord), in the main menu's font as 'Factory' and 'Revelation' have it:
+// pens at the font's own advances, the a of Toady a little under its T's bar. A noted word stays
+// where it is (the drawers point at it) and is never changed: another palette adds another.
+constexpr float kOwnEmX = 15.95f, kOwnEmY = 16.72f;
+constexpr TypefaceFont ownFont(const char *name, uint32_t width)
+{
+    return {name, width, 20, "RogueLettersMainMenu-Regular.otf", kOwnEmX, kOwnEmY, 14.95f, 0, 0.713f, 0.7473f, 0.0f, nullptr, 0};
+}
+constexpr WordGlyph kInsectronGlyphs[] = {{39, 0.000f}, {51, 4.320f}, {72, 12.265f}, {24, 19.505f}, {17, 27.370f},
+                                          {79, 35.185f}, {70, 40.785f}, {55, 46.540f}, {51, 54.995f}};
+constexpr WordGlyph kToadyGlyphs[] = {{78, 0.000f}, {55, 7.000f}, {2, 15.455f}, {21, 23.575f}, {92, 32.190f}};
+constexpr TypefaceFont kInsectronFont = ownFont("Insectron", 66u), kToadyFont = ownFont("Toady", 47u);
+struct OwnWord
+{
+    const TypefaceFont *font;
+    const WordGlyph *glyphs;
+    size_t count;
+    uint16_t inkRight;
+};
+constexpr OwnWord kOwnWords[] = {{&kInsectronFont, kInsectronGlyphs, std::size(kInsectronGlyphs), 64u},
+                                 {&kToadyFont, kToadyGlyphs, std::size(kToadyGlyphs), 41u}};
+constexpr size_t kMostOwn = 8u;
+std::array<PieceWord, kMostOwn> g_ownWords{};
+std::atomic<size_t> g_ownCount{0u};
+
+PieceWord ownPieceWord(int which, uint64_t palette, uint64_t hash, uint16_t x, uint16_t y, uint16_t width, uint16_t height)
+{
+    const OwnWord &own = kOwnWords[which];
+    PieceWord word{palette, hash, x, y, width, height, 1u, own.inkRight, 19u, 0.0f, own.font, own.glyphs, own.count};
+    word.flat = true;
+    return word;
+}
+
+bool ownPalette(uint64_t clut)
+{
+    const size_t count = g_ownCount.load(std::memory_order_acquire);
+    return std::any_of(g_ownWords.begin(), g_ownWords.begin() + long(count),
+                       [clut](const PieceWord &word) { return word.palette == clut; });
 }
 
 // Palettes our own code changed (notePaletteAlias): changed, original.
@@ -3492,8 +3534,10 @@ int lookupWord(const dq8::gfx::RegionRequest &request, uint64_t clut, uint32_t &
     // wider than kPieceColumns or taller than kPieceRows: only a word on a
     // screen's fill (the GAME OVER).
     const bool whole = request.width > kPieceColumns || request.height > kPieceRows;
-    for (const PieceWord &word : kWords)
+    const size_t own = g_ownCount.load(std::memory_order_acquire);
+    for (size_t n = 0; n < std::size(kWords) + own; ++n)
     {
+        const PieceWord &word = n < std::size(kWords) ? kWords[n] : g_ownWords[n - std::size(kWords)];
         if (!word.style || word.onCard || word.palette != clut || word.x < request.x || word.y < request.y ||
             word.x + word.width > request.x + request.width || word.y + word.height > request.y + request.height ||
             (whole && (word.backing != kOnScreen || word.height > kPieceRows)) ||
@@ -4910,6 +4954,47 @@ void setEnabled(bool on)
         forgetPictures();
         rg::texturePack::refresh();
     }
+}
+
+std::vector<uint8_t> ownWord(int which, uint32_t width, uint32_t height, const uint8_t *core, const uint8_t *edge)
+{
+    const PieceWord word = ownPieceWord(which, 0u, 0u, 0u, 0u, uint16_t(width), uint16_t(height));
+    Job job{0u, word.style, 0, Ink{word.inkLeft, word.inkRight, word.inkBottom}, 1u, false, Version::Glyph, {0u, 0u, 0u}};
+    job.piece = true;
+    job.word = &word;
+    job.regionWidth = uint16_t(width);
+    job.regionHeight = uint16_t(height);
+    std::memcpy(job.colours.edge, edge, 3u);
+    job.colours.edgeAlpha = 0x80u;
+    for (auto &row : job.colours.rows)
+    {
+        std::memcpy(row, core, 3u);
+    }
+    return draw(job).rgba;
+}
+
+void noteOwnWord(int which, uint64_t palette, uint16_t x, uint16_t y, uint16_t width, uint16_t height, const uint8_t *box)
+{
+    const uint64_t hash = hashRgba(box, uint32_t(width) * height);
+    const size_t count = g_ownCount.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (g_ownWords[i].palette == palette && g_ownWords[i].hash == hash)
+        {
+            return;
+        }
+    }
+    if (count < kMostOwn)
+    {
+        g_ownWords[count] = ownPieceWord(which, palette, hash, x, y, width, height);
+        g_ownCount.store(count + 1u, std::memory_order_release);
+    }
+}
+
+std::vector<uint8_t> menuFontFile()
+{
+    return std::vector<uint8_t>(rg_typeface_rogue_letters_menu_regular,
+                                rg_typeface_rogue_letters_menu_regular + rg_typeface_rogue_letters_menu_regular_size);
 }
 
 bool enabled()

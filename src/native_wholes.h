@@ -25,6 +25,12 @@ struct Source
     uint32_t heldWidth = 0, heldHeight = 0;
     const uint8_t *colors = nullptr; // RGBA8, in index order
     uint32_t entries = 0;
+    // A 2D sprite's: the picture of its own palette alone, as its colour
+    // variants must not be swapped.
+    bool sprite = false;
+    // The texels the draw shows (x0, y0, x1, y1), for finding a picture by its
+    // look when a pack has it under another name; all zero: the whole texture.
+    uint32_t shown[4] = {};
 };
 
 struct Picture

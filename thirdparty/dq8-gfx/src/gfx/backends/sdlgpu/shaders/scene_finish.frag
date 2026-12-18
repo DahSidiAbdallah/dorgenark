@@ -7,11 +7,17 @@
 layout(set = 2, binding = 0) uniform sampler2D frame; // a copy of it, linear
 layout(set = 2, binding = 1) uniform sampler2D occlusion;
 layout(set = 2, binding = 2) uniform sampler2D depth;
+layout(set = 2, binding = 3) uniform sampler2D light; // scene_light.frag's
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // w: sharpening + 100 * scale
     vec4 sizes;      // x: occlusion pixels to a frame pixel; y: 2 smoothing, 1 the copy as it is, 0 the occlusion alone multiplied; z: occlusion, w: the occlusion alone (0 or 1)
     vec4 bounds;     // in the frame's pixels
+    vec4 extras;     // frame pixels to a GS pixel, waters, 1 with shadows, 1 with light
+    vec4 ways[3];    // the view's right, down and ahead in the world; w: where it looks from
+    vec4 clock;      // x: seconds, y: the light pass's pixels to a frame pixel
+    vec4 waters[8];  // x0, z0, x1, z1 in the world
+    vec4 levels[2];  // their heights
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -39,6 +45,12 @@ vec3 smoothed(vec2 p) {
     vec3 b = 0.5 * a + 0.25 * (at(p - way * 0.5) + at(p + way * 0.5));
     float lb = luma(b);
     return lb < low || lb > high ? a : b;
+}
+
+float distanceOf(vec2 p) {
+    p = clamp(p, params.bounds.xy + 0.5, params.bounds.zw - 0.5);
+    float z = texelFetch(depth, ivec2(p), 0).r * params.centre.z, over = z - params.projection.x;
+    return z < 1.0 || over * params.projection.y <= 0.0 ? 1.0e6 : params.projection.y / over;
 }
 
 float unpacked(vec4 c) { return (round(c.g * 255.0) + c.b) / 255.0 * DEPTH_RANGE; }
@@ -80,6 +92,140 @@ vec3 sharpened(vec2 p, vec3 c, float amount, float step) {
     return clamp(c + k * (c - 0.25 * (n + s + e + w)), max(low - spread, 0.0), min(high + spread, 1.0));
 }
 
+// The light pass, put back to full size as the occlusion is.
+vec4 lightAt(vec2 p) {
+    float w = distanceOf(p);
+    if (w > 1.0e5)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    float by = params.clock.y, frameOf = 1.0 / by;
+    vec2 q = p * by - 0.5;
+    ivec2 base = ivec2(floor(q)), last = textureSize(light, 0) - 1;
+    vec2 f = q - vec2(base);
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 o = ivec2(i & 1, i >> 1), at = clamp(base + o, ivec2(0), last);
+        vec2 s = mix(1.0 - f, f, vec2(o));
+        float there = distanceOf((vec2(at) + 0.5) * frameOf);
+        float weight = (s.x * s.y + 1.0e-3) / (0.05 + abs(there - w) / (1.0 + w * 0.01));
+        sum += texelFetch(light, at, 0) * weight;
+        total += weight;
+    }
+    return sum / total;
+}
+
+// Small waves: how the surface leans at a place in the world.
+vec2 leaning(vec2 at, float far) {
+    float t = params.clock.x;
+    vec2 lean = vec2(0.0);
+    const vec4 waves[4] = vec4[4](vec4(0.83, 0.55, 0.11, 1.3), vec4(-0.45, 0.89, 0.17, 1.7),
+                                  vec4(0.20, -0.98, 0.29, 2.3), vec4(-0.96, -0.27, 0.43, 2.9));
+    for (int i = 0; i < 4; ++i)
+        lean += waves[i].xy * cos(dot(waves[i].xy, at) * waves[i].z + t * waves[i].w + float(i) * 1.7 +
+                                  1.3 * sin(dot(at, vec2(waves[i].y, -waves[i].x)) * waves[i].z * 0.37));
+    return lean * 0.016 / (1.0 + far * 0.0012);
+}
+
+// One way a view bounces off the water, followed through the scene's depth to what it
+// meets: its colour, and how much of it shows. Nothing where that is off the picture.
+vec4 met(vec3 start, vec3 go, float w) {
+    vec2 area = params.bounds.zw / params.extras.x, low = params.bounds.xy / params.extras.x;
+    float before = 0.0, step = 6.0 + w * 0.02, sure = 0.0;
+    vec2 hit = vec2(0.0);
+    float along = step * 0.5;
+    for (int i = 0; i < 18; ++i) {
+        vec3 q = start + go * along;
+        if (q.z < 5.0)
+            break;
+        vec2 on = q.xy * params.projection.zw / q.z + params.centre.xy;
+        if (any(lessThan(on, low)) || any(greaterThan(on, area)))
+            break;
+        float there = distanceOf(on * params.extras.x);
+        if (there < 1.0e5 && go.z > 0.0 && there < w - 2.0) {
+            // Someone standing in front: the way goes on behind them.
+        } else if (there < 1.0e5 && q.z > there) {
+            // Halved down to where it goes in; a gap too wide is only something in front.
+            float a = before, b = along;
+            vec2 found = on;
+            for (int k = 0; k < 5; ++k) {
+                float m = 0.5 * (a + b);
+                vec3 c = start + go * m;
+                found = c.xy * params.projection.zw / c.z + params.centre.xy;
+                there = distanceOf(found * params.extras.x);
+                if (c.z > there) b = m; else a = m;
+            }
+            if ((start + go * b).z - there < 1.5 + there * 0.003 + (b - a) * 2.0) {
+                hit = found;
+                // What stands at the water's edge shows best; the far shore is mostly lost in the waves.
+                sure = mix(0.35, 1.0, exp(-b / 260.0));
+                break;
+            }
+        } else if (there > 1.0e5) {
+            hit = on;
+            sure = 0.3; // the sky, as far as the way goes over it
+        }
+        before = along;
+        along += step;
+        step *= 1.38;
+    }
+    if (sure <= 0.0)
+        return vec4(0.0);
+    // Gone bit by bit towards the picture's edges, past which nothing is known: most of all
+    // at the top, where what is tall runs out of it.
+    float side = min(hit.x - low.x, area.x - hit.x) / (0.12 * (area.x - low.x));
+    float top = (hit.y - low.y) / (0.30 * (area.y - low.y));
+    sure *= smoothstep(0.0, 1.0, min(side, 1.0)) * smoothstep(0.0, 1.0, min(top, 1.0));
+    return vec4(at(hit * params.extras.x), 1.0) * sure;
+}
+
+// What the water shows of the scene above it. Four ways a little apart, as small waves
+// throw them: what is mirrored has soft, broken edges and not a cut-out's.
+vec3 reflected(vec2 p, vec3 color) {
+    vec2 gs = p / params.extras.x;
+    vec3 v = vec3((gs - params.centre.xy) / params.projection.zw, 1.0);
+    vec3 right = params.ways[0].xyz, down = params.ways[1].xyz, ahead = params.ways[2].xyz;
+    vec3 eye = vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w);
+    vec3 way = right * v.x + down * v.y + ahead * v.z;
+    float w = 1.0e6, seenAt = distanceOf(p);
+    for (int i = 0; i < int(params.extras.y); ++i) {
+        float y = params.levels[i >> 2][i & 3];
+        float t = (y - eye.y) / way.y;
+        if (eye.y < y + 1.0 || t <= 0.0 || t > w)
+            continue;
+        vec2 at = eye.xz + way.xz * t;
+        if (all(greaterThan(at, params.waters[i].xy)) && all(lessThan(at, params.waters[i].zw)))
+            w = t;
+    }
+    // Something stands before the water (the surface itself may have written its depth).
+    if (w > 1.0e5 || seenAt < w - 1.5 - w * 0.004)
+        return color;
+    vec3 place = eye + way * w, from = normalize(way), start = v * w;
+    vec2 lean = leaning(place.xz, w), along = normalize(way.xz + vec2(1.0e-5));
+    vec4 sum = vec4(0.0);
+    // From 3x on a pixel of the screen is several here: two of the ways each, in turn.
+    bool turns = params.extras.x > 2.5;
+    int first = turns ? (int(p.x) + int(p.y)) & 1 : 0, by = turns ? 2 : 1;
+    for (int i = first; i < 4; i += by) {
+        vec2 tilt = lean * (0.7 + 0.2 * float(i)) + along * (float(i) - 1.5) * 0.016 +
+                    vec2(-along.y, along.x) * (i == 0 || i == 3 ? 0.02 : -0.02);
+        vec3 off = reflect(from, normalize(vec3(tilt.x, 1.0, tilt.y)));
+        off.y = max(off.y, 0.02);
+        off = normalize(off);
+        sum += met(start, vec3(dot(off, right), dot(off, down), dot(off, ahead)), w);
+    }
+    if (sum.a <= 0.0)
+        return color;
+    vec3 other = sum.rgb / sum.a;
+    float slant = 1.0 - clamp(-from.y, 0.0, 1.0);
+    float much = (0.08 + 0.62 * slant * slant * slant) * sum.a * (turns ? 0.5 : 0.25);
+    // The water's own waves go over what it mirrors, light and dark.
+    float reach = 7.0 * params.extras.x;
+    float mean = 0.25 * (luma(at(p + vec2(reach, 0.0))) + luma(at(p - vec2(reach, 0.0))) +
+                         luma(at(p + vec2(0.0, reach * 0.6))) + luma(at(p - vec2(0.0, reach * 0.6))));
+    other *= clamp((luma(color) + 0.03) / (mean + 0.03), 0.55, 1.5);
+    return min(mix(color, other, much), vec3(1.0));
+}
+
 void main() {
     vec2 p = gl_FragCoord.xy;
     vec3 color = vec3(1.0);
@@ -91,6 +237,16 @@ void main() {
         float step = max(1.0, floor(scale * 0.8));
         if (sharpen > 0.5)
             color = sharpened(p, color, sharpen > 1.5 ? 1.6 : 0.9, step);
+        if (params.extras.z + params.extras.w > 0.5) {
+            vec4 lit = lightAt(p);
+            float bright = luma(color);
+            // What lies in shade already has no sun left to lose.
+            color *= 1.0 - 0.45 * (1.0 - lit.a) * smoothstep(0.10, 0.40, bright);
+            // Thrown back by the surface's own colour; the brightest have no room for it.
+            color += 0.8 * lit.rgb * (color + 0.04) * (1.0 - 0.8 * bright);
+        }
+        if (params.extras.y > 0.5)
+            color = reflected(p, color);
     }
     // Occlusion fades out on bright pixels: a spell's glow and the light it throws are
     // drawn over the scene, and shaded by the walls and floor behind them they showed
@@ -98,7 +254,8 @@ void main() {
     if (params.sizes.z > 0.5) {
         float shade = open(p);
         float light = max(color.r, max(color.g, color.b));
-        color *= mix(shade, 1.0, smoothstep(0.7, 0.95, light));
+        // (The occlusion alone starts from white: shown whole.)
+        color *= params.sizes.w > 0.5 ? shade : mix(shade, 1.0, smoothstep(0.7, 0.95, light));
     }
     outColor = vec4(color, 1.0);
 }

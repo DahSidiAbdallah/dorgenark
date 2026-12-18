@@ -79,6 +79,9 @@ struct SdlGpuDisplayOptions {
     int effects = 1;
     // Over the 3D scene only (scene_finish.frag): sharpening, 0 off, 1 low, 2 high.
     int sharpening = 1;
+    // Worked out from the scene's depth: what water mirrors, shadows up close, and the light
+    // surfaces throw on each other (scene_light.frag).
+    bool reflections = true, closeShadows = true, softLight = true;
     bool operator==(const SdlGpuDisplayOptions &) const = default;
 };
 
@@ -92,6 +95,17 @@ struct SdlGpuSceneView {
     float a = 0.0f, b = 0.0f;
     float focalX = 0.0f, focalY = 0.0f;
     float centreX = 0.0f, centreY = 0.0f;
+    // The view's right, down and ahead in the world, and where it looks from.
+    float axes[9] = {};
+    float eye[3] = {};
+    float sun[3] = {}; // the way to it in the world; 0, 0, 0: none here
+    // Level water, as rectangles of the world seen from above, the nearest first.
+    struct Water {
+        float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f, y = 0.0f;
+    };
+    static constexpr int kMostWaters = 8;
+    Water waters[kMostWaters];
+    int waterCount = 0;
 };
 void setSceneView(const SdlGpuSceneView &view);
 inline constexpr uint8_t kSceneEndMark[3] = {0x5Bu, 0x33u, 0xC7u};

@@ -64,7 +64,8 @@ target_link_libraries(dq8_gfx_native PUBLIC SDL3::SDL3-static)
 foreach(shader IN ITEMS
         "native_view.vert;vert;kNativeViewVertSpirv"
         "native_view.frag;frag;kNativeViewFragSpirv"
-        "native_mesh.vert;vert;kNativeMeshVertSpirv")
+        "native_mesh.vert;vert;kNativeMeshVertSpirv"
+        "native_map.vert;vert;kNativeMapVertSpirv")
     list(GET shader 0 file)
     list(GET shader 1 stage)
     list(GET shader 2 symbol)
@@ -72,6 +73,16 @@ foreach(shader IN ITEMS
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/${file}"
         STAGE ${stage} SYMBOL ${symbol})
 endforeach()
+# The map's draw shaders (gs_draw.frag with its map code, DQ8_MAP_RELIEF),
+# which both renderers have: every pipeline compiles its shader whole, and the
+# map code made each of the game's pipelines take over a second to build,
+# freezing loads (Rogue Galaxy: added).
+dq8_add_shader(dq8_gfx_native
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backends/sdlgpu/shaders/gs_draw.frag"
+    STAGE frag SYMBOL kGsDrawMapFragSpirv MAP_RELIEF)
+dq8_add_shader(dq8_gfx_native
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backends/sdlgpu/shaders/gs_draw.frag"
+    STAGE frag SYMBOL kGsDrawMapDualFragSpirv DUAL_SOURCE MAP_RELIEF)
 # The mesh's pixel shader, by what a draw needs: "Dual" gives the blend its
 # source-alpha factor as a second output, so the target keeps the exact
 # alpha; "Solid" has no discard, for a draw that loses no pixel; "Reads0" and
@@ -120,6 +131,7 @@ foreach(shader IN ITEMS
         "present_sides.frag;frag;kPresentSidesFragSpirv"
         "present_fsr.frag;frag;kPresentFsrFragSpirv"
         "scene_ao.frag;frag;kSceneAoFragSpirv"
+        "scene_light.frag;frag;kSceneLightFragSpirv"
         "scene_finish.frag;frag;kSceneFinishFragSpirv")
     list(GET shader 0 file)
     list(GET shader 1 stage)
@@ -139,15 +151,6 @@ dq8_add_shader(dq8_gfx_sdlgpu
 dq8_add_shader(dq8_gfx_sdlgpu
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backends/sdlgpu/shaders/gs_draw.frag"
     STAGE frag SYMBOL kGsDrawDualFragSpirv DUAL_SOURCE)
-# The map's draw shaders (gs_draw.frag with its map code, DQ8_MAP_RELIEF): every
-# pipeline compiles its shader whole, and the map code made each of the game's
-# pipelines take over a second to build, freezing loads (Rogue Galaxy: added).
-dq8_add_shader(dq8_gfx_sdlgpu
-    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backends/sdlgpu/shaders/gs_draw.frag"
-    STAGE frag SYMBOL kGsDrawMapFragSpirv MAP_RELIEF)
-dq8_add_shader(dq8_gfx_sdlgpu
-    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backends/sdlgpu/shaders/gs_draw.frag"
-    STAGE frag SYMBOL kGsDrawMapDualFragSpirv DUAL_SOURCE MAP_RELIEF)
 
 # The in-game menu (src/ui), drawn with Dear ImGui over the backend's window.
 # Dear ImGui is the submodule at thirdparty/imgui, the commit DQ8 pins.

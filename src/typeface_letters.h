@@ -56,6 +56,14 @@ void installRenderer(dq8::gfx::SdlGpuBackend &backend);
 
 void setEnabled(bool on);
 bool enabled();
+// The menus' letters as a TrueType font (Rogue Letters Menu), for pages drawn by the overlay.
+std::vector<uint8_t> menuFontFile();
+// Words of the port's own in the game's pictures, drawn as the main menu's: 0 Insectron, 1 Toady
+// (menu_rows.cpp). ownWord() is the word at the console's size, RGBA with the GS's alpha;
+// noteOwnWord() tells what was put in the picture (`box`, as the palette shows it), so that it
+// is redrawn sharp like the game's words.
+std::vector<uint8_t> ownWord(int which, uint32_t width, uint32_t height, const uint8_t *core, const uint8_t *edge);
+void noteOwnWord(int which, uint64_t palette, uint16_t x, uint16_t y, uint16_t width, uint16_t height, const uint8_t *box);
 // RG_TYPEFACE_LETTERS holds the letters on or off, whatever the menu says.
 bool forced();
 

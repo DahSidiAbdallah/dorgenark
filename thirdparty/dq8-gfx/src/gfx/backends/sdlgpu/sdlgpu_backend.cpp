@@ -1547,6 +1547,8 @@ struct SdlGpuBackend::Impl {
     std::atomic<int> ambientOcclusion{1}, textureFiltering{2}, effectsLevel{1};
     std::atomic<bool> smoothEdges{true};
     std::atomic<int> sharpening{1};
+    std::atomic<bool> reflections{true}, closeShadows{true}, softLight{true};
+    ScratchTexture lightScratch[2];
     SdlGpuBackend::MapReliefQuery mapReliefQuery = nullptr;
     int effectsShown = 1;
     std::vector<uint32_t> effectBases;
@@ -1568,13 +1570,18 @@ struct SdlGpuBackend::Impl {
         return v.a == 0u && v.r == kSceneEndMark[0] && v.g == kSceneEndMark[1] && v.b == kSceneEndMark[2];
     }
 
+    bool newLight() const {
+        return reflections.load(std::memory_order_relaxed) || closeShadows.load(std::memory_order_relaxed) ||
+               softLight.load(std::memory_order_relaxed);
+    }
+
     // Ambient occlusion and smoothed edges over the scene just drawn.
     void finishScene(const GSDrawState &state) {
         const int occlusion = device.depthReadable() ? ambientOcclusion.load(std::memory_order_relaxed) : 0;
         const bool smooth = smoothEdges.load(std::memory_order_relaxed) && device.depthReadable();
         // Sharpening redraws the scene from its copy, as smoothing does.
         const int sharpen = device.depthReadable() ? sharpening.load(std::memory_order_relaxed) : 0;
-        const bool redraw = smooth || sharpen > 0;
+        const bool redraw = smooth || sharpen > 0 || (device.depthReadable() && newLight());
         if (sceneFailed || (occlusion <= 0 && !redraw))
             return;
         const SdlGpuSceneView view = sceneView();
@@ -1606,18 +1613,37 @@ struct SdlGpuBackend::Impl {
             setError(std::move(error));
             return;
         }
+        SDL_GPUTexture *copy = dummyTexture;
+        if (redraw && !(copy = recordSnapshot(commands, *color, &area)))
+            return;
+        if (finishPasses(commands, color->texture, copy, depth->texture, color->width * scale, color->height * scale,
+                         scale, area, view, static_cast<float>(depthMaximumForPsm(context.zbuf.psm)), shade, smooth,
+                         sharpen))
+            targets->markDrawn(*color, area);
+    }
+
+    // The passes of finishScene, for either renderer: `color` (width by
+    // height host pixels) finished in place from `copy` and `depth`, whose
+    // highest value stands for a window depth of `highest`.
+    bool finishPasses(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *color, SDL_GPUTexture *copy,
+                      SDL_GPUTexture *depth, uint32_t colorWidth, uint32_t colorHeight, uint32_t scale,
+                      const GsRegion &area, const SdlGpuSceneView &view, float highest, bool shade, bool smooth,
+                      int sharpen) {
+        const int occlusion = ambientOcclusion.load(std::memory_order_relaxed);
+        const bool redraw = smooth || sharpen > 0 || newLight();
+        std::string error;
         const auto failed = [&] {
             std::fprintf(stderr, "[gfx] ambient occlusion and smooth edges are off: %s\n", error.c_str());
             sceneFailed = true;
+            return false;
         };
         const auto boxAt = [&](uint32_t by) {
             return SDL_Rect{int(area.x0 * by), int(area.y0 * by), int(area.width() * by), int(area.height() * by)};
         };
-        const float highest = static_cast<float>(depthMaximumForPsm(context.zbuf.psm));
         SDL_GPUTexture *open = dummyTexture;
         const uint32_t openScale = std::min(scale, occlusion > 1 ? 3u : 2u);
         if (shade) {
-            const uint32_t width = color->width * openScale, height = color->height * openScale;
+            const uint32_t width = colorWidth / scale * openScale, height = colorHeight / scale * openScale;
             for (ScratchTexture &scratch : sceneScratch)
                 if (!ensureScratch(scratch, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
                     return failed();
@@ -1626,7 +1652,7 @@ struct SdlGpuBackend::Impl {
                                   float(area.x0), float(area.y0), float(area.x1), float(area.y1)};
             const SDL_Rect box = boxAt(openScale);
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Occlusion, sceneScratch[0].texture, width,
-                                      height, box, &depth->texture, 1u, uniforms, error))
+                                      height, box, &depth, 1u, uniforms, error))
                 return failed();
             uniforms[7] = 1.0f;
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Occlusion, sceneScratch[1].texture, width,
@@ -1634,26 +1660,103 @@ struct SdlGpuBackend::Impl {
                 return failed();
             open = sceneScratch[1].texture;
         }
+        const bool viewed = view.b != 0.0f && view.focalX > 0.0f && view.focalY > 0.0f;
+        const bool sunny = view.sun[0] != 0.0f || view.sun[1] != 0.0f || view.sun[2] != 0.0f;
+        const bool shadows = viewed && sunny && closeShadows.load(std::memory_order_relaxed);
+        const bool bounce = viewed && softLight.load(std::memory_order_relaxed);
+        SDL_GPUTexture *lit = dummyTexture;
+        const uint32_t lightScale = std::min(scale, 2u);
+        if (shadows || bounce) {
+            const uint32_t width = colorWidth / scale * lightScale, height = colorHeight / scale * lightScale;
+            for (ScratchTexture &scratch : lightScratch)
+                if (!ensureScratch(scratch, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
+                    return failed();
+            float uniforms[20] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 0.0f,
+                                  1.0f / float(lightScale), float(scale), shadows ? 1.0f : 0.0f, bounce ? 1.0f : 0.0f,
+                                  float(area.x0), float(area.y0), float(area.x1), float(area.y1)};
+            for (int axis = 0; axis < 3; ++axis)
+                for (int i = 0; i < 3; ++i)
+                    uniforms[16 + axis] += view.axes[axis * 3 + i] * view.sun[i];
+            uniforms[19] = sunny ? 1.0f : 0.0f;
+            const SDL_Rect box = boxAt(lightScale);
+            SDL_GPUTexture *first[2] = {copy, depth}, *second[2] = {lightScratch[0].texture, depth};
+            if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[0].texture, width, height,
+                                      box, first, 2u, uniforms, error))
+                return failed();
+            uniforms[7] = 1.0f;
+            if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[1].texture, width, height,
+                                      box, second, 2u, uniforms, error))
+                return failed();
+            lit = lightScratch[1].texture;
+        }
         // DQ8_GFX_SHOW_SHADE=1, with smooth edges on: the occlusion by itself.
         static const bool shadeAlone = std::getenv("DQ8_GFX_SHOW_SHADE") != nullptr;
-        SDL_GPUTexture *copy = dummyTexture;
-        if (redraw) {
-            copy = recordSnapshot(commands, *color, &area);
-            if (!copy)
-                return;
-        }
         // centre.w: the sharpening and the scale times 100.
         const float extras = float(sharpen) + 100.0f * float(scale);
-        const float uniforms[16] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
+        float uniforms[80] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
                                     float(openScale) / float(scale), smooth ? 2.0f : redraw ? 1.0f : 0.0f, shade ? 1.0f : 0.0f, shadeAlone ? 1.0f : 0.0f,
                                     float(area.x0 * scale), float(area.y0 * scale), float(area.x1 * scale),
                                     float(area.y1 * scale)};
-        SDL_GPUTexture *const sources[3] = {copy, open, depth->texture};
+        uniforms[16] = float(scale);
+        uniforms[17] = viewed && reflections.load(std::memory_order_relaxed) ? float(view.waterCount) : 0.0f;
+        uniforms[18] = shadows ? 1.0f : 0.0f;
+        uniforms[19] = bounce ? 1.0f : 0.0f;
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int i = 0; i < 3; ++i)
+                uniforms[20 + axis * 4 + i] = view.axes[axis * 3 + i];
+            uniforms[23 + axis * 4] = view.eye[axis];
+        }
+        uniforms[32] = float(SDL_GetTicks() % 1000000u) * 0.001f;
+        uniforms[33] = float(lightScale) / float(scale);
+        for (int i = 0; i < view.waterCount; ++i) {
+            const SdlGpuSceneView::Water &water = view.waters[i];
+            const float rect[4] = {water.x0, water.z0, water.x1, water.z1};
+            std::copy_n(rect, 4, uniforms + 36 + i * 4);
+            uniforms[68 + i] = water.y;
+        }
+        SDL_GPUTexture *const sources[4] = {copy, open, depth, lit};
         if (!device.drawScenePass(commands, redraw ? SdlGpuDevice::ScenePass::Smooth : SdlGpuDevice::ScenePass::Multiply,
-                                  color->texture, color->width * scale, color->height * scale, boxAt(scale), sources, 3u,
+                                  color, colorWidth, colorHeight, boxAt(scale), sources, 4u,
                                   uniforms, error))
             return failed();
-        targets->markDrawn(*color, area);
+        return true;
+    }
+
+    // The same over the native renderer's scene.
+    void finishNativeScene(const native::SceneEnd &end) {
+        const int occlusion = ambientOcclusion.load(std::memory_order_relaxed);
+        const bool smooth = smoothEdges.load(std::memory_order_relaxed);
+        const int sharpen = sharpening.load(std::memory_order_relaxed);
+        SdlGpuSceneView view = sceneView();
+        const bool shade = occlusion > 0 && view.b != 0.0f && view.focalX > 0.0f && view.focalY > 0.0f;
+        if (sceneFailed || !dummyTexture || (!shade && !smooth && sharpen <= 0 && !newLight()))
+            return;
+        // Its depth begins at depthBase, where the GS's begins at 0.
+        view.a -= end.depthBase;
+        const GsRegion area{0u, 0u, static_cast<uint32_t>(end.area.x1), static_cast<uint32_t>(end.area.y1)};
+        finishPasses(end.commands, end.color, end.copy, end.depth, end.width, end.height, end.scale, area, view,
+                     end.depthRange, shade, smooth, sharpen);
+    }
+
+    // What the native renderer draws by the player's options this frame.
+    void lookNative() {
+        native::Look look;
+        static const bool maps = [] {
+            const char *value = std::getenv("DQ8_GFX_MAP_RELIEF");
+            return !(value && *value == '0');
+        }();
+        look.maps = maps;
+        float x = 0.0f, y = 0.0f;
+        if (!mapBadgeQuery || !mapBadgeQuery(look.badgeFloor, x, y, look.badgeRadius))
+            look.badgeFloor = 0.0f;
+        static const bool gameFilter = std::getenv("DQ8_GFX_GAME_FILTER") != nullptr;
+        look.smoothTextures = !gameFilter;
+        const int level = textureFiltering.load(std::memory_order_relaxed);
+        look.anisotropicTaps = level <= 0 ? 0u : 1u << std::min(level, 4);
+        if (ambientOcclusion.load(std::memory_order_relaxed) > 0 || smoothEdges.load(std::memory_order_relaxed) ||
+            sharpening.load(std::memory_order_relaxed) > 0 || newLight())
+            look.finishScene = [this](const native::SceneEnd &end) { finishNativeScene(end); };
+        nativeRenderer.setLook(std::move(look));
     }
 
     // The effects' buffers at the player's size, taken at a frame's end.
@@ -3719,7 +3822,10 @@ struct SdlGpuBackend::Impl {
                     const char *value = std::getenv("DQ8_GFX_MAP_RELIEF");
                     return !(value && *value == '0');
                 }();
-                if (mapRelief && state.prim.fst && batch.vertexCount >= 2u) {
+                // Never art with a palette: a map's picture has none, and the field
+                // prompts' letters are of that very colour (0x6B6A68), so their larger
+                // version was drawn as a map and only its black shadow showed.
+                if (mapRelief && state.prim.fst && batch.vertexCount >= 2u && !gsIsIndexedPsm(state.context.tex0.psm)) {
                     bool marked = true, panel = true;
                     for (uint32_t i = 0u; i < batch.vertexCount && marked; ++i) {
                         const auto &v = batch.vertices[i];
@@ -5736,18 +5842,7 @@ struct SdlGpuBackend::Impl {
         uniforms.format[1] = circuit2.psm;
         uniforms.format[2] = pmode.fixedAlpha;
         uniforms.format[3] = static_cast<uint32_t>(request.bgcolor);
-        // boost.w: the gamma that makes Brightness, 0 for none of it at all.
-        const int brightness = std::clamp(displayOptions.brightness, 50, 150);
-        if (displayOptions.colorBoost || brightness != 100) {
-            uniforms.boost[0] = uniforms.boost[1] = uniforms.boost[2] = 1.0f;
-            uniforms.boost[3] = std::pow(2.0f, (100.0f - float(brightness)) / 100.0f);
-        }
-        if (displayOptions.colorBoost) {
-            // PCSX2's Shade Boost at 53, 54 and 55 (50 the picture as it is).
-            uniforms.boost[0] = 53.0f / 50.0f;
-            uniforms.boost[1] = 54.0f / 50.0f;
-            uniforms.boost[2] = 55.0f / 50.0f;
-        }
+        displayBoost(uniforms);
         std::string error;
         if (!device.submitPending(error) ||
             !device.composeDisplay(surface1->texture, surface2->texture, presentSource,
@@ -5803,15 +5898,48 @@ struct SdlGpuBackend::Impl {
 
     // The native renderer's scene into the present source, recorded before
     // the copy (copyToPresentSource submits what is pending first).
+    // The player's brightness and colour boost; false when neither is on.
+    bool displayBoost(GsDisplayUniforms &uniforms) const {
+        // boost.w: the gamma that makes Brightness, 0 for none of it at all.
+        const int brightness = std::clamp(displayOptions.brightness, 50, 150);
+        if (!displayOptions.colorBoost && brightness == 100)
+            return false;
+        uniforms.boost[0] = uniforms.boost[1] = uniforms.boost[2] = 1.0f;
+        uniforms.boost[3] = std::pow(2.0f, (100.0f - float(brightness)) / 100.0f);
+        if (displayOptions.colorBoost) {
+            // PCSX2's Shade Boost at 53, 54 and 55 (50 the picture as it is).
+            uniforms.boost[0] = 53.0f / 50.0f;
+            uniforms.boost[1] = 54.0f / 50.0f;
+            uniforms.boost[2] = 55.0f / 50.0f;
+        }
+        return true;
+    }
+
     bool presentNative(PresentStage &stage) {
         std::string error;
         SDL_GPUCommandBuffer *commands = device.pendingCommands(error, "native pipeline");
         if (!commands)
             return setError(std::move(error));
         native::Renderer::Frame out;
+        lookNative();
         if (!nativeRenderer.render(device.handle(), commands, std::max<uint32_t>(scale, 1u), out, error))
             return setError(std::move(error));
-        if (!copyToPresentSource(out.texture, out.width, out.height))
+        // Brightness and the colour boost are made by the display's own pass.
+        GsDisplayUniforms uniforms{};
+        if (displayBoost(uniforms)) {
+            uniforms.control[0] = std::max<uint32_t>(scale, 1u);
+            uniforms.control[2] = uniforms.control[3] = 1u; // the one picture, whole
+            uniforms.circuit1[2] = out.width;
+            uniforms.circuit1[3] = out.height;
+            uniforms.format[0] = GS_PSM_CT24;
+            uniforms.format[2] = 255u;
+            if (!ensurePresentSource(out.width, out.height))
+                return false;
+            if (!device.submitPending(error) ||
+                !device.composeDisplay(out.texture, out.texture, presentSource, out.width, out.height, uniforms,
+                                       preparingSlot->prepared, error))
+                return setError(std::move(error));
+        } else if (!copyToPresentSource(out.texture, out.width, out.height))
             return false;
         PresentationFrame &frame = stage.frame;
         frame.width = out.width;
@@ -6205,6 +6333,8 @@ SdlGpuBackend::~SdlGpuBackend() {
         for (auto &level : m_impl->blurLevels)
             m_impl->releaseScratch(level);
         for (Impl::ScratchTexture &scratch : m_impl->sceneScratch)
+            m_impl->releaseScratch(scratch);
+        for (Impl::ScratchTexture &scratch : m_impl->lightScratch)
             m_impl->releaseScratch(scratch);
         m_impl->releaseSideImage();
         m_impl->nativeRenderer.release(m_impl->device.handle());
@@ -6807,6 +6937,9 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->ambientOcclusion.store(options.ambientOcclusion, std::memory_order_relaxed);
     m_impl->smoothEdges.store(options.smoothEdges, std::memory_order_relaxed);
     m_impl->sharpening.store(options.sharpening, std::memory_order_relaxed);
+    m_impl->reflections.store(options.reflections, std::memory_order_relaxed);
+    m_impl->closeShadows.store(options.closeShadows, std::memory_order_relaxed);
+    m_impl->softLight.store(options.softLight, std::memory_order_relaxed);
     m_impl->textureFiltering.store(options.textureFiltering, std::memory_order_relaxed);
     m_impl->effectsLevel.store(options.effects, std::memory_order_relaxed);
 }

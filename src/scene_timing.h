@@ -122,6 +122,12 @@ LogicFrame logicFrame(const uint8_t *rdram, const R5900Context *ctx);
 // that moves a little every frame but must keep pace with the frame-counted
 // ones (a fade a script waits out by its own count).
 float logicAdvance(const uint8_t *rdram, const R5900Context *ctx);
+// How much of the next logic frame has passed on this frame, 0 to 1: for what
+// is shown on its way between two of them. After logicFrame, the same frame.
+float logicFraction();
+// For what is shown so: a late frame leaves the steps part way between two frames, and the
+// shown places would go by long and short moves in turn; this puts them back on the frame.
+void settleLogicPhase();
 
 // Puts `replacement` in the function table at `address` and the entry it
 // replaced in `original`; false, with a message, when there is no entry.

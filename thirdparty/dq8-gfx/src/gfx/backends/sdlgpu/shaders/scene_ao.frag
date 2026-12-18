@@ -38,6 +38,31 @@ vec4 packed(float open, float w) {
 }
 float unpacked(vec4 c) { return (round(c.g * 255.0) + c.b) / 255.0 * DEPTH_RANGE; }
 
+// How much of what stands at `far` (gs, distance wf) closes in the point at `gs` (distance w)
+// rather than merely being in front of it. A corner's walls meet, so the depth goes from one
+// to the other bit by bit; a person before a wall has a gap behind, where it jumps at once, and
+// shading the wall for that drew a dark smudge round them (Dah 2026-12-18). The steepest
+// stretch of the way is halved down to an eighth: all of the difference still in it, a jump.
+float joined(vec2 gs, float w, vec2 far, float wf) {
+    float whole = abs(wf - w);
+    if (whole < 1.0 + w * 0.004)
+        return 1.0;
+    vec2 a = gs, b = far;
+    float wa = w, wb = wf;
+    for (int i = 0; i < 3; ++i) {
+        vec2 m = 0.5 * (a + b);
+        float wm = distanceAt(m);
+        if (abs(wm - wa) > abs(wb - wm)) {
+            b = m;
+            wb = wm;
+        } else {
+            a = m;
+            wa = wm;
+        }
+    }
+    return 1.0 - smoothstep(0.45, 0.8, abs(wb - wa) / whole);
+}
+
 void main() {
     if (params.centre.w > 0.5) {
         ivec2 at = ivec2(gl_FragCoord.xy), last = textureSize(source, 0) - 1;
@@ -78,9 +103,12 @@ void main() {
     for (int i = 0; i < count; ++i) {
         float along = (float(i) + 0.5 + turn * 0.5) / (float(count) + 0.5);
         float angle = 6.2831853 * (turn + float(i) * 0.38196601);
-        vec3 v = place(gs + vec2(cos(angle), sin(angle)) * reach * along) - p;
+        vec2 far = gs + vec2(cos(angle), sin(angle)) * reach * along;
+        vec3 v = place(far) - p;
         float apart = dot(v, v), near = max(RADIUS * RADIUS - apart, 0.0) / (RADIUS * RADIUS);
-        closed += near * near * near * max((dot(v, normal) - bias) * RADIUS / (apart + 4.0), 0.0);
+        float here = near * near * near * max((dot(v, normal) - bias) * RADIUS / (apart + 4.0), 0.0);
+        if (here > 0.0)
+            closed += here * joined(gs, w, far, p.z + v.z);
     }
     float open = clamp(1.0 - params.sizes.w * closed / float(count), 0.5, 1.0);
     outColor = packed(mix(open, 1.0, smoothstep(FADE_FROM, FADE_TO, w)), w);

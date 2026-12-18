@@ -24,6 +24,7 @@
 #include "gs_tripwire.h"
 #include "battle_rates.h"
 #include "factory_autobuild.h"
+#include "factory_sixty.h"
 #include "insect_care.h"
 #include "menu_pages.h"
 #include "menu_rows.h"
@@ -226,9 +227,9 @@ rg::buttons::Glyph glyphFor(const dq8::gfx::PadBinding &binding, [[maybe_unused]
     if (binding.kind == dq8::gfx::PadBinding::Kind::Axis)
     {
         if (binding.code == SDL_GAMEPAD_AXIS_LEFT_TRIGGER)
-            return deck ? Glyph::L2 : Glyph::LT;
+            return Glyph::LT;
         if (binding.code == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)
-            return deck ? Glyph::R2 : Glyph::RT;
+            return Glyph::RT;
         return Glyph::PlayStation;
     }
     if (binding.kind != dq8::gfx::PadBinding::Kind::Button)
@@ -237,9 +238,9 @@ rg::buttons::Glyph glyphFor(const dq8::gfx::PadBinding &binding, [[maybe_unused]
     switch (button)
     {
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
-        return deck ? Glyph::L1 : Glyph::LB;
+        return Glyph::LB;
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
-        return deck ? Glyph::R1 : Glyph::RB;
+        return Glyph::RB;
     case SDL_GAMEPAD_BUTTON_SOUTH:
         return Glyph::A;
     case SDL_GAMEPAD_BUTTON_EAST:
@@ -251,115 +252,6 @@ rg::buttons::Glyph glyphFor(const dq8::gfx::PadBinding &binding, [[maybe_unused]
     default:
         return Glyph::PlayStation;
     }
-}
-
-// What the game's text shows for a key or mouse button: a letter or digit,
-// a short name (TAB, ESC...), or a picture (the mouse's buttons, the space
-// bar, the arrows).
-rg::buttons::KeyLabel keyLabelFor(const dq8::gfx::PadBinding &binding)
-{
-    using dq8::gfx::PadBinding;
-    using rg::buttons::KeyIcon;
-    rg::buttons::KeyLabel label;
-    const auto text = [&](const char *value) { std::snprintf(label.text, sizeof(label.text), "%s", value); };
-    if (binding.kind == PadBinding::Kind::Mouse)
-    {
-        switch (binding.code)
-        {
-        case SDL_BUTTON_LEFT:
-            label.icon = KeyIcon::MouseLeft;
-            break;
-        case SDL_BUTTON_RIGHT:
-            label.icon = KeyIcon::MouseRight;
-            break;
-        case SDL_BUTTON_MIDDLE:
-            label.icon = KeyIcon::MouseMiddle;
-            break;
-        default:
-            text(binding.code == SDL_BUTTON_X1 ? "M4" : "M5");
-            break;
-        }
-        return label;
-    }
-    if (binding.kind == PadBinding::Kind::Wheel)
-    {
-        text("WHL");
-        return label;
-    }
-    if (binding.kind != PadBinding::Kind::Key)
-    {
-        text("?");
-        return label;
-    }
-    const auto scancode = static_cast<SDL_Scancode>(binding.code);
-    switch (scancode)
-    {
-    case SDL_SCANCODE_SPACE:
-        label.icon = KeyIcon::Space;
-        return label;
-    case SDL_SCANCODE_UP:
-        label.icon = KeyIcon::Up;
-        return label;
-    case SDL_SCANCODE_DOWN:
-        label.icon = KeyIcon::Down;
-        return label;
-    case SDL_SCANCODE_LEFT:
-        label.icon = KeyIcon::Left;
-        return label;
-    case SDL_SCANCODE_RIGHT:
-        label.icon = KeyIcon::Right;
-        return label;
-    case SDL_SCANCODE_TAB:
-        text("TAB");
-        return label;
-    case SDL_SCANCODE_ESCAPE:
-        text("ESC");
-        return label;
-    case SDL_SCANCODE_RETURN:
-    case SDL_SCANCODE_KP_ENTER:
-        text("ENT");
-        return label;
-    case SDL_SCANCODE_BACKSPACE:
-        text("BSP");
-        return label;
-    case SDL_SCANCODE_LSHIFT:
-    case SDL_SCANCODE_RSHIFT:
-        text("SHF");
-        return label;
-    case SDL_SCANCODE_LCTRL:
-    case SDL_SCANCODE_RCTRL:
-        text("CTL");
-        return label;
-    case SDL_SCANCODE_LALT:
-    case SDL_SCANCODE_RALT:
-        text("ALT");
-        return label;
-    case SDL_SCANCODE_CAPSLOCK:
-        text("CAP");
-        return label;
-    default:
-        break;
-    }
-    // Otherwise the first letters and digits of what the player's keyboard
-    // prints on the key (an AZERTY's A where a QWERTY has Q), or of its US
-    // name when that has none (the AZERTY's &, whose key also says 1):
-    // "Keypad 7" is 7, F10 is F10, up to three.
-    const auto take = [&](std::string name) {
-        if (name.rfind("Keypad ", 0) == 0)
-            name = name.substr(7);
-        size_t length = 0;
-        for (const char c : name)
-        {
-            if (length < 3 && std::isalnum(static_cast<unsigned char>(c)))
-                label.text[length++] = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        }
-        label.text[length] = '\0';
-        return length > 0;
-    };
-    if (!take(SDL_GetKeyName(SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, false))) &&
-        !take(SDL_GetScancodeName(scancode)))
-        text("?");
-    return label;
 }
 
 bool xboxLike(SDL_GamepadType type)
@@ -505,7 +397,7 @@ void updateButtonGlyphs(dq8::gfx::SdlGpuBackend &backend)
                 {
                     if (binding.bound())
                     {
-                        glyphs[i] = glyphFor(binding, type, deck);
+                        glyphs[i] = glyphFor(binding, type);
                         break;
                     }
                 }
@@ -628,6 +520,8 @@ void applyGameOption(const std::string &key, bool on)
         rg::keepitems::setEnabled(on);
     else if (key == "factory_autobuild")
         rg::factoryautobuild::setEnabled(on);
+    else if (key == "factory_sixty")
+        rg::factory60::setEnabled(on);
     else if (key == "menu_pages")
         rg::menurows::setEnabled(on);
     else if (key == "insect_care")
@@ -1031,11 +925,6 @@ bool pump(void *userData)
         {
         }
     }
-    // In the game's menus the right click and Esc (on Triangle) go back and
-    // the wheel moves up and down; in play Esc opens the menu. Before the
-    // events are read.
-    backend->padInput().setInMenus(g_runtime != nullptr &&
-                                     rg::mousecamera::inGameMenu(g_runtime->memory().getRDRAM()));
     if (!backend->pumpEvents())
     {
         return false;
@@ -1123,10 +1012,6 @@ bool pump(void *userData)
     if (g_f6Presses.exchange(0u, std::memory_order_relaxed) % 2u != 0u)
     {
         rg::freecamera::setEnabled(!rg::freecamera::enabled());
-    }
-    if (g_f8Presses.exchange(0u, std::memory_order_relaxed) % 2u != 0u && !boundToPad(padConfig, SDL_SCANCODE_F8))
-    {
-        toggleTypefaceLetters();
     }
     // Changes made on the game's Settings screen (its pages are there with
     // the menu alone), kept as the menu's own.
@@ -1295,14 +1180,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     host.version = RG_APP_VERSION " Beta";
     host.revision = RG_REVISION;
     host.steamDeck = onSteamDeck();
-    // The game's own keys (countMarkKeys), kept out of Controls: F6 and F8
-    // listed beside the menu's in the Shortcuts window; the diagnostics keys,
-    // which act in every run, not.
-    host.gameShortcuts = {{SDL_SCANCODE_F6, "Free camera"},
-                          {SDL_SCANCODE_F8, "Typeface letters"},
-                          {SDL_SCANCODE_F7, "Frame capture and state report", false},
-                          {SDL_SCANCODE_F9, "A mark in the log", false},
-                          {SDL_SCANCODE_F10, "Stall report", false}};
     // RG_MUTE=1 keeps the game silent whatever the menu's volume says.
     const bool mute = env("RG_MUTE", "0") != "0";
     host.setVolume = [mute](float volume) { ps2_native_iop::setVolume(mute ? 0.0f : volume); };
@@ -1532,6 +1409,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          "routes, power or timing. The materials are used and the rewards given as usual; no plan is unlocked. "
          "Square on the Factory's main menu turns it on and off too.",
          true},
+        {"factory_sixty", "Factory at 60 FPS",
+         "The Factory's camera, cursor, parts and menus move at 60 frames a second, with the 60 FPS option on. "
+         "Its machines work and its timers run at the same speed either way. Off, it has the game's own 30.",
+         true},
         {"director_cut_balance", "Director's Cut balance",
          "Battle numbers of the Japanese Director's Cut: smaller groups, more money, tougher Area Masters. Needs "
          "your Japanese disc and a restart.",
@@ -1628,20 +1509,26 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         {"japanese_voices", "Undub (Japanese voices)",
          "Japanese voices in scenes and movies. Needs your Japanese disc and a restart.",
          false, 0, 0, 0, "", 1, true, true, "language"},
+        // Off by default: the native renderer leaves out what the emulated path draws for
+        // us (sharpening, occlusion, brightness, the redesigned maps, button pictures,
+        // wide menus), Dah, 2026-12-18.
         {"native_renderer", "Native renderer",
          "Draws the game with the PC's renderer instead of imitating the PS2's graphics chip. "
-         "Faster in heavy scenes. Needs a restart.",
-         true, 0, 0, 0, "", 1, true, true},
+         "Faster in heavy scenes, but without this game's graphics settings and redesigned "
+         "maps yet. Needs a restart.",
+         false, 0, 0, 0, "", 1, true, true},
+        {"typeface_letters", "Sharp letters",
+         "Above 1x, the game's letters are drawn sharp from fonts made to look like them, instead of enlarged "
+         "pixels.",
+         false},
     };
     // One switch for each pack found, at the end of the View page.
     for (const rg::texturePack::PackInfo &pack : rg::texturePack::packs())
     {
-        if (pack.wholes == 0u)
-            flatPacks.insert("texture_pack_" + pack.key);
         dq8::ui::GameOption option{"texture_pack_" + pack.key, "Pack: " + pack.name,
                                    "The game's art is drawn from this pack's " + std::to_string(pack.regions) +
                                        (pack.regions == 1u ? " picture" : " pictures") +
-                                       ", where it has them: 2D art above 1\xC3\x97, a PCSX2 pack's 3D at any "
+                                       ", where it has them: 2D art above 1\xC3\x97, 3D art at any "
                                        "scale. Where packs share a picture, the one lower in this list wins.",
                                    pack.enabled};
         rg::settingslist::addSwitch("View", option.key, pack.name, "This texture pack's pictures, where it has them.");
@@ -1725,6 +1612,9 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         host.menuPages.push_back(std::move(page));
     }
     host.menuFont = [] { return rg::menuart::font(); };
+    // Sharp Letters reach our own pages too (Dah, 2026-12-18).
+    host.sharpMenuFont = [] { return rg::typeface::menuFontFile(); };
+    host.sharpLetters = [] { return rg::typeface::enabled(); };
     host.gamePage = [] { return rg::menupages::page(); };
     host.gamePagePointed = [](dq8::ui::GamePagePart part, int index) { rg::menupages::pointed(part, index); };
     host.menuPictures = [](std::vector<dq8::ui::MenuPicture> &out) {
@@ -1755,16 +1645,6 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     host.setGameOption = &applyGameOption;
     host.gameOptionState = [](const std::string &key) { return key == "free_camera" && rg::freecamera::enabled(); };
     host.setGameNumber = &applyGameNumber;
-    host.gameOptionBlocked = [&backend, flatPacks = std::move(flatPacks)](const std::string &key) -> const char * {
-        // The scale as Display shows it: one picked while paused counts.
-        const uint32_t scale = g_menu ? g_menu->shownResolutionScale() : backend.activeResolutionScale();
-        if (flatPacks.count(key) != 0u && scale <= 1u)
-            return "Its 2D art shows above 1\xC3\x97: raise Display > Internal resolution for this.";
-        if (key == "typeface_letters" && scale <= 1u)
-            return "It shows above 1\xC3\x97: raise Display > Internal resolution for this.";
-        return gameOptionBlocked(key, backend.displayOptions().aspect);
-    };
-    host.gameChoiceBlocked = &gameChoiceBlocked;
     host.newerRelease = [] {
         rg::updates::Release newer = rg::updates::newer();
         return std::make_pair(std::move(newer.version), std::move(newer.url));

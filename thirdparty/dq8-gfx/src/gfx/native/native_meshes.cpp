@@ -19,6 +19,9 @@
 #include "native_mesh.frag.dual.solid.reads0.spv.h"
 #include "native_mesh.frag.dual.solid.reads3.spv.h"
 #include "native_mesh.vert.spv.h"
+#include "native_map.vert.spv.h"
+#include "gs_draw.frag.map.spv.h"
+#include "gs_draw.frag.dual.map.spv.h"
 
 #include <algorithm>
 #include <cstring>
@@ -59,7 +62,9 @@ struct MaterialUniforms
     float texa[4];
     uint32_t region[4]; // min u, max u, min v, max v (the GS's CLAMP)
     uint32_t wrap[4];   // u, v: 0 repeat, 1 clamp, 2 region clamp, 3 region repeat
-    float alpha[4];     // x: what the source target's alpha is a fraction of, y: what the one written is, z: FBA
+    // x: what the source target's alpha is a fraction of, y: what the one
+    // written is, z: 1 FBA, 2 Material::markAlpha, w: anisotropic taps
+    float alpha[4];
 };
 
 // a x b x c in double, rounded once: the clip matrix of a model under a
@@ -106,7 +111,9 @@ void clipAndDepth(const float a[16], const float b[16], const float c[16], float
 // depth used at all (1), color write mask (4), a depth target attached to
 // the pass (1), blending (1), its source and destination factors (3 each)
 // and op (2), the source alpha from the shader's second output (1), the
-// shader with no discard (1), what it reads (2: a texture, nothing, a target).
+// shader with no discard (1), what it reads (2: a texture, nothing, a target,
+// or a map's picture: the map shader).
+constexpr uint32_t kReadsMap = 3u;
 uint32_t pipelineKey(const Material &m, bool attached, bool dualSource = false, bool solid = false,
                      uint32_t reads = 0u)
 {
@@ -350,6 +357,37 @@ bool growBuffer(SDL_GPUDevice *device, SDL_GPUBuffer *&buffer, uint32_t &capacit
     return buffer != nullptr;
 }
 
+// A map picture's draw to the screen, marked by the game side with a vertex
+// colour of g == r - 1 and b == r - 3, or r - 4 for the corner's panel
+// (square_minimap.cpp).
+bool markedMap(const MeshDraw &d, bool &panel)
+{
+    if (d.hasModel || d.vertices.size() < 3u || d.indices.size() < 3u)
+        return false;
+    panel = true;
+    for (const Vertex &v : d.vertices)
+    {
+        const float r = v.color[0], g = v.color[1], b = v.color[2];
+        if (r < 32.0f || g + 1.0f != r || (b + 3.0f != r && b + 4.0f != r))
+            return false;
+        panel = panel && b + 4.0f == r;
+    }
+    return true;
+}
+
+// The game side's mark after the last of the 3D scene, before its 2D: an
+// unseen sprite of this colour (scene_blur.cpp).
+bool sceneEnds(const MeshDraw &d)
+{
+    if (d.hasModel || d.material.texture != 0u || d.material.sourceTarget != 0u || d.vertices.empty())
+        return false;
+    for (const Vertex &v : d.vertices)
+        if (v.color[0] != kSceneEnd[0] || v.color[1] != kSceneEnd[1] || v.color[2] != kSceneEnd[2] ||
+            v.color[3] != 0.0f)
+            return false;
+    return true;
+}
+
 // DQ8_GFX_NO_DUAL_SOURCE=1: as on a device without dual-source blending.
 bool noDualSource()
 {
@@ -357,6 +395,76 @@ bool noDualSource()
     return value && *value && *value != '0';
 }
 } // namespace
+
+// gs_draw.frag's FragmentParams.
+struct Renderer::MapUniforms
+{
+    uint32_t control[4];
+    float fog[4];
+    float textureSize[4];
+    float region[4];
+    float misc[4];
+    uint32_t blend[4];
+};
+
+void Renderer::mapUniforms(const MeshDraw &d, bool panel, float sourceW, float sourceH, uint32_t scale,
+                           MapUniforms &out)
+{
+    const Material &m = d.material;
+    out = {};
+    // Its feature bits: textured, texel UVs, the texel's alpha, an alpha
+    // test, the map's look and the corner's panel.
+    out.control[0] = 1u | 2u | (m.textureAlpha ? 4u : 0u) | (1u << 11u) | (panel ? 1u << 12u : 0u);
+    if (m.alphaTest != Compare::Always && m.alphaFail == AlphaFail::Nothing)
+        out.control[0] |= 16u;
+    // The GS's order of the comparisons begins never, always.
+    out.control[1] = m.alphaTest == Compare::Always  ? 1u
+                     : m.alphaTest == Compare::Never ? 0u
+                                                     : static_cast<uint32_t>(m.alphaTest);
+    out.control[2] = static_cast<uint32_t>(m.function);
+    out.control[3] = 1u | (1u << 2u); // clamped
+    out.fog[3] = float(m.alphaRef) / 255.0f;
+    out.textureSize[0] = sourceW;
+    out.textureSize[1] = sourceH;
+    out.textureSize[2] = 1.0f / sourceW;
+    out.textureSize[3] = 1.0f / sourceH;
+    out.misc[0] = 1.0f;
+    out.misc[1] = float(scale);
+    if (!panel)
+        return;
+    // The corner map's floor badge, as the GS backend places it: the window
+    // scrolls over the picture as the leader walks, so its centre is found
+    // from the draw, the window's lower right corner on the frame (the
+    // furthest of its pieces' corners, last frame's) taken into the picture
+    // through this piece's own mapping of frame to texels.
+    if (m_panelFrame != m_meshCounts.frames)
+    {
+        m_panelFrame = m_meshCounts.frames;
+        if (m_panelNow[0] > -1e8f)
+            std::copy_n(m_panelNow, 2, m_panelLast);
+        m_panelNow[0] = m_panelNow[1] = -1e9f;
+    }
+    for (const Vertex &v : d.vertices)
+        for (int i = 0; i < 2; ++i)
+            m_panelNow[i] = std::max(m_panelNow[i], v.position[i]);
+    const float *corner = m_panelLast[0] > -1e8f ? m_panelLast : m_panelNow;
+    const Vertex &a = d.vertices[d.indices[0]], &b = d.vertices[d.indices[1]], &c = d.vertices[d.indices[2]];
+    const double x1 = b.position[0] - a.position[0], y1 = b.position[1] - a.position[1];
+    const double x2 = c.position[0] - a.position[0], y2 = c.position[1] - a.position[1];
+    const double det = x1 * y2 - x2 * y1;
+    if (std::abs(det) < 1e-6)
+        return;
+    for (int i = 0; i < 2; ++i)
+    {
+        const double d1 = b.uv[i] - a.uv[i], d2 = c.uv[i] - a.uv[i];
+        const double across = (d1 * y2 - d2 * y1) / det, down = (x1 * d2 - x2 * d1) / det;
+        out.region[1 + i] = float(a.uv[i] + across * (corner[0] - a.position[0]) +
+                                  down * (corner[1] - a.position[1])) -
+                            m_look.badgeRadius - 7.0f;
+    }
+    out.region[0] = m_look.badgeFloor;
+    out.region[3] = m_look.badgeRadius;
+}
 
 bool Renderer::ensureMeshes(SDL_GPUDevice *device, std::string &error)
 {
@@ -421,6 +529,9 @@ bool Renderer::ensureMeshes(SDL_GPUDevice *device, std::string &error)
                                                  SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
                         ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
                         : SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+    m_depthSampled = SDL_GPUTextureSupportsFormat(device, m_depthFormat, SDL_GPU_TEXTURETYPE_2D,
+                                                  SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+                                                      SDL_GPU_TEXTUREUSAGE_SAMPLER);
     // A white texel for untextured draws: the shader ignores it, but a
     // sampler binding must be made.
     m_white = createTexture(device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1u, 1u, error);
@@ -497,7 +608,8 @@ SDL_GPUTexture *Renderer::targetTexture(SDL_GPUDevice *device, Id id, bool depth
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = depth ? m_depthFormat : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    info.usage = depth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
+    info.usage = depth ? (SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+                          (m_depthSampled ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0u))
                        : (SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
     info.width = width;
     info.height = height;
@@ -567,9 +679,30 @@ SDL_GPUGraphicsPipeline *Renderer::meshPipeline(SDL_GPUDevice *device, uint32_t 
     attributes[2] = {2u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(GpuVertex, color)};
     attributes[3] = {3u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(GpuVertex, fog)};
 
+    const uint32_t reads = (key >> 21) & 3u;
+    if (reads == kReadsMap && !m_mapFragments[dualSource])
+    {
+        SDL_GPUShaderCreateInfo shader{};
+        shader.entrypoint = "main";
+        shader.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        shader.num_uniform_buffers = 1u;
+        if (!m_mapVertex)
+        {
+            shader.code = reinterpret_cast<const uint8_t *>(kNativeMapVertSpirv);
+            shader.code_size = sizeof(kNativeMapVertSpirv);
+            shader.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+            m_mapVertex = SDL_CreateGPUShader(device, &shader);
+        }
+        shader.code = reinterpret_cast<const uint8_t *>(dualSource ? kGsDrawMapDualFragSpirv : kGsDrawMapFragSpirv);
+        shader.code_size = dualSource ? sizeof(kGsDrawMapDualFragSpirv) : sizeof(kGsDrawMapFragSpirv);
+        shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        shader.num_samplers = 1u;
+        m_mapFragments[dualSource] = SDL_CreateGPUShader(device, &shader);
+    }
     SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = m_meshVertex;
-    info.fragment_shader = m_meshFragments[dualSource][(key >> 20) & 1u][(key >> 21) & 3u];
+    info.vertex_shader = reads == kReadsMap ? m_mapVertex : m_meshVertex;
+    info.fragment_shader =
+        reads == kReadsMap ? m_mapFragments[dualSource] : m_meshFragments[dualSource][(key >> 20) & 1u][reads];
     info.vertex_input_state.vertex_buffer_descriptions = &buffer;
     info.vertex_input_state.num_vertex_buffers = 1u;
     info.vertex_input_state.vertex_attributes = attributes;
@@ -586,7 +719,8 @@ SDL_GPUGraphicsPipeline *Renderer::meshPipeline(SDL_GPUDevice *device, uint32_t 
     info.target_info.num_color_targets = 1u;
     info.target_info.has_depth_stencil_target = attached;
     info.target_info.depth_stencil_format = attached ? m_depthFormat : SDL_GPU_TEXTUREFORMAT_INVALID;
-    SDL_GPUGraphicsPipeline *pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+    SDL_GPUGraphicsPipeline *pipeline =
+        info.vertex_shader && info.fragment_shader ? SDL_CreateGPUGraphicsPipeline(device, &info) : nullptr;
     if (!pipeline)
         std::fprintf(stderr, "[native-pipeline] mesh pipeline %x refused: %s\n", key, SDL_GetError());
     m_meshPipelines.emplace(key, pipeline); // a refusal is kept too: not retried every draw
@@ -709,13 +843,24 @@ void Renderer::drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands,
         SDL_GPUTexture *image = m_white, *palette = m_white, *destination = m_white;
         float ownW = 1.0f, ownH = 1.0f;
         uint32_t larger = 1u; // a larger picture's texels to each of the game's, a side
-        bool linear = m.linear;
+        // The player's filtering: smooth on all that is the scene's, whatever
+        // the game asks, and more taps where an opaque surface is seen aslant.
+        const bool texelUvs = !d.hasModel && m.textureWidth == 1u;
+        bool linear = m.linear || (m_look.smoothTextures && m.texture != 0u &&
+                                   (!texelUvs || m.depthTest != Compare::Always));
+        if (m.texture != 0u && !texelUvs && !m.blending && linear)
+            mu.alpha[3] = float(m_look.anisotropicTaps);
         uint32_t texelAlpha = 0x80u; // the largest the texture has, or a target that does not store it whole
         uint32_t texelLeast = 0u;    // and the smallest
         const bool sourceWhole = m.sourceTarget != 0u && storesWholeAlpha(m.sourceTarget);
         if (sourceWhole)
             texelAlpha = 0xFFu;
         mu.alpha[0] = sourceWhole ? 255.0f : 128.0f;
+        // A map in its redrawn look: its own shader, which needs the picture's
+        // alpha whole (its icons' mark).
+        bool panel = false;
+        const bool map = m_look.maps && sourceWhole && texelUvs && m.sourceTarget != target && markedMap(d, panel);
+        MapUniforms mapped{};
         if (m.sourceTarget != 0u)
         {
             // A target drawn earlier this frame (or kept from before), read
@@ -756,6 +901,8 @@ void Renderer::drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands,
             mu.mode[1] = static_cast<uint32_t>(m.function);
             mu.mode[2] = m.textureAlpha ? 1u : 0u;
             ++m_meshCounts.fromTarget;
+            if (map)
+                mapUniforms(d, panel, ownW, ownH, std::max(scale, 1u), mapped);
         }
         else if (m.texture != 0u)
         {
@@ -825,16 +972,16 @@ void Renderer::drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands,
         const uint32_t mostAlpha = boundAlpha(m, textured, m_maxAlpha[n], texelAlpha);
         const bool ownAlpha = m.shuffle == ChannelShuffle::None; // not made of another channel
         const uint32_t leastAlpha = ownAlpha ? boundAlpha(m, textured, m_minAlpha[n], texelLeast) : 0u;
-        const bool passesAll = m.destinationAlphaTest < 0 &&
+        const bool passesAll = !map && m.destinationAlphaTest < 0 &&
                                (m.alphaFail != AlphaFail::Nothing ||
                                 alwaysPasses(m.alphaTest, m.alphaRef, leastAlpha, ownAlpha ? mostAlpha : 255u));
-        const bool opaque = m.blending && leastAlpha == 0x80u && mostAlpha == 0x80u &&
+        const bool opaque = !map && m.blending && leastAlpha == 0x80u && mostAlpha == 0x80u &&
                             m.srcFactor == BlendFactor::SrcAlpha && m.dstFactor == BlendFactor::InvSrcAlpha &&
                             m.blendOp == BlendOp::Add;
         // A blend weighted past 1 (Over): its C, As or FIX, and how far.
         Over over = Over::None;
         bool split = false;
-        if (m.blending)
+        if (m.blending && !map) // the map shader's alpha stays within 1
         {
             const bool bySource = m.srcFactor == BlendFactor::SrcAlpha || m.srcFactor == BlendFactor::InvSrcAlpha ||
                                   m.dstFactor == BlendFactor::SrcAlpha || m.dstFactor == BlendFactor::InvSrcAlpha;
@@ -1030,9 +1177,9 @@ void Renderer::drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands,
             const bool dual = m_dualSource && factor && (made.colorWrite & 0x8u) != 0u;
             mu.alpha[1] = whole && (!factor || dual) ? 255.0f : 128.0f;
             // Where one alpha is both, the blend's factor keeps it.
-            mu.alpha[2] = m.alphaTopBit && (!factor || dual) ? 1.0f : 0.0f;
+            mu.alpha[2] = factor && !dual ? 0.0f : m.markAlpha ? 2.0f : m.alphaTopBit ? 1.0f : 0.0f;
             const bool solid = passesAll && (step == Over::None || step == Over::Weighted || step == Over::Added);
-            const uint32_t reads = mu.mode[0] == 0u ? 1u : mu.mode[0] == 3u ? 2u : 0u;
+            const uint32_t reads = map ? kReadsMap : mu.mode[0] == 0u ? 1u : mu.mode[0] == 3u ? 2u : 0u;
             SDL_GPUGraphicsPipeline *pipeline =
                 meshPipeline(device, pipelineKey(made, depthAttached, dual, solid, reads));
             if (!pipeline)
@@ -1058,7 +1205,13 @@ void Renderer::drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands,
                 bound = pipeline;
             }
             mu.wrap[2] = static_cast<uint32_t>(step);
-            SDL_PushGPUFragmentUniformData(commands, 0, &mu, sizeof(mu));
+            if (map)
+            {
+                mapped.misc[0] = factor ? 255.0f / 128.0f : 1.0f; // the blend's scale
+                SDL_PushGPUFragmentUniformData(commands, 0, &mapped, sizeof(mapped));
+            }
+            else
+                SDL_PushGPUFragmentUniformData(commands, 0, &mu, sizeof(mu));
             SDL_DrawGPUIndexedPrimitives(pass, count, 1, m_firstIndex[n] + from, m_vertexOffset[n], 0);
         };
         const uint32_t total = static_cast<uint32_t>(d.indices.size());
@@ -1084,6 +1237,24 @@ void Renderer::drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands,
         m_meshCounts.solid += drawn && passesAll && !split;
         m_meshCounts.opaque += drawn && opaque;
     }
+}
+
+SDL_GPUTexture *Renderer::copyTarget(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, SDL_GPUTexture *color,
+                                     uint32_t width, uint32_t height, std::string &error)
+{
+    timeLabel(commands, "native copy");
+    bool fresh = false;
+    SDL_GPUTexture *copy = targetTexture(device, kFeedbackCopy, false, width, height, fresh, error);
+    if (!copy)
+        return nullptr;
+    SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(commands);
+    SDL_GPUTextureLocation from{}, to{};
+    from.texture = color;
+    to.texture = copy;
+    SDL_CopyGPUTextureToTexture(pass, &from, &to, width, height, 1, false);
+    SDL_EndGPUCopyPass(pass);
+    ++m_meshCounts.copies;
+    return copy;
 }
 
 bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, uint32_t scale, std::string &error)
@@ -1171,6 +1342,7 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
         }
     }
     std::vector<Id> depthsCleared;
+    std::unordered_map<Id, Id> depthOf; // the last depth each target was drawn with
     const size_t count = m_frameMeshes.size();
     size_t i = 0;
     while (i < count)
@@ -1235,7 +1407,45 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
             depthInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
             depthInfo.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
             depthInfo.clear_depth = 0.0f;
+            depthOf[target] = depthId;
         }
+        // The player's shading, smooth edges and sharpening over the scene
+        // just drawn, before the game's 2D.
+        const auto finishScene = [&] {
+            const auto with = depthOf.find(target);
+            if (!m_look.finishScene || !m_depthSampled || with == depthOf.end())
+                return true;
+            const auto depth = m_gpuTargets.find(with->second);
+            if (depth == m_gpuTargets.end() || !depth->second.texture || colorInfo.load_op != SDL_GPU_LOADOP_LOAD)
+                return true;
+            SceneEnd end;
+            end.copy = copyTarget(device, commands, color, colorW, colorH, error);
+            if (!end.copy)
+                return false;
+            // The scene's window depth, as drawMeshes maps it.
+            double v22 = -8.34999e6, v32 = 8.35e6;
+            for (size_t n = 0; n < count; ++n)
+                if (const MeshDraw &d = m_frameMeshes[n]; d.hasModel && d.target == target)
+                    if (const auto it = m_cameras.find(d.camera);
+                        it != m_cameras.end() && it->second.viewport[10] != 0.0f)
+                    {
+                        v22 = it->second.viewport[10];
+                        v32 = it->second.viewport[14];
+                        break;
+                    }
+            end.commands = commands;
+            end.color = color;
+            end.depth = depth->second.texture;
+            end.width = colorW;
+            end.height = colorH;
+            end.scale = scale;
+            end.area = {0, 0, int32_t(gameW), int32_t(gameH)};
+            end.depthBase = float(v22 + v32);
+            end.depthRange = float(-2.0 * v22);
+            timeLabel(commands, "native finish");
+            m_look.finishScene(end);
+            return true;
+        };
         // A draw that reads the target it draws into (its texels, or its
         // alpha for the destination alpha test) reads a copy taken just
         // before it: the pass ends there, and the next one loads.
@@ -1245,26 +1455,20 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
         size_t a = first;
         while (a < j)
         {
+            if (sceneEnds(m_frameMeshes[a]))
+            {
+                if (!finishScene())
+                    return false;
+                ++a;
+                continue;
+            }
             const bool reads = readsTarget(m_frameMeshes[a]);
             size_t b = a + 1;
-            while (b < j && !readsTarget(m_frameMeshes[b]))
+            while (b < j && !readsTarget(m_frameMeshes[b]) && !sceneEnds(m_frameMeshes[b]))
                 ++b;
             SDL_GPUTexture *copy = nullptr;
-            if (reads)
-            {
-                timeLabel(commands, "native copy");
-                bool copyFresh = false;
-                copy = targetTexture(device, kFeedbackCopy, false, colorW, colorH, copyFresh, error);
-                if (!copy)
-                    return false;
-                SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(commands);
-                SDL_GPUTextureLocation from{}, to{};
-                from.texture = color;
-                to.texture = copy;
-                SDL_CopyGPUTextureToTexture(pass, &from, &to, colorW, colorH, 1, false);
-                SDL_EndGPUCopyPass(pass);
-                ++m_meshCounts.copies;
-            }
+            if (reads && !(copy = copyTarget(device, commands, color, colorW, colorH, error)))
+                return false;
             SDL_GPURenderPass *pass =
                 SDL_BeginGPURenderPass(commands, &colorInfo, 1, depthId ? &depthInfo : nullptr);
             if (!pass)
@@ -1310,6 +1514,12 @@ void Renderer::releaseMeshes(SDL_GPUDevice *device)
                     SDL_ReleaseGPUShader(device, shader);
                 shader = nullptr;
             }
+    for (SDL_GPUShader **shader : {&m_mapVertex, &m_mapFragments[0], &m_mapFragments[1]})
+    {
+        if (*shader)
+            SDL_ReleaseGPUShader(device, *shader);
+        *shader = nullptr;
+    }
     for (auto &[id, target] : m_gpuTargets)
         if (target.texture)
             SDL_ReleaseGPUTexture(device, target.texture);

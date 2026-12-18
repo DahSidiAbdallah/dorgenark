@@ -658,7 +658,14 @@ void scan()
                     std::filesystem::path(home) / "Documents" / "PCSX2" / "textures" / serial / "replacements";
                 if (std::filesystem::is_directory(pcsx2, error))
                 {
+                    // Its old name stays its id, the settings file's key; players see
+                    // only "Texture pack".
+                    const size_t before = g_packs.size();
                     loadFolder(pcsx2, std::string("PCSX2 pack (") + serial + ")");
+                    if (g_packs.size() > before)
+                    {
+                        g_packs.back().name = std::string("Texture pack (") + serial + ")";
+                    }
                 }
             }
         }
@@ -1115,6 +1122,10 @@ struct FirstSource
     bool yields = false;
 };
 std::vector<FirstSource> g_firstSources;
+// The makers asked after the packs (install's `next`: the prompts, the map's
+// icons, Sharp Letters). Set before the game runs.
+dq8::gfx::RegionLookup g_next;
+dq8::gfx::RegionPalettes g_nextPalettes;
 std::atomic<uint64_t> g_refreshes{1u}; // refresh()'s count
 
 // Whether the backend should hash the regions drawn with a palette at all.
@@ -1260,6 +1271,19 @@ int lookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &he
     return dq8::gfx::kRegionPending;
 }
 
+// Every maker in order: what either renderer asks.
+int lookupAll(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height, std::vector<uint8_t> &rgba)
+{
+    const int reply = lookup(request, width, height, rgba);
+    return reply != dq8::gfx::kRegionNone || request.whole || !g_next ? reply
+                                                                      : g_next(request, width, height, rgba);
+}
+
+bool wantedByAny(uint64_t clut)
+{
+    return wanted(clut) || (g_nextPalettes && g_nextPalettes(clut));
+}
+
 } // namespace
 
 bool installed()
@@ -1269,7 +1293,7 @@ bool installed()
 
 bool wantsPalette(uint64_t clut)
 {
-    return wanted(clut);
+    return wantedByAny(clut);
 }
 
 bool anyWhole()
@@ -1285,7 +1309,7 @@ uint64_t packsGeneration()
 int lookupRegion(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
                  std::vector<uint8_t> &rgba)
 {
-    return lookup(request, width, height, rgba);
+    return lookupAll(request, width, height, rgba);
 }
 
 uint64_t generation()
@@ -1372,16 +1396,9 @@ void install(dq8::gfx::SdlGpuBackend &backend, dq8::gfx::RegionLookup next, dq8:
     g_lookLog = std::getenv("RG_PACK_LOOK_LOG") != nullptr;
     std::thread(looker).detach();
     g_backend = &backend;
-    backend.setRegionReplacements(
-        [next = std::move(next)](const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
-                                 std::vector<uint8_t> &rgba) {
-            const int reply = lookup(request, width, height, rgba);
-            return reply != dq8::gfx::kRegionNone || request.whole || !next ? reply
-                                                                            : next(request, width, height, rgba);
-        },
-        [nextPalettes = std::move(nextPalettes)](uint64_t clut) {
-            return wanted(clut) || (nextPalettes && nextPalettes(clut));
-        });
+    g_next = std::move(next);
+    g_nextPalettes = std::move(nextPalettes);
+    backend.setRegionReplacements(&lookupAll, &wantedByAny);
     backend.setRegionReplacementsEnabled(true);
 }
 
