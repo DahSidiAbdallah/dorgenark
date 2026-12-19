@@ -328,11 +328,14 @@ void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::
     const float far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (far > 2000.0f && far < 12000.0f)
     {
-        // Held until it has moved a degree: it follows the camera's height a little, and the
-        // edges of the shadows would crawl with it.
+        // Held for the place: the game's sun stands 5000 from the leader, so seen from the camera,
+        // a few metres off and turning about him, its way swings by up to about 3 degrees. Moved
+        // on at every degree, every shadow jumped and changed its shape as the camera turned
+        // (Dah 2026-12-19). Now taken afresh only after a cut to another place, or when it has
+        // moved more than 8 degrees (the game moving its sun, not the camera).
         static float held[3] = {};
         const float same = (held[0] * d[0] + held[1] * d[1] + held[2] * d[2]) / far;
-        if (same < 0.99985f)
+        if (cut || same < 0.990f)
             for (int i = 0; i < 3; ++i)
                 held[i] = d[i] / far;
         if (share > 0.0f)
