@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 class PS2Runtime;
 
 // The main menu's equipment screens, quicker to use.
@@ -47,5 +49,9 @@ void setFastMenus(bool on);
 void setQuickItems(bool on);
 // The buttons these screens show; hidden, they still work.
 void setHints(bool on);
+// The bubble under the selected item naming the Factory plans it goes into (Items and Item
+// Storage), in the game's 512 by 448 units: x its middle, y its top, or its bottom when above.
+// False while there is none to show. Any thread.
+bool planCaption(std::string &text, float &x, float &y, bool &above);
 
 } // namespace rg::menuequip

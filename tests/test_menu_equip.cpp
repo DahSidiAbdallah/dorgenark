@@ -31,30 +31,27 @@ TEST(menu_equip_odd_game_limit_falls_back_to_99)
     CHECK_EQ(stackLimit(30), 30);
 }
 
-TEST(menu_equip_plan_line_never_over_the_name)
+TEST(menu_equip_plan_caption_names_them)
 {
-    const std::vector<std::string> plans = {"Star-blasting cannon"};
-    // Dah's picture: the long name with the plan over its end.
-    const float name = textWidth("Plasma Burst Circuit");
-    const PlanLine line = planLine(name, plans);
-    CHECK(!line.text.empty());
-    CHECK(line.x >= kPlanNameX + static_cast<int>(name) + kPlanGap);
-    CHECK(line.x + static_cast<int>(textWidth(line.text)) <= kPlanLineEnd);
-    CHECK_EQ(line.text.rfind("Plan: Star-", 0), size_t(0));
+    CHECK_EQ(planCaption({}), std::string());
+    CHECK_EQ(planCaption({"Star-blasting cannon"}), std::string("Plan: Star-blasting cannon"));
+    CHECK_EQ(planCaption({"Star-blasting cannon", "Hide from beasts"}),
+             std::string("Plans: Star-blasting cannon, Hide from beasts"));
+    CHECK_EQ(planCaption({"A", "B", "C", "D"}), std::string("Plans: A, B +2"));
 }
 
-TEST(menu_equip_plan_line_whole_when_it_fits)
+TEST(menu_equip_plan_caption_under_the_cell_or_over_the_last_row)
 {
-    const PlanLine line = planLine(textWidth("Potion"), {"Star-blasting cannon", "Hide from beasts"});
-    CHECK_EQ(line.text, std::string("Plan: Star-blasting cannon +1"));
-    CHECK_EQ(line.x + static_cast<int>(textWidth(line.text) + 0.5f), kPlanLineEnd);
-}
-
-TEST(menu_equip_plan_line_short_or_none)
-{
-    // Room for little: the short word; for nothing: no line.
-    const float room = float(kPlanLineEnd - kPlanNameX - kPlanGap);
-    CHECK_EQ(planLine(room - textWidth("In a plan") - 1.0f, {"Star-blasting cannon"}).text, std::string("In a plan"));
-    CHECK(planLine(room, {"Star-blasting cannon"}).text.empty());
-    CHECK(planLine(textWidth("Potion"), {}).text.empty());
+    // Dah's picture: the circuit on the fourth row, fifth column; the first cell's middle at 147, 121.
+    const CaptionPlace first = captionPlace(0, 0);
+    CHECK_EQ(static_cast<int>(first.x), 149);
+    CHECK_EQ(static_cast<int>(first.y), 148);
+    CHECK(!first.above);
+    const CaptionPlace fourth = captionPlace(4, 3);
+    CHECK(!fourth.above);
+    CHECK_EQ(static_cast<int>(fourth.y), 298);
+    // The last row: over the cell, not over the name's box.
+    const CaptionPlace last = captionPlace(4, 4);
+    CHECK(last.above);
+    CHECK_EQ(static_cast<int>(last.y), 298);
 }

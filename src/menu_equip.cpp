@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <utility>
 #include <atomic>
+#include <chrono>
+#include <mutex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -369,7 +371,7 @@ constexpr uint16_t kItemCounts = 0x77u;
 constexpr uint16_t kItemMarks = 0x74u;
 constexpr uint32_t kWidgetSubItems = 0x24u;
 constexpr uint32_t kDefKind = 0x2u;
-constexpr uint32_t kDefName = 0xCu;
+[[maybe_unused]] constexpr uint32_t kDefName = 0xCu;
 constexpr uint32_t kDefSellPrice = 0x1Cu;
 // The price, in the free column under the hints; which plans use it, on the name's line.
 constexpr int kPriceY = 290;
@@ -522,8 +524,12 @@ PS2Runtime::RecompiledFunction g_blueprintGridBuild = nullptr;
 // the Factory is open, so this is taken there and kept in a file.
 std::map<int, std::vector<std::string>> g_planUse;
 uint32_t g_detailDef = 0u;
-// Where the plans' line starts (menu_equip_logic.h's planLine).
-int g_planX = kPlansX;
+// The bubble naming the plans the selected item goes into (menu_equip_logic.h's planCaption),
+// for the overlay: its text, its place, and when the screen last showed it.
+std::mutex g_captionMutex;
+std::string g_captionText;
+rg::menuequip::logic::CaptionPlace g_captionPlace;
+std::chrono::steady_clock::time_point g_captionSeen;
 PS2Runtime::RecompiledFunction g_tacticsMember = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsCommand = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsAbility = nullptr;
@@ -1438,6 +1444,16 @@ void writeDetail(uint8_t *rdram)
             }
         });
     }
+    {
+        // Where the bubble goes, wherever the cursor is; it shows while this runs.
+        std::lock_guard<std::mutex> lock(g_captionMutex);
+        g_captionPlace = rg::menuequip::logic::captionPlace(column, row);
+        g_captionSeen = std::chrono::steady_clock::now();
+        if (def != g_detailDef)
+        {
+            g_captionText.clear();
+        }
+    }
     if (def == g_detailDef)
     {
         return;
@@ -1459,17 +1475,10 @@ void writeDetail(uint8_t *rdram)
         const auto found = g_planUse.find(id);
         if (kind > 3u && found != g_planUse.end() && !found->second.empty())
         {
-            // At the line's right end, as long as the item's own name leaves room for.
-            const uint32_t name = readU32(rdram, def + kDefName) & 0x1FFFFFFFu;
-            std::string nameText;
-            for (uint32_t i = 0; name != 0u && name + i < PS2_RAM_SIZE && i < 64u && rdram[name + i] != 0u; ++i)
-            {
-                nameText.push_back(static_cast<char>(rdram[name + i]));
-            }
-            const rg::menuequip::logic::PlanLine line =
-                rg::menuequip::logic::planLine(rg::menuequip::logic::textWidth(nameText), found->second);
-            std::snprintf(plansLine, sizeof(plansLine), "%s", line.text.c_str());
-            g_planX = line.x;
+            // In a bubble of its own under the item's cell (the overlay draws it), not on the line
+            // of its name.
+            std::lock_guard<std::mutex> lock(g_captionMutex);
+            g_captionText = rg::menuequip::logic::planCaption(found->second);
         }
     }
     std::memcpy(rdram + (g_detailText & 0x1FFFFFFFu), plansLine, sizeof(plansLine));
@@ -1754,7 +1763,7 @@ void showItemHints(uint8_t *rdram)
         {
             int x, y;
             uint32_t text;
-        } lines2[] = {{g_planX, kPlansY, g_detailText}, {kItemHintX, kPriceY, g_priceText}};
+        } lines2[] = {{kPlansX, kPlansY, g_detailText}, {kItemHintX, kPriceY, g_priceText}};
         for (const auto &line : lines2)
         {
             if (g_screen->storage && line.text == g_priceText)
@@ -2838,6 +2847,20 @@ void setHints(bool on)
 void setFastMenus(bool on)
 {
     g_fast.store(on, std::memory_order_relaxed);
+}
+
+bool planCaption(std::string &text, float &x, float &y, bool &above)
+{
+    std::lock_guard<std::mutex> lock(g_captionMutex);
+    if (g_captionText.empty() || std::chrono::steady_clock::now() - g_captionSeen > std::chrono::milliseconds(200))
+    {
+        return false;
+    }
+    text = g_captionText;
+    x = g_captionPlace.x;
+    y = g_captionPlace.y;
+    above = g_captionPlace.above;
+    return true;
 }
 
 } // namespace rg::menuequip

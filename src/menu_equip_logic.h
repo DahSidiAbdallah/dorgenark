@@ -25,64 +25,41 @@ inline bool stackHasRoom(int16_t count, int16_t limit)
     return count > 0 && count < limit;
 }
 
-// The line naming the Factory plans an item goes into, on the line of the item's name, at
-// the box's right end and never over the name: from a fixed place it ran over long names
-// ("Plasma Burst Circuit" under "Plan: Star-blasting ca", Dah 2026-12-19). Widths are the
-// menu's letters estimated, a little wide (measured on that picture: 154 for "Plan: Star-blasting
-// ca", the name 147), in the screen's units of 640 wide where the name starts at 121 and the
-// box's text ends at 436, before the item's kind icon.
-constexpr int kPlanNameX = 121, kPlanLineEnd = 436, kPlanGap = 12;
-
-inline float letterWidth(char c)
+// Which Factory plans an item goes into, for the bubble under its cell (Dah 2026-12-19: on the
+// line of the item's name it ran over long names; he asked for a box of its own, as the Settings
+// screen's help line): the first two by name, then how many more.
+inline std::string planCaption(const std::vector<std::string> &plans)
 {
-    switch (c)
-    {
-    case 'i': case 'l': case '.': case ',': case '\'': case ':': case '!': case '|':
-        return 4.0f;
-    case ' ':
-        return 6.0f;
-    case 'm': case 'w': case 'M': case 'W':
-        return 11.0f;
-    default:
-        return 8.0f;
-    }
+    if (plans.empty())
+        return {};
+    std::string text = (plans.size() > 1u ? "Plans: " : "Plan: ") + plans[0];
+    if (plans.size() > 1u)
+        text += ", " + plans[1];
+    if (plans.size() > 2u)
+        text += " +" + std::to_string(plans.size() - 2u);
+    return text;
 }
 
-inline float textWidth(const std::string &text)
-{
-    float width = 0.0f;
-    for (const char c : text)
-        width += letterWidth(c);
-    return width;
-}
+// The item grids (Items and Item Storage), in the game's 512 by 448 units: the first cell's
+// top left, the cells' size, and how many rows show. The bubble goes under the cell, or over
+// it on the last row, where the box of the item's name stands below.
+constexpr float kGridLeft = 128.0f, kGridTop = 98.0f, kCellWidth = 42.0f, kCellHeight = 50.0f;
+constexpr int kGridRows = 5;
 
-struct PlanLine
+struct CaptionPlace
 {
-    std::string text; // empty: no room at all
-    int x = 0;
+    float x = 0.0f; // its middle
+    float y = 0.0f; // its top, or its bottom when above
+    bool above = false;
 };
 
-// The longest that fits after a name of `nameWidth`: "Plan: <first>" (and " +n" for the
-// others), its first name cut short with ".." when it must be, then "In a plan" (or
-// "Plans: n"), else nothing.
-inline PlanLine planLine(float nameWidth, const std::vector<std::string> &plans)
+inline CaptionPlace captionPlace(int column, int row)
 {
-    PlanLine line;
-    if (plans.empty())
-        return line;
-    const float room = float(kPlanLineEnd) - (float(kPlanNameX) + nameWidth + float(kPlanGap));
-    const std::string more = plans.size() > 1u ? " +" + std::to_string(plans.size() - 1u) : std::string();
-    const std::string &first = plans.front();
-    std::string text = "Plan: " + first + more;
-    for (size_t keep = first.size(); textWidth(text) > room && keep > 4u;)
-        text = "Plan: " + first.substr(0, --keep) + ".." + more;
-    if (textWidth(text) > room)
-        text = plans.size() > 1u ? "Plans: " + std::to_string(plans.size()) : std::string("In a plan");
-    if (textWidth(text) > room)
-        return line;
-    line.text = text;
-    line.x = kPlanLineEnd - static_cast<int>(textWidth(text) + 0.5f);
-    return line;
+    CaptionPlace place;
+    place.x = kGridLeft + (float(column) + 0.5f) * kCellWidth;
+    place.above = row >= kGridRows - 1;
+    place.y = kGridTop + float(place.above ? row : row + 1) * kCellHeight;
+    return place;
 }
 
 } // namespace rg::menuequip::logic

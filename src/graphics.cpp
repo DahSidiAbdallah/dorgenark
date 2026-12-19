@@ -1623,6 +1623,9 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     host.sharpLetters = [] { return rg::typeface::enabled(); };
     host.gamePage = [] { return rg::menupages::page(); };
     host.gamePagePointed = [](dq8::ui::GamePagePart part, int index) { rg::menupages::pointed(part, index); };
+    host.gameCaption = [](dq8::ui::GameCaption &out) {
+        return rg::menuequip::planCaption(out.text, out.x, out.y, out.above);
+    };
     host.menuPictures = [](std::vector<dq8::ui::MenuPicture> &out) {
         std::vector<rg::menuart::Picture> pictures;
         if (!rg::menuart::pictures(pictures))
