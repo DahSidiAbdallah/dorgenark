@@ -186,6 +186,12 @@ void main() {
             float apart = dot(v, v);
             float near = max(1.0 - apart / (REACH * REACH), 0.0);
             float toward = max(dot(v, normal) / sqrt(apart + 1.0) - 0.1, 0.0);
+            // What stands between this point and the eye shows the eye its front, which faces
+            // away from here: its colour is not what it throws this way. Without this, someone
+            // before a wall lit the wall about him in his own colours, a ghostly glow (Dah
+            // 2026-12-19, Jaster by a wall). Beside it or beyond it, as the ground under a wall,
+            // it still throws its light.
+            toward *= 1.0 - smoothstep(0.3, 0.7, dot(v, -normalize(p)) / sqrt(apart + 1.0));
             if (near * toward > 0.0) {
                 vec3 c = textureLod(source, on * params.sizes.y / vec2(textureSize(source, 0)), 0.0).rgb;
                 sum += c * c * near * toward;
