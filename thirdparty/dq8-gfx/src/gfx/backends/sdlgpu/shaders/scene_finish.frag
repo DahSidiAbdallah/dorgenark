@@ -299,6 +299,19 @@ vec3 reflected(vec2 p, vec3 color) {
     return min(mix(color, other, much), vec3(1.0));
 }
 
+// How much a colour looks like metal: grey (steel, silver, glass) or yellow to brown (gold,
+// brass, bronze), 0 to 1. What else the game marks as mirroring, such as Deego's green
+// clothes, keeps the Natural amount whatever Effects Strength says.
+float metalLook(vec3 c) {
+    float high = max(c.r, max(c.g, c.b)), low = min(c.r, min(c.g, c.b));
+    float spread = high - low, saturation = spread / max(high, 1.0e-3);
+    float grey = 1.0 - smoothstep(0.18, 0.42, saturation);
+    // Hue from red towards green, in degrees, where red is the highest and blue the lowest.
+    float hue = c.r >= high && c.b <= c.g ? 60.0 * (c.g - c.b) / max(spread, 1.0e-3) : -1.0;
+    float gold = smoothstep(12.0, 24.0, hue) * (1.0 - smoothstep(52.0, 64.0, hue));
+    return max(grey, gold);
+}
+
 // What metal and glass show of the scene: by the surface's lean, from the depths around, and
 // more the more aslant it is seen. Its own painted picture says how polished it is.
 vec3 mirrored(vec2 p, vec3 color, float polish) {
@@ -322,7 +335,9 @@ vec3 mirrored(vec2 p, vec3 color, float polish) {
         return color;
     vec3 other = sum.rgb / sum.a;
     float aslant = 1.0 - clamp(-dot(from, normal), 0.0, 1.0), bright = luma(color);
-    float much = polish * (0.12 + 0.50 * aslant * aslant) * min(0.5 * sum.a, 1.0) * smoothstep(0.02, 0.30, bright);
+    // Effects Strength: up to 1.6 times at Rich and 2.2 at Bold on what looks like metal.
+    float boost = 1.0 + 1.2 * (params.strength.x - 1.0) * metalLook(color);
+    float much = min(polish * (0.12 + 0.50 * aslant * aslant) * boost, 0.85) * min(0.5 * sum.a, 1.0) * smoothstep(0.02, 0.30, bright);
     // Metal throws things back in its own colour.
     vec3 own = color / max(max(color.r, max(color.g, color.b)), 0.05);
     return min(mix(color, other * mix(vec3(1.0), own, 0.6), much), vec3(1.0));
