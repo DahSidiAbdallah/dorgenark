@@ -1846,6 +1846,9 @@ struct SdlGpuBackend::Impl {
         uniforms[98] = !viewed || !shine ? 0.0f : shineAlone ? 2.0f : 1.0f;
         // Effects Strength: 1, 1.5 or 2 times the Natural look (scene_finish.frag caps each).
         uniforms[100] = 1.0f + 0.5f * float(std::clamp(effectsStrength.load(std::memory_order_relaxed), 0, 2));
+        // The way to the sun, for metal's glint (none without the sun).
+        if (sunny)
+            std::copy_n(view.sun, 3, uniforms + 101);
         // RG_SUN_ALONE=1: where a shadow may lie (red), the shadows (green), the shafts (blue).
         static const bool sunAlone = std::getenv("RG_SUN_ALONE") != nullptr;
         uniforms[35] = sunAlone && shadows ? 1.0f : 0.0f;

@@ -24,7 +24,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 sunAxes[3]; // the sun's map: across, down, depth, in the world
     vec4 sunBoxes[2]; // the fine box and the wide: centre, 1 / half its width
     vec4 last;       // x: 1 with the light pass, y: how much sun there is, z: 1 with `shine`, 2 to show it alone; w: 1 in a story scene
-    vec4 strength;   // x: Effects Strength, 1 Natural, 1.5 Rich, 2 Bold
+    vec4 strength;   // x: Effects Strength, 1 Natural, 1.5 Rich, 2 Bold; yzw: the way to the sun in the world, 0 for none
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -331,16 +331,32 @@ vec3 mirrored(vec2 p, vec3 color, float polish) {
     vec3 aside = normalize(cross(go, normal) + vec3(1.0e-4));
     vec4 sum = met(here + normal * (0.5 + w * 0.004), normalize(go + aside * 0.05), w) +
                met(here + normal * (0.5 + w * 0.004), normalize(go - aside * 0.05), w);
-    if (sum.a <= 0.0)
-        return color;
-    vec3 other = sum.rgb / sum.a;
-    float aslant = 1.0 - clamp(-dot(from, normal), 0.0, 1.0), bright = luma(color);
-    // Effects Strength: up to 1.6 times at Rich and 2.2 at Bold on what looks like metal.
-    float boost = 1.0 + 1.2 * (params.strength.x - 1.0) * metalLook(color);
-    float much = min(polish * (0.12 + 0.50 * aslant * aslant) * boost, 0.85) * min(0.5 * sum.a, 1.0) * smoothstep(0.02, 0.30, bright);
     // Metal throws things back in its own colour.
     vec3 own = color / max(max(color.r, max(color.g, color.b)), 0.05);
-    return min(mix(color, other * mix(vec3(1.0), own, 0.6), much), vec3(1.0));
+    vec3 result = color;
+    if (sum.a > 0.0) {
+        vec3 other = sum.rgb / sum.a;
+        float aslant = 1.0 - clamp(-dot(from, normal), 0.0, 1.0), bright = luma(color);
+        // Effects Strength: up to 1.6 times at Rich and 2.2 at Bold on what looks like metal.
+        float boost = 1.0 + 1.2 * (params.strength.x - 1.0) * metalLook(color);
+        float much = min(polish * (0.12 + 0.50 * aslant * aslant) * boost, 0.85) * min(0.5 * sum.a, 1.0) * smoothstep(0.02, 0.30, bright);
+        result = min(mix(color, other * mix(vec3(1.0), own, 0.6), much), vec3(1.0));
+    }
+    // At Rich and Bold the sun glints on it, where the way it mirrors leads to the sun and the
+    // sun's shadow says the sun reaches it (not in shade, not turned away): the shadows and the
+    // shine as one light. Natural has none, as 0.7.0.
+    float glinting = 0.5 * (params.strength.x - 1.0) * polish * metalLook(color);
+    if (glinting > 0.0 && params.extras.z > 0.5 && dot(params.strength.yzw, params.strength.yzw) > 0.5) {
+        vec3 world = params.ways[0].xyz * go.x + params.ways[1].xyz * go.y + params.ways[2].xyz * go.z;
+        float toward = pow(max(dot(normalize(world), params.strength.yzw), 0.0), 48.0);
+        if (toward > 0.01) {
+            float room = lightAt(light, params.clock.y, p).a;
+            float sunlit = (1.0 - shaded(p, room)) * smoothstep(0.02, 0.20, room) * sunLeft();
+            vec3 glint = vec3(1.0, 0.95, 0.85) * mix(vec3(1.0), own, 0.5) * toward * sunlit * glinting;
+            result += (1.0 - result) * min(glint, vec3(0.6));
+        }
+    }
+    return result;
 }
 
 void main() {
