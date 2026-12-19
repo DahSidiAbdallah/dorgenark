@@ -6,6 +6,7 @@
 
 #include "gfx/native/native_pipeline.h"
 #include "gfx/backends/sdlgpu/sdlgpu_window.h"
+#include "gfx/native/standing_logic.h"
 
 #include "native_mesh.frag.spv.h"
 #include "native_mesh.frag.reads0.spv.h"
@@ -1352,6 +1353,7 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
     {
         m_standing.clear();
         m_standingVertexCount = m_standingIndexCount = 0u;
+        g_castersLetGo.store(0u, std::memory_order_relaxed);
     }
     m_sunFrame = now;
     if (!m_standingVertices)
@@ -1367,6 +1369,9 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
     if (!m_standingVertices || !m_standingIndices)
         return;
     SDL_GPUCopyPass *copy = nullptr;
+    // The poses each shape is drawn in this frame (standing_logic.h).
+    static std::unordered_map<uint64_t, std::vector<const float *>> shapes;
+    shapes.clear();
     for (size_t n = 0; n < last; ++n)
     {
         const MeshDraw &d = m_frameMeshes[n];
@@ -1382,12 +1387,17 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
                 key ^= key >> 29;
             }
         };
-        mix(d.model, sizeof(d.model));
+        // Its shape first (what it is, wherever it stands), then its place.
         for (size_t k = 0; k < 4u; ++k)
             mix(d.vertices[k].position, 20u); // and its uv
-        const uint32_t texture = uint32_t(d.material.texture);
+        const uint32_t texture = uint32_t(d.material.texture), count = uint32_t(d.vertices.size());
         mix(&texture, 4u);
+        mix(&count, 4u);
+        const uint64_t shape = key;
+        mix(d.model, sizeof(d.model));
+        shapes[shape].push_back(d.model);
         Standing &s = m_standing[key];
+        s.shape = shape;
         s.seenFor = s.lastSeen + 1u >= now ? s.seenFor + 1u : 1u;
         s.lastSeen = now;
         if (s.kept)
@@ -1395,8 +1405,10 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
         if (s.kept || s.seenFor < 4u)
             continue;
         const uint32_t vertices = uint32_t(d.vertices.size()), indices = uint32_t(d.indices.size() + d.away.size());
+        // Full: nothing more is kept, but the rest are still marked as seen (standing_logic.h
+        // lets go of a kept caster that is not).
         if (m_standingVertexCount + vertices > kStandingVertices || m_standingIndexCount + indices > kStandingIndices)
-            break;
+            continue;
         if (!copy)
             copy = SDL_BeginGPUCopyPass(commands);
         constexpr uint32_t kVertex = sizeof(GpuVertex), kIndex = sizeof(uint32_t);
@@ -1467,6 +1479,15 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
     for (size_t n = 0; n < last; ++n)
         if (const MeshDraw &d = m_frameMeshes[n]; d.object != 0u && casts(d, depthTarget, m_maxAlpha[n]))
             placed[d.object].push_back({d.model[12], d.model[13], d.model[14]});
+    // And what the camera plainly sees is not where it was kept: moved (a door that opened) or
+    // gone (a crate that broke). Nothing tells the game's objects apart (MeshDraw::object is
+    // never filled), so by its shape (standing_logic.h). RG_KEPT_STAY=1: as before, kept for
+    // the whole place whatever happens.
+    static const bool stay = [] {
+        const char *value = std::getenv("RG_KEPT_STAY");
+        return value && *value && *value != '0';
+    }();
+    uint32_t letGo = 0u;
     for (auto it = m_standing.begin(); it != m_standing.end();)
     {
         Standing &s = it->second;
@@ -1477,8 +1498,40 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
                 gone = std::none_of(at->second.begin(), at->second.end(), [&](const std::array<float, 3> &q) {
                     return std::fabs(q[0] - s.model[12]) + std::fabs(q[1] - s.model[13]) + std::fabs(q[2] - s.model[14]) <= 1.0f;
                 });
+        if (!gone && s.kept && !stay)
+        {
+            logic::KeptSight sight;
+            sight.drawnNow = s.lastSeen == now;
+            if (!sight.drawnNow)
+            {
+                sight.centreInView = logic::sphereInView(v, p, s.middle, 0.0f, false);
+                sight.wholeInView = logic::sphereInView(v, p, s.middle, s.radius, true);
+                sight.distance = std::sqrt((s.middle[0] - eye[0]) * (s.middle[0] - eye[0]) +
+                                           (s.middle[1] - eye[1]) * (s.middle[1] - eye[1]) +
+                                           (s.middle[2] - eye[2]) * (s.middle[2] - eye[2]));
+                if (const auto at = shapes.find(s.shape); sight.centreInView && at != shapes.end())
+                {
+                    const float reach = std::max(2.0f * s.radius, 50.0f);
+                    bool same = false, near = false;
+                    for (const float *pose : at->second)
+                    {
+                        same = same || logic::samePose(pose, s.model);
+                        near = near || std::fabs(pose[12] - s.model[12]) + std::fabs(pose[13] - s.model[13]) +
+                                               std::fabs(pose[14] - s.model[14]) <= reach;
+                    }
+                    sight.movedNear = near && !same;
+                }
+            }
+            logic::KeptCount count{s.movedFor, s.goneFor};
+            gone = logic::letGo(count, sight);
+            s.movedFor = count.moved;
+            s.goneFor = count.gone;
+            letGo += gone;
+        }
         it = gone ? m_standing.erase(it) : std::next(it);
     }
+    if (letGo)
+        g_castersLetGo.fetch_add(letGo, std::memory_order_relaxed);
 }
 
 // The scene once more, its depths alone, from where the sun is: what stands in
@@ -1706,6 +1759,19 @@ bool Renderer::drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, si
     // RG_SUN_ALONE=1: the cameras the scene was drawn with, every few seconds.
     static const bool log = std::getenv("RG_SUN_ALONE") != nullptr;
     static uint32_t frames = 0;
+    {
+        uint32_t here = 0u, kept = 0u, needed = 0u;
+        for (size_t n = 0; n < last; ++n)
+            here += casts(m_frameMeshes[n], depthTarget, m_maxAlpha[n]);
+        for (const auto &[key, s] : m_standing)
+        {
+            kept += s.kept;
+            needed += s.needed;
+        }
+        g_castersDrawn.store(here, std::memory_order_relaxed);
+        g_castersKept.store(kept, std::memory_order_relaxed);
+        g_castersNeeded.store(needed, std::memory_order_relaxed);
+    }
     if (log)
     {
         size_t here = 0, kept = 0, away = 0;
@@ -1716,8 +1782,9 @@ bool Renderer::drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, si
             kept += s.kept;
             away += s.needed;
         }
-        std::fprintf(stderr, "[sunmap] drawn %zu, kept %zu, needed out of sight %zu; %u vertices %u indices\n", here, kept,
-                     away, m_standingVertexCount, m_standingIndexCount);
+        std::fprintf(stderr, "[sunmap] drawn %zu, kept %zu, needed out of sight %zu, let go %u; %u vertices %u indices\n",
+                     here, kept, away, g_castersLetGo.load(std::memory_order_relaxed), m_standingVertexCount,
+                     m_standingIndexCount);
     }
     if (log && frames++ % 120u == 0u)
     {

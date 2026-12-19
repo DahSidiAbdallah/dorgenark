@@ -366,6 +366,8 @@ private:
         uint32_t seenFor = 0; // frames on end
         uint64_t lastSeen = 0;
         uint64_t object = 0; // the game's object it was drawn for; 0 unknown
+        uint64_t shape = 0;  // its vertices and texture, without its place (standing_logic.h)
+        uint32_t movedFor = 0, goneFor = 0; // frames on end it was seen moved or gone
         bool kept = false;
     };
     static constexpr uint32_t kStandingVertices = 600000u, kStandingIndices = 2400000u;

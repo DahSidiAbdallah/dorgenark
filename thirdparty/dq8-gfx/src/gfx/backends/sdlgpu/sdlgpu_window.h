@@ -130,6 +130,11 @@ inline std::atomic<float> g_sunwardX{0.0f}, g_sunwardZ{0.0f};
 inline std::atomic<float> g_drawnSunward[9];
 inline constexpr uint8_t kSceneEndMark[3] = {0x5Bu, 0x33u, 0xC7u};
 
+// The sun's casters at the last sun map (native_meshes.cpp): drawn by the game this frame,
+// kept from before, kept and drawn because their shadow meets the picture, and let go since
+// the place began, as moved or gone (standing_logic.h).
+inline std::atomic<uint32_t> g_castersDrawn{0u}, g_castersKept{0u}, g_castersNeeded{0u}, g_castersLetGo{0u};
+
 struct SdlGpuRect {
     uint32_t x = 0u, y = 0u, width = 0u, height = 0u;
     bool operator==(const SdlGpuRect &) const = default;
