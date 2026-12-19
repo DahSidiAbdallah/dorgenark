@@ -1765,8 +1765,24 @@ struct SdlGpuBackend::Impl {
             uniforms[19] = sunny ? 1.0f : 0.0f;
             for (int i = 0; i < 3; ++i) // how high in the world each of the view's axes leads
                 uniforms[20 + i] = view.scene ? view.axes[i * 3 + 1] : 0.0f;
+            // With shadows, the sun's map as seen from the view (the view's right, down and ahead
+            // in place of the world's axes, and where it looks from in w): pass 0's first pixel
+            // finds from it how much of what is seen the sun reaches.
+            if (shadows) {
+                const float *mapAxes[3] = {sunFrom.across, sunFrom.down, sunFrom.along};
+                for (int k = 0; k < 3; ++k) {
+                    for (int axis = 0; axis < 3; ++axis)
+                        for (int i = 0; i < 3; ++i)
+                            uniforms[32 + k * 4 + axis] += mapAxes[k][i] * view.axes[axis * 3 + i];
+                    for (int i = 0; i < 3; ++i)
+                        uniforms[35 + k * 4] += mapAxes[k][i] * view.eye[i];
+                }
+                uniforms[43] += sunFrom.along[3];
+                std::copy_n(sunMapped + 12, 8, uniforms + 44);
+            }
             const SDL_Rect box = boxAt(lightScale);
-            SDL_GPUTexture *first[3] = {copy, depth, nullptr}, *second[3] = {lightScratch[0].texture, depth, nullptr};
+            SDL_GPUTexture *first[3] = {copy, depth, shadows ? sunMap : nullptr},
+                           *second[3] = {lightScratch[0].texture, depth, nullptr};
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[0].texture, width, height,
                                       box, first, 3u, uniforms, error))
                 return failed();

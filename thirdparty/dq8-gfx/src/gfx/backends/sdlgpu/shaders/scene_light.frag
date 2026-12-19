@@ -7,6 +7,8 @@
 // looks: how much sunlit air lies along it, so that what stands before the sun leaves shafts.
 //
 // Out: 0, rgb the light thrown back (over BOUNCE_RANGE), a the shadow's room; 2, r the shafts.
+// The first pixel of 0 (and of 1, its copy) is for scene_finish.frag: r how much of what is
+// seen the sun reaches, a how much of the picture is blown out to white.
 layout(set = 2, binding = 0) uniform sampler2D source; // pass 0: the scene, linear; 1: pass 0's
 layout(set = 2, binding = 1) uniform sampler2D depth;
 layout(set = 2, binding = 2) uniform sampler2DShadow sunMap; // pass 2: native_meshes.cpp drawSun
@@ -17,7 +19,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 bounds;     // GS pixels
     vec4 sun;        // the way to it, in the view (right, down, ahead), for pass 2 in the world; w: 0 for none
     vec4 ways[3];    // pass 0: in a story scene, how far up each of the view's axes leads; pass 2: the view's right, down and ahead in the world; w: where it looks from
-    vec4 sunAxes[3]; // the sun's map: across, down, depth
+    vec4 sunAxes[3]; // the sun's map: across, down, depth; for pass 0 by the view's axes, w from where it looks
     vec4 sunBoxes[2];
 } params;
 layout(location = 0) out vec4 outColor;
@@ -62,10 +64,39 @@ float blownOut() {
     return white / 224.0;
 }
 
+// How much of what is seen within the shadows' reach the sun reaches, from 0 to 1 (1 with no
+// shadows, or too little seen to tell). A room under a roof the map has, however high, or a
+// maze between walls the sun never looks down: nearly nothing. Its shadow on everything there
+// would only darken the room, and scene_finish.frag leaves it out.
+float sunSeen() {
+    if (params.sizes.z < 0.5 || params.sun.w < 0.5)
+        return 1.0;
+    float lit = 0.0, all = 0.0;
+    for (int y = 0; y < 14; ++y)
+        for (int x = 0; x < 16; ++x) {
+            vec2 gs = mix(params.bounds.xy, params.bounds.zw, (vec2(x, y) + 0.5) / vec2(16.0, 14.0));
+            float w = distanceAt(gs);
+            if (w > FADE_TO)
+                continue;
+            vec3 v = placeAt(gs, w);
+            vec2 on = vec2(dot(params.sunAxes[0].xyz, v), dot(params.sunAxes[1].xyz, v)) + vec2(params.sunAxes[0].w, params.sunAxes[1].w);
+            float far = dot(params.sunAxes[2].xyz, v) + params.sunAxes[2].w - 3.0 * length(params.sunAxes[2].xyz);
+            for (int box = 0; box < 2; ++box) {
+                vec2 c = (on - params.sunBoxes[box].xy) * params.sunBoxes[box].z;
+                if (max(abs(c.x), abs(c.y)) < 0.98) {
+                    lit += textureLod(sunMap, vec3((c.x * 0.5 + 0.5 + float(box)) * 0.5, c.y * 0.5 + 0.5, far), 0.0);
+                    all += 1.0;
+                    break;
+                }
+            }
+        }
+    return all < 8.0 ? 1.0 : lit / all;
+}
+
 void main() {
     // The first pixel of passes 0 and 1 carries it to scene_finish.frag.
     if (params.centre.w < 1.5 && all(lessThan(gl_FragCoord.xy, vec2(1.0)))) {
-        outColor = params.centre.w < 0.5 ? vec4(0.0, 0.0, 0.0, blownOut()) : texelFetch(source, ivec2(0), 0);
+        outColor = params.centre.w < 0.5 ? vec4(sunSeen(), 0.0, 0.0, blownOut()) : texelFetch(source, ivec2(0), 0);
         return;
     }
     vec2 gs = gl_FragCoord.xy * params.sizes.x;
@@ -95,6 +126,7 @@ void main() {
         for (int y = -2; y < 2; ++y)
             for (int x = -2; x < 2; ++x) {
                 ivec2 o = clamp(at + ivec2(x, y), ivec2(0), last);
+                o.x += o == ivec2(0) ? 1 : 0; // the first pixel carries no light, but the sun's share
                 float there = distanceAt((vec2(o) + 0.5) * params.sizes.x);
                 float weight = max(0.0, 1.0 - abs(there - w) / (2.0 + w * 0.02)) + 1.0e-4;
                 sum += texelFetch(source, o, 0) * weight;

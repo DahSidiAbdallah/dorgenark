@@ -111,6 +111,7 @@ vec4 lightAt(sampler2D light, float by, vec2 p) {
     float total = 0.0;
     for (int i = 0; i < 4; ++i) {
         ivec2 o = ivec2(i & 1, i >> 1), at = clamp(base + o, ivec2(0), last);
+        at.x += at == ivec2(0) ? 1 : 0; // the light's first pixel holds what is not light
         vec2 s = mix(1.0 - f, f, vec2(o));
         float there = distanceOf((vec2(at) + 0.5) * frameOf);
         float weight = (s.x * s.y + 1.0e-3) / (0.05 + abs(there - w) / (1.0 + w * 0.01));
@@ -150,6 +151,17 @@ float shaded(vec2 p, float room) {
     return (1.0 - lit) * smoothstep(0.02, 0.40, room) * (1.0 - smoothstep(2200.0, 3400.0, w));
 }
 
+// How much of the sun's shadow to lay at all: none where the sun reaches almost nothing that is
+// seen (scene_light.frag's sunSeen, in its first pixel), as under a roof the test of
+// scene_surfaces.cpp missed (a hall higher than 32 m, a maze open to a sky the sun never looks
+// down into): there the shadow lies over everything and only darkens the room. From 2% of what
+// is seen in sunlight it comes in, whole from 10%.
+float sunLeft() {
+    if (params.extras.z < 0.5 || params.last.x < 0.5)
+        return params.last.y;
+    return params.last.y * smoothstep(0.02, 0.10, texelFetch(light, ivec2(0), 0).r);
+}
+
 // A pixel with the sun's shadow and the light its surroundings throw on it. Also for what is
 // mirrored, so that a shaded wall is shaded in the water and the metal too. `soft`: how much
 // of it there is at all.
@@ -163,7 +175,7 @@ vec3 inLight(vec2 p, vec3 color, float soft) {
     // What lies in shade already has no sun left to lose. The sky still lights it, so
     // it turns a little blue.
     if (params.extras.z > 0.5)
-        color *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), soft * params.last.y * shaded(p, lit.a) * smoothstep(0.06, 0.34, bright));
+        color *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), soft * sunLeft() * shaded(p, lit.a) * smoothstep(0.06, 0.34, bright));
     // Thrown back by the surface's own colour; the brightest have no room for it.
     return color + soft * 0.8 * lit.rgb * (color + 0.04) * (1.0 - 0.8 * bright);
 }
@@ -338,7 +350,7 @@ void main() {
                 color = params.last.z > 1.5 ? vec3(polish, 0.1, 0.1) : mix(color, mirrored(p, color, polish), much);
         }
         if (params.clock.z > 0.0) {
-            float beam = much * params.last.y * lightAt(shafts, params.clock.z, p).r;
+            float beam = much * sunLeft() * lightAt(shafts, params.clock.z, p).r;
             color += (1.0 - color) * vec3(1.0, 0.93, 0.78) * 0.36 * beam;
         }
     }
