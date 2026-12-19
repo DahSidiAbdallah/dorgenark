@@ -1780,6 +1780,8 @@ struct SdlGpuBackend::Impl {
                 }
                 uniforms[43] += sunFrom.along[3];
                 std::copy_n(sunMapped + 12, 8, uniforms + 44);
+                // Effects Strength, for the light thrown from what is sunlit (ways[0].w).
+                uniforms[23] = 1.0f + 0.5f * float(std::clamp(effectsStrength.load(std::memory_order_relaxed), 0, 2));
             }
             const SDL_Rect box = boxAt(lightScale);
             SDL_GPUTexture *first[3] = {copy, depth, shadows ? sunMap : nullptr},

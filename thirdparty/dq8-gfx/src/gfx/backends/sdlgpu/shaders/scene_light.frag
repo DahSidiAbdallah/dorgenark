@@ -18,7 +18,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 sizes;      // GS pixels a pixel here covers, the depth's pixels to a GS pixel, 1 shadows, 1 light
     vec4 bounds;     // GS pixels
     vec4 sun;        // the way to it, in the view (right, down, ahead), for pass 2 in the world; w: 0 for none
-    vec4 ways[3];    // pass 0: in a story scene, how far up each of the view's axes leads; pass 2: the view's right, down and ahead in the world; w: where it looks from
+    vec4 ways[3];    // pass 0: in a story scene, how far up each of the view's axes leads, ways[0].w Effects Strength (1 to 2) with shadows; pass 2: the view's right, down and ahead in the world; w: where it looks from
     vec4 sunAxes[3]; // the sun's map: across, down, depth; for pass 0 by the view's axes, w from where it looks
     vec4 sunBoxes[2];
 } params;
@@ -68,6 +68,19 @@ float blownOut() {
 // shadows, or too little seen to tell). A room under a roof the map has, however high, or a
 // maze between walls the sun never looks down: nearly nothing. Its shadow on everything there
 // would only darken the room, and scene_finish.frag leaves it out.
+// Pass 0, with shadows: whether the sun reaches a place seen (by the view's axes), 0 to 1;
+// -1 off the sun's map.
+float sunReachesSeen(vec3 v) {
+    vec2 on = vec2(dot(params.sunAxes[0].xyz, v), dot(params.sunAxes[1].xyz, v)) + vec2(params.sunAxes[0].w, params.sunAxes[1].w);
+    float far = dot(params.sunAxes[2].xyz, v) + params.sunAxes[2].w - 3.0 * length(params.sunAxes[2].xyz);
+    for (int box = 0; box < 2; ++box) {
+        vec2 c = (on - params.sunBoxes[box].xy) * params.sunBoxes[box].z;
+        if (max(abs(c.x), abs(c.y)) < 0.98)
+            return textureLod(sunMap, vec3((c.x * 0.5 + 0.5 + float(box)) * 0.5, c.y * 0.5 + 0.5, far), 0.0);
+    }
+    return -1.0;
+}
+
 float sunSeen() {
     if (params.sizes.z < 0.5 || params.sun.w < 0.5)
         return 1.0;
@@ -78,16 +91,10 @@ float sunSeen() {
             float w = distanceAt(gs);
             if (w > FADE_TO)
                 continue;
-            vec3 v = placeAt(gs, w);
-            vec2 on = vec2(dot(params.sunAxes[0].xyz, v), dot(params.sunAxes[1].xyz, v)) + vec2(params.sunAxes[0].w, params.sunAxes[1].w);
-            float far = dot(params.sunAxes[2].xyz, v) + params.sunAxes[2].w - 3.0 * length(params.sunAxes[2].xyz);
-            for (int box = 0; box < 2; ++box) {
-                vec2 c = (on - params.sunBoxes[box].xy) * params.sunBoxes[box].z;
-                if (max(abs(c.x), abs(c.y)) < 0.98) {
-                    lit += textureLod(sunMap, vec3((c.x * 0.5 + 0.5 + float(box)) * 0.5, c.y * 0.5 + 0.5, far), 0.0);
-                    all += 1.0;
-                    break;
-                }
+            float reaches = sunReachesSeen(placeAt(gs, w));
+            if (reaches >= 0.0) {
+                lit += reaches;
+                all += 1.0;
             }
         }
     return all < 8.0 ? 1.0 : lit / all;
@@ -176,6 +183,10 @@ void main() {
         const int count = 10;
         vec2 reach = min(REACH * params.projection.zw / w, vec2(140.0));
         vec3 sum = vec3(0.0);
+        // Past Natural, with the sun's shadows, what throws light throws more of it where the
+        // sun is on it and less in its shadow: the sunlit ground colours what stands by it,
+        // ground in shade hardly does. As much in all when half of it is sunlit.
+        float sunWeighs = params.sizes.z > 0.5 && params.sun.w > 0.5 ? clamp(params.ways[0].w - 1.0, 0.0, 1.0) : 0.0;
         for (int i = 0; i < count; ++i) {
             float along = sqrt((float(i) + 0.5 + turn * 0.5) / (float(count) + 0.5));
             float angle = 6.2831853 * (turn + float(i) * 0.38196601);
@@ -194,7 +205,13 @@ void main() {
             toward *= 1.0 - smoothstep(0.3, 0.7, dot(v, -normalize(p)) / sqrt(apart + 1.0));
             if (near * toward > 0.0) {
                 vec3 c = textureLod(source, on * params.sizes.y / vec2(textureSize(source, 0)), 0.0).rgb;
-                sum += c * c * near * toward;
+                float weight = 1.0;
+                if (sunWeighs > 0.0) {
+                    float reaches = sunReachesSeen(p + v);
+                    if (reaches >= 0.0)
+                        weight = mix(1.0, 0.35 + 1.3 * reaches, sunWeighs);
+                }
+                sum += c * c * near * toward * weight;
             }
         }
         outColor.rgb = clamp(sum * (4.0 / float(count)) * fade / BOUNCE_RANGE, 0.0, 1.0);
