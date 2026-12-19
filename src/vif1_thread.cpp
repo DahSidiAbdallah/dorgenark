@@ -827,7 +827,7 @@ void deliverPacket(GS &gs, const uint8_t *data, uint32_t size);
 // A native strip likewise, in order with the packets. `vu1Data`: the VU1
 // data memory a program's mesh was built from, for the native pipeline's
 // mesh draw (rg::nativeproducer::mesh); null for others.
-void deliverMesh(GS &gs, const GSNativeMesh &mesh, const uint8_t *vu1Data = nullptr);
+void deliverMesh(GS &gs, const GSNativeMesh &mesh, const uint8_t *vu1Data = nullptr, bool shiny = false);
 // Whether deliverMesh gives a VU1 program's mesh to the native pipeline's
 // producer, whose draw never reads the vertices' depth: runVu1 then builds
 // the mesh without it, and deliverMesh fills it in for one that goes on to
@@ -1304,7 +1304,9 @@ public:
                 }
                 if (nativeMode() == rg::vu1native::Mode::Gpu && rg::vu1native::hasMesh(*native))
                 {
-                    deliverMesh(m_runtime.gs(), m_nativeMesh, memory.getVU1Data());
+                    // What the game lays a mirrored picture over, by its normals: its metal and glass.
+                    const bool shiny = native->uv == rg::vu1native::Uv::SphereMap || native->uv == rg::vu1native::Uv::Reflect;
+                    deliverMesh(m_runtime.gs(), m_nativeMesh, memory.getVU1Data(), shiny);
                 }
                 // What the VU1 would have left in its memory, where it did not
                 // run; from the mesh just built, when there is one.
@@ -2657,7 +2659,7 @@ void deliverPacket(GS &gs, const uint8_t *data, uint32_t size)
     sendPacket(gs, data, size);
 }
 
-void deliverMesh(GS &gs, const GSNativeMesh &mesh, const uint8_t *vu1Data)
+void deliverMesh(GS &gs, const GSNativeMesh &mesh, const uint8_t *vu1Data, bool shiny)
 {
     // A held effect goes on first: a composite's head decided here sends
     // its packets.
@@ -2686,7 +2688,7 @@ void deliverMesh(GS &gs, const GSNativeMesh &mesh, const uint8_t *vu1Data)
         if (g_stage && !t_onVif1Thread)
             g_thread->drain();
         const GSDrawState state = rg::drawstate::current();
-        if (rg::nativeproducer::mesh(mesh, &state, vu1Data, 0u))
+        if (rg::nativeproducer::mesh(mesh, &state, vu1Data, 0u, shiny))
             return;
         // Refused here only for a buffer the game never named, or a camera
         // without an inverse (both counted): with no GS behind the pipeline

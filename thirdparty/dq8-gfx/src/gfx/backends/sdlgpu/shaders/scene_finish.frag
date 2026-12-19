@@ -9,7 +9,8 @@ layout(set = 2, binding = 1) uniform sampler2D occlusion;
 layout(set = 2, binding = 2) uniform sampler2D depth;
 layout(set = 2, binding = 3) uniform sampler2D light; // scene_light.frag's
 layout(set = 2, binding = 4) uniform sampler2D shafts; // its pass 2's
-layout(set = 2, binding = 5) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
+layout(set = 2, binding = 5) uniform sampler2D shine; // how much a pixel mirrors: native_meshes.cpp drawShine
+layout(set = 2, binding = 6) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // w: sharpening + 100 * scale
@@ -22,6 +23,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 levels[2];  // their heights
     vec4 sunAxes[3]; // the sun's map: across, down, depth, in the world
     vec4 sunBoxes[2]; // the fine box and the wide: centre, 1 / half its width
+    vec4 last;       // x: 1 with the light pass, y: how much sun there is, z: 1 with `shine`, 2 to show it alone; w: 1 in a story scene
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -133,8 +135,9 @@ float shaded(vec2 p, float room) {
         vec2 c = (on - params.sunBoxes[box].xy) * params.sunBoxes[box].z;
         if (max(abs(c.x), abs(c.y)) > 0.98)
             continue;
-        // Nearer the sun by this much is something else and not the surface itself.
-        float apart = mix(9.0, box == 0 ? 0.9 : 3.0, smoothstep(0.45, 0.85, room)) + w * 0.0008;
+        // Nearer the sun by this much is something else and not the surface itself. In a story
+        // scene what is not flat takes none from within 3 m: a hood on its own face, one person on another.
+        float apart = mix(params.last.w > 0.5 ? 60.0 : 9.0, box == 0 ? 0.9 : 3.0, smoothstep(0.45, 0.85, room)) + w * 0.0008;
         float far = dot(params.sunAxes[2].xyz, at) + params.sunAxes[2].w - apart * length(params.sunAxes[2].xyz);
         vec2 uv = vec2((c.x * 0.5 + 0.5 + float(box)) * 0.5, c.y * 0.5 + 0.5);
         lit = 0.0;
@@ -145,6 +148,24 @@ float shaded(vec2 p, float room) {
         break;
     }
     return (1.0 - lit) * smoothstep(0.02, 0.40, room) * (1.0 - smoothstep(2200.0, 3400.0, w));
+}
+
+// A pixel with the sun's shadow and the light its surroundings throw on it. Also for what is
+// mirrored, so that a shaded wall is shaded in the water and the metal too. `soft`: how much
+// of it there is at all.
+vec3 inLight(vec2 p, vec3 color, float soft) {
+    if (params.extras.z + params.extras.w < 0.5 || soft <= 0.0)
+        return color;
+    vec4 lit = lightAt(light, params.clock.y, p);
+    if (distanceOf(p) > 1.0e5)
+        lit = vec4(0.0);
+    float bright = luma(color);
+    // What lies in shade already has no sun left to lose. The sky still lights it, so
+    // it turns a little blue.
+    if (params.extras.z > 0.5)
+        color *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), soft * params.last.y * shaded(p, lit.a) * smoothstep(0.06, 0.34, bright));
+    // Thrown back by the surface's own colour; the brightest have no room for it.
+    return color + soft * 0.8 * lit.rgb * (color + 0.04) * (1.0 - 0.8 * bright);
 }
 
 // Small waves: how the surface leans at a place in the world.
@@ -190,12 +211,12 @@ vec4 met(vec3 start, vec3 go, float w) {
             if ((start + go * b).z - there < 1.5 + there * 0.003 + (b - a) * 2.0) {
                 hit = found;
                 // What stands at the water's edge shows best; the far shore is mostly lost in the waves.
-                sure = mix(0.35, 1.0, exp(-b / 260.0));
+                sure = mix(0.60, 1.0, exp(-b / 400.0));
                 break;
             }
         } else if (there > 1.0e5) {
             hit = on;
-            sure = 0.3; // the sky, as far as the way goes over it
+            sure = 0.6; // the sky, as far as the way goes over it
         }
         before = along;
         along += step;
@@ -205,10 +226,10 @@ vec4 met(vec3 start, vec3 go, float w) {
         return vec4(0.0);
     // Gone bit by bit towards the picture's edges, past which nothing is known: most of all
     // at the top, where what is tall runs out of it.
-    float side = min(hit.x - low.x, area.x - hit.x) / (0.12 * (area.x - low.x));
-    float top = (hit.y - low.y) / (0.30 * (area.y - low.y));
+    float side = min(hit.x - low.x, area.x - hit.x) / (0.08 * (area.x - low.x));
+    float top = (hit.y - low.y) / (0.18 * (area.y - low.y));
     sure *= smoothstep(0.0, 1.0, min(side, 1.0)) * smoothstep(0.0, 1.0, min(top, 1.0));
-    return vec4(at(hit * params.extras.x), 1.0) * sure;
+    return vec4(inLight(hit * params.extras.x, at(hit * params.extras.x), 1.0), 1.0) * sure;
 }
 
 // What the water shows of the scene above it. Four ways a little apart, as small waves
@@ -232,6 +253,9 @@ vec3 reflected(vec2 p, vec3 color) {
     // Something stands before the water (the surface itself may have written its depth).
     if (w > 1.0e5 || seenAt < w - 1.5 - w * 0.004)
         return color;
+    // Or what is seen lies far below its level: no water is drawn here, only its height known.
+    if (seenAt < 1.0e5 && -way.y * (seenAt - w) > 120.0)
+        return color;
     vec3 place = eye + way * w, from = normalize(way), start = v * w;
     vec2 lean = leaning(place.xz, w), along = normalize(way.xz + vec2(1.0e-5));
     vec4 sum = vec4(0.0);
@@ -250,7 +274,7 @@ vec3 reflected(vec2 p, vec3 color) {
         return color;
     vec3 other = sum.rgb / sum.a;
     float slant = 1.0 - clamp(-from.y, 0.0, 1.0);
-    float much = (0.08 + 0.62 * slant * slant * slant) * sum.a * (turns ? 0.5 : 0.25);
+    float much = (0.14 + 0.76 * slant * slant) * sum.a * (turns ? 0.5 : 0.25);
     // The water's own waves go over what it mirrors, light and dark.
     float reach = 7.0 * params.extras.x;
     float mean = 0.25 * (luma(at(p + vec2(reach, 0.0))) + luma(at(p - vec2(reach, 0.0))) +
@@ -259,9 +283,41 @@ vec3 reflected(vec2 p, vec3 color) {
     return min(mix(color, other, much), vec3(1.0));
 }
 
+// What metal and glass show of the scene: by the surface's lean, from the depths around, and
+// more the more aslant it is seen. Its own painted picture says how polished it is.
+vec3 mirrored(vec2 p, vec3 color, float polish) {
+    float s = params.extras.x, w = distanceOf(p);
+    if (w > 1.0e5)
+        return color;
+    #define PLACE(q) (vec3(((q) / s - params.centre.xy) / params.projection.zw, 1.0) * distanceOf(q))
+    vec3 here = PLACE(p);
+    vec3 l = here - PLACE(p - vec2(s, 0.0)), r = PLACE(p + vec2(s, 0.0)) - here;
+    vec3 u = here - PLACE(p - vec2(0.0, s)), d = PLACE(p + vec2(0.0, s)) - here;
+    vec3 across = abs(l.z) < abs(r.z) ? l : r, down = abs(u.z) < abs(d.z) ? u : d;
+    vec3 normal = normalize(cross(down, across));
+    if (dot(normal, here) > 0.0)
+        normal = -normal;
+    vec3 from = normalize(here), go = reflect(from, normal);
+    // Brushed, not a mirror: two ways a little apart.
+    vec3 aside = normalize(cross(go, normal) + vec3(1.0e-4));
+    vec4 sum = met(here + normal * (0.5 + w * 0.004), normalize(go + aside * 0.05), w) +
+               met(here + normal * (0.5 + w * 0.004), normalize(go - aside * 0.05), w);
+    if (sum.a <= 0.0)
+        return color;
+    vec3 other = sum.rgb / sum.a;
+    float aslant = 1.0 - clamp(-dot(from, normal), 0.0, 1.0), bright = luma(color);
+    float much = polish * (0.12 + 0.50 * aslant * aslant) * min(0.5 * sum.a, 1.0) * smoothstep(0.02, 0.30, bright);
+    // Metal throws things back in its own colour.
+    vec3 own = color / max(max(color.r, max(color.g, color.b)), 0.05);
+    return min(mix(color, other * mix(vec3(1.0), own, 0.6), much), vec3(1.0));
+}
+
 void main() {
     vec2 p = gl_FragCoord.xy;
     vec3 color = vec3(1.0);
+    // None of this belongs on a picture washed out to white.
+    float much = params.last.x > 0.5 ? 1.0 - smoothstep(0.12, 0.40, texelFetch(light, ivec2(0), 0).a) : 1.0;
+    float most = 0.0;
     if (params.sizes.w < 0.5 && params.sizes.y > 0.5) {
         color = params.sizes.y > 1.5 ? smoothed(p) : at(p);
         float extras = params.centre.w;
@@ -270,22 +326,19 @@ void main() {
         float step = max(1.0, floor(scale * 0.8));
         if (sharpen > 0.5)
             color = sharpened(p, color, sharpen > 1.5 ? 1.6 : 0.9, step);
-        if (params.extras.z + params.extras.w > 0.5) {
-            vec4 lit = lightAt(light, params.clock.y, p);
-            if (distanceOf(p) > 1.0e5)
-                lit = vec4(0.0);
-            float bright = luma(color);
-            // What lies in shade already has no sun left to lose. The sky still lights it, so
-            // it turns a little blue.
-            if (params.extras.z > 0.5)
-                color *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), shaded(p, lit.a) * smoothstep(0.06, 0.34, bright));
-            // Thrown back by the surface's own colour; the brightest have no room for it.
-            color += 0.8 * lit.rgb * (color + 0.04) * (1.0 - 0.8 * bright);
+        most = max(color.r, max(color.g, color.b));
+        if (params.extras.z + params.extras.w > 0.5 && much > 0.0) {
+            color = inLight(p, color, much);
         }
-        if (params.extras.y > 0.5)
-            color = reflected(p, color);
+        if (params.extras.y > 0.5 && much > 0.0)
+            color = mix(color, reflected(p, color), much);
+        if (params.last.z > 0.5 && much > 0.0) {
+            float polish = texelFetch(shine, ivec2(p), 0).r;
+            if (polish > 0.02)
+                color = params.last.z > 1.5 ? vec3(polish, 0.1, 0.1) : mix(color, mirrored(p, color, polish), much);
+        }
         if (params.clock.z > 0.0) {
-            float beam = lightAt(shafts, params.clock.z, p).r;
+            float beam = much * params.last.y * lightAt(shafts, params.clock.z, p).r;
             color += (1.0 - color) * vec3(1.0, 0.93, 0.78) * 0.36 * beam;
         }
     }
@@ -294,7 +347,9 @@ void main() {
     // dark smears across the effect (Dah 2026-12-18, a special move's sandy light).
     if (params.sizes.z > 0.5) {
         float shade = open(p);
-        float light = max(color.r, max(color.g, color.b));
+        // (As bright as it was drawn: in our own shadow it is no darker an effect.)
+        float light = params.sizes.y > 0.5 ? most : 0.0;
+        shade = mix(1.0, shade, much);
         // (The occlusion alone starts from white: shown whole.)
         color *= params.sizes.w > 0.5 ? shade : mix(shade, 1.0, smoothstep(0.7, 0.95, light));
     }

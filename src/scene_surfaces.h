@@ -17,4 +17,7 @@ namespace rg::surfaces
 // Adds both to `view`, whose axes and eye are set. Once a frame, on the game's thread.
 void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::SdlGpuSceneView &view);
 
+// A story scene or a talk takes its step, on the same thread.
+void sceneStep();
+
 } // namespace rg::surfaces

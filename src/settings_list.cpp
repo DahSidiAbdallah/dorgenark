@@ -103,7 +103,7 @@ constexpr Row kGraphics[] = {
     choice("texture_filtering", "Texture Filter", kTextures, "Keeps floors and walls sharp at a slant."),
     choice("effects_quality", "Effects", kEffects, "How fine glows and spell effects are."),
     choice("sharpening", "Sharpening", kSharpen, "Crisper textures and edges. Costs little."),
-    toggle("reflections", "Reflections", "Water mirrors what is around it."),
+    toggle("reflections", "Reflections", "Water and metal mirror what is around."),
     toggle("close_shadows", "Sun Shadows", "People and buildings cast real shadows."),
     toggle("soft_light", "Soft Light", "Bright places light up what is beside them."),
     toggle("light_shafts", "Light Shafts", "Sunlight shows in the air past walls and trees."),

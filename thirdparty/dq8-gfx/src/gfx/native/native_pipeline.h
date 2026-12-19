@@ -144,6 +144,7 @@ struct SceneEnd
     float view[16] = {};           // the scene's world to view, row vectors; all 0: unknown
     SDL_GPUTexture *sun = nullptr; // the depths the sun sees, with sunView; none: no sun
     SunView sunView;
+    SDL_GPUTexture *shine = nullptr; // how much each pixel mirrors, the color's size; none: nothing does
 };
 
 // The player's picture options, as the owner has them for this frame.
@@ -154,6 +155,7 @@ struct Look
     float badgeFloor = 0.0f, badgeRadius = 0.0f;
     bool smoothTextures = false; // every texture of the scene filtered, whatever the game asks
     uint32_t anisotropicTaps = 0;
+    bool shine = false; // the finishing wants to know what mirrors
     std::function<void(const SceneEnd &)> finishScene; // none: nothing to finish
     // Fills where the sun looks from, given the scene's world to view; false: no sun.
     std::function<bool(const float view[16], SunView &)> sunView;
@@ -261,6 +263,8 @@ private:
     bool uploadMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, std::string &error);
     // The frame's draws in order, a render pass per run of draws into one
     // target (step 5a).
+    bool drawShine(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id target, SDL_GPUTexture *depth,
+                   uint32_t width, uint32_t height, float targetW, float targetH, uint32_t scale);
     bool drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget, const SunView &sun,
                  std::string &error);
     bool drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, uint32_t scale, std::string &error);
@@ -373,6 +377,10 @@ private:
     void keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
                       const SunView &sun);
     SDL_GPUTexture *m_sunMap = nullptr;
+    SDL_GPUTexture *m_shine = nullptr;
+    uint32_t m_shineW = 0, m_shineH = 0;
+    SDL_GPUGraphicsPipeline *m_shinePipeline = nullptr;
+    bool m_shineFailed = false;
     bool m_sunFailed = false;
     SDL_GPUShader *m_mapVertex = nullptr;
     SDL_GPUShader *m_mapFragments[2]{};

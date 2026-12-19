@@ -20,7 +20,9 @@
 #include "loading_screen.h"
 #include "return_hook.h"
 #include "landing_marker.h"
+#include "game_call.h"
 #include "ps2_runtime.h"
+#include "scene_surfaces.h"
 #include "scene_timing.h"
 
 namespace rg::transportersave
@@ -229,6 +231,13 @@ void flagSetDone(uint8_t *rdram, R5900Context *, PS2Runtime *, uint32_t at)
         return;
     }
 }
+// TaskStepEvent: every frame of a script's scene, and of no other time.
+PS2Runtime::RecompiledFunction g_stepEvent = nullptr;
+void stepEvent(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    rg::surfaces::sceneStep();
+    g_stepEvent(rdram, ctx, runtime);
+}
 void evFlagSet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     const uint32_t at = stateFlagsAt(rdram);
@@ -423,6 +432,103 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             ctx->pc = 0x001F5B50u;
             return;
         }
+        // Test: RG_TEST_WARP names a file. A transporter's number in it goes there, as the
+        // transporter menu's Teleport does (TransporterMenuModeUpdate); a planet, a block and a
+        // place (x y z) go there, also to another planet; 0 lists this planet's transporters.
+        static const char *testWarp = std::getenv("RG_TEST_WARP");
+        static unsigned warpPolls = 0;
+        if (testWarp && ++warpPolls % 15u == 0u)
+            if (std::FILE *file = std::fopen(testWarp, "r"))
+            {
+                int first = -1, block = 0;
+                float place[4] = {};
+                // "scene N": part N of the area's script, which is how the story starts its scenes
+                // (request 11, TransporterWarpModeUpdate -> MapAreaScriptRun). The areas loaded
+                // here must hold it: test-shots/scene_index.txt says which do.
+                int part = -1;
+                const bool scene = std::fscanf(file, "scene %d", &part) == 1;
+                if (!scene)
+                    std::rewind(file);
+                const int read = scene ? 0 : std::fscanf(file, "%d %d %f %f %f", &first, &block, &place[0], &place[1], &place[2]);
+                std::fclose(file);
+                if (scene && std::remove(testWarp) == 0)
+                {
+                    uint32_t holds = 0xFFFFFFFFu;
+                    for (uint32_t slot = 0x004B8C70u + 0x1928u, i = 0; i < 4u; ++i, slot += 0x1CCu)
+                    {
+                        const uint32_t id = callGame(rdram, ctx, runtime, 0x001E7BD0u, {slot});
+                        const uint32_t script = static_cast<int32_t>(id) >= 0 ? callGame(rdram, ctx, runtime, 0x001DCED0u, {slot}) : 0u;
+                        const uint32_t at = script & 0x1FFFFFFFu;
+                        if (script == 0u || at + 0x14u > PS2_RAM_SIZE)
+                            continue;
+                        const uint32_t table = readU32(rdram, script + 12u), count = readU32(rdram, script + 16u);
+                        bool has = false;
+                        for (uint32_t k = 0; k < std::min(count, 4096u) && at + table + k * 8u + 8u <= PS2_RAM_SIZE; ++k)
+                            has |= readU32(rdram, script + table + k * 8u) == static_cast<uint32_t>(part);
+                        std::fprintf(stderr, "[tour] area %u has a script of %u parts%s\n", id, count, has ? ", this one too" : "");
+                        if (has)
+                            holds = id;
+                    }
+                    std::fprintf(stderr, "[tour] scene: part %d %s\n", part, holds != 0xFFFFFFFFu ? "starts" : "is not here");
+                    if (holds != 0xFFFFFFFFu)
+                    {
+                        callGame(rdram, ctx, runtime, 0x001F5880u, {}); // ClearGameReqHold, as its menu does
+                        setReg(ctx, 4, holds);
+                        setReg(ctx, 5, static_cast<uint32_t>(part));
+                        setReg(ctx, 6, 0u);
+                        setReg(ctx, 7, 0xFFFFFFFFu);
+                        ctx->pc = 0x001F5AF0u; // GameReqQueuePushWarp
+                        return;
+                    }
+                }
+                const auto half = [&](uint32_t address) {
+                    int16_t v = 0;
+                    if ((address &= 0x1FFFFFFFu) + 2u <= PS2_RAM_SIZE)
+                        std::memcpy(&v, rdram + address, 2);
+                    return static_cast<int32_t>(v);
+                };
+                const uint32_t party = readU32(rdram, kGameData + kGameDataParty);
+                const uint32_t table = readU32(rdram, readU32(rdram, kGameData + 8u) + 0x74u);
+                int planet = half(party + kPartyPlanet);
+                bool go = std::remove(testWarp) == 0 && read == 5 && party != 0u;
+                if (go)
+                    planet = first;
+                else if (table != 0u && read == 1)
+                    for (int id = first > 0 ? first : 1; id <= (first > 0 ? first : 999); ++id)
+                    {
+                        const uint32_t record = callGame(rdram, ctx, runtime, 0x00425590u, {table, uint32_t(id)});
+                        if (record == 0u || (record & 0x1FFFFFFFu) + 0x44u > PS2_RAM_SIZE ||
+                            (readU32(rdram, record + 0x40u) & 1u) == 0u)
+                            continue;
+                        block = half(record + 0x18u);
+                        if (first <= 0)
+                            std::fprintf(stderr, "[tour] spot %d block %d planet %d\n", id, block, planet);
+                        else
+                        {
+                            std::memcpy(place, rdram + ((record + 0x20u) & 0x1FFFFFFFu), sizeof(place));
+                            go = true;
+                        }
+                    }
+                if (go)
+                {
+                    std::fprintf(stderr, "[tour] warp: planet %d block %d at %.0f %.0f %.0f\n", planet, block, place[0],
+                                 place[1], place[2]);
+                    const uint32_t to = 0x004D7E00u;
+                    std::memset(rdram + to, 0, 0x50u);
+                    rdram[to] = 1u;
+                    const int16_t ids[5] = {int16_t(planet), int16_t(half(party + 6u)), int16_t(block),
+                                            int16_t(half(party + 0xCu)), int16_t(half(party + 0x10u))};
+                    std::memcpy(rdram + to + 2u, ids, sizeof(ids));
+                    std::memcpy(rdram + to + 0xCu, place, sizeof(place));
+                    const float ahead[4] = {28.0f, -28.0f, -28.0f, -28.0f};
+                    std::memcpy(rdram + to + 0x1Cu, ahead, sizeof(ahead));
+                    setReg(ctx, 4, 5u);
+                    setReg(ctx, 5, 0xFFFFFFFFu);
+                    ctx->pc = kPushBack;
+                    return;
+                }
+                std::fprintf(stderr, "[tour] listed\n");
+            }
         rg::companiontalk::frame(rdram, ctx, runtime);
         if (const unsigned sessions = rg::loading::sessions(); sessions != g_sessionsSeen)
         {
@@ -762,6 +868,8 @@ void install(PS2Runtime &runtime)
         {
             std::fprintf(stderr, "[rg] Travel can't hear the helm's answer: its line says the helm first\n");
         }
+        if (!rg::timing::hookFunction(runtime, 0x0027ABC0u, &stepEvent, g_stepEvent))
+            std::fprintf(stderr, "[rg] scenes are not told from play: their rooms may get a sun\n");
         // Only while the helm's space menu is seen (pushBack): it is what lets Travel go again.
         if (following && !rg::timing::hookFunction(runtime, kEvFlagSet, &evFlagSet, g_evFlagSet))
         {

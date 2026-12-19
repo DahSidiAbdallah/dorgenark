@@ -10,7 +10,8 @@
 // player had before (kept in modern-settings.txt beside settings.ini), or this table's
 // Modern when there is none. Each row can still be changed on its own after either.
 //
-// Left alone: the window and the picture (60 FPS, widescreen, resolution), the sound, the
+// The graphics go to the Low preset (2x: at 1x small text can not be read), and the texture
+// packs off (graphics.cpp, followPlayStyle). Left alone: the window, 60 FPS, widescreen, the sound, the
 // languages, the controller's own settings and what waits for the next start.
 namespace rg::playstyle::logic
 {
@@ -29,6 +30,8 @@ constexpr const char *kAllies = "smart_allies";
 constexpr const char *kGun = "gun_comfort";
 constexpr const char *kAutosave = "autosave_on_transporter";
 
+// A Modern of kAsItIs, with nothing kept: the setting stays.
+constexpr int kAsItIs = -1;
 struct Setting
 {
     const char *key;
@@ -72,6 +75,13 @@ constexpr Setting kSettings[] = {
     {"always_drop", 0, 0},
     {"keep_items", 0, 0},
     {"challenges_any_level", 0, 0},
+    {"resolution", kAsItIs, 2},
+    {"smooth_edges", 1, 0},
+    {"texture_filtering", 4, 0},
+    {"effects_quality", 2, 0},
+    {"sharper_picture", kAsItIs, 0},
+    {"color_boost", kAsItIs, 0},
+    {"typeface_letters", 1, 0},
     {"distance_blur", 1, 1},
     {"ambient_occlusion", 2, 0},
     {"sharpening", 0, 0},

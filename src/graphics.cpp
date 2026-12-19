@@ -682,6 +682,8 @@ void followPlayStyle(dq8::ui::Overlay &menu)
     {
         for (const style::Setting &setting : style::kSettings)
             kept[setting.key] = menu.settingValue(setting.key);
+        for (const rg::texturePack::PackInfo &pack : rg::texturePack::packs())
+            kept["texture_pack_" + pack.key] = menu.settingValue("texture_pack_" + pack.key);
         std::ofstream out(file, std::ios::binary);
         out << style::written(kept);
         if (!out)
@@ -696,8 +698,15 @@ void followPlayStyle(dq8::ui::Overlay &menu)
     for (const style::Setting &setting : style::kSettings)
     {
         const int value = style::wanted(setting, chosen, kept);
-        if (menu.settingValue(setting.key) != value)
+        if (value != style::kAsItIs && menu.settingValue(setting.key) != value)
             menu.setSettingValue(setting.key, value);
+    }
+    for (const rg::texturePack::PackInfo &pack : rg::texturePack::packs())
+    {
+        const std::string key = "texture_pack_" + pack.key;
+        const int value = style::wanted({key.c_str(), style::kAsItIs, 0}, chosen, kept);
+        if (value != style::kAsItIs && menu.settingValue(key) != value)
+            menu.setSettingValue(key, value);
     }
     std::printf("[rg] play style: %s\n", chosen == style::kClassic ? "Classic" : "Modern");
 }

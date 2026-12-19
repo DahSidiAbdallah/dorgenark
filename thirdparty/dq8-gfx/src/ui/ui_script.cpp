@@ -65,6 +65,30 @@ void Overlay::loadScript() {
 }
 
 void Overlay::runScript() {
+    // RG_UI_LIVE=file: its lines, commands without a time, are run and the file removed, as
+    // often as it appears: a test that goes by what it sees (test aid).
+    static const char *live = std::getenv("RG_UI_LIVE");
+    static unsigned polls = 0;
+    if (live && ++polls % 4u == 0u) {
+        std::string text;
+        if (std::ifstream file(live); file) {
+            std::ostringstream contents;
+            contents << file.rdbuf();
+            text = contents.str();
+        }
+        if (!text.empty() && std::remove(live) == 0) {
+            std::istringstream lines(text);
+            for (std::string line; std::getline(lines, line);) {
+                std::istringstream words(line);
+                ScriptStep step;
+                if (!(words >> step.command))
+                    continue;
+                for (std::string word; words >> word;)
+                    step.arguments.push_back(word);
+                runStep(step, m_host.guestFrame ? m_host.guestFrame() : m_presents);
+            }
+        }
+    }
     if (m_script.empty())
         return;
     const uint64_t frame = m_host.guestFrame ? m_host.guestFrame() : m_presents;
@@ -179,6 +203,10 @@ void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
         // Its buttons: "press start back".
         for (const std::string &name : step.arguments)
             SDL_SetJoystickVirtualButton(m_scriptPad, SDL_GetGamepadButtonFromString(name.c_str()), command == "press");
+    } else if (command == "trigger" && step.arguments.size() > 1) {
+        // "trigger right 1" holds it until "trigger right 0".
+        SDL_SetJoystickVirtualAxis(m_scriptPad, first == "left" ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+                                   (Sint16)(std::strtof(step.arguments[1].c_str(), nullptr) > 0.5f ? 32767 : -32768));
     } else if (command == "stick" && step.arguments.size() > 2) {
         // "stick left 0 -1" pushes it forward until the next one.
         const bool left = first == "left";

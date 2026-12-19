@@ -35,5 +35,9 @@ TEST(play_style_modern_comes_back_as_it_was)
     CHECK(logic::wanted(gauge, logic::kClassic, kept) == 100);
     CHECK(logic::wanted(gauge, logic::kModern, kept) == 350);
     CHECK(logic::wanted(gauge, logic::kModern, {}) == 200);
+    // With nothing kept, the resolution stays what it is.
+    const logic::Setting scale{"resolution", logic::kAsItIs, 2};
+    CHECK(logic::wanted(scale, logic::kClassic, {}) == 2);
+    CHECK(logic::wanted(scale, logic::kModern, {}) == logic::kAsItIs);
     CHECK(logic::parsed("junk\n= 3\nsprint 1\n").empty());
 }

@@ -5,6 +5,7 @@
 // game compares). Nothing of the GS here.
 
 #include "gfx/native/native_pipeline.h"
+#include "gfx/backends/sdlgpu/sdlgpu_window.h"
 
 #include "native_mesh.frag.spv.h"
 #include "native_mesh.frag.reads0.spv.h"
@@ -20,6 +21,7 @@
 #include "native_mesh.frag.dual.solid.reads3.spv.h"
 #include "native_mesh.vert.spv.h"
 #include "native_map.vert.spv.h"
+#include "shine.frag.spv.h"
 #include "sun_shadow.frag.spv.h"
 #include "sun_shadow.vert.spv.h"
 #include "gs_draw.frag.map.spv.h"
@@ -1272,6 +1274,56 @@ static bool casts(const MeshDraw &d, Id depthTarget, uint8_t maxAlpha)
            d.indices.size() + d.away.size() != 0u;
 }
 
+// The lowest ceiling among the scene's models over a place: something level enough to be one.
+static float ceilingOver(const std::vector<MeshDraw> &draws, size_t last, Id depthTarget,
+                         const std::vector<uint8_t> &maxAlpha, const float at[3], float leanX = 0.0f,
+                         float leanZ = 0.0f)
+{
+    static std::vector<std::array<float, 3>> placed;
+    float lowest = 0.0f;
+    for (size_t n = 0; n < last; ++n)
+    {
+        const MeshDraw &d = draws[n];
+        if (!casts(d, depthTarget, maxAlpha[n]))
+            continue;
+        placed.clear();
+        bool left = false, right = false, before = false, behind = false, over = false;
+        for (const Vertex &in : d.vertices)
+        {
+            std::array<float, 3> q;
+            for (int i = 0; i < 3; ++i)
+                q[i] = in.position[0] * d.model[i] + in.position[1] * d.model[4 + i] + in.position[2] * d.model[8 + i] +
+                       d.model[12 + i] - at[i];
+            q[0] -= q[1] * leanX; // a slanted way up, made upright
+            q[2] -= q[1] * leanZ;
+            left |= q[0] <= 0.0f;
+            right |= q[0] >= 0.0f;
+            before |= q[2] <= 0.0f;
+            behind |= q[2] >= 0.0f;
+            over |= q[1] > 20.0f;
+            placed.push_back(q);
+        }
+        if (!(left && right && before && behind && over))
+            continue;
+        const auto ask = [&](const auto &indices) {
+            for (size_t t = 0; t + 3u <= indices.size(); t += 3u)
+            {
+                const auto &a = placed[indices[t]], &b = placed[indices[t + 1u]], &c = placed[indices[t + 2u]];
+                const float s0 = a[0] * b[2] - a[2] * b[0], s1 = b[0] * c[2] - b[2] * c[0], s2 = c[0] * a[2] - c[2] * a[0];
+                const float all = s0 + s1 + s2;
+                if (std::fabs(all) < 1.0f || !((s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0)))
+                    continue;
+                const float high = (s1 * a[1] + s2 * b[1] + s0 * c[1]) / all;
+                if (high > 20.0f && (lowest == 0.0f || high < lowest))
+                    lowest = high;
+            }
+        };
+        ask(d.indices);
+        ask(d.away);
+    }
+    return lowest;
+}
+
 void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
                             const SunView &sun)
 {
@@ -1424,6 +1476,130 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
 // The scene once more, its depths alone, from where the sun is: what stands in
 // its way shades what lies behind (Rogue Galaxy: added). `last`: the draws of
 // the scene end there.
+// Where the scene's metal and glass lies: what the game laid a mirrored picture over, drawn once more at
+// its own depth. By the depth and not the target, as the sun's: people are drawn into a layer first.
+bool Renderer::drawShine(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
+                         SDL_GPUTexture *depth, uint32_t width, uint32_t height, float targetW, float targetH, uint32_t scale)
+{
+    const auto shines = [&](const MeshDraw &d) {
+        return d.shiny && d.hasModel && d.depthTarget == depthTarget && !d.indices.empty() && m_cameras.count(d.camera);
+    };
+    bool any = false;
+    for (size_t n = 0; n < last && !any; ++n)
+        any = shines(m_frameMeshes[n]);
+    if (!any || m_shineFailed || !m_vertexBuffer || !m_indexBuffer)
+        return false;
+    if (m_shine && (m_shineW != width || m_shineH != height))
+    {
+        SDL_ReleaseGPUTexture(device, m_shine);
+        m_shine = nullptr;
+    }
+    if (!m_shine)
+    {
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+        info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = m_shineW = width;
+        info.height = m_shineH = height;
+        info.layer_count_or_depth = 1;
+        info.num_levels = 1;
+        m_shine = SDL_CreateGPUTexture(device, &info);
+    }
+    if (!m_shinePipeline)
+    {
+        SDL_GPUShaderCreateInfo shader{};
+        shader.entrypoint = "main";
+        shader.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        shader.code = reinterpret_cast<const uint8_t *>(kShineFragSpirv);
+        shader.code_size = sizeof(kShineFragSpirv);
+        shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        SDL_GPUShader *fragment = SDL_CreateGPUShader(device, &shader);
+        SDL_GPUVertexBufferDescription buffer{};
+        buffer.pitch = sizeof(GpuVertex);
+        buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        SDL_GPUVertexAttribute attributes[4]{};
+        attributes[0] = {0u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(GpuVertex, position)};
+        attributes[1] = {1u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(GpuVertex, uv)};
+        attributes[2] = {2u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(GpuVertex, color)};
+        attributes[3] = {3u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(GpuVertex, fog)};
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_shader = m_meshVertex;
+        info.fragment_shader = fragment;
+        info.vertex_input_state.vertex_buffer_descriptions = &buffer;
+        info.vertex_input_state.num_vertex_buffers = 1u;
+        info.vertex_input_state.vertex_attributes = attributes;
+        info.vertex_input_state.num_vertex_attributes = 4u;
+        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.depth_stencil_state.enable_depth_test = true;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // reversed
+        info.target_info.color_target_descriptions = &color;
+        info.target_info.num_color_targets = 1u;
+        info.target_info.has_depth_stencil_target = true;
+        info.target_info.depth_stencil_format = m_depthFormat;
+        if (fragment && m_meshVertex)
+            m_shinePipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+        if (fragment)
+            SDL_ReleaseGPUShader(device, fragment);
+    }
+    if (!m_shine || !m_shinePipeline)
+    {
+        std::fprintf(stderr, "[native-pipeline] metal mirrors nothing: %s\n", SDL_GetError());
+        m_shineFailed = true;
+        return false;
+    }
+    timeLabel(commands, "native shine");
+    SDL_GPUColorTargetInfo color{};
+    color.texture = m_shine;
+    color.load_op = SDL_GPU_LOADOP_CLEAR;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo against{};
+    against.texture = depth;
+    against.load_op = SDL_GPU_LOADOP_LOAD;
+    against.store_op = SDL_GPU_STOREOP_STORE;
+    against.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    against.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, &color, 1u, &against);
+    if (!pass)
+        return false;
+    SDL_BindGPUGraphicsPipeline(pass, m_shinePipeline);
+    const SDL_GPUBufferBinding vertexBinding{m_vertexBuffer, 0u}, indexBinding{m_indexBuffer, 0u};
+    SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
+    SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+    const SDL_GPUViewport viewport{0.0f, 0.0f, targetW * float(scale), targetH * float(scale), 0.0f, 1.0f};
+    SDL_SetGPUViewport(pass, &viewport);
+    for (size_t n = 0; n < last; ++n)
+    {
+        const MeshDraw &d = m_frameMeshes[n];
+        if (!shines(d))
+            continue;
+        // As drawMeshes places it, to the bit.
+        const Camera &camera = m_cameras[d.camera];
+        DrawUniforms du{};
+        const double v22 = camera.viewport[10], v32 = camera.viewport[14];
+        const bool scaled = d.depthScale != 1.0f && v22 != 0.0;
+        const double s = scaled ? double(d.depthScale) : 1.0;
+        clipAndDepth(d.model, camera.view, camera.projection, du.clip, du.depthRow, s,
+                     scaled ? (1.0 - s) * (1.0 + v32 / v22) * 0.5 : 0.0);
+        if (v22 != 0.0 && d.depthMax < 3.0e38f)
+        {
+            du.depthLimit[0] = float((1.0 - (double(d.depthMax) - v32) / v22) * 0.5);
+            du.depthLimit[1] = 1.0f;
+        }
+        std::memcpy(du.viewport, camera.viewport, sizeof(du.viewport));
+        du.target[0] = targetW;
+        du.target[1] = targetH;
+        du.target[3] = 0.5f / float(std::max(scale, 1u));
+        SDL_PushGPUVertexUniformData(commands, 0, &du, sizeof(du));
+        SDL_DrawGPUIndexedPrimitives(pass, uint32_t(d.indices.size()), 1, m_firstIndex[n], m_vertexOffset[n], 0);
+    }
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
 bool Renderer::drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
                        const SunView &sun, std::string &error)
 {
@@ -1731,6 +1907,36 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
                          d.vertices.empty() ? 0.f : d.vertices[0].fog, d.camera, m.known ? "" : " (unknown)");
         }
     }
+    // Where the scene's solid things end: the player's shading belongs on them, and not on the
+    // haze, glows and subtitles the game lays over them before its own end of the scene.
+    size_t solidEnd = SIZE_MAX; // the first draw past them
+    {
+        size_t mark = 0;
+        while (mark < m_frameMeshes.size() && !sceneEnds(m_frameMeshes[mark]))
+            ++mark;
+        size_t n = mark < m_frameMeshes.size() ? mark : 0;
+        while (n > 0 && !(m_frameMeshes[n - 1].hasModel && m_frameMeshes[n - 1].material.depthWrite &&
+                          !m_frameMeshes[n - 1].indices.empty()))
+            --n;
+        // People are drawn into a layer, and that then into the scene.
+        if (n > 0)
+            if (const Id layer = m_frameMeshes[n - 1].target; layer != m_frameMeshes[mark].target)
+            {
+                size_t laid = n;
+                for (size_t k = n; k < mark && m_frameMeshes[k].target != layer; ++k)
+                    if (m_frameMeshes[k].target == m_frameMeshes[mark].target &&
+                        m_frameMeshes[k].material.sourceTarget == layer)
+                        laid = k + 1;
+                n = laid > n ? laid : mark;
+            }
+        if (n > 0 && n < mark && m_frameMeshes[n - 1].target == m_frameMeshes[mark].target)
+            solidEnd = n;
+        static const bool log = std::getenv("RG_SUN_ALONE") || std::getenv("RG_SURFACE_LOG");
+        if (static int told = 0; log && told++ % 120 == 0)
+            std::fprintf(stderr, "[solid] %zu draws, the mark at %zu, solid until %zu\n", m_frameMeshes.size(), mark,
+                         solidEnd == SIZE_MAX ? mark : solidEnd);
+    }
+    bool finished = false;
     std::vector<Id> depthsCleared;
     std::unordered_map<Id, Id> depthOf; // the last depth each target was drawn with
     const size_t count = m_frameMeshes.size();
@@ -1803,6 +2009,9 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
         // just drawn, before the game's 2D.
         size_t a = first;
         const auto finishScene = [&] {
+            if (finished)
+                return true;
+            finished = true;
             const auto with = depthOf.find(target);
             if (!m_look.finishScene || !m_depthSampled || with == depthOf.end())
                 return true;
@@ -1825,9 +2034,28 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
                         std::memcpy(end.view, it->second.view, sizeof(end.view));
                         break;
                     }
+            {
+                static int place = 0;
+                const float *v = end.view, angle = 0.785398f * float(place), r = place == 8 ? 0.0f : 120.0f;
+                float eye[3];
+                for (int i = 0; i < 3; ++i)
+                    eye[i] = -(v[12] * v[i * 4] + v[13] * v[i * 4 + 1] + v[14] * v[i * 4 + 2]);
+                eye[0] += r * std::cos(angle);
+                eye[2] += r * std::sin(angle);
+                g_drawnOver[place].store(ceilingOver(m_frameMeshes, a, with->second, m_maxAlpha, eye), std::memory_order_relaxed);
+                const float leanX = g_sunwardX.load(std::memory_order_relaxed), leanZ = g_sunwardZ.load(std::memory_order_relaxed);
+                g_drawnSunward[place].store(leanX != 0.0f || leanZ != 0.0f
+                                                ? ceilingOver(m_frameMeshes, a, with->second, m_maxAlpha, eye, leanX, leanZ)
+                                                : 0.0f,
+                                            std::memory_order_relaxed);
+                place = (place + 1) % 9;
+            }
             if (m_look.sunView && !m_sunFailed && m_look.sunView(end.view, end.sunView) &&
                 drawSun(device, commands, a, with->second, end.sunView, error))
                 end.sun = m_sunMap;
+            if (m_look.shine && drawShine(device, commands, a, with->second, depth->second.texture, colorW, colorH,
+                                          float(gameW), float(gameH), scale))
+                end.shine = m_shine;
             end.commands = commands;
             end.color = color;
             end.depth = depth->second.texture;
@@ -1858,7 +2086,7 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
             }
             const bool reads = readsTarget(m_frameMeshes[a]);
             size_t b = a + 1;
-            while (b < j && !readsTarget(m_frameMeshes[b]) && !sceneEnds(m_frameMeshes[b]))
+            while (b < j && b != solidEnd && !readsTarget(m_frameMeshes[b]) && !sceneEnds(m_frameMeshes[b]))
                 ++b;
             SDL_GPUTexture *copy = nullptr;
             if (reads && !(copy = copyTarget(device, commands, color, colorW, colorH, error)))
@@ -1880,6 +2108,8 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
             colorInfo.load_op = SDL_GPU_LOADOP_LOAD;
             depthInfo.load_op = SDL_GPU_LOADOP_LOAD;
             a = b;
+            if (a == solidEnd && !finishScene())
+                return false;
         }
     }
     timeLabel(commands, "other");
@@ -1898,6 +2128,13 @@ void Renderer::releaseMeshes(SDL_GPUDevice *device)
             SDL_ReleaseGPUSampler(device, sampler);
         sampler = nullptr;
     }
+    if (m_shinePipeline)
+        SDL_ReleaseGPUGraphicsPipeline(device, m_shinePipeline);
+    if (m_shine)
+        SDL_ReleaseGPUTexture(device, m_shine);
+    m_shinePipeline = nullptr;
+    m_shine = nullptr;
+    m_shineFailed = false;
     if (m_sunPipeline)
         SDL_ReleaseGPUGraphicsPipeline(device, m_sunPipeline);
     if (m_sunMap)

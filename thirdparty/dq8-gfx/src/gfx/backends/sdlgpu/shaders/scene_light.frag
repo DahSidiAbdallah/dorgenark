@@ -16,7 +16,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 sizes;      // GS pixels a pixel here covers, the depth's pixels to a GS pixel, 1 shadows, 1 light
     vec4 bounds;     // GS pixels
     vec4 sun;        // the way to it, in the view (right, down, ahead), for pass 2 in the world; w: 0 for none
-    vec4 ways[3];    // pass 2: the view's right, down and ahead in the world; w: where it looks from
+    vec4 ways[3];    // pass 0: in a story scene, how far up each of the view's axes leads; pass 2: the view's right, down and ahead in the world; w: where it looks from
     vec4 sunAxes[3]; // the sun's map: across, down, depth
     vec4 sunBoxes[2];
 } params;
@@ -50,7 +50,24 @@ float sunReaches(vec3 at) {
     return 1.0;
 }
 
+// How much of the picture is blown out to white: a scene in a white haze, a fade, a flash.
+float blownOut() {
+    float white = 0.0;
+    for (int y = 0; y < 14; ++y)
+        for (int x = 0; x < 16; ++x) {
+            vec2 on = mix(params.bounds.xy, params.bounds.zw, (vec2(x, y) + 0.5) / vec2(16.0, 14.0));
+            vec3 c = textureLod(source, on * params.sizes.y / vec2(textureSize(source, 0)), 0.0).rgb;
+            white += min(c.r, min(c.g, c.b)) > 0.92 ? 1.0 : 0.0;
+        }
+    return white / 224.0;
+}
+
 void main() {
+    // The first pixel of passes 0 and 1 carries it to scene_finish.frag.
+    if (params.centre.w < 1.5 && all(lessThan(gl_FragCoord.xy, vec2(1.0)))) {
+        outColor = params.centre.w < 0.5 ? vec4(0.0, 0.0, 0.0, blownOut()) : texelFetch(source, ivec2(0), 0);
+        return;
+    }
     vec2 gs = gl_FragCoord.xy * params.sizes.x;
     float w = distanceAt(gs);
     if (params.centre.w > 1.5) {
@@ -106,7 +123,7 @@ void main() {
     // clothes and steps less than half, which asks for more room between it and what shades it.
     if (params.sizes.z > 0.5 && params.sun.w > 0.5) {
         float facing = smoothstep(0.05, 0.30, dot(normal, params.sun.xyz));
-        vec2 around = clamp(4.0 * params.projection.zw / w, vec2(e * 2.0), vec2(40.0));
+        vec2 around = clamp(4.0 * params.projection.zw / w, vec2(e * 2.0), vec2(160.0)); // a face close up is 40 cm wide and more, and not flat
         float level = 0.0;
         // Along a flat surface 1 / distance goes evenly over the picture, so two steps along
         // it change it twice as much as one.
@@ -116,7 +133,11 @@ void main() {
             float bent = 1.0 / w - 2.0 / distanceAt(gs + o) + 1.0 / distanceAt(gs + 2.0 * o);
             level += abs(bent) * w * w < 0.35 + w * 0.0015 ? 1.0 : 0.0;
         }
-        outColor.a = facing * mix(0.45, 1.0, smoothstep(2.0, 4.5, level));
+        float flatness = smoothstep(2.0, 4.5, level);
+        // A face close up is as flat as a wall: in a scene only the ground is sure to be neither.
+        if (dot(params.ways[0].xyz, params.ways[0].xyz) > 0.5)
+            flatness *= smoothstep(0.80, 0.95, abs(dot(normal, params.ways[0].xyz)));
+        outColor.a = facing * mix(0.45, 1.0, flatness);
     }
 
     if (params.sizes.w > 0.5) {

@@ -385,7 +385,7 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
         fragmentInfo.entrypoint = "main";
         fragmentInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
         fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        fragmentInfo.num_samplers = light ? 3u : occlusion ? 1u : 6u;
+        fragmentInfo.num_samplers = light ? 3u : occlusion ? 1u : 7u;
         fragmentInfo.num_uniform_buffers = 1u;
         SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
         SDL_GPUShader *fragment = vertex ? SDL_CreateGPUShader(m_device, &fragmentInfo) : nullptr;
@@ -476,7 +476,7 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
     const SDL_GPUViewport viewport{0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
     SDL_SetGPUViewport(pass, &viewport);
     SDL_SetGPUScissor(pass, &scissor);
-    SDL_GPUTextureSamplerBinding bindings[6] = {};
+    SDL_GPUTextureSamplerBinding bindings[7] = {};
     for (uint32_t index = 0u; index < sourceCount; ++index)
         bindings[index] = {sources[index], (!occlusion || light) && index == 0u ? m_linearSampler : m_sampler};
     if (sun)

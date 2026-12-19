@@ -1701,7 +1701,8 @@ struct SdlGpuBackend::Impl {
     bool finishPasses(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *color, SDL_GPUTexture *copy,
                       SDL_GPUTexture *depth, uint32_t colorWidth, uint32_t colorHeight, uint32_t scale,
                       const GsRegion &area, const SdlGpuSceneView &view, float highest, bool shade, bool smooth,
-                      int sharpen, SDL_GPUTexture *sunMap = nullptr, const native::SunView &sunFrom = {}) {
+                      int sharpen, SDL_GPUTexture *sunMap = nullptr, const native::SunView &sunFrom = {},
+                      SDL_GPUTexture *shine = nullptr) {
         const int occlusion = ambientOcclusion.load(std::memory_order_relaxed);
         const bool redraw = smooth || sharpen > 0 || newLight();
         std::string error;
@@ -1750,7 +1751,7 @@ struct SdlGpuBackend::Impl {
         std::copy_n(sunFrom.boxes[1], 4, sunMapped + 16);
         SDL_GPUTexture *lit = dummyTexture, *beams = dummyTexture;
         const uint32_t lightScale = std::min(scale, 2u);
-        if (shadows || bounce) {
+        if (shadows || bounce || shafts || shade) {
             const uint32_t width = colorWidth / scale * lightScale, height = colorHeight / scale * lightScale;
             for (ScratchTexture &scratch : lightScratch)
                 if (!ensureScratch(scratch, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
@@ -1762,6 +1763,8 @@ struct SdlGpuBackend::Impl {
                 for (int i = 0; i < 3; ++i)
                     uniforms[16 + axis] += view.axes[axis * 3 + i] * view.sun[i];
             uniforms[19] = sunny ? 1.0f : 0.0f;
+            for (int i = 0; i < 3; ++i) // how high in the world each of the view's axes leads
+                uniforms[20 + i] = view.scene ? view.axes[i * 3 + 1] : 0.0f;
             const SDL_Rect box = boxAt(lightScale);
             SDL_GPUTexture *first[3] = {copy, depth, nullptr}, *second[3] = {lightScratch[0].texture, depth, nullptr};
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[0].texture, width, height,
@@ -1818,6 +1821,12 @@ struct SdlGpuBackend::Impl {
         }
         uniforms[32] = float(SDL_GetTicks() % 1000000u) * 0.001f;
         uniforms[33] = float(lightScale) / float(scale);
+        uniforms[96] = lit != dummyTexture ? 1.0f : 0.0f;
+        uniforms[97] = view.sunShare;
+        // RG_SHINE_ALONE=1: what mirrors, shown in red.
+        static const bool shineAlone = std::getenv("RG_SHINE_ALONE") != nullptr;
+        uniforms[99] = view.scene ? 1.0f : 0.0f;
+        uniforms[98] = !viewed || !shine ? 0.0f : shineAlone ? 2.0f : 1.0f;
         // RG_SUN_ALONE=1: where a shadow may lie (red), the shadows (green), the shafts (blue).
         static const bool sunAlone = std::getenv("RG_SUN_ALONE") != nullptr;
         uniforms[35] = sunAlone && shadows ? 1.0f : 0.0f;
@@ -1829,9 +1838,9 @@ struct SdlGpuBackend::Impl {
             std::copy_n(rect, 4, uniforms + 36 + i * 4);
             uniforms[68 + i] = water.y;
         }
-        SDL_GPUTexture *const sources[6] = {copy, open, depth, lit, beams, shadows ? sunMap : nullptr};
+        SDL_GPUTexture *const sources[7] = {copy, open, depth, lit, beams, shine ? shine : dummyTexture, shadows ? sunMap : nullptr};
         if (!device.drawScenePass(commands, redraw ? SdlGpuDevice::ScenePass::Smooth : SdlGpuDevice::ScenePass::Multiply,
-                                  color, colorWidth, colorHeight, boxAt(scale), sources, 6u,
+                                  color, colorWidth, colorHeight, boxAt(scale), sources, 7u,
                                   uniforms, error))
             return failed();
         return true;
@@ -1851,7 +1860,7 @@ struct SdlGpuBackend::Impl {
         asDrawn(view, end.view);
         const GsRegion area{0u, 0u, static_cast<uint32_t>(end.area.x1), static_cast<uint32_t>(end.area.y1)};
         finishPasses(end.commands, end.color, end.copy, end.depth, end.width, end.height, end.scale, area, view,
-                     end.depthRange, shade, smooth, sharpen, end.sun, end.sunView);
+                     end.depthRange, shade, smooth, sharpen, end.sun, end.sunView, end.shine);
     }
 
     // What the native renderer draws by the player's options this frame.
@@ -1872,9 +1881,11 @@ struct SdlGpuBackend::Impl {
         if (ambientOcclusion.load(std::memory_order_relaxed) > 0 || smoothEdges.load(std::memory_order_relaxed) ||
             sharpening.load(std::memory_order_relaxed) > 0 || newLight())
             look.finishScene = [this](const native::SceneEnd &end) { finishNativeScene(end); };
+        look.shine = reflections.load(std::memory_order_relaxed);
         if (sunWanted())
             look.sunView = [this](const float seen[16], native::SunView &out) { return sunView(seen, out); };
-        native::g_keepAway.store(sunWanted() && sceneView().sun[1] > 0.0f, std::memory_order_relaxed);
+        // Under a roof as well: its ceiling, seen from behind, is how it is known.
+        native::g_keepAway.store(sunWanted() && sceneView().sky, std::memory_order_relaxed);
         nativeRenderer.setLook(std::move(look));
     }
 

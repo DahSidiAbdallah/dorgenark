@@ -919,6 +919,8 @@ uint32_t texture(const TextureLevel &l)
         bytes = size_t(l.transferWidth) * l.transferHeight * 4u, pitch = size_t(l.transferWidth) * 4u;
     else if (psm == kCT32)
         bytes = texels * 4u, pitch = size_t(l.width) * 4u;
+    else if (psm == 0x01u) // CT24: a see-through person's clothes
+        bytes = texels * 3u, pitch = size_t(l.width) * 3u;
     else if (psm == kCT16 || psm == kCT16S)
         bytes = texels * 2u, pitch = size_t(l.width) * 2u;
     else if (psm == kT8)
@@ -980,6 +982,17 @@ uint32_t texture(const TextureLevel &l)
     {
         record.format = native::PixelFormat::Rgba8;
         out->assign(l.ram, l.ram + bytes);
+    }
+    else if (psm == 0x01u && !l.preSwizzled)
+    {
+        // Its alpha is TEXA's, which each draw of it sets (materialOf, piece()).
+        record.format = native::PixelFormat::Rgba8;
+        out->resize(texels * 4u);
+        for (size_t i = 0; i < texels; ++i)
+        {
+            std::copy_n(l.ram + i * 3u, 3u, out->data() + i * 4u);
+            (*out)[i * 4u + 3u] = 0x80u;
+        }
     }
     else if (psm == kCT16 || psm == kCT16S)
     {
@@ -2211,7 +2224,7 @@ void clipTriangle(std::vector<ClipCorner> &corners, std::vector<ClipCorner> &spa
 }
 } // namespace
 
-bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t *vu1Data, uint32_t source)
+bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t *vu1Data, uint32_t source, bool shiny)
 {
     if (!native::enabled() || !vu1Data)
         return false;
@@ -2233,6 +2246,7 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
     native::MeshDraw draw;
     native::takeStorage(draw.vertices, draw.indices, count, mostIndices);
     draw.source = source;
+    draw.shiny = shiny;
     // The program scales its window depth and caps it (VU quad 87.z, quad
     // 1.y): decals at 1.01 and 1.02 sit in front of their surfaces.
     draw.depthScale = mesh.header.depthScale;

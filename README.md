@@ -59,7 +59,7 @@ the USA version (SCUS-97490) to play.
 **Graphics**
 - Real sun shadows from people, monsters, buildings and trees, and light shafts
   (turn on Native Renderer)
-- Water reflections, soft shade and light, smooth edges and sharpening
+- Reflections in water and on metal, soft shade and light, smooth edges and sharpening
 - Quality presets for slower and faster PCs
 
 **Comfort**

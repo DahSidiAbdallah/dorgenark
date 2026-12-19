@@ -280,6 +280,7 @@ struct MeshDraw
     uint8_t fogColor[3] = {};
     uint32_t pass = 0;   // the game's pass, for grouping
     uint32_t source = 0; // what made it (a VU1 program, a hook), for profiles
+    bool shiny = false;  // metal or glass by the game: it mirrors what is around it (Rogue Galaxy: added)
     // With hasModel: the program's window depth is the camera's, times
     // depthScale, capped at depthMax per vertex (Z = min(Zwin * depthScale,
     // depthMax), the game's integer Z). The game draws decals (lights on

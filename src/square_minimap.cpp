@@ -302,13 +302,26 @@ void holdStill(uint8_t *rdram, const R5900Context *ctx, uint32_t minimap)
                 for (int i = 0; i < 2; ++i)
                 {
                     towards(s_middle[i], s_stands[i]);
-                    g_shift[i] = (s_middle[i] - at[i]) * scale;
+                    // A quarter of a pixel off the line between two: the middle is whole or half
+                    // pixels, and the leader's steps are rounded differently each frame, so the
+                    // map hopped a pixel to and fro on that line (Dah, 2026-12-19).
+                    static const float s_aside = std::getenv("RG_MAP_ON_LINE") ? 0.0f : 0.25f;
+                    g_shift[i] = (s_middle[i] + s_aside - at[i]) * scale;
                     place[i] += g_shift[i];
                 }
                 std::memcpy(rdram + about, &place[0], sizeof(float));
                 std::memcpy(rdram + about + 8u, &place[1], sizeof(float));
             }
         }
+    }
+    static const bool s_tell = std::getenv("RG_MAP_LOG") != nullptr;
+    if (s_tell && known)
+    {
+        float middle[2];
+        std::memcpy(&middle[0], rdram + about, sizeof(float));
+        std::memcpy(&middle[1], rdram + about + 8u, sizeof(float));
+        std::fprintf(stderr, "[map] entry %x window %.0f about %.4f %.4f px %.4f %.4f\n", entry, g_window, middle[0], middle[1],
+                     (middle[0] - g_placeFrom[0]) / g_placeScale, (middle[1] - g_placeFrom[1]) / g_placeScale);
     }
     const int16_t window = static_cast<int16_t>(g_window);
     const int16_t size[2] = {window, window};

@@ -78,7 +78,7 @@ uint32_t targetAt(uint32_t base);
 // (src/draw_state_mirror.h); null when it has none (the mesh is counted, not
 // made). `source` names what drew it, for profiles. True when the record
 // was made: the mesh is then not sent to the GS (step 4c).
-bool mesh(const GSNativeMesh &mesh, const GSDrawState *state, const uint8_t *vu1Data, uint32_t source);
+bool mesh(const GSNativeMesh &mesh, const GSDrawState *state, const uint8_t *vu1Data, uint32_t source, bool shiny = false);
 
 // Step 5a's survey (counts only): an effect on its way to be drawn (by
 // command; a sprite effect's ops by what they draw into and from).

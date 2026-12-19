@@ -33,7 +33,7 @@ differently in the project this one is built on.
 
 | Option | |
 |---|---|
-| Play Style | Modern (the default) or Classic. Classic sets the maps, camera, controls, movement, battles, menus and button prompts as the PS2 game has them, and the Extras back to 100%. Modern puts your own settings back as they were. The picture (60 FPS, widescreen, resolution), the sound and the languages stay as you set them, and so do the bigger stacks of items, the faster saving and the new pages in Help and the Hunting Record. More Combos changes from the next area. Any switch can still be changed after. |
+| Play Style | Modern (the default) or Classic. Classic sets the maps, camera, controls, movement, battles, menus and button prompts as the PS2 game has them, and the Extras back to 100%. Modern puts your own settings back as they were. It also sets the graphics to Low and turns off Sharp Letters, Sharper Picture, Color Boost and texture packs. 60 FPS, widescreen, the Native Renderer, the sound and the languages stay as you set them, and so do the bigger stacks of items, the faster saving and the new pages in Help and the Hunting Record. More Combos changes from the next area. Any switch can still be changed after. |
 | New Maps | The redesigned maps, their icons, the chests and the people on them. Off brings back the original maps. |
 | Button List: Explore, Button List: Battle | The list of what the buttons do, in the top right corner. |
 | Button Hints: Menus | The buttons shown in the Items, Item Storage and Allies menus. Hidden, they still work. |
@@ -51,14 +51,14 @@ differently in the project this one is built on.
 
 | Option | |
 |---|---|
-| Quality | Low, Medium (how a new install starts), High or Ultra: sets the next nine rows. Custom shows when they match none of them. Draw Distance and the rows after it stay as you set them. |
+| Quality | Low, Medium (how a new install starts), High or Ultra: sets the next nine rows. Classic sets Low. Custom shows when they match none of them. Draw Distance and the rows after it stay as you set them. |
 | Resolution | 1x to 8x the PS2's. Low and Medium use 2x, High 4x, Ultra 6x. At 1x small text is hard to read. |
 | Occlusion | Ambient occlusion: soft shade in corners and where things meet the ground. Off, On or High. Classic turns it off. |
 | Smooth Edges | Softens jagged outlines in the 3D picture; text and menus stay sharp. |
 | Texture Filter | Off to 16x: keeps floors and walls sharp when seen at a slant. |
 | Effects | How finely glows and spell effects are drawn: Low, Medium or High. |
 | Sharpening | Crisper textures and edges in the 3D picture: Off, Low or High. Medium and High use Low, Ultra High. Classic turns it off. |
-| Reflections | Water mirrors what stands around it, as far as it is in the picture. Low and Classic turn it off. |
+| Reflections | Water mirrors what stands around it, and polished metal and glass a little of it, as far as it is in the picture. Low and Classic turn it off. |
 | Sun Shadows | People, buildings and trees cast one sharp shadow from the sun, in place of the game's soft ones. Only outdoors, and with the Native Renderer. Low and Classic turn it off. |
 | Soft Light | Bright ground and walls light up what is beside them, in their own color. Low and Classic turn it off. |
 | Light Shafts | Sunlight shows in the air past walls and trees. Only outdoors, and with the Native Renderer. Low and Classic turn it off. |

@@ -2,6 +2,7 @@
 // is fitted into it, and the hook that draws an overlay on top.
 #pragma once
 
+#include <atomic>
 #include <SDL3/SDL.h>
 
 #include <cstdint>
@@ -102,6 +103,9 @@ struct SdlGpuSceneView {
     float axes[9] = {};
     float eye[3] = {};
     float sun[3] = {}; // the way to it in the world; 0, 0, 0: none here
+    bool sky = false;        // the map has one: there is a sun, or a roof hides it
+    bool scene = false;      // a story scene plays: people stand close to the camera
+    float sunShare = 1.0f; // how much of it there is: less as one walks in under a roof
     // Level water, as rectangles of the world seen from above, the nearest first.
     struct Water {
         float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f, y = 0.0f;
@@ -111,6 +115,13 @@ struct SdlGpuSceneView {
     int waterCount = 0;
 };
 void setSceneView(const SdlGpuSceneView &view);
+// How far over the camera the lowest ceiling drawn is, at nine places around it (the last one
+// straight above, the others 6 m away); 0: none. Asked of the scene's models, a place a frame.
+inline std::atomic<float> g_drawnOver[9];
+// In a story scene the same toward the sun, at any distance: how far the way to it goes sideways
+// for each unit up (both 0: not asked), and what it meets.
+inline std::atomic<float> g_sunwardX{0.0f}, g_sunwardZ{0.0f};
+inline std::atomic<float> g_drawnSunward[9];
 inline constexpr uint8_t kSceneEndMark[3] = {0x5Bu, 0x33u, 0xC7u};
 
 struct SdlGpuRect {
