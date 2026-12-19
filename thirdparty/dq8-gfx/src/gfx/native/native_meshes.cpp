@@ -1345,8 +1345,10 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
         moved += (eye[i] - m_sunEye[i]) * (eye[i] - m_sunEye[i]);
         m_sunEye[i] = eye[i];
     }
-    if (now > m_sunFrame + 5u || moved > 400.0f * 400.0f || m_standingVertexCount > kStandingVertices * 9u / 10u ||
-        m_standingIndexCount > kStandingIndices * 9u / 10u)
+    // Kept for the whole place: forgotten only at another one (the camera 20 m off in a frame, or
+    // 5 m off after frames with no sun, as after a load), not when the store fills (what is kept
+    // stays; nothing more is added) nor after a menu (Dah 2026-12-19: shadows came and went).
+    if (moved > 400.0f * 400.0f || (now > m_sunFrame + 5u && moved > 100.0f * 100.0f))
     {
         m_standing.clear();
         m_standingVertexCount = m_standingIndexCount = 0u;
@@ -1405,6 +1407,7 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
         to = {m_standingIndices, m_standingIndexCount * kIndex};
         SDL_CopyGPUBufferToBuffer(copy, &from, &to, indices * kIndex, false);
         s.material = d.material;
+        s.object = d.object;
         std::memcpy(s.model, d.model, sizeof(s.model));
         float low[3] = {1e9f, 1e9f, 1e9f}, high[3] = {-1e9f, -1e9f, -1e9f};
         for (const Vertex &in : d.vertices)
@@ -1454,21 +1457,26 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
         }
         return false;
     };
-    // Gone: its middle well inside the picture, and yet not drawn. And what only passed by.
+    // Gone: what only passed by, and what the game has moved: an object drawn this frame
+    // somewhere else than where it was kept (a door that opened). Not what is merely out of the
+    // camera's sight or hidden behind a wall by the game's culling: that still casts (Dah
+    // 2026-12-19: shadows of awnings vanished as the camera turned).
+    // An object of many parts has a place for each: moved only if it stands at none of them.
+    static std::unordered_map<uint64_t, std::vector<std::array<float, 3>>> placed;
+    placed.clear();
+    for (size_t n = 0; n < last; ++n)
+        if (const MeshDraw &d = m_frameMeshes[n]; d.object != 0u && casts(d, depthTarget, m_maxAlpha[n]))
+            placed[d.object].push_back({d.model[12], d.model[13], d.model[14]});
     for (auto it = m_standing.begin(); it != m_standing.end();)
     {
         Standing &s = it->second;
         s.needed = s.kept && s.lastSeen != now && meets(s.middle, s.radius);
         bool gone = s.lastSeen != now && !s.kept;
-        if (s.lastSeen != now && s.kept)
-        {
-            float at[4], on[4];
-            for (int j = 0; j < 4; ++j)
-                at[j] = s.middle[0] * v[j] + s.middle[1] * v[4 + j] + s.middle[2] * v[8 + j] + v[12 + j];
-            for (int j = 0; j < 4; ++j)
-                on[j] = at[0] * p[j] + at[1] * p[4 + j] + at[2] * p[8 + j] + at[3] * p[12 + j];
-            gone = on[3] > 30.0f && std::fabs(on[0]) < 0.8f * on[3] && std::fabs(on[1]) < 0.8f * on[3];
-        }
+        if (s.lastSeen != now && s.kept && s.object != 0u)
+            if (const auto at = placed.find(s.object); at != placed.end())
+                gone = std::none_of(at->second.begin(), at->second.end(), [&](const std::array<float, 3> &q) {
+                    return std::fabs(q[0] - s.model[12]) + std::fabs(q[1] - s.model[13]) + std::fabs(q[2] - s.model[14]) <= 1.0f;
+                });
         it = gone ? m_standing.erase(it) : std::next(it);
     }
 }
