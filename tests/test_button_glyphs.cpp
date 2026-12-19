@@ -3,7 +3,9 @@
 #include "check.h"
 #include "button_glyphs_logic.h"
 
+#include <cmath>
 #include <set>
+#include <vector>
 #include <string>
 
 namespace
@@ -140,4 +142,69 @@ TEST(buttons_circle_or_plate)
     CHECK(logic::plateGlyph(Glyph::LT));
     CHECK(!logic::faceGlyph(Glyph::PlayStation));
     CHECK(!logic::plateGlyph(Glyph::PlayStation));
+}
+
+namespace
+{
+// A picture with the PlayStation's cross drawn at (cx, cy): 0 the background (dark blue), 1
+// the circle's grey, 2 the X's blue, stored in the order asked for.
+std::vector<uint8_t> pictureWithCross(int width, int height, int cx, int cy, bool linear)
+{
+    std::vector<uint8_t> pixels(size_t(width) * height, 0u);
+    for (int y = 0; y < 20; ++y)
+        for (int x = 0; x < 20; ++x)
+        {
+            const double dx = x - 9.5, dy = y - 9.5;
+            uint8_t value = 0u;
+            if (dx * dx + dy * dy <= 9.6 * 9.6)
+                value = 1u;
+            if ((std::abs(dx - dy) < 1.6 || std::abs(dx + dy) < 1.6) && dx * dx + dy * dy <= 7.5 * 7.5)
+                value = 2u;
+            if (x == 0 || x == 19 || y == 0 || y == 19)
+                value = value == 2u ? 1u : value;
+            pixels[logic::pixelIndex(cx + x, cy + y, width, linear)] = value;
+        }
+    return pixels;
+}
+logic::Rgb8 colourOf(uint8_t value)
+{
+    switch (value)
+    {
+    case 1: return {72, 72, 72};
+    case 2: return {121, 162, 251};
+    default: return {20, 30, 49};
+    }
+}
+} // namespace
+
+TEST(buttons_cross_found_wherever_it_is)
+{
+    for (const bool linear : {false, true})
+    {
+        const std::vector<uint8_t> pixels = pictureWithCross(256, 64, 117, 23, linear);
+        const logic::CrossFound found = logic::findCross(256, 64, [&](uint32_t i) { return colourOf(pixels[i]); });
+        CHECK_EQ(found.x, 117);
+        CHECK_EQ(found.y, 23);
+        CHECK(found.linear == linear);
+        CHECK(found.likeness > 0);
+    }
+}
+
+TEST(buttons_cross_not_found_where_there_is_none)
+{
+    std::vector<uint8_t> pixels(size_t(256) * 64, 1u); // all grey
+    for (size_t i = 0; i < pixels.size(); i += 7)
+        pixels[i] = 2u; // and blue speckles
+    const logic::CrossFound found = logic::findCross(256, 64, [&](uint32_t i) { return colourOf(pixels[i]); });
+    CHECK_EQ(found.likeness, 0);
+    CHECK_EQ(found.x, -1);
+}
+
+TEST(buttons_cross_colours)
+{
+    CHECK(logic::crossBlue({121, 162, 251}));
+    CHECK(!logic::crossBlue({72, 72, 72}));
+    CHECK(logic::crossGrey({72, 72, 72}));
+    CHECK(!logic::crossGrey({20, 30, 49}));
+    CHECK(!logic::crossGrey({206, 206, 206}));
 }

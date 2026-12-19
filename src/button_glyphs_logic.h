@@ -42,6 +42,89 @@ inline uint32_t swizzled(int x, int y, int width = 256)
     return static_cast<uint32_t>(block + column + byte);
 }
 
+// Where pixel (x, y) of an 8-bit picture `width` wide is: in the GS's PSMT8 order, or row
+// by row.
+inline uint32_t pixelIndex(int x, int y, int width, bool linear)
+{
+    return linear ? static_cast<uint32_t>(y * width + x) : swizzled(x, y, width);
+}
+
+struct Rgb8
+{
+    uint8_t r, g, b;
+};
+
+// The PlayStation's cross as the game draws it in its pictures: an X of blue in a grey circle.
+inline bool crossBlue(Rgb8 c)
+{
+    return c.b > c.r + 50 && c.b > c.g + 30;
+}
+inline bool crossGrey(Rgb8 c)
+{
+    const auto apart = [](int a, int b) { return a > b ? a - b : b - a; };
+    return apart(c.r, c.g) < 24 && apart(c.g, c.b) < 24 && c.r > 30 && c.r < 160;
+}
+
+// How much a 20x20 cell at (x, y) looks like that cross: its centre blue, the X's four arms
+// blue, the circle's face grey between them and at the cell's edge no blue. 0 when it is not
+// one; otherwise higher the surer.
+template <class Colour> int crossLikeness(Colour colour, int x, int y)
+{
+    const auto blue = [&](int dx, int dy) { return crossBlue(colour(x + dx, y + dy)) ? 1 : 0; };
+    const auto grey = [&](int dx, int dy) { return crossGrey(colour(x + dx, y + dy)) ? 1 : 0; };
+    const int centre = blue(9, 9) + blue(10, 9) + blue(9, 10) + blue(10, 10);
+    const int arms = blue(5, 5) + blue(14, 5) + blue(5, 14) + blue(14, 14) + blue(6, 6) + blue(13, 6) + blue(6, 13) + blue(13, 13);
+    const int face = grey(9, 4) + grey(4, 9) + grey(15, 9) + grey(9, 15) + grey(10, 4) + grey(4, 10) + grey(15, 10) + grey(10, 15);
+    const int edge = 4 - (blue(0, 9) + blue(19, 9) + blue(9, 0) + blue(9, 19));
+    if (centre < 3 || arms < 6 || face < 6 || edge < 4)
+    {
+        return 0;
+    }
+    // Of the cells a step or two apart that pass, the one where it is drawn: its blue and its
+    // grey alike mirrored across both middles.
+    int mirrored = 0;
+    for (int dy = 0; dy < 10; ++dy)
+    {
+        for (int dx = 0; dx < 10; ++dx)
+        {
+            const int a = blue(dx, dy) * 2 + grey(dx, dy), b = blue(19 - dx, dy) * 2 + grey(19 - dx, dy);
+            const int c = blue(dx, 19 - dy) * 2 + grey(dx, 19 - dy), d = blue(19 - dx, 19 - dy) * 2 + grey(19 - dx, 19 - dy);
+            mirrored += (a == b) + (a == c) + (a == d);
+        }
+    }
+    return (centre + arms + face + edge) * 1000 + mirrored;
+}
+
+struct CrossFound
+{
+    int x = -1, y = -1;
+    bool linear = false;
+    int likeness = 0;
+};
+
+// The cross in a picture `width` by `height` wherever it is, in either order of its pixels:
+// `colour(index)` gives the colour of the pixel stored at `index`. The surest of them.
+template <class Colour> CrossFound findCross(int width, int height, Colour colour)
+{
+    CrossFound best;
+    for (const bool linear : {false, true})
+    {
+        const auto at = [&](int px, int py) { return colour(pixelIndex(px, py, width, linear)); };
+        for (int y = 0; y + 20 <= height; ++y)
+        {
+            for (int x = 0; x + 20 <= width; ++x)
+            {
+                const int likeness = crossLikeness(at, x, y);
+                if (likeness > best.likeness)
+                {
+                    best = {x, y, linear, likeness};
+                }
+            }
+        }
+    }
+    return best;
+}
+
 // The CLUT position of colour `index`. CSM1 keeps a CLUT's entries 8-15 and 16-23 of every 32
 // swapped; CSM2 (the TIM2's CLUT type bit 0x80) keeps them in order.
 inline int clutEntry(int index, bool csm1 = true)
