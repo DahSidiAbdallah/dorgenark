@@ -29,6 +29,14 @@ enum class Sort : int
 };
 constexpr const char *kSortNames[] = {"Gain", "Attack", "Level", "Name"};
 
+// A fusion that makes again one of the two it is made of: the game's own recipe (Innocent
+// Fairies + Snow Queens = Snow Queens), but it gains nothing, and the other weapon is used up.
+// Ready lists it last, as no gain (Dah 2026-12-19: it looked like a good pick).
+constexpr bool remakes(int a, int b, int result)
+{
+    return result == a || result == b;
+}
+
 constexpr int kReadyNow = 1000, kOwnBoth = 500, kMissingOne = 100;
 constexpr int nearness(const Fusion &f)
 {

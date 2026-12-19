@@ -68,6 +68,8 @@ class ToadyPage final : public Page
     }
     // Its attack against the better of the two it is made of.
     static int gain(const PageEntry &e) { return e.result.attack - std::max(e.a.attack, e.b.attack); }
+    // One of the two again: nothing gained, the other used up (toady_logic.h).
+    static bool remade(const PageEntry &e) { return rg::toady::logic::remakes(e.a.id, e.b.id, e.result.id); }
     // What it becomes stays a secret until both weapons are the player's, as in his Almanac.
     static bool named(const PageEntry &e) { return (e.a.owned && e.b.owned) || e.result.owned; }
 
@@ -143,6 +145,9 @@ class ToadyPage final : public Page
             default: return gain(a) > gain(b);
             }
         });
+        // Ready: what only makes another of one of its two goes last, whatever the order.
+        if (m_view.tab == kReadyTab)
+            std::stable_partition(m_shown.begin(), m_shown.end(), [&](size_t i) { return !remade(m_entries[i]); });
         // What can be done soonest stays on top where that is what the tab is for.
         if (m_view.tab == kAlmostTab || m_view.tab == kTrackedTab)
             std::stable_sort(m_shown.begin(), m_shown.end(), [&](size_t x, size_t y) {
@@ -154,7 +159,12 @@ class ToadyPage final : public Page
             const PageEntry &e = m_entries[i];
             const bool known = named(e), tracked = m_tracked.count(e.result.id) != 0u;
             GamePageItem row{e.result.icon, !known, known ? e.result.name : "? ? ?", "", Tone::Dim, -1.0f};
-            if (e.ready)
+            if (e.ready && remade(e) && known)
+            {
+                row.note = owner(e) + ": no gain, makes another";
+                row.tone = Tone::Dim;
+            }
+            else if (e.ready)
             {
                 const int by = gain(e);
                 row.note = owner(e) + (by > 0 ? ": attack +" + std::to_string(by) : by < 0 ? ": weaker for now, " + std::to_string(by) : std::string(": as strong"));
@@ -271,7 +281,12 @@ class ToadyPage final : public Page
                 lines.push_back({about, Tone::Dim});
         }
         lines.push_back({""});
-        if (e.ready)
+        if (e.ready && remade(e) && named(e))
+        {
+            const PagePart &lost = e.result.id == e.a.id ? e.b : e.a;
+            lines.push_back({"This only makes another " + e.result.name + ". " + lost.name + " is used up for it.", Tone::Bad});
+        }
+        else if (e.ready)
             lines.push_back({"Both are seasoned. Toady eats them, and they are gone.", Tone::Gold});
         else
         {
