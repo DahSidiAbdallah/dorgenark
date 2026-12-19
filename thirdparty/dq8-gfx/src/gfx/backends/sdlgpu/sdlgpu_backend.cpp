@@ -1583,9 +1583,12 @@ struct SdlGpuBackend::Impl {
         return closeShadows.load(std::memory_order_relaxed) || lightShafts.load(std::memory_order_relaxed);
     }
 
-    // Where the sun looks from, for the native renderer's map of depths: one box of 34 m
-    // about the people near the camera, 1.7 cm a texel, and one of 200 m for the buildings.
-    // Both move by whole texels, or the shadows' edges would crawl as the camera does.
+    // Where the sun looks from, for the native renderer's map of depths. With the party's leader
+    // known: both boxes about the leader, 60 m (3 cm a texel) and 300 m, so turning the camera
+    // moves neither and a place keeps the same map, and the same shadow, from every side (Dah
+    // 2026-12-19: the plaza's lattice turned into a solid block from one side). Otherwise, as in a
+    // story scene: one box of 34 m ahead of the camera, 1.7 cm a texel, and one of 200 m.
+    // Both move by whole texels, or the shadows' edges would crawl as the leader walks.
     bool sunView(const float seen[16], native::SunView &out) {
         SdlGpuSceneView view = sceneView();
         if (!sunWanted() || sceneFailed || (view.sun[0] == 0.0f && view.sun[1] == 0.0f && view.sun[2] == 0.0f) ||
@@ -1604,10 +1607,13 @@ struct SdlGpuBackend::Impl {
         float ahead[2] = {view.axes[6], view.axes[8]};
         const float level = std::max(std::hypot(ahead[0], ahead[1]), 1.0e-3f);
         constexpr float kDepth = 4000.0f;
-        const float half[2] = {340.0f, 2000.0f}, before[2] = {260.0f, 1500.0f};
+        const bool led = view.hasFocus;
+        const float half[2] = {led ? 600.0f : 340.0f, led ? 3000.0f : 2000.0f}, before[2] = {260.0f, 1500.0f};
         for (int box = 0; box < 2; ++box) {
-            const float at[3] = {view.eye[0] + ahead[0] / level * before[box], view.eye[1],
-                                 view.eye[2] + ahead[1] / level * before[box]};
+            float at[3] = {view.eye[0] + ahead[0] / level * before[box], view.eye[1],
+                           view.eye[2] + ahead[1] / level * before[box]};
+            if (led)
+                std::copy_n(view.focus, 3, at);
             const float texel = 2.0f * half[box] / float(native::SunView::kSize);
             const float u = at[0] * across[0] + at[1] * across[1] + at[2] * across[2];
             const float v = at[0] * down[0] + at[1] * down[1] + at[2] * down[2];

@@ -139,7 +139,11 @@ float shaded(vec2 p, float room) {
             continue;
         // Nearer the sun by this much is something else and not the surface itself. In a story
         // scene what is not flat takes none from within 3 m: a hood on its own face, one person on another.
-        float apart = mix(params.last.w > 0.5 ? 60.0 : 9.0, box == 0 ? 0.9 : 3.0, smoothstep(0.45, 0.85, room)) + w * 0.0008;
+        // The surface's own allowance grows with the texel: 0.9 and 3.0 at the boxes of 34 m and
+        // 200 m, as much more as a wider box's texel is.
+        float texel = 2.0 / (params.sunBoxes[box].z * float(size.y));
+        float own = texel * (box == 0 ? 0.9 / 0.33203 : 3.0 / 1.95313);
+        float apart = mix(params.last.w > 0.5 ? 60.0 : 9.0, own, smoothstep(0.45, 0.85, room)) + w * 0.0008;
         float far = dot(params.sunAxes[2].xyz, at) + params.sunAxes[2].w - apart * length(params.sunAxes[2].xyz);
         vec2 uv = vec2((c.x * 0.5 + 0.5 + float(box)) * 0.5, c.y * 0.5 + 0.5);
         lit = 0.0;
