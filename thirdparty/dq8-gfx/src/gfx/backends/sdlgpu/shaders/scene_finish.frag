@@ -175,12 +175,12 @@ vec3 inLight(vec2 p, vec3 color, float soft) {
         lit = vec4(0.0);
     float bright = luma(color);
     // What lies in shade already has no sun left to lose. The sky still lights it, so
-    // it turns a little blue. Stronger effects make the shade deeper and bluer, not black.
+    // it turns a little blue. The same shade at every Effects Strength: made deeper at Rich and
+    // Bold it turned people under an awning blue (Dah's video, Zerard).
     if (params.extras.z > 0.5) {
         float more = clamp(params.strength.x - 1.0, 0.0, 1.0), sun = soft * sunLeft();
         float dark = shaded(p, lit.a);
-        vec3 shade = mix(vec3(0.50, 0.54, 0.62), vec3(0.32, 0.37, 0.50), more);
-        color *= mix(vec3(1.0), shade, sun * dark * smoothstep(0.06, 0.34, bright));
+        color *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), sun * dark * smoothstep(0.06, 0.34, bright));
         // And what the sun reaches it lights, a little warm: the shade made deeper is given back
         // on the sunlit side, so the picture gains depth and not darkness. On the middle tones,
         // where it shows; black stays black and white white. Natural has none (0.7.0).
