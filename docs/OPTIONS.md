@@ -62,6 +62,7 @@ differently in the project this one is built on.
 | Sun Shadows | People, buildings and trees cast one sharp shadow from the sun, in place of the game's soft ones. Only outdoors, and with the Native Renderer. Low and Classic turn it off. |
 | Soft Light | Bright ground and walls light up what is beside them, in their own color. Low and Classic turn it off. |
 | Light Shafts | Sunlight shows in the air past walls and trees. Only outdoors, and with the Native Renderer. Low and Classic turn it off. |
+| Effects Strength | How strong Reflections, Sun Shadows, Soft Light and Light Shafts are: Natural (as in 0.7.0), Rich (the default, about one and a half times) or Bold (about twice). Each is held back before it turns things white or black. Water keeps its Natural strength for now. |
 | Draw Distance | How far away things are drawn, from the next map loaded. Above 100%, a place's next buildings are loaded earlier too, as far as the game's memory allows. |
 | Distance Blur | The game's own blur of what is far away. |
 | Color Boost | Brighter, richer colors. |

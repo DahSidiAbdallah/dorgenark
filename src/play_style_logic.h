@@ -89,6 +89,8 @@ constexpr Setting kSettings[] = {
     {"close_shadows", 1, 0},
     {"soft_light", 1, 0},
     {"light_shafts", 1, 0},
+    // Rich, the default; Classic's Natural matters not, the effects themselves being off.
+    {"effects_strength", 1, 0},
     {"action_gauge", 200, 100},
     {"encounter_rate", 100, 100},
     {"challenge_chance", 100, 100},

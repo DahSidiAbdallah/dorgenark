@@ -1552,6 +1552,7 @@ struct SdlGpuBackend::Impl {
     std::atomic<bool> smoothEdges{true};
     std::atomic<int> sharpening{1};
     std::atomic<bool> reflections{true}, closeShadows{true}, softLight{true}, lightShafts{true};
+    std::atomic<int> effectsStrength{1}; // 0 Natural, 1 Rich, 2 Bold
     ScratchTexture lightScratch[2], shaftScratch[2];
     SdlGpuBackend::MapReliefQuery mapReliefQuery = nullptr;
     int effectsShown = 1;
@@ -1822,7 +1823,7 @@ struct SdlGpuBackend::Impl {
         static const bool shadeAlone = std::getenv("DQ8_GFX_SHOW_SHADE") != nullptr;
         // centre.w: the sharpening and the scale times 100.
         const float extras = float(sharpen) + 100.0f * float(scale);
-        float uniforms[100] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
+        float uniforms[104] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
                                     float(openScale) / float(scale), smooth ? 2.0f : redraw ? 1.0f : 0.0f, shade ? 1.0f : 0.0f, shadeAlone ? 1.0f : 0.0f,
                                     float(area.x0 * scale), float(area.y0 * scale), float(area.x1 * scale),
                                     float(area.y1 * scale)};
@@ -1843,6 +1844,8 @@ struct SdlGpuBackend::Impl {
         static const bool shineAlone = std::getenv("RG_SHINE_ALONE") != nullptr;
         uniforms[99] = view.scene ? 1.0f : 0.0f;
         uniforms[98] = !viewed || !shine ? 0.0f : shineAlone ? 2.0f : 1.0f;
+        // Effects Strength: 1, 1.5 or 2 times the Natural look (scene_finish.frag caps each).
+        uniforms[100] = 1.0f + 0.5f * float(std::clamp(effectsStrength.load(std::memory_order_relaxed), 0, 2));
         // RG_SUN_ALONE=1: where a shadow may lie (red), the shadows (green), the shafts (blue).
         static const bool sunAlone = std::getenv("RG_SUN_ALONE") != nullptr;
         uniforms[35] = sunAlone && shadows ? 1.0f : 0.0f;
@@ -7087,6 +7090,7 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->closeShadows.store(options.closeShadows, std::memory_order_relaxed);
     m_impl->softLight.store(options.softLight, std::memory_order_relaxed);
     m_impl->lightShafts.store(options.lightShafts, std::memory_order_relaxed);
+    m_impl->effectsStrength.store(options.effectsStrength, std::memory_order_relaxed);
     g_sunShadowsWanted.store(options.closeShadows, std::memory_order_relaxed);
     m_impl->textureFiltering.store(options.textureFiltering, std::memory_order_relaxed);
     m_impl->effectsLevel.store(options.effects, std::memory_order_relaxed);

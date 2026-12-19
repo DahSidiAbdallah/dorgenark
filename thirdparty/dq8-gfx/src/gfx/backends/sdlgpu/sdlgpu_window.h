@@ -83,6 +83,8 @@ struct SdlGpuDisplayOptions {
     // Worked out from the scene's depth: what water mirrors, shadows up close, and the light
     // surfaces throw on each other (scene_light.frag).
     bool reflections = true, closeShadows = true, softLight = true, lightShafts = true;
+    // How strong those are (Rogue Galaxy: added): 0 Natural (as in 0.7.0), 1 Rich, 2 Bold.
+    int effectsStrength = 1;
     bool operator==(const SdlGpuDisplayOptions &) const = default;
 };
 

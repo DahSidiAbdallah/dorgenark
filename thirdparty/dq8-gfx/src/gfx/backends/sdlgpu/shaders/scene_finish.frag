@@ -24,6 +24,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 sunAxes[3]; // the sun's map: across, down, depth, in the world
     vec4 sunBoxes[2]; // the fine box and the wide: centre, 1 / half its width
     vec4 last;       // x: 1 with the light pass, y: how much sun there is, z: 1 with `shine`, 2 to show it alone; w: 1 in a story scene
+    vec4 strength;   // x: Effects Strength, 1 Natural, 1.5 Rich, 2 Bold
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -173,11 +174,14 @@ vec3 inLight(vec2 p, vec3 color, float soft) {
         lit = vec4(0.0);
     float bright = luma(color);
     // What lies in shade already has no sun left to lose. The sky still lights it, so
-    // it turns a little blue.
-    if (params.extras.z > 0.5)
-        color *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), soft * sunLeft() * shaded(p, lit.a) * smoothstep(0.06, 0.34, bright));
-    // Thrown back by the surface's own colour; the brightest have no room for it.
-    return color + soft * 0.8 * lit.rgb * (color + 0.04) * (1.0 - 0.8 * bright);
+    // it turns a little blue. Stronger effects make the shade deeper and bluer, not black.
+    if (params.extras.z > 0.5) {
+        vec3 shade = mix(vec3(0.50, 0.54, 0.62), vec3(0.32, 0.37, 0.50), clamp(params.strength.x - 1.0, 0.0, 1.0));
+        color *= mix(vec3(1.0), shade, soft * sunLeft() * shaded(p, lit.a) * smoothstep(0.06, 0.34, bright));
+    }
+    // Thrown back by the surface's own colour; the brightest have no room for it. At most
+    // 1.3 (Natural 0.8): more washes dark corners out.
+    return color + soft * min(0.8 * params.strength.x, 1.3) * lit.rgb * (color + 0.04) * (1.0 - 0.8 * bright);
 }
 
 // Small waves: how the surface leans at a place in the world.
@@ -351,7 +355,7 @@ void main() {
         }
         if (params.clock.z > 0.0) {
             float beam = much * sunLeft() * lightAt(shafts, params.clock.z, p).r;
-            color += (1.0 - color) * vec3(1.0, 0.93, 0.78) * 0.36 * beam;
+            color += (1.0 - color) * vec3(1.0, 0.93, 0.78) * min(0.36 * params.strength.x, 0.6) * beam;
         }
     }
     // Occlusion fades out on bright pixels: a spell's glow and the light it throws are

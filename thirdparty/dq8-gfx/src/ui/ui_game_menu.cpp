@@ -147,6 +147,7 @@ const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
         {"close_shadows", display(&Display::closeShadows)},
         {"soft_light", display(&Display::softLight)},
         {"light_shafts", display(&Display::lightShafts)},
+        {"effects_strength", upTo(display(&Display::effectsStrength), 2)},
         {"graphics_quality", {0, kCustomQuality, 1, [](const Overlay &o) { return qualityOf(o.m_settings); },
                               [](Overlay &o, int value) {
                                   // Custom is what one's own choices make, never chosen: past it.

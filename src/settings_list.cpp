@@ -95,6 +95,7 @@ constexpr const char *kOcclusion[] = {"Off", "On", "High"};
 constexpr const char *kTextures[] = {"Off", "2x", "4x", "8x", "16x"};
 constexpr const char *kEffects[] = {"Low", "Medium", "High"};
 constexpr const char *kSharpen[] = {"Off", "Low", "High"};
+constexpr const char *kStrength[] = {"Natural", "Rich", "Bold"};
 constexpr Row kGraphics[] = {
     choice("graphics_quality", "Quality", kQuality, "Sets the next ten rows. Low suits older PCs."),
     number("resolution", "Resolution", "x", "Sharper picture; high needs a strong PC."),
@@ -107,6 +108,7 @@ constexpr Row kGraphics[] = {
     toggle("close_shadows", "Sun Shadows", "People and buildings cast real shadows."),
     toggle("soft_light", "Soft Light", "Bright places light up what is beside them."),
     toggle("light_shafts", "Light Shafts", "Sunlight shows in the air past walls and trees."),
+    choice("effects_strength", "Effects Strength", kStrength, "How strong shine, shadows and light are."),
     number("draw_distance", "Draw Distance", "%", "How far away things are drawn."),
     toggle("distance_blur", "Distance Blur", "Blurs what is far away, as the game did."),
     toggle("color_boost", "Color Boost", "Brighter, richer colors."),
