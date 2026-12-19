@@ -13,6 +13,8 @@
 #include "game_call.h"
 #include "gfx/backends/sdlgpu/sdlgpu_window.h"
 #include "ps2_runtime.h"
+#include "smooth_move.h"
+#include "sun_way_logic.h"
 
 namespace rg::surfaces
 {
@@ -324,7 +326,21 @@ void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::
     std::memcpy(rdram + (out & 0x1FFFFFFFu), sun, sizeof(sun));
     callGame(rdram, ctx, runtime, kGetSun, {scene, out});
     std::memcpy(sun, rdram + (out & 0x1FFFFFFFu), sizeof(sun));
-    const float d[3] = {sun[0] - eye[0], sun[1] - eye[1], sun[2] - eye[2]};
+    // The game's sun stands 5000 from the party's leader (SceneGetSunPos): measured from the
+    // leader, its way is the game's own, the same wherever the camera is. Where the leader is not
+    // known, or the sun is not that far from them, from the camera as before.
+    const uint32_t leader = rg::smoothmove::leader() & 0x1FFFFFFFu;
+    float from[3] = {eye[0], eye[1], eye[2]}, lead[3] = {};
+    bool led = leader != 0u && leader + 0x7Cu <= PS2_RAM_SIZE;
+    if (led)
+    {
+        float way[3];
+        std::memcpy(lead, rdram + leader + 0x70u, sizeof(lead));
+        led = logic::sunWayFromLeader(sun, lead, way);
+    }
+    if (led)
+        std::copy_n(lead, 3, from);
+    const float d[3] = {sun[0] - from[0], sun[1] - from[1], sun[2] - from[2]};
     const float far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (far > 2000.0f && far < 12000.0f)
     {
@@ -338,8 +354,18 @@ void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::
         if (cut || same < 0.990f)
             for (int i = 0; i < 3; ++i)
                 held[i] = d[i] / far;
+        if (led)
+            for (int i = 0; i < 3; ++i)
+                held[i] = d[i] / far; // the game's own way: nothing to hold against
         if (share > 0.0f)
+        {
             std::copy_n(held, 3, view.sun);
+            if (led)
+            {
+                std::copy_n(lead, 3, view.focus);
+                view.hasFocus = true;
+            }
+        }
         if (view.scene && held[1] > 0.1f)
         {
             dq8::gfx::g_sunwardX.store(held[0] / held[1], std::memory_order_relaxed);

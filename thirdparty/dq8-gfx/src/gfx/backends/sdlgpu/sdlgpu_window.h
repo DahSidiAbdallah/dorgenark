@@ -105,6 +105,10 @@ struct SdlGpuSceneView {
     float axes[9] = {};
     float eye[3] = {};
     float sun[3] = {}; // the way to it in the world; 0, 0, 0: none here
+    // The party's leader in the world, when the game's sun was measured from them: the sun's
+    // shadow maps are laid about this place, not about where the camera looks.
+    float focus[3] = {};
+    bool hasFocus = false;
     bool sky = false;        // the map has one: there is a sun, or a roof hides it
     bool scene = false;      // a story scene plays: people stand close to the camera
     float sunShare = 1.0f; // how much of it there is: less as one walks in under a roof
