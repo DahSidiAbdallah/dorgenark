@@ -2,6 +2,7 @@
 #include "ui/ui_overlay.h"
 
 #include "gfx/backends/sdlgpu/sdlgpu_input.h"
+#include "gfx/backends/sdlgpu/sdlgpu_window.h"
 #include "ui/ui_canvas.h"
 #include "ui/ui_style.h"
 #include "ui/ui_widgets.h"
@@ -1394,6 +1395,29 @@ void Overlay::drawStats() {
             row("Destination alpha", m_stats.destinationAlphaFactors);
             row("Partial masks", m_stats.partialChannelMasks);
             row("Alpha fail modes", m_stats.alphaFailModes);
+            ImGui::EndTable();
+        }
+        // The effects view and the sun's casters (sdlgpu_window.h): Insert changes the view.
+        sectionHeader("Effects");
+        if (ImGui::BeginTable("##effects", 2, ImGuiTableFlags_None)) {
+            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(11.0f));
+            ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthFixed, em(8.0f));
+            const auto row = [&](const char *name, const char *value) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                mutedText("%s", name);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(value);
+            };
+            const auto count = [&](const char *name, const std::atomic<uint32_t> &value) {
+                const std::string text = std::to_string(value.load(std::memory_order_relaxed));
+                row(name, text.c_str());
+            };
+            row("View (Insert)", gfx::effectsViewName(gfx::g_effectsView.load(std::memory_order_relaxed)));
+            count("Casters drawn", gfx::g_castersDrawn);
+            count("Casters kept", gfx::g_castersKept);
+            count("Kept, out of sight", gfx::g_castersNeeded);
+            count("Let go this place", gfx::g_castersLetGo);
             ImGui::EndTable();
         }
     }

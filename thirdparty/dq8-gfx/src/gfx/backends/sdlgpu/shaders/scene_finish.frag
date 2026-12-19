@@ -18,7 +18,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 bounds;     // in the frame's pixels
     vec4 extras;     // frame pixels to a GS pixel, waters, 1 with shadows, 1 with light
     vec4 ways[3];    // the view's right, down and ahead in the world; w: where it looks from
-    vec4 clock;      // x: seconds, y: the light pass's pixels to a frame pixel, z: the shafts', 0 without; w: 1 shows the sun's passes alone
+    vec4 clock;      // x: seconds, y: the light pass's pixels to a frame pixel, z: the shafts', 0 without; w: the effects view (sdlgpu_window.h EffectsView), 0 none
     vec4 waters[8];  // x0, z0, x1, z1 in the world
     vec4 levels[2];  // their heights
     vec4 sunAxes[3]; // the sun's map: across, down, depth, in the world
@@ -387,6 +387,71 @@ vec3 mirrored(vec2 p, vec3 color, float polish) {
     return result;
 }
 
+// Where a level of water lies under a pixel and shows (as reflected() finds it): 1, or 0.
+float waterUnder(vec2 p) {
+    vec2 gs = p / params.extras.x;
+    vec3 v = vec3((gs - params.centre.xy) / params.projection.zw, 1.0);
+    vec3 way = params.ways[0].xyz * v.x + params.ways[1].xyz * v.y + params.ways[2].xyz * v.z;
+    vec3 eye = vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w);
+    float w = 1.0e6, seenAt = distanceOf(p);
+    for (int i = 0; i < int(params.extras.y); ++i) {
+        float y = params.levels[i >> 2][i & 3];
+        float t = (y - eye.y) / way.y;
+        if (eye.y < y + 1.0 || t <= 0.0 || t > w)
+            continue;
+        vec2 at = eye.xz + way.xz * t;
+        if (all(greaterThan(at, params.waters[i].xy)) && all(lessThan(at, params.waters[i].zw)))
+            w = t;
+    }
+    if (w > 1.0e5 || seenAt < w - 1.5 - w * 0.004)
+        return 0.0;
+    return seenAt < 1.0e5 && -way.y * (seenAt - w) > 120.0 ? 0.0 : 1.0;
+}
+
+// One effect by itself in place of the picture (sdlgpu_window.h EffectsView). `color`: the
+// picture, shown dim under what is not the effect's.
+vec3 effectsView(int view, vec2 p, vec3 color) {
+    bool sky = distanceOf(p) > 1.0e5;
+    float room = sky ? 0.0 : lightAt(light, params.clock.y, p).a;
+    if (view == 1) // as RG_SUN_ALONE has always shown it
+        return vec3(room * 0.5, shaded(p, room), params.clock.z > 0.0 ? lightAt(shafts, params.clock.z, p).r : 0.0);
+    if (view == 2)
+        return vec3(params.sizes.z > 0.5 ? open(p) : 1.0);
+    if (view == 3)
+        return vec3(room);
+    if (view == 4)
+        return vec3(params.extras.z > 0.5 ? shaded(p, room) : 0.0);
+    if (view == 5) {
+        if (sky || params.extras.z < 0.5)
+            return luma(color) * vec3(0.3);
+        float w = distanceOf(p);
+        vec3 v = vec3((p / params.extras.x - params.centre.xy) / params.projection.zw, 1.0) * w;
+        vec3 at = vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w) + params.ways[0].xyz * v.x +
+                  params.ways[1].xyz * v.y + params.ways[2].xyz * v.z;
+        vec2 on = vec2(dot(params.sunAxes[0].xyz, at), dot(params.sunAxes[1].xyz, at));
+        vec3 box = vec3(1.0, 0.15, 0.15); // off both boxes
+        for (int b = 1; b >= 0; --b) {
+            vec2 c = (on - params.sunBoxes[b].xy) * params.sunBoxes[b].z;
+            if (max(abs(c.x), abs(c.y)) <= 0.98)
+                box = b == 0 ? vec3(0.2, 1.0, 0.3) : vec3(0.25, 0.45, 1.0);
+        }
+        return box * (1.0 - 0.65 * shaded(p, max(room, 0.5)));
+    }
+    if (view == 6)
+        return vec3(params.clock.z > 0.0 ? min(2.0 * lightAt(shafts, params.clock.z, p).r, 1.0) : 0.0);
+    if (view == 7)
+        return sky ? vec3(0.0) : min(2.0 * lightAt(light, params.clock.y, p).rgb, vec3(1.0));
+    if (view == 8)
+        return vec3(params.last.z > 0.5 ? texelFetch(shine, ivec2(p), 0).r : 0.0);
+    if (view == 9)
+        return params.extras.y > 0.5 && waterUnder(p) > 0.5 ? vec3(0.1, 0.9, 1.0) : luma(color) * vec3(0.3);
+    if (view == 10) {
+        float much = params.last.x > 0.5 ? 1.0 - smoothstep(0.12, 0.40, texelFetch(light, ivec2(0), 0).a) : 1.0;
+        return vec3(sunLeft() / max(params.last.y, 1.0e-3) * step(1.0e-3, params.last.y), params.last.y, much);
+    }
+    return color;
+}
+
 void main() {
     vec2 p = gl_FragCoord.xy;
     vec3 color = vec3(1.0);
@@ -431,9 +496,7 @@ void main() {
         // (The occlusion alone starts from white: shown whole.)
         color *= params.sizes.w > 0.5 ? shade : mix(shade, 1.0, smoothstep(0.7, 0.95, light));
     }
-    if (params.clock.w > 0.5) {
-        float room = distanceOf(p) > 1.0e5 ? 0.0 : lightAt(light, params.clock.y, p).a;
-        color = vec3(room * 0.5, shaded(p, room), params.clock.z > 0.0 ? lightAt(shafts, params.clock.z, p).r : 0.0);
-    }
+    if (params.clock.w > 0.5)
+        color = effectsView(int(params.clock.w + 0.5), p, color);
     outColor = vec4(color, 1.0);
 }

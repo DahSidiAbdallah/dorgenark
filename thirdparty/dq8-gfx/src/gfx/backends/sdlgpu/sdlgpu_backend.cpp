@@ -817,6 +817,32 @@ void setStatsExtraLine(std::function<std::string()> provider) {
     statsExtraLine() = std::move(provider);
 }
 
+// The effects view (sdlgpu_window.h EffectsView): RG_EFFECTS_VIEW, a name or a number, at the
+// start; then Insert goes to the next and Shift+Insert back, in the game. No other key is free:
+// the function keys are all taken, and the game's own controls use none of these.
+static bool SDLCALL nextEffectsView(void *, SDL_Event *event) {
+    if (event->type != SDL_EVENT_KEY_DOWN || event->key.repeat || event->key.scancode != SDL_SCANCODE_INSERT)
+        return true;
+    const int count = int(EffectsView::Count), back = (event->key.mod & SDL_KMOD_SHIFT) != 0 ? -1 : 1;
+    const int view = (g_effectsView.load(std::memory_order_relaxed) + back + count) % count;
+    g_effectsView.store(view, std::memory_order_relaxed);
+    std::fprintf(stderr, "[gfx] effects view: %s\n", effectsViewName(view));
+    return true;
+}
+static void watchEffectsView() {
+    static const bool once = [] {
+        if (const char *value = std::getenv("RG_EFFECTS_VIEW"); value && *value) {
+            int view = std::atoi(value);
+            for (int i = 0; i < int(EffectsView::Count); ++i)
+                if (std::strcmp(value, effectsViewName(i)) == 0)
+                    view = i;
+            g_effectsView.store(std::clamp(view, 0, int(EffectsView::Count) - 1), std::memory_order_relaxed);
+        }
+        return SDL_AddEventWatch(nextEffectsView, nullptr);
+    }();
+    (void)once;
+}
+
 static std::mutex g_sceneViewMutex;
 static SdlGpuSceneView g_sceneView;
 static std::atomic<bool> g_sunShadowsWanted{true}, g_sunShadowsDrawn{false};
@@ -1657,6 +1683,7 @@ struct SdlGpuBackend::Impl {
 
     // Ambient occlusion and smoothed edges over the scene just drawn.
     void finishScene(const GSDrawState &state) {
+        watchEffectsView();
         const int occlusion = device.depthReadable() ? ambientOcclusion.load(std::memory_order_relaxed) : 0;
         const bool smooth = smoothEdges.load(std::memory_order_relaxed) && device.depthReadable();
         // Sharpening redraws the scene from its copy, as smoothing does.
@@ -1861,7 +1888,9 @@ struct SdlGpuBackend::Impl {
             std::copy_n(view.sun, 3, uniforms + 101);
         // RG_SUN_ALONE=1: where a shadow may lie (red), the shadows (green), the shafts (blue).
         static const bool sunAlone = std::getenv("RG_SUN_ALONE") != nullptr;
-        uniforms[35] = sunAlone && shadows ? 1.0f : 0.0f;
+        // Or one effect by itself, as chosen (sdlgpu_window.h EffectsView; Ctrl+F3 in the game).
+        const int effectsView = std::clamp(g_effectsView.load(std::memory_order_relaxed), 0, int(EffectsView::Count) - 1);
+        uniforms[35] = effectsView > 0 ? float(effectsView) : sunAlone && shadows ? 1.0f : 0.0f;
         uniforms[34] = shafts ? 1.0f / float(scale) : 0.0f;
         std::copy_n(sunMapped, 20, uniforms + 76);
         for (int i = 0; i < view.waterCount; ++i) {
@@ -1897,6 +1926,7 @@ struct SdlGpuBackend::Impl {
 
     // What the native renderer draws by the player's options this frame.
     void lookNative() {
+        watchEffectsView();
         native::Look look;
         static const bool maps = [] {
             const char *value = std::getenv("DQ8_GFX_MAP_RELIEF");

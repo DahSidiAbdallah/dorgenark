@@ -130,6 +130,29 @@ inline std::atomic<float> g_sunwardX{0.0f}, g_sunwardZ{0.0f};
 inline std::atomic<float> g_drawnSunward[9];
 inline constexpr uint8_t kSceneEndMark[3] = {0x5Bu, 0x33u, 0xC7u};
 
+// What the finished scene shows in place of the picture, to see one effect by itself (Rogue
+// Galaxy: added): 0 the picture as it is. Chosen with RG_EFFECTS_VIEW (a name or a number) at
+// the start, and Ctrl+F3 in the game goes to the next. Nothing changes while it is 0.
+enum class EffectsView : int {
+    Off,
+    Sun,       // where a shadow may lie (red), the shadows (green), the shafts (blue): RG_SUN_ALONE's
+    Occlusion, // ambient occlusion, white open
+    Room,      // how far the sun's shadow may lie on each pixel, from depth
+    Shadow,    // the sun's shadow alone, white shaded
+    SunMap,    // the sun map's fine box (green), wide box (blue), off both (red), darker in shadow
+    Shafts,    // the light shafts
+    Bounce,    // the soft light thrown back
+    Shine,     // what mirrors (metal and glass)
+    Water,     // where a water level lies under the pixel (cyan)
+    Gates,     // the whole frame's gates: the sun seen (red), the roof share (green), not blown out (blue)
+    Count,
+};
+inline std::atomic<int> g_effectsView{0};
+inline const char *effectsViewName(int view) {
+    static const char *const names[] = {"off", "sun", "occlusion", "room", "shadow", "sunmap",
+                                        "shafts", "bounce", "shine", "water", "gates"};
+    return view >= 0 && view < int(EffectsView::Count) ? names[view] : "off";
+}
 // The sun's casters at the last sun map (native_meshes.cpp): drawn by the game this frame,
 // kept from before, kept and drawn because their shadow meets the picture, and let go since
 // the place began, as moved or gone (standing_logic.h).
