@@ -176,8 +176,15 @@ vec3 inLight(vec2 p, vec3 color, float soft) {
     // What lies in shade already has no sun left to lose. The sky still lights it, so
     // it turns a little blue. Stronger effects make the shade deeper and bluer, not black.
     if (params.extras.z > 0.5) {
-        vec3 shade = mix(vec3(0.50, 0.54, 0.62), vec3(0.32, 0.37, 0.50), clamp(params.strength.x - 1.0, 0.0, 1.0));
-        color *= mix(vec3(1.0), shade, soft * sunLeft() * shaded(p, lit.a) * smoothstep(0.06, 0.34, bright));
+        float more = clamp(params.strength.x - 1.0, 0.0, 1.0), sun = soft * sunLeft();
+        float dark = shaded(p, lit.a);
+        vec3 shade = mix(vec3(0.50, 0.54, 0.62), vec3(0.32, 0.37, 0.50), more);
+        color *= mix(vec3(1.0), shade, sun * dark * smoothstep(0.06, 0.34, bright));
+        // And what the sun reaches it lights, a little warm: the shade made deeper is given back
+        // on the sunlit side, so the picture gains depth and not darkness. On the middle tones,
+        // where it shows; black stays black and white white. Natural has none (0.7.0).
+        float reached = sun * (1.0 - dark) * smoothstep(0.02, 0.20, lit.a);
+        color += 2.0 * 0.20 * more * reached * vec3(1.0, 0.96, 0.88) * color * (1.0 - color);
     }
     // Thrown back by the surface's own colour; the brightest have no room for it. At most
     // 1.3 (Natural 0.8): more washes dark corners out.
@@ -386,7 +393,10 @@ void main() {
         }
         if (params.clock.z > 0.0) {
             float beam = much * sunLeft() * lightAt(shafts, params.clock.z, p).r;
-            color += (1.0 - color) * vec3(1.0, 0.93, 0.78) * min(0.36 * params.strength.x, 0.6) * beam;
+            // The air's glow, as 0.7.0; past Natural the shaft lights what stands in it in its own
+            // colour too, rather than a stronger grey haze over it.
+            color += (1.0 - color) * vec3(1.0, 0.93, 0.78) * 0.36 * beam;
+            color += 0.6 * (params.strength.x - 1.0) * beam * vec3(1.0, 0.93, 0.78) * color * (1.0 - 0.5 * color);
         }
     }
     // Occlusion fades out on bright pixels: a spell's glow and the light it throws are
