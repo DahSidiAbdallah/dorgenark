@@ -195,15 +195,6 @@ struct SavedSetting {
     std::function<void(int)> set;
 };
 
-// A line in a dark bubble over the game's own screen, as its Settings screen shows what a row
-// does (Rogue Galaxy: added): in the game's 512 by 448 units, x its middle, y its top, or its
-// bottom when `above`.
-struct GameCaption {
-    std::string text;
-    float x = 0.0f, y = 0.0f;
-    bool above = false;
-};
-
 struct HostServices {
     // What this port is called, and where it lives (Rogue Galaxy: added).
     std::string name = "Rogue Galaxy";
@@ -223,8 +214,6 @@ struct HostServices {
     std::function<std::shared_ptr<const GamePage>()> gamePage;
     // The mouse has moved onto a part of it.
     std::function<void(GamePagePart part, int index)> gamePagePointed;
-    // A bubble to show over the game's own screen now, if any (Rogue Galaxy: added).
-    std::function<bool(GameCaption &)> gameCaption;
     // The commit it was built from, beside the version in the About window
     // (Rogue Galaxy: added).
     std::string revision;
@@ -420,7 +409,6 @@ private:
     void drawGameMenu();
     // The main menu's own pages (ui_game_page.cpp).
     void drawGamePage();
-    void drawGameCaption();
     void drawMap(const Canvas &c) const;
     void loadItemIcons();
     // A creature's picture from its model: one is made a frame, the rest wait.

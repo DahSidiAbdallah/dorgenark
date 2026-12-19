@@ -86,30 +86,6 @@ bool Overlay::drawItemIcon(const Canvas &c, int icon, float x, float y, float si
     return true;
 }
 
-// The game's bubble (HostServices::gameCaption) over its own screen, in its letters: the game's
-// 512 by 448 units laid over the picture as the game lays its menus, as wide as the picture.
-void Overlay::drawGameCaption() {
-    GameCaption caption;
-    if (m_gamePage || !m_host.gameCaption || !m_host.gameCaption(caption) || caption.text.empty())
-        return;
-    ImVec2 pictureMin, pictureMax;
-    pictureBounds(pictureMin, pictureMax);
-    if (pictureMax.x <= pictureMin.x || pictureMax.y <= pictureMin.y)
-        return;
-    Canvas c = screenCanvas();
-    c.sx = (pictureMax.x - pictureMin.x) / 512.0f;
-    c.sy = (pictureMax.y - pictureMin.y) / 448.0f;
-    c.ox = pictureMin.x;
-    c.oy = pictureMin.y;
-    constexpr float kSize = 17.0f, kAcross = 8.0f, kDown = 4.0f, kGap = 2.0f;
-    const float w = c.textWidth(caption.text.c_str(), kSize) + 2.0f * kAcross, h = kSize + 2.0f * kDown;
-    const float x = std::clamp(caption.x - w * 0.5f, 6.0f, std::max(6.0f, 506.0f - w));
-    const float y = caption.above ? caption.y - kGap - h : caption.y + kGap;
-    c.box(x, y, w, h, IM_COL32(6, 10, 20, 215), 5.0f);
-    c.list->AddRect(c.at(x, y), c.at(x + w, y + h), IM_COL32(176, 216, 240, 120), 5.0f * c.sy, std::max(1.0f, c.sy * 0.6f));
-    c.text(x + kAcross, y + h * 0.5f, caption.text.c_str(), IM_COL32(240, 216, 176, 255), kSize);
-}
-
 void Overlay::drawGamePage() {
     const std::shared_ptr<const GamePage> page = m_host.gamePage ? m_host.gamePage() : nullptr;
     if (!page) {

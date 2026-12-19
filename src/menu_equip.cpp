@@ -10,8 +10,6 @@
 #include <algorithm>
 #include <utility>
 #include <atomic>
-#include <chrono>
-#include <mutex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -524,12 +522,6 @@ PS2Runtime::RecompiledFunction g_blueprintGridBuild = nullptr;
 // the Factory is open, so this is taken there and kept in a file.
 std::map<int, std::vector<std::string>> g_planUse;
 uint32_t g_detailDef = 0u;
-// The bubble naming the plans the selected item goes into (menu_equip_logic.h's planCaption),
-// for the overlay: its text, its place, and when the screen last showed it.
-std::mutex g_captionMutex;
-std::string g_captionText;
-rg::menuequip::logic::CaptionPlace g_captionPlace;
-std::chrono::steady_clock::time_point g_captionSeen;
 PS2Runtime::RecompiledFunction g_tacticsMember = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsCommand = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsAbility = nullptr;
@@ -1424,75 +1416,9 @@ void writePage(uint8_t *rdram)
     std::memcpy(rdram + (g_pageText & 0x1FFFFFFFu), text, sizeof(text));
 }
 
-// For the plan help as a box of the game's own (as the Hunting Record's "Locations" box):
-// every widget of the screen with the bag's grid, once a session per screen, to
-// build/last-run.log, "[item widgets]" lines. Which of them is a frame to copy is read
-// from these; nothing is changed.
-void logItemWidgets(const uint8_t *rdram)
-{
-    static std::set<uint32_t> logged;
-    if (!logged.insert(g_screen->layout).second)
-    {
-        return;
-    }
-    std::printf("[item widgets] %s\n", g_screen->storage ? "Item Storage" : "Items");
-    uint32_t node = readU32(rdram, readU32(rdram, g_screen->layout));
-    for (int guard = 0; node != 0u && guard < 4096; ++guard, node = readU32(rdram, node + 8u))
-    {
-        const uint32_t widget = readU32(rdram, node);
-        uint16_t id = 0u, parent = 0u, flags = 0u;
-        float x = 0.0f, y = 0.0f;
-        if (widget == 0u || !read(rdram, widget, id))
-        {
-            break;
-        }
-        read(rdram, widget + kWidgetParent, parent);
-        read(rdram, widget + kWidgetX, x);
-        read(rdram, widget + kWidgetY, y);
-        read(rdram, widget + kWidgetFlags, flags);
-        // Its pieces (x, y, width, height each) and the box they cover; its first text.
-        int pieces = 0, left = 32767, top = 32767, right = -32768, bottom = -32768;
-        const uint32_t sprites = readU32(rdram, widget + kWidgetSprites);
-        for (; sprites != 0u && pieces < 64; ++pieces)
-        {
-            int16_t at[4] = {};
-            if (!read(rdram, sprites + static_cast<uint32_t>(pieces) * 0x20u, at[0]) || at[0] == -1)
-            {
-                break;
-            }
-            read(rdram, sprites + static_cast<uint32_t>(pieces) * 0x20u + 2u, at[1]);
-            read(rdram, sprites + static_cast<uint32_t>(pieces) * 0x20u + 4u, at[2]);
-            read(rdram, sprites + static_cast<uint32_t>(pieces) * 0x20u + 6u, at[3]);
-            left = std::min<int>(left, at[0]);
-            top = std::min<int>(top, at[1]);
-            right = std::max<int>(right, at[0] + at[2]);
-            bottom = std::max<int>(bottom, at[1] + at[3]);
-        }
-        char words[24] = {};
-        const uint32_t texts = readU32(rdram, widget + kWidgetTexts);
-        const uint32_t string = texts != 0u ? readU32(rdram, texts + kTextString) & 0x1FFFFFFFu : 0u;
-        if (string != 0u && string < PS2_RAM_SIZE - sizeof(words))
-        {
-            for (size_t i = 0; i + 1u < sizeof(words); ++i)
-            {
-                const char c = static_cast<char>(rdram[string + i]);
-                if (c == '\0')
-                {
-                    break;
-                }
-                words[i] = (c >= 32 && c < 127) ? c : '.';
-            }
-        }
-        std::printf("[item widgets] %04X in %04X at %.0f,%.0f flags %X pieces %d box %d,%d-%d,%d text \"%s\"\n", id, parent, x, y,
-                    flags, pieces, pieces > 0 ? left : 0, pieces > 0 ? top : 0, pieces > 0 ? right : 0, pieces > 0 ? bottom : 0, words);
-    }
-    std::fflush(stdout);
-}
-
 // "Sells for 320. Plans: Foo, Bar" for the item under the cursor.
 void writeDetail(uint8_t *rdram)
 {
-    logItemWidgets(rdram);
     int32_t first = 0, last = -1;
     bool overflow = false;
     const uint32_t entry = findEntryIn(rdram, g_screen->grids, g_screen->gridTag);
@@ -1509,16 +1435,6 @@ void writeDetail(uint8_t *rdram)
                 def = readU32(rdram, stack + kStackData);
             }
         });
-    }
-    {
-        // Where the bubble goes, wherever the cursor is; it shows while this runs.
-        std::lock_guard<std::mutex> lock(g_captionMutex);
-        g_captionPlace = rg::menuequip::logic::captionPlace(column, row);
-        g_captionSeen = std::chrono::steady_clock::now();
-        if (def != g_detailDef)
-        {
-            g_captionText.clear();
-        }
     }
     if (def == g_detailDef)
     {
@@ -1541,10 +1457,14 @@ void writeDetail(uint8_t *rdram)
         const auto found = g_planUse.find(id);
         if (kind > 3u && found != g_planUse.end() && !found->second.empty())
         {
-            // In a bubble of its own under the item's cell (the overlay draws it), not on the line
-            // of its name.
-            std::lock_guard<std::mutex> lock(g_captionMutex);
-            g_captionText = rg::menuequip::logic::planCaption(found->second);
+            if (found->second.size() > 1u)
+            {
+                std::snprintf(plansLine, sizeof(plansLine), "Plan: %.13s +%d", found->second[0].c_str(), static_cast<int>(found->second.size()) - 1);
+            }
+            else
+            {
+                std::snprintf(plansLine, sizeof(plansLine), "Plan: %.16s", found->second[0].c_str());
+            }
         }
     }
     std::memcpy(rdram + (g_detailText & 0x1FFFFFFFu), plansLine, sizeof(plansLine));
@@ -1597,27 +1517,6 @@ void blueprintGridBuild(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (!(flags & 1u) || rowsAt == 0u || name == 0u || name >= PS2_RAM_SIZE)
         {
             continue;
-        }
-        {
-            // Which of a plan's bytes says it is complete is read from these: each plan's
-            // 0x18 bytes, once a session, "[plan bytes]" lines in build/last-run.log.
-            static std::set<std::string> logged;
-            const std::string planName(reinterpret_cast<const char *>(rdram + name));
-            if (logged.insert(planName).second)
-            {
-                std::printf("[plan bytes] %s:", planName.c_str());
-                for (uint32_t b = 0u; b < kPlanStride; ++b)
-                {
-                    std::printf(" %02X", rdram[(plan + b) & 0x1FFFFFFFu]);
-                }
-                std::printf(" | rows");
-                for (int rowIndex = 0; rowIndex < rows && rowIndex < kMostPlanRows; ++rowIndex)
-                {
-                    std::printf(" %02X", rdram[(rowsAt + static_cast<uint32_t>(rowIndex) * kPlanRowStride + kPlanRowFlags) & 0x1FFFFFFFu]);
-                }
-                std::printf("\n");
-                std::fflush(stdout);
-            }
         }
         for (int rowIndex = 0; rowIndex < rows && rowIndex < kMostPlanRows; ++rowIndex)
         {
@@ -2934,20 +2833,6 @@ void setHints(bool on)
 void setFastMenus(bool on)
 {
     g_fast.store(on, std::memory_order_relaxed);
-}
-
-bool planCaption(std::string &text, float &x, float &y, bool &above)
-{
-    std::lock_guard<std::mutex> lock(g_captionMutex);
-    if (g_captionText.empty() || std::chrono::steady_clock::now() - g_captionSeen > std::chrono::milliseconds(200))
-    {
-        return false;
-    }
-    text = g_captionText;
-    x = g_captionPlace.x;
-    y = g_captionPlace.y;
-    above = g_captionPlace.above;
-    return true;
 }
 
 } // namespace rg::menuequip

@@ -842,12 +842,10 @@ void Overlay::drawFrame() {
         }
     }
     drawScreenBurst();
-    if (m_menuOpen) {
+    if (m_menuOpen)
         drawGameMenu();
-    } else {
+    else
         drawGamePage();
-        drawGameCaption();
-    }
     if (m_statsOpen)
         drawStats();
     drawQuitPrompt();
