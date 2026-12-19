@@ -385,7 +385,7 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
         fragmentInfo.entrypoint = "main";
         fragmentInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
         fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        fragmentInfo.num_samplers = light ? 3u : occlusion ? 1u : 7u;
+        fragmentInfo.num_samplers = light ? 4u : occlusion ? 1u : 7u;
         fragmentInfo.num_uniform_buffers = 1u;
         SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
         SDL_GPUShader *fragment = vertex ? SDL_CreateGPUShader(m_device, &fragmentInfo) : nullptr;

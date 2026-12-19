@@ -160,7 +160,8 @@ float shaded(vec2 p, float room) {
 float sunLeft() {
     if (params.extras.z < 0.5 || params.last.x < 0.5)
         return params.last.y;
-    return params.last.y * smoothstep(0.02, 0.10, texelFetch(light, ivec2(0), 0).r);
+    vec4 first = texelFetch(light, ivec2(0), 0);
+    return params.last.y * smoothstep(0.02, 0.10, first.r + first.g / 255.0);
 }
 
 // A pixel with the sun's shadow and the light its surroundings throw on it. Also for what is

@@ -1784,14 +1784,15 @@ struct SdlGpuBackend::Impl {
                 uniforms[23] = 1.0f + 0.5f * float(std::clamp(effectsStrength.load(std::memory_order_relaxed), 0, 2));
             }
             const SDL_Rect box = boxAt(lightScale);
-            SDL_GPUTexture *first[3] = {copy, depth, shadows ? sunMap : nullptr},
-                           *second[3] = {lightScratch[0].texture, depth, nullptr};
+            // Pass 0 reads the frame before's pass 1, for how much of the view the sun reaches.
+            SDL_GPUTexture *first[4] = {copy, depth, lightScratch[1].texture, shadows ? sunMap : nullptr},
+                           *second[4] = {lightScratch[0].texture, depth, dummyTexture, nullptr};
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[0].texture, width, height,
-                                      box, first, 3u, uniforms, error))
+                                      box, first, 4u, uniforms, error))
                 return failed();
             uniforms[7] = 1.0f;
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[1].texture, width, height,
-                                      box, second, 3u, uniforms, error))
+                                      box, second, 4u, uniforms, error))
                 return failed();
             lit = lightScratch[1].texture;
         }
@@ -1811,13 +1812,14 @@ struct SdlGpuBackend::Impl {
             }
             std::copy_n(sunMapped, 20, uniforms + 32);
             const SDL_Rect box = boxAt(1u);
-            SDL_GPUTexture *first[3] = {copy, depth, sunMap}, *second[3] = {shaftScratch[0].texture, depth, nullptr};
+            SDL_GPUTexture *first[4] = {copy, depth, dummyTexture, sunMap},
+                           *second[4] = {shaftScratch[0].texture, depth, dummyTexture, nullptr};
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, shaftScratch[0].texture, width, height,
-                                      box, first, 3u, uniforms, error))
+                                      box, first, 4u, uniforms, error))
                 return failed();
             uniforms[7] = 1.0f;
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, shaftScratch[1].texture, width, height,
-                                      box, second, 3u, uniforms, error))
+                                      box, second, 4u, uniforms, error))
                 return failed();
             beams = shaftScratch[1].texture;
         }

@@ -7,11 +7,13 @@
 // looks: how much sunlit air lies along it, so that what stands before the sun leaves shafts.
 //
 // Out: 0, rgb the light thrown back (over BOUNCE_RANGE), a the shadow's room; 2, r the shafts.
-// The first pixel of 0 (and of 1, its copy) is for scene_finish.frag: r how much of what is
-// seen the sun reaches, a how much of the picture is blown out to white.
+// The first pixel of 0 (and of 1, its copy) is for scene_finish.frag: r and g how much of what
+// is seen the sun reaches (r + g / 255, eased over a few frames), a how much of the picture is
+// blown out to white.
 layout(set = 2, binding = 0) uniform sampler2D source; // pass 0: the scene, linear; 1: pass 0's
 layout(set = 2, binding = 1) uniform sampler2D depth;
-layout(set = 2, binding = 2) uniform sampler2DShadow sunMap; // pass 2: native_meshes.cpp drawSun
+layout(set = 2, binding = 2) uniform sampler2D history; // pass 0: pass 1's picture of the frame before
+layout(set = 2, binding = 3) uniform sampler2DShadow sunMap; // passes 0 and 2: native_meshes.cpp drawSun
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // z: the depth's highest; w: the pass
@@ -103,7 +105,18 @@ float sunSeen() {
 void main() {
     // The first pixel of passes 0 and 1 carries it to scene_finish.frag.
     if (params.centre.w < 1.5 && all(lessThan(gl_FragCoord.xy, vec2(1.0)))) {
-        outColor = params.centre.w < 0.5 ? vec4(sunSeen(), 0.0, 0.0, blownOut()) : texelFetch(source, ivec2(0), 0);
+        if (params.centre.w > 0.5) {
+            outColor = texelFetch(source, ivec2(0), 0);
+            return;
+        }
+        // Eased from the frame before: a room the sun's map has a roof over now and then, or a
+        // view that turns past a sunlit doorway, made the shadows blink on and off (Dah
+        // 2026-12-19, closed dungeons). About a third of a second to follow a change.
+        vec4 before = texelFetch(history, ivec2(0), 0);
+        float was = clamp(before.r + before.g / 255.0, 0.0, 1.0), now = sunSeen();
+        float seen = now >= 1.0 ? 1.0 : mix(was, now, 0.06);
+        float high = floor(seen * 255.0) / 255.0;
+        outColor = vec4(high, (seen - high) * 255.0, 0.0, blownOut());
         return;
     }
     vec2 gs = gl_FragCoord.xy * params.sizes.x;
