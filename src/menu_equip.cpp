@@ -369,7 +369,7 @@ constexpr uint16_t kItemCounts = 0x77u;
 constexpr uint16_t kItemMarks = 0x74u;
 constexpr uint32_t kWidgetSubItems = 0x24u;
 constexpr uint32_t kDefKind = 0x2u;
-[[maybe_unused]] constexpr uint32_t kDefName = 0xCu;
+constexpr uint32_t kDefName = 0xCu;
 constexpr uint32_t kDefSellPrice = 0x1Cu;
 // The price, in the free column under the hints; which plans use it, on the name's line.
 constexpr int kPriceY = 290;
@@ -522,6 +522,8 @@ PS2Runtime::RecompiledFunction g_blueprintGridBuild = nullptr;
 // the Factory is open, so this is taken there and kept in a file.
 std::map<int, std::vector<std::string>> g_planUse;
 uint32_t g_detailDef = 0u;
+// Where the plans' line starts (menu_equip_logic.h's planLine).
+int g_planX = kPlansX;
 PS2Runtime::RecompiledFunction g_tacticsMember = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsCommand = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsAbility = nullptr;
@@ -1457,14 +1459,17 @@ void writeDetail(uint8_t *rdram)
         const auto found = g_planUse.find(id);
         if (kind > 3u && found != g_planUse.end() && !found->second.empty())
         {
-            if (found->second.size() > 1u)
+            // At the line's right end, as long as the item's own name leaves room for.
+            const uint32_t name = readU32(rdram, def + kDefName) & 0x1FFFFFFFu;
+            std::string nameText;
+            for (uint32_t i = 0; name != 0u && name + i < PS2_RAM_SIZE && i < 64u && rdram[name + i] != 0u; ++i)
             {
-                std::snprintf(plansLine, sizeof(plansLine), "Plan: %.13s +%d", found->second[0].c_str(), static_cast<int>(found->second.size()) - 1);
+                nameText.push_back(static_cast<char>(rdram[name + i]));
             }
-            else
-            {
-                std::snprintf(plansLine, sizeof(plansLine), "Plan: %.16s", found->second[0].c_str());
-            }
+            const rg::menuequip::logic::PlanLine line =
+                rg::menuequip::logic::planLine(rg::menuequip::logic::textWidth(nameText), found->second);
+            std::snprintf(plansLine, sizeof(plansLine), "%s", line.text.c_str());
+            g_planX = line.x;
         }
     }
     std::memcpy(rdram + (g_detailText & 0x1FFFFFFFu), plansLine, sizeof(plansLine));
@@ -1749,7 +1754,7 @@ void showItemHints(uint8_t *rdram)
         {
             int x, y;
             uint32_t text;
-        } lines2[] = {{kPlansX, kPlansY, g_detailText}, {kItemHintX, kPriceY, g_priceText}};
+        } lines2[] = {{g_planX, kPlansY, g_detailText}, {kItemHintX, kPriceY, g_priceText}};
         for (const auto &line : lines2)
         {
             if (g_screen->storage && line.text == g_priceText)
