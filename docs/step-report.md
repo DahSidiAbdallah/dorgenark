@@ -121,6 +121,16 @@ before.
     after (38 lines). For `ui_pages.cpp` that means stb_image and u8path warnings only.
   - `native_meshes.cpp` shows 2 errors here, `SDL_GPU_BLENDFACTOR_SRC1_*`. They come from
     this machine's unpatched SDL, not from the change.
+  - Your build is not affected: it fetches SDL `release-3.2.24` and applies
+    `cmake/patches/sdl3-dual-source-blend.patch`, which adds those names
+    (`thirdparty/dq8-gfx/CMakeLists.txt:20-42`). The two lines date from 083a8b0
+    (2026-12-12), and your PC has built them since.
+  - **Troubleshooting, only if build.ps1 fails with `SDL_GPU_BLENDFACTOR_SRC1_ALPHA`** (the
+    patch was not applied to a cached SDL):
+    1. Close the game.
+    2. Delete `sdl3-src`, `sdl3-build` and `sdl3-subbuild`, usually under
+       `C:\RGRecomp\recomp\build\game\_deps\`.
+    3. Run build.ps1 again. It fetches and patches SDL again. Nothing else needs touching.
   - `src/scene_surfaces.cpp` and `src/scene_blur.cpp`, which include the changed header:
     clean.
 - **Diff scope** (c830879..HEAD): 9 files, +413 / −11. The removed lines are only the ones
@@ -146,25 +156,52 @@ solid model draws into an RGBA8 target the size of the scene:
    Feed it the exact same uniforms `drawMeshes` builds: `clipAndDepth`, `depthRow` made in
    double with the draw's `depthScale`, `depthLimit`, and the `target.w` half-pixel shift.
    Position and depth are then bit-identical to the scene's.
-2. Depth test GREATER_OR_EQUAL against the scene depth (reversed-Z), depth write off.
-   Equal depth passes, so there is no bias and no epsilon.
-3. Same draw order as the scene, so the last one to pass equals the scene's last writer.
-4. Decals (`depthScale` > 1) keep their own `depthScale`. They pass where they won in the
-   scene, and the wall under them fails there. Both lie in one plane, so the normal is right.
+2. Depth test **EQUAL** against the scene depth, depth write off. A fragment passes only
+   where this draw made the final depth. There is no bias and no epsilon.
+3. Same draw order as the scene. Coplanar layers (terrain layers, decals) pass together and
+   share one plane, so the normal is the same.
+4. Decals (`depthScale` > 1) keep their own `depthScale` and pass where they won in the
+   scene.
 5. No `cullBack` on the surface pass. The producer already dropped what the game culled,
    exactly as for the scene.
 
-**Alpha cutout (the main risk).** With GREATER_OR_EQUAL alone, a leaf quad's clear texels
-would pass, because the scene depth there belongs to what lies behind. They would write the
-leaf's normal onto the background. Guardrails:
-1. The surface fragment shader is a variant of `native_mesh.frag` (a `SURFACE` define). It
-   keeps the same texture and palette fetch, the same `material.test` compare and ref, the
-   same `fixedTextureAlpha` and AEM handling, and the same discard.
-2. The surface writes **if and only if the scene draw wrote depth there**:
-   `depthWrite && (alpha test passed || alphaFail == ZbOnly)`. With `alphaFail` Keep,
-   FbOnly or RgbOnly on a failed test, it discards.
-3. Draws are left out when they are blended and do not write depth, are screen-space
-   (`!hasModel`), are a narrow view, or have depth test Always.
+**Alpha cutout, corrected 2026-12-19** (the first version of this report had it wrong).
+
+The game's renderer does not discard a failing pixel when the draw has an alpha-fail mode
+(ColorOnly, DepthOnly or RgbOnly). It sets `test.z = 0` (`native/native_meshes.cpp:1060`), and
+such draws use the no-discard SOLID variant (`:984`). So those pixels write colour **and**
+depth. The earlier rule, `depthWrite && (passed || ZbOnly)`, did not match that.
+
+The rule now:
+1. The surface fragment shader is a variant of `native_mesh.frag` (a `SURFACE` define).
+   It keeps everything that decides a discard, exactly as the scene does:
+   - the same texture and palette fetch and filtering;
+   - `material.test` (compare, ref; discard only when `test.z ≠ 0`, `native_mesh.frag:314-315`);
+   - `fixedTextureAlpha` and AEM (`:291-292`);
+   - the destination alpha test (`:260-263`);
+   - the weighted-blend step discard (`:334-335`);
+   - the same DQ8_SOLID choice per draw.
+   It gets the same uniforms `drawMeshes` builds for that draw.
+2. The depth test is EQUAL. A clear texel of a leaf has the depth of what lies behind it, so
+   the leaf fails there even before its discard runs. The discard copy is a second guard for
+   surfaces that share one depth.
+3. Any pixel whose final depth came from a draw the pass does not replay stays empty
+   (A = 0) and keeps today's depth normal. So a halo at an edge cannot appear.
+4. **Halo sources checked:**
+   - no MSAA or alpha-to-coverage: no pipeline sets a sample count, so it is single-sample;
+   - no depth bias on the mesh pipelines (only the sun map's, `native/native_meshes.cpp:1712`);
+   - the half-pixel shift `target.w = 0.5 / scale` is the same value in both
+     (`:1137`, `:1656`);
+   - filtering on cutout edges: same inputs, same filter, so the same discard;
+   - exact depth: the vertex shader is `invariant` and gets the same values, and the depth
+     target is the scene's own D32F (D24 where D32F is missing, `:533-536`).
+5. **Float rounding:** EQUAL depends on the GPU giving bit-identical depth for the same draw.
+   That is standard for depth pre-passes, but if any GPU shows misses (holes in the surface
+   buffer on solid surfaces, visible in the `normals` view), verify in the game before locking
+   EQUAL in. Missed pixels only fall back to the depth normal; they are never wrong data.
+6. Draws are left out when they are blended without writing depth, screen-space
+   (`!hasModel`), a narrow view, or have depth test Always. Their pixels stay empty
+   (point 3).
 4. **Normal:** n = normalize(cross(dFdx(P), dFdy(P))), with P the perspective-correct
    view-space position. Flip n so that dot(n, −P) > 0.
    - If |cross| < 1e-12·|P|², mark the pixel not valid (a degenerate triangle) and let the
@@ -177,8 +214,15 @@ leaf's normal onto the background. Guardrails:
 7. Sky, or anything never drawn: cleared to A = 0, and the finish keeps today's path there.
 8. **Check:** the `normals` view. On flat ground, the mean angle between the surface normal
    and the depth normal must be under 5°, measured at 3 places.
-9. **Fallback:** `effects_surface_pass=0` (or the pass failing) returns to the depth normals,
-   pixel for pixel as now.
+9. **Fallback (kept):** `effects_surface_pass=0` (or the pass failing) returns to the depth
+   normals, pixel for pixel as now.
+10. **A flags:**
+    - bit 0: valid
+    - bit 1: shiny
+    - bit 2: caster
+    - bit 3: skinned
+    - bit 4: other fog colour (step 3)
+    - bit 5: no fog
 
 ### Step 3: fog undo (not built yet)
 
@@ -197,8 +241,16 @@ F the fog colour (`native_mesh.frag:319`).
 3. **The clamp** on ŝ absorbs 8-bit rounding that makes c − (1 − f)·F slightly below 0 or
    above f.
 4. **F** is one uniform per frame: the most common `fogColor` among this frame's fogged draws.
-   Draws with another fog colour set a flag bit in the surface buffer and get f = 1 there,
-   which is today's behaviour. Whether a frame ever mixes fog colours is **unconfirmed**.
+   - Each draw carries its own `MeshDraw.fogColor` and `material.fog`, so the replay knows
+     per draw.
+   - A draw whose fog colour differs from F writes bit 4 in the surface buffer. A draw with
+     fog off writes bit 5.
+   - The finish shader reads those bits and sets f = 1 there (no undo), which is today's
+     behaviour.
+   - Whether a frame ever mixes fog colours is **unconfirmed**.
+   - Limit: where glass or a glow that writes no depth is laid over a surface, that pixel
+     uses the surface underneath's f, not the glow's. Marking those too is possible later if
+     the pictures show a problem.
 5. **Fallback:** where the surface pass is not valid, or the material had no fog, f = 1, which
    is exactly today's result. The old distance fades (shadow 2200-3400, AO 900-1800, light
    1200-2200) stay as an option until your pictures show fog-weighted fades are right.
