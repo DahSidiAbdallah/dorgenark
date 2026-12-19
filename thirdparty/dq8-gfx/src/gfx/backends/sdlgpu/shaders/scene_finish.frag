@@ -209,15 +209,19 @@ vec2 leaning(vec2 at, float far) {
 vec4 met(vec3 start, vec3 go, float w) {
     vec2 area = params.bounds.zw / params.extras.x, low = params.bounds.xy / params.extras.x;
     float before = 0.0, step = 6.0 + w * 0.02, sure = 0.0;
-    vec2 hit = vec2(0.0);
+    vec2 hit = vec2(0.0), inside = vec2(-1.0);
+    bool off = false;
     float along = step * 0.5;
     for (int i = 0; i < 18; ++i) {
         vec3 q = start + go * along;
         if (q.z < 5.0)
             break;
         vec2 on = q.xy * params.projection.zw / q.z + params.centre.xy;
-        if (any(lessThan(on, low)) || any(greaterThan(on, area)))
+        if (any(lessThan(on, low)) || any(greaterThan(on, area))) {
+            off = true;
             break;
+        }
+        inside = on;
         float there = distanceOf(on * params.extras.x);
         if (there < 1.0e5 && go.z > 0.0 && there < w - 2.0) {
             // Someone standing in front: the way goes on behind them.
@@ -246,13 +250,25 @@ vec4 met(vec3 start, vec3 go, float w) {
         along += step;
         step *= 1.38;
     }
+    // A way that runs off the picture before meeting anything: what it would meet is not
+    // known, so it takes the picture's own colour where it left it, a little. Before, it showed
+    // nothing there, and as the camera turned the mirrored things went in and out as they
+    // crossed the edge (Dah 2026-12-19).
+    bool stand = false;
+    if (sure <= 0.0 && off && inside.x >= 0.0) {
+        hit = inside;
+        sure = 0.35;
+        stand = true;
+    }
     if (sure <= 0.0)
         return vec4(0.0);
-    // Gone bit by bit towards the picture's edges, past which nothing is known: most of all
-    // at the top, where what is tall runs out of it.
+    // Gone towards the picture's edges, past which nothing is known: most of all at the top,
+    // where what is tall runs out of it. Not to nothing, but to the stand-in's amount, so that
+    // what leaves the picture fades into its edge rather than going out.
     float side = min(hit.x - low.x, area.x - hit.x) / (0.08 * (area.x - low.x));
     float top = (hit.y - low.y) / (0.18 * (area.y - low.y));
-    sure *= smoothstep(0.0, 1.0, min(side, 1.0)) * smoothstep(0.0, 1.0, min(top, 1.0));
+    float edge = smoothstep(0.0, 1.0, min(side, 1.0)) * smoothstep(0.0, 1.0, min(top, 1.0));
+    sure = stand ? sure : mix(min(sure, 0.35), sure, edge);
     return vec4(inLight(hit * params.extras.x, at(hit * params.extras.x), 1.0), 1.0) * sure;
 }
 
