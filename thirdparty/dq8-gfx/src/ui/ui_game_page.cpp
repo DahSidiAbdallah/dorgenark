@@ -106,7 +106,7 @@ void Overlay::drawGameCaption() {
     const float x = std::clamp(caption.x - w * 0.5f, 6.0f, std::max(6.0f, 506.0f - w));
     const float y = caption.above ? caption.y - kGap - h : caption.y + kGap;
     c.box(x, y, w, h, IM_COL32(6, 10, 20, 215), 5.0f);
-    c.list->AddRect(c.at(x, y), c.at(x + w, y + h), IM_COL32(176, 216, 240, 120), 5.0f * c.sy, 0, std::max(1.0f, c.sy * 0.6f));
+    c.list->AddRect(c.at(x, y), c.at(x + w, y + h), IM_COL32(176, 216, 240, 120), 5.0f * c.sy, std::max(1.0f, c.sy * 0.6f));
     c.text(x + kAcross, y + h * 0.5f, caption.text.c_str(), IM_COL32(240, 216, 176, 255), kSize);
 }
 
