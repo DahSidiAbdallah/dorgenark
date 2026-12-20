@@ -54,3 +54,69 @@ TEST(menu_equip_plan_list_refresh_rules)
     CHECK(takePlanList(true, false, false));
     CHECK(!takePlanList(true, false, true));
 }
+
+namespace
+{
+// 10 pixels a letter, for the tests.
+int tenEach(const std::string &text)
+{
+    return static_cast<int>(text.size()) * 10;
+}
+} // namespace
+
+TEST(menu_equip_plan_box_text)
+{
+    CHECK(planText({}, tenEach, 340).empty());
+    CHECK(planText({"Star-blasting cannon"}, tenEach, 340) == "Plan: Star-blasting cannon");
+    CHECK(planText({"A", "B"}, tenEach, 340) == "Plans: A, B");
+    // Too long for one line: the next name starts a line of its own.
+    CHECK(planText({"Aaaaaaaaaaaaaaaaaaaaaaaaaa", "Bbbbbbbbbbbbbbbbbbbbbbbbbb"}, tenEach, 340) ==
+          "Plans: Aaaaaaaaaaaaaaaaaaaaaaaaaa,\nBbbbbbbbbbbbbbbbbbbbbbbbbb");
+}
+
+TEST(menu_equip_plan_box_text_never_passes_three_lines)
+{
+    const std::vector<std::string> names(8, "Name of twenty-four lett");
+    const std::string text = planText(names, tenEach, 340);
+    int lines = 1;
+    size_t from = 0u;
+    for (size_t at = text.find('\n'); at != std::string::npos; at = text.find('\n', at + 1u))
+    {
+        CHECK(tenEach(text.substr(from, at - from)) <= 340);
+        from = at + 1u;
+        ++lines;
+    }
+    CHECK(tenEach(text.substr(from)) <= 340);
+    CHECK_EQ(lines, kPlanBoxMostLines);
+    // The names left out are counted at the end.
+    CHECK(text.find(" +") != std::string::npos);
+}
+
+TEST(menu_equip_plan_box_goes_under_the_row_or_over_it)
+{
+    const int height = planBoxHeight(1);
+    // Under the first row, clear of the box with the item's name.
+    CHECK_EQ(planBoxTop(0, height), kStorageCellTop + kStorageCellHeight + kPlanBoxGap);
+    CHECK(planBoxTop(3, height) + height <= kStorageItemBoxTop);
+    // The last row: over it, so the item's name stays in view.
+    const int last = planBoxTop(4, height);
+    CHECK_EQ(last + height + kPlanBoxGap, kStorageCellTop + 4 * kStorageCellStep);
+    CHECK(planBoxHeight(3) > planBoxHeight(1));
+    CHECK(planTextY(height, 1) >= 0);
+}
+
+TEST(menu_equip_plan_box_frame_stretches_like_the_bounty_box)
+{
+    // The item box's frame is 377 by 87, its corners 16.
+    int16_t corner[4] = {361, 71, 16, 16}, body[4] = {4, 6, 370, 80}, edge[4] = {0, 16, 16, 55}, top[4] = {16, 0, 345, 16};
+    stretchPiece(corner, 377, 87, 0, -39);
+    stretchPiece(body, 377, 87, 0, -39);
+    stretchPiece(edge, 377, 87, 0, -39);
+    stretchPiece(top, 377, 87, 0, -39);
+    CHECK_EQ(corner[1], 32); // the bottom corner moved up
+    CHECK_EQ(corner[3], 16); // and kept its size
+    CHECK_EQ(body[3], 41);
+    CHECK_EQ(edge[3], 16);
+    CHECK_EQ(top[1], 0);
+    CHECK_EQ(top[3], 16);
+}

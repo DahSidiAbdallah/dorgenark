@@ -397,6 +397,20 @@ constexpr uint32_t kPlanRowCount = 0x8u;
 constexpr uint32_t kPlanRows = 0xCu;
 constexpr uint32_t kPlanFlags = 0x14u;
 constexpr uint32_t kPlanRowStride = 0x10u;
+// Item Storage's plan box, in the bounty hint's style (bounty_hints.cpp): a copy of the box
+// with the item's name (its frame's pieces stretched to the text), drawn just before the hand.
+constexpr uint16_t kStorageItemBox = 0x762Du;
+constexpr uint16_t kStorageHand = 0x7632u;
+constexpr uint16_t kPlanBoxId = 0x7FE2u;
+constexpr uint32_t kNodeBack = 4u, kNodeNext = 8u, kNodeBytes = 0xCu;
+constexpr uint32_t kWidgetBytes = 0x94u, kWidgetParentLink = 0x84u, kWidgetLinks = 0x88u;
+constexpr uint32_t kPlanBoxSprites = 24u;
+constexpr uint32_t kPlanBoxBytes = kNodeBytes + 4u + kWidgetBytes + 0xCu + (kPlanBoxSprites + 1u) * 0x20u + 2u * 0x10u + 4u;
+constexpr uint32_t kPlanBoxColour = 0xFF303030u; // the item box's own letters, as the bounty hint's
+constexpr int kPlanBoxTextX = 18;
+// The game's measure of a text in its letters (bounty_hints.cpp widthOf).
+constexpr uint32_t kStyleInit = 0x002931C0u, kMeasure = 0x0026DAF0u, kStyle = 0x004DB150u, kFont = 2u;
+constexpr uint32_t kScratchBytes = 0x110u;
 constexpr uint32_t kPlanRowFlags = 0x8u;
 constexpr int kMostPlanRows = 8;
 // Strategy's three states.
@@ -523,6 +537,13 @@ std::map<int, std::vector<std::string>> g_planUse;
 uint32_t g_detailDef = 0u;
 // Whether the plan list was read from the Factory's table since Items or Item Storage came up.
 bool g_planUseFresh = false;
+// Item Storage's plan box: its memory (node, widget, pieces, text), a scratch for measuring,
+// a string for each text (the game keeps a string's laid-out letters by its address), and
+// whether it showed this frame (then the plan line on the item's name is left out).
+uint32_t g_planBox = 0u;
+uint32_t g_planScratch = 0u;
+std::map<std::string, uint32_t> g_planBoxStrings;
+bool g_planBoxShown = false;
 PS2Runtime::RecompiledFunction g_tacticsMember = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsCommand = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsAbility = nullptr;
@@ -752,6 +773,8 @@ void sortCandidates(uint8_t *rdram)
 
 void setHint(uint8_t *rdram, bool show);
 void hideItemHints(uint8_t *rdram);
+void hidePlanBox(uint8_t *rdram);
+void placePlanBox(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 void showStorageSides(uint8_t *rdram);
 bool shownPlaces(const uint8_t *rdram, int32_t &first, int32_t &last, bool &overflow);
 int16_t stackPlace(const uint8_t *rdram, uint32_t stack);
@@ -1609,6 +1632,212 @@ void writeDetail(uint8_t *rdram)
     std::memcpy(rdram + (g_priceText & 0x1FFFFFFFu), priceLine, sizeof(priceLine));
 }
 
+// The plan box's widget (in g_planBox), or 0.
+uint32_t planBoxWidget()
+{
+    return g_planBox != 0u ? g_planBox + kNodeBytes + 4u : 0u;
+}
+
+void hidePlanBox(uint8_t *rdram)
+{
+    g_planBoxShown = false;
+    const uint32_t widget = planBoxWidget();
+    uint16_t id = 0u, flags = 0u;
+    if (widget != 0u && read(rdram, widget, id) && id == kPlanBoxId && read(rdram, widget + kWidgetFlags, flags))
+    {
+        write<uint16_t>(rdram, widget + kWidgetFlags, static_cast<uint16_t>(flags | 1u));
+    }
+}
+
+// A node of the screen's list by its widget's id, and the list's first node.
+uint32_t nodeOf(const uint8_t *rdram, uint32_t list, uint16_t id)
+{
+    uint32_t node = readU32(rdram, list);
+    for (int guard = 0; node != 0u && guard < 4096; ++guard, node = readU32(rdram, node + kNodeNext))
+    {
+        const uint32_t widget = readU32(rdram, node);
+        uint16_t widgetId = 0u;
+        if (widget != 0u && read(rdram, widget, widgetId) && widgetId == id)
+        {
+            return node;
+        }
+    }
+    return 0u;
+}
+
+// The box in the screen's list, just before the hand, made from the item box when the screen
+// has made a new list. 0 where the screen hasn't the pieces it needs.
+uint32_t planBoxIn(uint8_t *rdram, uint32_t list)
+{
+    const uint32_t hand = nodeOf(rdram, list, kStorageHand);
+    const uint32_t itemBox = nodeOf(rdram, list, kStorageItemBox);
+    const uint32_t widget = planBoxWidget();
+    if (hand == 0u || itemBox == 0u || widget == 0u)
+    {
+        return 0u;
+    }
+    const uint32_t before = readU32(rdram, hand + kNodeBack);
+    if (before == g_planBox)
+    {
+        return widget;
+    }
+    if (before == 0u || readU32(rdram, before + kNodeNext) != hand)
+    {
+        return 0u;
+    }
+    const uint32_t from = readU32(rdram, itemBox);
+    std::memcpy(rdram + (widget & 0x1FFFFFFFu), rdram + (from & 0x1FFFFFFFu), kWidgetBytes);
+    write<uint16_t>(rdram, widget, kPlanBoxId);
+    for (uint32_t link = kWidgetLinks; link < kWidgetBytes; link += 4u)
+    {
+        write<uint32_t>(rdram, widget + link, 0u);
+    }
+    write<uint32_t>(rdram, widget + kWidgetParentLink, 0u);
+    write<uint32_t>(rdram, widget + kWidgetSprites, 0u);
+    write<uint32_t>(rdram, widget + kWidgetTexts, 0u);
+    uint16_t flags = 0u;
+    read(rdram, widget + kWidgetFlags, flags);
+    write<uint16_t>(rdram, widget + kWidgetFlags, static_cast<uint16_t>(flags | 1u));
+    write<uint32_t>(rdram, g_planBox, widget);
+    write<uint32_t>(rdram, g_planBox + kNodeBack, before);
+    write<uint32_t>(rdram, g_planBox + kNodeNext, hand);
+    write<uint32_t>(rdram, before + kNodeNext, g_planBox);
+    write<uint32_t>(rdram, hand + kNodeBack, g_planBox);
+    return widget;
+}
+
+int planTextWidth(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, const std::string &text)
+{
+    const uint32_t sizes = g_planScratch, at = sizes + 16u;
+    std::memset(rdram + (sizes & 0x1FFFFFFFu), 0, kScratchBytes);
+    std::memcpy(rdram + (at & 0x1FFFFFFFu), text.c_str(), std::min<size_t>(text.size(), kScratchBytes - 17u));
+    rg::callGame(rdram, ctx, runtime, kStyleInit, {kStyle, kFont});
+    rg::callGame(rdram, ctx, runtime, kMeasure, {kStyle, at, sizes, sizes + 4u});
+    int32_t width = 0;
+    read(rdram, sizes, width);
+    return width;
+}
+
+// Item Storage: the plans of the item under the cursor in the box, under its row or over it.
+void placePlanBox(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    namespace logic = rg::menuequip::logic;
+    g_planBoxShown = false;
+    if (!g_screen->storage || g_planBox == 0u || g_planScratch == 0u)
+    {
+        return;
+    }
+    const uint32_t widget = planBoxIn(rdram, readU32(rdram, g_screen->layout));
+    if (widget == 0u)
+    {
+        return;
+    }
+    // Shown only once it is in the list: from here on the plan line is the box's.
+    g_planBoxShown = true;
+    std::vector<std::string> names;
+    if (g_detailDef != 0u && g_detailDef != 0xFFFFFFFFu)
+    {
+        int16_t id = -1;
+        uint8_t kind = 0u;
+        read(rdram, g_detailDef, id);
+        read(rdram, g_detailDef + kDefKind, kind);
+        const auto found = g_planUse.find(id);
+        if (kind > 3u && found != g_planUse.end())
+        {
+            names = found->second;
+        }
+    }
+    const uint32_t entry = findEntryIn(rdram, g_screen->grids, g_screen->gridTag);
+    int16_t row = -1;
+    read(rdram, entry + 0x16u, row);
+    uint16_t flags = 0u;
+    read(rdram, widget + kWidgetFlags, flags);
+    const auto hide = [&]() { write<uint16_t>(rdram, widget + kWidgetFlags, static_cast<uint16_t>(flags | 1u)); };
+    const uint32_t itemBox = readU32(rdram, nodeOf(rdram, readU32(rdram, g_screen->layout), kStorageItemBox));
+    const uint32_t from = itemBox != 0u ? readU32(rdram, itemBox + kWidgetSprites) : 0u;
+    if (names.empty() || row < 0 || row > 4 || from == 0u)
+    {
+        hide();
+        return;
+    }
+    // As faded in as the item box is (it fades in with the screen).
+    write<uint32_t>(rdram, widget + kWidgetAlpha, readU32(rdram, itemBox + kWidgetAlpha));
+    write<uint32_t>(rdram, widget + kWidgetAlphaTarget, readU32(rdram, itemBox + kWidgetAlphaTarget));
+    // Laid out again only when the item or its row changed: measuring takes the game's calls.
+    static uint64_t shownKey = ~0ull;
+    const uint64_t key = (static_cast<uint64_t>(g_detailDef) << 8) | static_cast<uint64_t>(row);
+    if (key == shownKey && readU32(rdram, widget + kWidgetSprites) != 0u)
+    {
+        write<uint16_t>(rdram, widget + kWidgetFlags, static_cast<uint16_t>(flags & ~1u));
+        return;
+    }
+    // The item box's frame: its pieces and its size.
+    uint32_t count = 0u;
+    int frameWidth = 0, frameHeight = 0;
+    for (; count < kPlanBoxSprites; ++count)
+    {
+        int16_t at[4] = {-1, 0, 0, 0};
+        read(rdram, from + count * kSpriteBytes, at);
+        if (at[0] == -1)
+        {
+            break;
+        }
+        frameWidth = std::max(frameWidth, at[0] + at[2]);
+        frameHeight = std::max(frameHeight, at[1] + at[3]);
+    }
+    if (count == 0u || frameWidth < 64 || frameHeight < 40)
+    {
+        hide();
+        return;
+    }
+    const std::string text = logic::planText(
+        names, [&](const std::string &line) { return planTextWidth(rdram, ctx, runtime, line); }, frameWidth - 2 * kPlanBoxTextX);
+    uint32_t &kept = g_planBoxStrings[text];
+    if (kept == 0u && runtime != nullptr && (kept = runtime->guestCalloc(1, static_cast<uint32_t>(text.size() + 1u))) != 0u)
+    {
+        std::memcpy(rdram + (kept & 0x1FFFFFFFu), text.c_str(), text.size() + 1u);
+    }
+    if (kept == 0u)
+    {
+        hide();
+        return;
+    }
+    const int lines = 1 + static_cast<int>(std::count(text.begin(), text.end(), '\n'));
+    const int height = logic::planBoxHeight(lines);
+    const int top = logic::planBoxTop(row, height);
+    // The frame's pieces, the bottom ones moved and the middle ones stretched to the box's size.
+    const uint32_t sprites = widget + kWidgetBytes + 0xCu;
+    const uint32_t texts = sprites + (kPlanBoxSprites + 1u) * kSpriteBytes;
+    for (uint32_t i = 0u; i < count; ++i)
+    {
+        const uint32_t to = sprites + i * kSpriteBytes;
+        std::memcpy(rdram + (to & 0x1FFFFFFFu), rdram + ((from + i * kSpriteBytes) & 0x1FFFFFFFu), kSpriteBytes);
+        int16_t at[4];
+        read(rdram, to, at);
+        logic::stretchPiece(at, frameWidth, frameHeight, 0, height - frameHeight);
+        std::memcpy(rdram + (to & 0x1FFFFFFFu), at, sizeof(at));
+    }
+    write<int16_t>(rdram, sprites + count * kSpriteBytes, -1);
+    write<int16_t>(rdram, texts, static_cast<int16_t>(kPlanBoxTextX));
+    write<int16_t>(rdram, texts + 2u, static_cast<int16_t>(logic::planTextY(height, lines)));
+    write<uint32_t>(rdram, texts + kTextString, kept);
+    write<uint32_t>(rdram, texts + 8u, kTextStyle);
+    write<uint32_t>(rdram, texts + 0xCu, kPlanBoxColour);
+    write<int16_t>(rdram, texts + kTextBytes, -1);
+    // Where the item box stands across, at the row's height.
+    float x = 0.0f;
+    read(rdram, itemBox + kWidgetX, x);
+    const float y = static_cast<float>(top);
+    write(rdram, widget + kWidgetX, x);
+    write(rdram, widget + kWidgetTargetX, x);
+    write(rdram, widget + kWidgetY, y);
+    write(rdram, widget + kWidgetTargetY, y);
+    write<uint32_t>(rdram, widget + kWidgetSprites, sprites);
+    write<uint32_t>(rdram, widget + kWidgetTexts, texts);
+    write<uint16_t>(rdram, widget + kWidgetFlags, static_cast<uint16_t>(flags & ~1u));
+    shownKey = key;
+}
+
 void savePlanUse()
 {
     std::ofstream file(kPlanUseFile, std::ios::trunc);
@@ -1757,6 +1986,7 @@ void tacticsAbility(uint8_t *r, R5900Context *c, PS2Runtime *p)
 
 void hideItemHints(uint8_t *rdram)
 {
+    hidePlanBox(rdram);
     if (g_itemNameWidget != 0u && g_itemNameTexts != 0u &&
         readU32(rdram, g_itemNameWidget + kWidgetTexts) == g_itemHintList)
     {
@@ -1911,6 +2141,10 @@ void showItemHints(uint8_t *rdram)
             if (g_screen->storage && line.text == g_priceText)
             {
                 continue; // the buttons stand there
+            }
+            if (g_screen->storage && line.text == g_detailText && g_planBoxShown)
+            {
+                continue; // the plan box has the plans
             }
             const int16_t x = static_cast<int16_t>(line.x - static_cast<int>(atX));
             const int16_t y = static_cast<int16_t>(line.y - static_cast<int>(atY));
@@ -2633,6 +2867,7 @@ void storageGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     bool overflow = false;
     if (!g_quickItems.load(std::memory_order_relaxed) || g_itemNotice == 0u || !shownPlaces(rdram, first, last, overflow))
     {
+        hidePlanBox(rdram);
         showStorageSides(rdram);
         g_storageGrid(rdram, ctx, runtime);
         return;
@@ -2641,6 +2876,14 @@ void storageGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_hintFirst = g_marks.empty() ? kStorageHints : stored ? kStorageMarkedStorage : kStorageMarkedBag;
     g_hintCount = kStorageHintCount;
     showItemHints(rdram);
+    if (g_hintsShown.load(std::memory_order_relaxed) && !rg::alchemaxalmanac::visiting())
+    {
+        placePlanBox(rdram, ctx, runtime);
+    }
+    else
+    {
+        hidePlanBox(rdram);
+    }
     g_itemHint = true;
     bobMarks(rdram);
     if (getRegU32(ctx, 5) == 0u && g_storageNoticeNext)
@@ -2919,6 +3162,8 @@ void install(PS2Runtime &runtime)
     g_pageText = runtime.guestCalloc(1, kDetailBytes);
     g_detailText = runtime.guestCalloc(1, kDetailBytes);
     g_priceText = runtime.guestCalloc(1, kDetailBytes);
+    g_planBox = runtime.guestCalloc(1, kPlanBoxBytes);
+    g_planScratch = runtime.guestCalloc(1, kScratchBytes);
     loadPlanUse();
     if (!rg::overlay::hookFunction("factory", kBlueprintGridBuild, &blueprintGridBuild, g_blueprintGridBuild))
     {
