@@ -522,6 +522,8 @@ PS2Runtime::RecompiledFunction g_blueprintGridBuild = nullptr;
 // the Factory is open, so this is taken there and kept in a file.
 std::map<int, std::vector<std::string>> g_planUse;
 uint32_t g_detailDef = 0u;
+// Whether the plan list was read from the Factory's table since Items or Item Storage came up.
+bool g_planUseFresh = false;
 PS2Runtime::RecompiledFunction g_tacticsMember = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsCommand = nullptr;
 PS2Runtime::RecompiledFunction g_tacticsAbility = nullptr;
@@ -853,6 +855,7 @@ void setState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         applyFilter(rdram);
         g_filter = filterWas;
         g_detailDef = 0xFFFFFFFFu;
+        g_planUseFresh = false;
         hideItemHints(rdram);
         if (g_screen->storage)
         {
@@ -1416,9 +1419,18 @@ void writePage(uint8_t *rdram)
     std::memcpy(rdram + (g_pageText & 0x1FFFFFFFu), text, sizeof(text));
 }
 
+void takePlanUse(const uint8_t *rdram, bool onPlansScreen);
+
 // "Sells for 320. Plans: Foo, Bar" for the item under the cursor.
 void writeDetail(uint8_t *rdram)
 {
+    // Once each time the screen comes up: a save made before an update, or another save just
+    // loaded, gets its own plans without the Factory's plans screen opened first.
+    if (!g_planUseFresh)
+    {
+        g_planUseFresh = true;
+        takePlanUse(rdram, false);
+    }
     int32_t first = 0, last = -1;
     bool overflow = false;
     const uint32_t entry = findEntryIn(rdram, g_screen->grids, g_screen->gridTag);
@@ -1497,14 +1509,18 @@ void loadPlanUse()
     }
 }
 
-// The Factory's plans screen is being built: the table is there.
-void blueprintGridBuild(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+// Which owned plans that are still to make name each item, from the Factory's table: false
+// when the table can't be read.
+bool readPlanUse(const uint8_t *rdram, std::map<int, std::vector<std::string>> &use)
 {
     const uint32_t factory = readU32(rdram, readU32(rdram, readU32(rdram, kGameData + kGameDataWorld) + kWorldFactory) + kFactoryPlans);
     int16_t plans = 0;
     read(rdram, factory + kPlansCount, plans);
     const uint32_t firstPlan = readU32(rdram, factory + kPlansFirst);
-    std::map<int, std::vector<std::string>> use;
+    if (factory == 0u || firstPlan == 0u)
+    {
+        return false;
+    }
     for (int index = 0; factory != 0u && firstPlan != 0u && index < plans && index < 512; ++index)
     {
         const uint32_t plan = firstPlan + static_cast<uint32_t>(index) * kPlanStride;
@@ -1531,11 +1547,25 @@ void blueprintGridBuild(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             }
         }
     }
-    if (!use.empty())
+    return true;
+}
+
+// The kept list from the Factory's table, where takePlanList says so; saved when it changed.
+void takePlanUse(const uint8_t *rdram, bool onPlansScreen)
+{
+    std::map<int, std::vector<std::string>> use;
+    const bool tableRead = readPlanUse(rdram, use);
+    if (rg::menuequip::logic::takePlanList(tableRead, onPlansScreen, use.empty()) && use != g_planUse)
     {
         g_planUse = std::move(use);
         savePlanUse();
     }
+}
+
+// The Factory's plans screen is being built: the table is there.
+void blueprintGridBuild(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    takePlanUse(rdram, true);
     g_blueprintGridBuild(rdram, ctx, runtime);
 }
 
@@ -2392,6 +2422,7 @@ void useScreen(const ItemScreen &screen)
         g_filter = 0;
         g_marks.clear();
         g_detailDef = 0xFFFFFFFFu;
+        g_planUseFresh = false;
     }
 }
 

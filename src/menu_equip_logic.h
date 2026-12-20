@@ -34,4 +34,13 @@ inline bool planStillToMake(uint8_t flags)
     return (flags & kPlanOwned) != 0u && (flags & kPlanFinished) == 0u;
 }
 
+// Whether a list of plans read from the Factory's table replaces the one kept. Only a table
+// that could be read counts. On the Factory's plans screen the table is surely the game's,
+// so its list counts even empty (every plan finished). Elsewhere (Items, Item Storage) an
+// empty list could mean the table is not filled yet, so the kept list stays.
+inline bool takePlanList(bool tableRead, bool onPlansScreen, bool empty)
+{
+    return tableRead && (onPlansScreen || !empty);
+}
+
 } // namespace rg::menuequip::logic

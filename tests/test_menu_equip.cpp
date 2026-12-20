@@ -41,3 +41,16 @@ TEST(menu_equip_finished_plans_leave_the_plan_line)
     CHECK(planStillToMake(static_cast<uint8_t>(kPlanOwned | 0xFCu)));
     CHECK(!planStillToMake(static_cast<uint8_t>(kPlanOwned | kPlanFinished | 0xFCu)));
 }
+
+TEST(menu_equip_plan_list_refresh_rules)
+{
+    // A table that can't be read never replaces the kept list.
+    CHECK(!takePlanList(false, true, false));
+    CHECK(!takePlanList(false, false, false));
+    // On the Factory's plans screen: always, even empty (every plan finished).
+    CHECK(takePlanList(true, true, false));
+    CHECK(takePlanList(true, true, true));
+    // In Items or Item Storage: only a list with plans in it.
+    CHECK(takePlanList(true, false, false));
+    CHECK(!takePlanList(true, false, true));
+}
