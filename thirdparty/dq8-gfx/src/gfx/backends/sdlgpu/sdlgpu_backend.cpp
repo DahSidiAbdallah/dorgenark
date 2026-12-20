@@ -2,6 +2,7 @@
 
 #include "gfx/native/native_pipeline.h"
 #include "gfx/native/shade_logic.h"
+#include "gfx/native/sun_window_logic.h"
 
 #include "gfx/backends/sdlgpu/sdlgpu_device.h"
 #include "gfx/backends/sdlgpu/sdlgpu_input.h"
@@ -1583,6 +1584,7 @@ struct SdlGpuBackend::Impl {
     std::atomic<bool> surfacePass{true}; // effects_surface_pass: the scene's own triangles' normals
     std::atomic<bool> fogUndo{true};     // effects_fog_undo: the effects under the fog, not over it
     std::atomic<bool> lightShadow{true}; // effects_light_shadow: the shadow's depth from the game's light
+    std::atomic<bool> oldGates{false};   // effects_old_gates: plan step 5 undone, the sun map as before
     // The game's light as the shadows use it (g_gameLight, eased: sun rgb, ambient rgb), and how
     // many frames since a lit draw last gave it; past a second unseen it is let go.
     float gameLight[6] = {};
@@ -1655,6 +1657,13 @@ struct SdlGpuBackend::Impl {
             out.boxes[box][1] = std::floor(v / texel) * texel;
             out.boxes[box][2] = 1.0f / half[box];
             out.boxes[box][3] = 0.0f;
+        }
+        // How far along the sun's way: 200 m each way from the leader (plan step 5), so what
+        // stands near the party is never cut off by where the camera is; without a leader, or
+        // with effects_old_gates, from the eye as before.
+        if (led && !oldGates.load(std::memory_order_relaxed)) {
+            native::logic::sunDepthWindow(sun, view.focus, out.along);
+            return true;
         }
         for (int i = 0; i < 3; ++i) {
             out.along[i] = -sun[i] / (2.0f * kDepth);
@@ -7196,6 +7205,7 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->surfacePass.store(options.surfacePass, std::memory_order_relaxed);
     m_impl->fogUndo.store(options.fogUndo, std::memory_order_relaxed);
     m_impl->lightShadow.store(options.lightShadow, std::memory_order_relaxed);
+    m_impl->oldGates.store(options.oldGates, std::memory_order_relaxed);
     g_sunShadowsWanted.store(options.closeShadows, std::memory_order_relaxed);
     m_impl->textureFiltering.store(options.textureFiltering, std::memory_order_relaxed);
     m_impl->effectsLevel.store(options.effects, std::memory_order_relaxed);

@@ -92,6 +92,9 @@ struct SdlGpuDisplayOptions {
     // How deep the sun's shadow is from the game's own light (plan step 4); effects_light_shadow
     // = 0 puts back the one fixed shade colour, as before.
     bool lightShadow = true;
+    // Plan step 5 undone (effects_old_gates = 1): the sun map's depth about the camera's eye
+    // again, exactly as before; 0: about the party's leader.
+    bool oldGates = false;
     // The effects on the surface under the game's fog (plan step 3): the fog taken out first and
     // put back after, so shadows and occlusion fade with it exactly; effects_fog_undo = 0: as before.
     bool fogUndo = true;
