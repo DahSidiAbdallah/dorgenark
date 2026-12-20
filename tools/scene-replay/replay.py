@@ -53,6 +53,24 @@ def read_lines(path):
     return out
 
 
+def stream_lines(path, wanted=None):
+    """(line number, object) for each line, or only those in `wanted`: a frame line can be over a
+    megabyte, so a recording is read one line at a time and not all at once."""
+    if not os.path.exists(path):
+        return
+    with open(path, "r", encoding="utf-8") as f:
+        for number, line in enumerate(f):
+            if wanted is not None and number not in wanted:
+                continue
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                yield number, json.loads(line)
+            except json.JSONDecodeError:
+                pass  # a line cut short when the game closed
+
+
 def read_geometry(path):
     """hash (hex) -> (positions Nx3, uvs Nx2, indices, away)"""
     geometry = {}
@@ -259,11 +277,21 @@ def view_of(finish):
     return np.array(v["eye"]), axes, fc[0], fc[1], fc[2], fc[3]
 
 
+def area_of(finish):
+    """The scene's size in game pixels (the AO's or the finish's bounds), 640 by 448 if unknown."""
+    if finish.get("ao"):
+        return float(finish["ao"][14]) or 640.0, float(finish["ao"][15]) or 448.0
+    fin = finish.get("finish")
+    if fin and fin[16]:
+        return fin[14] / fin[16], fin[15] / fin[16]
+    return 640.0, 448.0
+
+
 def draw_view(frame, finish, geometry, width):
     """The distance (along the view) of the nearest solid surface at each point of a picture
     `width` wide, in the game's 640x448 frame."""
     eye, axes, fx, fy, cx, cy = view_of(finish)
-    gw, gh = 640.0, 448.0
+    gw, gh = area_of(finish)
     s = width / gw
     height = int(round(gh * s))
     depth = np.full((height, width), np.inf)
@@ -386,25 +414,25 @@ def main(argv):
     ap.add_argument("--every", type=int, default=0)
     ap.add_argument("--width", type=int, default=320)
     ap.add_argument("--map", type=int, default=512, help="the sun map's side, redrawn")
+    ap.add_argument("--events", type=int, default=12, help="how many events' first frames to draw")
     args = ap.parse_args(argv)
 
     rec = args.recording
     out = args.out or os.path.join(rec, "replay")
     os.makedirs(os.path.join(out, "frames"), exist_ok=True)
-    frames = read_lines(os.path.join(rec, "frames.jsonl"))
+    frames_path = os.path.join(rec, "frames.jsonl")
     finish_lines = read_lines(os.path.join(rec, "finish.jsonl"))
     finishes = {l["f"]: l for l in finish_lines if "f" in l}
     gates = {l["gate"]: l["rgba"] for l in finish_lines if "gate" in l}
     geometry = read_geometry(os.path.join(rec, "geometry.bin"))
     textures = read_textures(os.path.join(rec, "textures.bin"))
-    if not frames:
-        print("No frames in %s" % rec)
-        return 1
 
     rows, events = [], []
+    line_of = {}
     last = {}
-    for fr in frames:
+    for number, fr in stream_lines(frames_path):
         f = fr["f"]
+        line_of[f] = number
         fin = finishes.get(f, {})
         view = fin.get("view", {})
         roof = view.get("roof", {})
@@ -418,6 +446,8 @@ def main(argv):
             "gate": gate,
             "roof": int(roof.get("answer", 0)) if roof else "",
             "roofCovered": roof.get("covered", ""),
+            "hasFocus": view.get("hasFocus", ""),
+            "shadowsRan": fin.get("ran", {}).get("shadows", ""),
             "draws": len(fr["draws"]),
             "castersDrawn": sum(1 for d in fr["draws"] if d["casts"]),
             "kept": len(kept),
@@ -425,6 +455,7 @@ def main(argv):
             "cutChanged": len(changed),
             "letGo": len(fr.get("letGo", [])),
             "eye": " ".join("%.0f" % v for v in view.get("eye", [])),
+            "ahead": " ".join("%.2f" % v for v in view.get("axes", [0] * 9)[6:9]),
             "leader": " ".join("%.0f" % v for v in view.get("focus", [])),
             "sun": int(fr.get("sun") is not None),
         }
@@ -437,7 +468,13 @@ def main(argv):
                                (last["sunShare"], row["sunShare"], "roof" if row["roof"] else "open", row["roofCovered"],
                                 " ".join("%.0f" % v for v in roof.get("at", [])))))
             if row["roof"] != last["roof"]:
-                events.append((f, "the roof test's answer flips to %s" % ("roof" if row["roof"] else "open")))
+                events.append((f, "the roof test's answer flips to %s (%s of 9 covered)" %
+                               ("roof" if row["roof"] else "open", row["roofCovered"])))
+            if row["hasFocus"] != last["hasFocus"]:
+                events.append((f, "the sun's maps are now laid about %s" %
+                               ("the party's leader" if row["hasFocus"] else "the camera (the leader was not found)")))
+            if row["sun"] != last["sun"]:
+                events.append((f, "the sun's map is %s" % ("drawn again" if row["sun"] else "no longer drawn")))
             if row["gate"] != "" and last["gate"] != "" and last["gate"] - row["gate"] > 0.08:
                 events.append((f, "the gate drops from %.2f to %.2f (shadows, shafts and glint fade with it)" % (last["gate"], row["gate"])))
             if row["cutChanged"] > last["cutChanged"]:
@@ -449,6 +486,9 @@ def main(argv):
             events.append((f, "let go: %s" % json.dumps(g)))
         row["changedKeys"] = {k["k"] for k in changed}
         last = row
+    if not rows:
+        print("No frames in %s" % rec)
+        return 1
 
     picked = set()
     for part in args.frames.split(","):
@@ -456,8 +496,8 @@ def main(argv):
             picked.add(int(part))
     if args.every:
         picked.update(r["frame"] for r in rows if r["frame"] % args.every == 0)
-    picked.update(f for f, _ in events[:12])
-    by_frame = {fr["f"]: fr for fr in frames}
+    picked.update(f for f, _ in events[:args.events])
+    by_frame = {fr["f"]: fr for _, fr in stream_lines(frames_path, {line_of[f] for f in picked if f in line_of})}
     redrawn = {}
     for f in sorted(picked):
         fr = by_frame.get(f)
@@ -486,7 +526,7 @@ def main(argv):
     save_timeline(os.path.join(out, "timeline.png"), rows)
     with open(os.path.join(out, "report.txt"), "w") as f:
         f.write("Recording %s: %d frames, %d pieces of geometry, %d textures and palettes\n" %
-                (rec, len(frames), len(geometry), len(textures)))
+                (rec, len(rows), len(geometry), len(textures)))
         shares = [r["sunShare"] for r in rows if r["sunShare"] != ""]
         gate_values = [r["gate"] for r in rows if r["gate"] != ""]
         if shares:
