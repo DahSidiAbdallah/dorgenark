@@ -833,15 +833,24 @@ static bool SDLCALL nextEffectsView(void *, SDL_Event *event) {
     std::fprintf(stderr, "[gfx] effects view: %s\n", effectsViewName(view));
     return true;
 }
-// RG_RECORD: Home starts a scene recording and stops it (scene_record.h). Without RG_RECORD
-// Home is not watched at all.
+// RG_RECORD: Home starts a scene recording and stops it (scene_record.h); so do End, for
+// keyboards without Home, and the keypad's 7 (Home on it with Num Lock off, 7 with it on). The
+// game uses none of them. Without RG_RECORD a press of Home or End only counts, so the overlay
+// can say how to turn recording on.
 static bool SDLCALL toggleRecording(void *, SDL_Event *event) {
-    if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && event->key.scancode == SDL_SCANCODE_HOME)
+    if (event->type != SDL_EVENT_KEY_DOWN || event->key.repeat)
+        return true;
+    const SDL_Scancode key = event->key.scancode;
+    const bool home = key == SDL_SCANCODE_HOME || key == SDL_SCANCODE_END;
+    if (!home && !(key == SDL_SCANCODE_KP_7 && record::allowed()))
+        return true;
+    record::g_presses.fetch_add(1u, std::memory_order_relaxed);
+    if (record::allowed())
         record::g_toggles.fetch_add(1u, std::memory_order_relaxed);
     return true;
 }
 static void watchEffectsView() {
-    static const bool recording = record::allowed() && SDL_AddEventWatch(toggleRecording, nullptr);
+    static const bool recording = SDL_AddEventWatch(toggleRecording, nullptr);
     (void)recording;
     static const bool once = [] {
         if (const char *value = std::getenv("RG_EFFECTS_VIEW"); value && *value) {

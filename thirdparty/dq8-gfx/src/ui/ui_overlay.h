@@ -453,8 +453,9 @@ private:
     void sampleFrameRate();
     void collectSavedScreenshots();
     void noteRecording();
-    bool m_recordingShown = false;
-    uint32_t m_recordingsFinished = 0u;
+    uint32_t m_recordingsFinished = 0u, m_recordingFailures = 0u, m_recordingPresses = 0u;
+    std::string m_recordingLine;
+    double m_recordingLineAt = 0.0;
 
     // Settings side.
     void markDirty();

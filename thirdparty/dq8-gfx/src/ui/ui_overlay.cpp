@@ -1061,18 +1061,47 @@ void Overlay::takeScreenshot(bool withMenu) {
     });
 }
 
-// RG_RECORD: a word when a scene recording starts and when it is saved (scene_record.h).
+// The scene recording (scene_record.h): a red REC in the top left corner while one runs, and a
+// line there for a few seconds when it is saved, could not start, or Home was pressed without
+// recording turned on. Drawn over the game whatever the notifications setting, so it is never
+// missed.
 void Overlay::noteRecording() {
-    if (!gfx::record::allowed())
-        return;
     const bool on = gfx::record::g_on.load(std::memory_order_relaxed);
     const uint32_t finished = gfx::record::g_finished.load(std::memory_order_relaxed);
-    if (on && !m_recordingShown)
-        notify("Recording the scene: move the camera, Home to stop", Icon::Camera, 3.0);
+    const uint32_t presses = gfx::record::g_presses.load(std::memory_order_relaxed);
+    const uint32_t failures = gfx::record::g_failures.load(std::memory_order_relaxed);
     if (finished != m_recordingsFinished)
-        notify("Recording saved: " + std::filesystem::path(gfx::record::folder()).filename().string(), Icon::Camera, 5.0);
-    m_recordingShown = on;
+        m_recordingLine = "Recording saved: " + std::filesystem::path(gfx::record::folder()).filename().string() +
+                          ". Close the game to zip it.";
+    else if (failures != m_recordingFailures)
+        m_recordingLine = "The recording could not start: see build\\last-run.log";
+    else if (presses != m_recordingPresses && !gfx::record::allowed())
+        m_recordingLine = "Scene recording is off: start the game with Record-Scene.bat";
+    else if (presses != m_recordingPresses && !on)
+        m_recordingLine = "Starting the recording...";
+    if (finished != m_recordingsFinished || failures != m_recordingFailures || presses != m_recordingPresses)
+        m_recordingLineAt = now();
     m_recordingsFinished = finished;
+    m_recordingFailures = failures;
+    m_recordingPresses = presses;
+    std::string text;
+    if (on)
+        text = "REC  (Home to stop)";
+    else if (!m_recordingLine.empty() && now() - m_recordingLineAt < 6.0)
+        text = m_recordingLine;
+    if (text.empty())
+        return;
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    const float size = viewport->Size.y / 448.0f * 14.0f;
+    const ImVec2 at(viewport->Pos.x + size, viewport->Pos.y + size);
+    ImDrawList *list = ImGui::GetForegroundDrawList();
+    float x = at.x;
+    if (on) {
+        list->AddCircleFilled(ImVec2(x + size * 0.45f, at.y + size * 0.55f), size * 0.4f, IM_COL32(230, 40, 40, 255));
+        x += size * 1.2f;
+    }
+    list->AddText(ImGui::GetFont(), size, ImVec2(x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 220), text.c_str());
+    list->AddText(ImGui::GetFont(), size, ImVec2(x, at.y), IM_COL32(255, 255, 255, 255), text.c_str());
 }
 
 void Overlay::collectSavedScreenshots() {

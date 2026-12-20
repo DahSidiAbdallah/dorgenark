@@ -2,7 +2,7 @@
 
 // The scene recording (Rogue Galaxy: added), for finding what the effects get wrong from the
 // game's own data, away from the game. Only with RG_RECORD=1 at the start: then Home starts a
-// recording and Home again stops it (it stops by itself after 15 seconds). It reads and writes
+// recording and Home again stops it (End and the keypad's 7 do the same, for keyboards without Home) (it stops by itself after 15 seconds). It reads and writes
 // files; it changes nothing that is drawn. Without RG_RECORD nothing here runs and no key is
 // taken.
 //
@@ -29,8 +29,12 @@ namespace dq8::gfx::record
 // RG_RECORD set at the start: the only way any of this runs.
 bool allowed();
 
-// Home presses, from the window's thread.
+// Presses of Home, End or the keypad's 7 that start or stop a recording, from the window's thread.
 inline std::atomic<uint32_t> g_toggles{0u};
+// Every press of Home or End, recording allowed or not: the overlay says so when it is not.
+inline std::atomic<uint32_t> g_presses{0u};
+// Recordings that could not start (their folder could not be made).
+inline std::atomic<uint32_t> g_failures{0u};
 // A recording runs (for the overlay's notice).
 inline std::atomic<bool> g_on{false};
 // Recordings finished since the start.

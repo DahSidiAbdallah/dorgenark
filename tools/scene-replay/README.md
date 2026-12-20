@@ -8,13 +8,15 @@ and fog handling.
 
 1. Double-click `Record-Scene.bat` in the repository's folder. The game starts with recording
    turned on (`RG_RECORD=1`).
-2. At the spot, press **Home**. "Recording the scene" shows on screen.
+2. At the spot, press **Home**, or **End**, or the keypad's **7**. A red **REC** shows in the
+   top left corner while it records.
 3. Turn and tilt the camera, then walk a few steps.
-4. Press **Home** again to stop. A recording also stops by itself after 15 seconds.
+4. Press the same key again to stop. A recording also stops by itself after 15 seconds.
 5. Make as many recordings as you need, then close the game. Each recording is zipped into
    `Recordings to send\`, and that folder opens.
 
-Without `RG_RECORD` nothing here runs, and Home does nothing.
+Without `RG_RECORD` nothing records. Home or End then only shows a line saying how to turn
+recording on.
 
 While a recording runs, the game is slower than usual. This is because every frame is written
 to disk, and four times a second the effects' buffers are read back.

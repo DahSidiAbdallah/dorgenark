@@ -79,6 +79,7 @@ void start()
     if (error)
     {
         std::fprintf(stderr, "[record] could not make %s: %s\n", dir.string().c_str(), error.message().c_str());
+        g_failures.fetch_add(1u, std::memory_order_relaxed);
         return;
     }
     const char *files[4] = {"frames.jsonl", "finish.jsonl", "geometry.bin", "textures.bin"};
@@ -135,7 +136,10 @@ bool allowed()
 {
     static const bool yes = [] {
         const char *value = std::getenv("RG_RECORD");
-        return value && *value && *value != '0';
+        const bool on = value && *value && *value != '0';
+        if (on)
+            std::fprintf(stderr, "[record] scene recording is on: Home, End or keypad 7 starts and stops one\n");
+        return on;
     }();
     return yes;
 }
