@@ -10,7 +10,8 @@ layout(set = 2, binding = 2) uniform sampler2D depth;
 layout(set = 2, binding = 3) uniform sampler2D light; // scene_light.frag's
 layout(set = 2, binding = 4) uniform sampler2D shafts; // its pass 2's
 layout(set = 2, binding = 5) uniform sampler2D shine; // how much a pixel mirrors: native_meshes.cpp drawShine
-layout(set = 2, binding = 6) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
+layout(set = 2, binding = 6) uniform sampler2D surface; // native_meshes.cpp drawSurface, with surfaceOn
+layout(set = 2, binding = 7) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // w: sharpening + 100 * scale
@@ -25,6 +26,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 sunBoxes[2]; // the fine box and the wide: centre, 1 / half its width
     vec4 last;       // x: 1 with the light pass, y: how much sun there is, z: 1 with `shine`, 2 to show it alone; w: 1 in a story scene
     vec4 strength;   // x: Effects Strength, 1 Natural, 1.5 Rich, 2 Bold; yzw: the way to the sun in the world, 0 for none
+    vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -327,6 +329,40 @@ vec3 reflected(vec2 p, vec3 color) {
     return min(mix(color, other, much), vec3(1.0));
 }
 
+// What the surface pass has at a frame pixel (surface_logic.h): false where it has nothing.
+bool surfaceAt(vec2 p, out vec4 s) {
+    if (params.surfaceOn.x < 0.5)
+        return false;
+    s = texelFetch(surface, ivec2(clamp(p, params.bounds.xy + 0.5, params.bounds.zw - 0.5)), 0);
+    return (uint(s.a * 255.0 + 0.5) & 1u) != 0u;
+}
+
+// Its normal there in the view (right, down, ahead), as the depth's below.
+bool surfaceNormal(vec2 p, out vec3 normal) {
+    vec4 s;
+    if (!surfaceAt(p, s))
+        return false;
+    vec2 e = s.xy * 2.0 - 1.0;
+    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0)
+        n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    n = normalize(n);
+    normal = normalize(vec3(dot(n, params.ways[0].xyz), dot(n, params.ways[1].xyz), dot(n, params.ways[2].xyz)));
+    return true;
+}
+
+// The normal from the depth around a frame pixel, as mirrored() has always taken it.
+vec3 depthNormal(vec2 p, out vec3 here) {
+    float s = params.extras.x;
+    #define DEPTH_PLACE(q) (vec3(((q) / s - params.centre.xy) / params.projection.zw, 1.0) * distanceOf(q))
+    here = DEPTH_PLACE(p);
+    vec3 l = here - DEPTH_PLACE(p - vec2(s, 0.0)), r = DEPTH_PLACE(p + vec2(s, 0.0)) - here;
+    vec3 u = here - DEPTH_PLACE(p - vec2(0.0, s)), d = DEPTH_PLACE(p + vec2(0.0, s)) - here;
+    vec3 across = abs(l.z) < abs(r.z) ? l : r, down = abs(u.z) < abs(d.z) ? u : d;
+    vec3 normal = normalize(cross(down, across));
+    return dot(normal, here) > 0.0 ? -normal : normal;
+}
+
 // How much a colour looks like metal: grey (steel, silver, glass) or yellow to brown (gold,
 // brass, bronze), 0 to 1. What else the game marks as mirroring, such as Deego's green
 // clothes, keeps the Natural amount whatever Effects Strength says.
@@ -354,6 +390,9 @@ vec3 mirrored(vec2 p, vec3 color, float polish) {
     vec3 normal = normalize(cross(down, across));
     if (dot(normal, here) > 0.0)
         normal = -normal;
+    vec3 drawn;
+    if (surfaceNormal(p, drawn))
+        normal = dot(drawn, here) > 0.0 ? -drawn : drawn;
     vec3 from = normalize(here), go = reflect(from, normal);
     // Brushed, not a mirror: two ways a little apart.
     vec3 aside = normalize(cross(go, normal) + vec3(1.0e-4));
@@ -448,6 +487,22 @@ vec3 effectsView(int view, vec2 p, vec3 color) {
     if (view == 10) {
         float much = params.last.x > 0.5 ? 1.0 - smoothstep(0.12, 0.40, texelFetch(light, ivec2(0), 0).a) : 1.0;
         return vec3(sunLeft() / max(params.last.y, 1.0e-3) * step(1.0e-3, params.last.y), params.last.y, much);
+    }
+    if (view == 11 || view == 12) {
+        vec3 own;
+        if (sky || !surfaceNormal(p, own))
+            return vec3(0.0);
+        if (view == 11)
+            return own * 0.5 + 0.5;
+        vec3 here, fromDepth = depthNormal(p, here);
+        if (dot(own, here) > 0.0)
+            own = -own;
+        // Black: they agree; mid grey: 5 degrees apart; white: 10 or more.
+        return vec3(clamp(degrees(acos(clamp(dot(own, fromDepth), -1.0, 1.0))) / 10.0, 0.0, 1.0));
+    }
+    if (view == 13) {
+        vec4 s;
+        return surfaceAt(p, s) ? vec3(s.b) : vec3(0.8, 0.1, 0.1);
     }
     return color;
 }

@@ -1418,6 +1418,10 @@ void Overlay::drawStats() {
             count("Casters kept", gfx::g_castersKept);
             count("Kept, out of sight", gfx::g_castersNeeded);
             count("Let go this place", gfx::g_castersLetGo);
+            // The surface pass (native_meshes.cpp drawSurface): its draws, or off.
+            const int surfaced = gfx::g_surfaceDraws.load(std::memory_order_relaxed);
+            const std::string surfaceText = surfaced < 0 ? std::string("off") : std::to_string(surfaced);
+            row("Surface draws", surfaceText.c_str());
             ImGui::EndTable();
         }
     }

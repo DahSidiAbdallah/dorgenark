@@ -130,6 +130,7 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         else if (key == "soft_light") parseBool(value, s.display.softLight);
         else if (key == "light_shafts") parseBool(value, s.display.lightShafts);
         else if (key == "effects_strength") parseNumber(value, s.display.effectsStrength, 0, 2);
+        else if (key == "effects_surface_pass") parseBool(value, s.display.surfacePass);
         else if (key == "present") parseNamed(kPresentModes, value, s.display.presentMode);
     } else if (section == "sound") {
         if (key == "volume") parseNumber(value, s.volume, 0, 100);
@@ -207,6 +208,7 @@ std::string serializeSettings(const Settings &s) {
         << "\nsoft_light = " << flag(s.display.softLight)
         << "\nlight_shafts = " << flag(s.display.lightShafts)
         << "\neffects_strength = " << s.display.effectsStrength
+        << "\neffects_surface_pass = " << flag(s.display.surfacePass)
         << "\npresent = " << nameOf(kPresentModes, s.display.presentMode) << "\n\n"
         << "[sound]\nvolume = " << s.volume << "\nmuted = " << flag(s.muted)
         << "\nmute_in_background = " << flag(s.muteInBackground) << "\n\n"

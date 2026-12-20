@@ -7,11 +7,14 @@
 //
 // Out: r how open the point is, g and b its depth over DEPTH_RANGE in 16 bits.
 layout(set = 2, binding = 0) uniform sampler2D source; // pass 0: the depth; 1: pass 0's
+layout(set = 2, binding = 1) uniform sampler2D surface; // pass 0: native_meshes.cpp drawSurface's, with surfaceOn
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // a, b (the depth buffer's z = a + b / distance), focal length x, y
     vec4 centre;     // x, y in GS pixels, the buffer's highest z, pass
     vec4 sizes;      // GS pixels a pixel here covers, the depth's pixels to a GS pixel, samples, strength
     vec4 bounds;     // the scene's rectangle in GS pixels: left, top, right, bottom
+    vec4 axes[3];    // the view's right, down and ahead in the world (for the surface's normals)
+    vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -31,6 +34,21 @@ vec3 placeAt(vec2 gs, float w) {
     return vec3((gs - params.centre.xy) * w / params.projection.zw, w);
 }
 vec3 place(vec2 gs) { return placeAt(gs, distanceAt(gs)); }
+
+// The normal of the triangle drawn at `gs` in the view (surface_logic.h), when the surface pass
+// has one there.
+bool surfaceNormal(vec2 gs, out vec3 normal) {
+    vec4 s = texelFetch(surface, ivec2(clamp(gs, params.bounds.xy + 0.5, params.bounds.zw - 0.5) * params.sizes.y), 0);
+    if ((uint(s.a * 255.0 + 0.5) & 1u) == 0u)
+        return false;
+    vec2 e = s.xy * 2.0 - 1.0;
+    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0)
+        n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    n = normalize(n);
+    normal = normalize(vec3(dot(n, params.axes[0].xyz), dot(n, params.axes[1].xyz), dot(n, params.axes[2].xyz)));
+    return true;
+}
 
 vec4 packed(float open, float w) {
     float d = clamp(w / DEPTH_RANGE, 0.0, 1.0) * 255.0;
@@ -94,6 +112,9 @@ void main() {
     vec3 normal = normalize(cross(down, across));
     if (dot(normal, p) > 0.0)
         normal = -normal;
+    vec3 own;
+    if (params.surfaceOn.x > 0.5 && surfaceNormal(gs, own))
+        normal = dot(own, p) > 0.0 ? -own : own;
 
     int count = int(params.sizes.z);
     vec2 reach = min(RADIUS * params.projection.zw / w, vec2(70.0));

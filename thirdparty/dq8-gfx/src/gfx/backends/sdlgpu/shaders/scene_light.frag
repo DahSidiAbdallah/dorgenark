@@ -13,7 +13,8 @@
 layout(set = 2, binding = 0) uniform sampler2D source; // pass 0: the scene, linear; 1: pass 0's
 layout(set = 2, binding = 1) uniform sampler2D depth;
 layout(set = 2, binding = 2) uniform sampler2D history; // pass 0: pass 1's picture of the frame before
-layout(set = 2, binding = 3) uniform sampler2DShadow sunMap; // passes 0 and 2: native_meshes.cpp drawSun
+layout(set = 2, binding = 3) uniform sampler2D surface; // pass 0: native_meshes.cpp drawSurface's, with surfaceOn
+layout(set = 2, binding = 4) uniform sampler2DShadow sunMap; // passes 0 and 2: native_meshes.cpp drawSun
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // z: the depth's highest; w: the pass
@@ -23,6 +24,8 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 ways[3];    // pass 0: in a story scene, how far up each of the view's axes leads, ways[0].w Effects Strength (1 to 2) with shadows; pass 2: the view's right, down and ahead in the world; w: where it looks from
     vec4 sunAxes[3]; // the sun's map: across, down, depth; for pass 0 by the view's axes, w from where it looks
     vec4 sunBoxes[2];
+    vec4 axes[3];    // the view's right, down and ahead in the world (for the surface's normals)
+    vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -38,6 +41,20 @@ float distanceAt(vec2 gs) {
     return z < 1.0 || over * params.projection.y <= 0.0 ? 1.0e6 : params.projection.y / over;
 }
 vec3 placeAt(vec2 gs, float w) { return vec3((gs - params.centre.xy) * w / params.projection.zw, w); }
+// The normal of the triangle drawn at `gs` in the view (surface_logic.h), when the surface pass
+// has one there.
+bool surfaceNormal(vec2 gs, out vec3 normal) {
+    vec4 s = texelFetch(surface, ivec2(clamp(gs, params.bounds.xy + 0.5, params.bounds.zw - 0.5) * params.sizes.y), 0);
+    if ((uint(s.a * 255.0 + 0.5) & 1u) == 0u)
+        return false;
+    vec2 e = s.xy * 2.0 - 1.0;
+    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0)
+        n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    n = normalize(n);
+    normal = normalize(vec3(dot(n, params.axes[0].xyz), dot(n, params.axes[1].xyz), dot(n, params.axes[2].xyz)));
+    return true;
+}
 vec3 place(vec2 gs) { return placeAt(gs, distanceAt(gs)); }
 vec2 seen(vec3 p) { return p.xy * params.projection.zw / p.z + params.centre.xy; }
 bool inside(vec2 gs) { return all(greaterThan(gs, params.bounds.xy)) && all(lessThan(gs, params.bounds.zw)); }
@@ -167,6 +184,9 @@ void main() {
     vec3 normal = normalize(cross(down, across));
     if (dot(normal, p) > 0.0)
         normal = -normal;
+    vec3 own;
+    if (params.surfaceOn.x > 0.5 && surfaceNormal(gs, own))
+        normal = dot(own, p) > 0.0 ? -own : own;
     ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
     float turn = float((cell.x * 5 + cell.y * 3 + (cell.x ^ cell.y) * 7) & 15) / 16.0;
 

@@ -1579,6 +1579,7 @@ struct SdlGpuBackend::Impl {
     std::atomic<int> sharpening{1};
     std::atomic<bool> reflections{true}, closeShadows{true}, softLight{true}, lightShafts{true};
     std::atomic<int> effectsStrength{1}; // 0 Natural, 1 Rich, 2 Bold
+    std::atomic<bool> surfacePass{true}; // effects_surface_pass: the scene's own triangles' normals
     ScratchTexture lightScratch[2], shaftScratch[2];
     SdlGpuBackend::MapReliefQuery mapReliefQuery = nullptr;
     int effectsShown = 1;
@@ -1736,8 +1737,19 @@ struct SdlGpuBackend::Impl {
                       SDL_GPUTexture *depth, uint32_t colorWidth, uint32_t colorHeight, uint32_t scale,
                       const GsRegion &area, const SdlGpuSceneView &view, float highest, bool shade, bool smooth,
                       int sharpen, SDL_GPUTexture *sunMap = nullptr, const native::SunView &sunFrom = {},
-                      SDL_GPUTexture *shine = nullptr) {
+                      SDL_GPUTexture *shine = nullptr, SDL_GPUTexture *surface = nullptr) {
         const int occlusion = ambientOcclusion.load(std::memory_order_relaxed);
+        // The surface pass's picture (native_meshes.cpp drawSurface): with it the passes take
+        // each pixel's normal from its own triangle; without it, from the depth, as before.
+        const bool surfaced = surface != nullptr && surfacePass.load(std::memory_order_relaxed);
+        SDL_GPUTexture *const surfaceOr = surfaced ? surface : dummyTexture;
+        // The view's right, down and ahead in the world, for the surface's normals (in the
+        // AO's and the light's uniforms after their own; the finish has them in its ways).
+        const auto putAxes = [&](float *to) {
+            for (int axis = 0; axis < 3; ++axis)
+                std::copy_n(view.axes + axis * 3, 3, to + axis * 4);
+            to[12] = surfaced ? 1.0f : 0.0f;
+        };
         const bool redraw = smooth || sharpen > 0 || newLight();
         std::string error;
         const auto failed = [&] {
@@ -1755,16 +1767,18 @@ struct SdlGpuBackend::Impl {
             for (ScratchTexture &scratch : sceneScratch)
                 if (!ensureScratch(scratch, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
                     return failed();
-            float uniforms[16] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 0.0f,
+            float uniforms[32] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 0.0f,
                                   1.0f / float(openScale), float(scale), occlusion > 1 ? 16.0f : 9.0f, 2.2f,
                                   float(area.x0), float(area.y0), float(area.x1), float(area.y1)};
+            putAxes(uniforms + 16);
             const SDL_Rect box = boxAt(openScale);
+            SDL_GPUTexture *const first[2] = {depth, surfaceOr}, *const second[2] = {sceneScratch[0].texture, dummyTexture};
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Occlusion, sceneScratch[0].texture, width,
-                                      height, box, &depth, 1u, uniforms, error))
+                                      height, box, first, 2u, uniforms, error))
                 return failed();
             uniforms[7] = 1.0f;
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Occlusion, sceneScratch[1].texture, width,
-                                      height, box, &sceneScratch[0].texture, 1u, uniforms, error))
+                                      height, box, second, 2u, uniforms, error))
                 return failed();
             open = sceneScratch[1].texture;
         }
@@ -1790,9 +1804,10 @@ struct SdlGpuBackend::Impl {
             for (ScratchTexture &scratch : lightScratch)
                 if (!ensureScratch(scratch, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
                     return failed();
-            float uniforms[52] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 0.0f,
+            float uniforms[68] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 0.0f,
                                   1.0f / float(lightScale), float(scale), shadows ? 1.0f : 0.0f, bounce ? 1.0f : 0.0f,
                                   float(area.x0), float(area.y0), float(area.x1), float(area.y1)};
+            putAxes(uniforms + 52);
             for (int axis = 0; axis < 3; ++axis)
                 for (int i = 0; i < 3; ++i)
                     uniforms[16 + axis] += view.axes[axis * 3 + i] * view.sun[i];
@@ -1818,14 +1833,14 @@ struct SdlGpuBackend::Impl {
             }
             const SDL_Rect box = boxAt(lightScale);
             // Pass 0 reads the frame before's pass 1, for how much of the view the sun reaches.
-            SDL_GPUTexture *first[4] = {copy, depth, lightScratch[1].texture, shadows ? sunMap : nullptr},
-                           *second[4] = {lightScratch[0].texture, depth, dummyTexture, nullptr};
+            SDL_GPUTexture *first[5] = {copy, depth, lightScratch[1].texture, surfaceOr, shadows ? sunMap : nullptr},
+                           *second[5] = {lightScratch[0].texture, depth, dummyTexture, dummyTexture, nullptr};
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[0].texture, width, height,
-                                      box, first, 4u, uniforms, error))
+                                      box, first, 5u, uniforms, error))
                 return failed();
             uniforms[7] = 1.0f;
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, lightScratch[1].texture, width, height,
-                                      box, second, 4u, uniforms, error))
+                                      box, second, 5u, uniforms, error))
                 return failed();
             lit = lightScratch[1].texture;
         }
@@ -1835,7 +1850,7 @@ struct SdlGpuBackend::Impl {
             for (ScratchTexture &scratch : shaftScratch)
                 if (!ensureScratch(scratch, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
                     return failed();
-            float uniforms[52] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 2.0f,
+            float uniforms[68] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 2.0f,
                                   1.0f, float(scale), 0.0f, 0.0f,
                                   float(area.x0), float(area.y0), float(area.x1), float(area.y1)};
             std::copy_n(view.sun, 3, uniforms + 16); // in the world, for these
@@ -1845,14 +1860,14 @@ struct SdlGpuBackend::Impl {
             }
             std::copy_n(sunMapped, 20, uniforms + 32);
             const SDL_Rect box = boxAt(1u);
-            SDL_GPUTexture *first[4] = {copy, depth, dummyTexture, sunMap},
-                           *second[4] = {shaftScratch[0].texture, depth, dummyTexture, nullptr};
+            SDL_GPUTexture *first[5] = {copy, depth, dummyTexture, dummyTexture, sunMap},
+                           *second[5] = {shaftScratch[0].texture, depth, dummyTexture, dummyTexture, nullptr};
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, shaftScratch[0].texture, width, height,
-                                      box, first, 4u, uniforms, error))
+                                      box, first, 5u, uniforms, error))
                 return failed();
             uniforms[7] = 1.0f;
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Light, shaftScratch[1].texture, width, height,
-                                      box, second, 4u, uniforms, error))
+                                      box, second, 5u, uniforms, error))
                 return failed();
             beams = shaftScratch[1].texture;
         }
@@ -1860,7 +1875,7 @@ struct SdlGpuBackend::Impl {
         static const bool shadeAlone = std::getenv("DQ8_GFX_SHOW_SHADE") != nullptr;
         // centre.w: the sharpening and the scale times 100.
         const float extras = float(sharpen) + 100.0f * float(scale);
-        float uniforms[104] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
+        float uniforms[108] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
                                     float(openScale) / float(scale), smooth ? 2.0f : redraw ? 1.0f : 0.0f, shade ? 1.0f : 0.0f, shadeAlone ? 1.0f : 0.0f,
                                     float(area.x0 * scale), float(area.y0 * scale), float(area.x1 * scale),
                                     float(area.y1 * scale)};
@@ -1899,9 +1914,11 @@ struct SdlGpuBackend::Impl {
             std::copy_n(rect, 4, uniforms + 36 + i * 4);
             uniforms[68 + i] = water.y;
         }
-        SDL_GPUTexture *const sources[7] = {copy, open, depth, lit, beams, shine ? shine : dummyTexture, shadows ? sunMap : nullptr};
+        uniforms[104] = surfaced ? 1.0f : 0.0f;
+        SDL_GPUTexture *const sources[8] = {copy, open, depth, lit, beams, shine ? shine : dummyTexture, surfaceOr,
+                                            shadows ? sunMap : nullptr};
         if (!device.drawScenePass(commands, redraw ? SdlGpuDevice::ScenePass::Smooth : SdlGpuDevice::ScenePass::Multiply,
-                                  color, colorWidth, colorHeight, boxAt(scale), sources, 7u,
+                                  color, colorWidth, colorHeight, boxAt(scale), sources, 8u,
                                   uniforms, error))
             return failed();
         return true;
@@ -1921,7 +1938,7 @@ struct SdlGpuBackend::Impl {
         asDrawn(view, end.view);
         const GsRegion area{0u, 0u, static_cast<uint32_t>(end.area.x1), static_cast<uint32_t>(end.area.y1)};
         finishPasses(end.commands, end.color, end.copy, end.depth, end.width, end.height, end.scale, area, view,
-                     end.depthRange, shade, smooth, sharpen, end.sun, end.sunView, end.shine);
+                     end.depthRange, shade, smooth, sharpen, end.sun, end.sunView, end.shine, end.surface);
     }
 
     // What the native renderer draws by the player's options this frame.
@@ -1944,6 +1961,10 @@ struct SdlGpuBackend::Impl {
             sharpening.load(std::memory_order_relaxed) > 0 || newLight())
             look.finishScene = [this](const native::SceneEnd &end) { finishNativeScene(end); };
         look.shine = reflections.load(std::memory_order_relaxed);
+        // The surface pass, for the effects that take a surface's normal: the occlusion, the
+        // sun's room, the soft light and the metal. effects_surface_pass = 0: none, as before.
+        look.surface = surfacePass.load(std::memory_order_relaxed) &&
+                       (ambientOcclusion.load(std::memory_order_relaxed) > 0 || newLight());
         if (sunWanted())
             look.sunView = [this](const float seen[16], native::SunView &out) { return sunView(seen, out); };
         // Under a roof as well: its ceiling, seen from behind, is how it is known.
@@ -7134,6 +7155,7 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->softLight.store(options.softLight, std::memory_order_relaxed);
     m_impl->lightShafts.store(options.lightShafts, std::memory_order_relaxed);
     m_impl->effectsStrength.store(options.effectsStrength, std::memory_order_relaxed);
+    m_impl->surfacePass.store(options.surfacePass, std::memory_order_relaxed);
     g_sunShadowsWanted.store(options.closeShadows, std::memory_order_relaxed);
     m_impl->textureFiltering.store(options.textureFiltering, std::memory_order_relaxed);
     m_impl->effectsLevel.store(options.effects, std::memory_order_relaxed);
