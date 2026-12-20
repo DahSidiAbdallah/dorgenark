@@ -132,6 +132,13 @@ struct SdlGpuSceneView {
     static constexpr int kMostWaters = 8;
     Water waters[kMostWaters];
     int waterCount = 0;
+    // The roof test's last whole round (scene_surfaces.cpp roofed), for the scene recording only:
+    // how many of its nine places had something over them, had anything at all, were shaded toward
+    // the sun; its answer; each place's height of collision and of drawn ceiling over it (0 none);
+    // and where it was asked about. -1 covered: not asked yet.
+    int roofCovered = -1, roofAny = 0, roofShaded = 0;
+    bool roofAnswer = false;
+    float roofHigh[9] = {}, roofDrawn[9] = {}, roofAt[3] = {};
 };
 void setSceneView(const SdlGpuSceneView &view);
 // How far over the camera the lowest ceiling drawn is, at nine places around it (the last one

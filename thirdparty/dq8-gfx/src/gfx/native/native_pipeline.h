@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -467,5 +468,34 @@ private:
     };
     DepthCounts m_depthCounts, m_depthReported;
     uint64_t m_colorReads = 0, m_colorReadsFailed = 0, m_colorReadsReported = 0, m_colorFailedReported = 0;
+
+    // The scene recording (scene_record.h), only with RG_RECORD: what it needs that the renderer
+    // does not keep. Each texture's and palette's texels as last uploaded, and how many times its
+    // id was uploaded; and for each caster kept for the sun, its geometry and the texels it was
+    // kept with, to tell when its cutout no longer matches.
+    struct RecordedTexels
+    {
+        Bytes bytes;
+        uint32_t generation = 0;
+        PixelFormat format = PixelFormat::Rgba8;
+        uint16_t width = 0, height = 0; // a palette's: entries by 1
+        Id palette = 0;
+        uint8_t scale = 1;
+    };
+    std::unordered_map<Id, RecordedTexels> m_recordTextures, m_recordPalettes;
+    struct RecordedKeep
+    {
+        uint64_t geometry = 0; // its hash
+        std::shared_ptr<const std::vector<uint8_t>> blob; // geometry.bin's record of it
+        RecordedTexels texture, palette; // as they were when it was kept
+        uint64_t keptAt = 0;             // the frame (MeshCounts::frames)
+        uint32_t cut = 0;                // the cutout drawn with then (0 none, 1 texture, 2 palette)
+    };
+    std::unordered_map<uint64_t, RecordedKeep> m_recordKept;
+    std::string m_recordLetGo; // this frame's casters let go, as JSON
+    uint32_t cutNow(const Material &m) const;
+    uint64_t recordGeometry(const MeshDraw &d, std::shared_ptr<const std::vector<uint8_t>> *blob = nullptr);
+    void recordTexels(const RecordedTexels &t, Id id, bool palette);
+    void recordFrame(size_t last, Id depthTarget, const SunView *sun, const float view[16]);
 };
 } // namespace dq8::gfx::native

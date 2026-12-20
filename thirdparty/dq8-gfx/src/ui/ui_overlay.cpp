@@ -1,6 +1,7 @@
 #include "ui/ui_overlay.h"
 
 #include "gfx/backends/sdlgpu/sdlgpu_input.h"
+#include "gfx/native/scene_record.h"
 #include "ui/ui_style.h"
 #include "ui/ui_widgets.h"
 
@@ -828,6 +829,7 @@ void Overlay::drawFrame() {
         }
     }
     collectSavedScreenshots();
+    noteRecording();
     sampleFrameRate();
     if (m_pendingScale != 0u) {
         // A new scale is applied as a frame is prepared, and a paused game
@@ -1057,6 +1059,20 @@ void Overlay::takeScreenshot(bool withMenu) {
         });
         m_savers.push_back({std::move(saver), std::move(done)});
     });
+}
+
+// RG_RECORD: a word when a scene recording starts and when it is saved (scene_record.h).
+void Overlay::noteRecording() {
+    if (!gfx::record::allowed())
+        return;
+    const bool on = gfx::record::g_on.load(std::memory_order_relaxed);
+    const uint32_t finished = gfx::record::g_finished.load(std::memory_order_relaxed);
+    if (on && !m_recordingShown)
+        notify("Recording the scene: move the camera, Home to stop", Icon::Camera, 3.0);
+    if (finished != m_recordingsFinished)
+        notify("Recording saved: " + std::filesystem::path(gfx::record::folder()).filename().string(), Icon::Camera, 5.0);
+    m_recordingShown = on;
+    m_recordingsFinished = finished;
 }
 
 void Overlay::collectSavedScreenshots() {

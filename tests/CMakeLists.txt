@@ -41,6 +41,7 @@ add_executable(rg_tests
     test_surface.cpp
     test_shade.cpp
     test_sun_window.cpp
+    test_scene_record.cpp
     test_square_minimap.cpp
     test_transporter_reward.cpp
     test_travel_talk.cpp

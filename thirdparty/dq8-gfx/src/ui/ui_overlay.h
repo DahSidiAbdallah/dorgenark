@@ -452,6 +452,9 @@ private:
     void updateCursor();
     void sampleFrameRate();
     void collectSavedScreenshots();
+    void noteRecording();
+    bool m_recordingShown = false;
+    uint32_t m_recordingsFinished = 0u;
 
     // Settings side.
     void markDirty();

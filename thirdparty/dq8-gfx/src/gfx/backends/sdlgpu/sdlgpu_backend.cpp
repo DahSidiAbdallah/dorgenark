@@ -1,6 +1,8 @@
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
 
 #include "gfx/native/native_pipeline.h"
+#include "gfx/native/scene_record.h"
+#include "gfx/native/scene_record_logic.h"
 #include "gfx/native/shade_logic.h"
 #include "gfx/native/sun_window_logic.h"
 
@@ -831,7 +833,16 @@ static bool SDLCALL nextEffectsView(void *, SDL_Event *event) {
     std::fprintf(stderr, "[gfx] effects view: %s\n", effectsViewName(view));
     return true;
 }
+// RG_RECORD: Home starts a scene recording and stops it (scene_record.h). Without RG_RECORD
+// Home is not watched at all.
+static bool SDLCALL toggleRecording(void *, SDL_Event *event) {
+    if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && event->key.scancode == SDL_SCANCODE_HOME)
+        record::g_toggles.fetch_add(1u, std::memory_order_relaxed);
+    return true;
+}
 static void watchEffectsView() {
+    static const bool recording = record::allowed() && SDL_AddEventWatch(toggleRecording, nullptr);
+    (void)recording;
     static const bool once = [] {
         if (const char *value = std::getenv("RG_EFFECTS_VIEW"); value && *value) {
             int view = std::atoi(value);
@@ -1589,6 +1600,18 @@ struct SdlGpuBackend::Impl {
     // many frames since a lit draw last gave it; past a second unseen it is let go.
     float gameLight[6] = {};
     int gameLightAge = 1000;
+    // The scene recording (scene_record.h, RG_RECORD): copies of the effects' buffers taken at the
+    // end of a frame, read back at the start of the next (by then on the GPU), and the first
+    // pixel of the light pass (how much of the view the sun reaches) every frame.
+    struct RecordCopy {
+        ScratchTexture texture;
+        uint32_t width = 0u, height = 0u;
+        std::string name;
+        bool waiting = false;
+    };
+    RecordCopy recordCopies[7];
+    RecordCopy recordGate;
+    uint32_t recordGateFrame = 0u;
     ScratchTexture lightScratch[2], shaftScratch[2];
     SdlGpuBackend::MapReliefQuery mapReliefQuery = nullptr;
     int effectsShown = 1;
@@ -1755,6 +1778,9 @@ struct SdlGpuBackend::Impl {
                       int sharpen, SDL_GPUTexture *sunMap = nullptr, const native::SunView &sunFrom = {},
                       SDL_GPUTexture *shine = nullptr, SDL_GPUTexture *surface = nullptr,
                       const float *fogColour = nullptr) {
+        takeRecorded();
+        // RG_RECORD: each pass's uniforms as drawn, for the recording's line (0s: not drawn).
+        float recordAo[32] = {}, recordLight[68] = {}, recordShaft[68] = {};
         const int occlusion = ambientOcclusion.load(std::memory_order_relaxed);
         // The surface pass's picture (native_meshes.cpp drawSurface): with it the passes take
         // each pixel's normal from its own triangle; without it, from the depth, as before.
@@ -1788,6 +1814,8 @@ struct SdlGpuBackend::Impl {
                                   1.0f / float(openScale), float(scale), occlusion > 1 ? 16.0f : 9.0f, 2.2f,
                                   float(area.x0), float(area.y0), float(area.x1), float(area.y1)};
             putAxes(uniforms + 16);
+            if (record::on())
+                std::copy_n(uniforms, 32, recordAo);
             const SDL_Rect box = boxAt(openScale);
             SDL_GPUTexture *const first[2] = {depth, surfaceOr}, *const second[2] = {sceneScratch[0].texture, dummyTexture};
             if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Occlusion, sceneScratch[0].texture, width,
@@ -1849,6 +1877,8 @@ struct SdlGpuBackend::Impl {
                 uniforms[23] = 1.0f + 0.5f * float(std::clamp(effectsStrength.load(std::memory_order_relaxed), 0, 2));
             }
             const SDL_Rect box = boxAt(lightScale);
+            if (record::on())
+                std::copy_n(uniforms, 68, recordLight);
             // Pass 0 reads the frame before's pass 1, for how much of the view the sun reaches.
             SDL_GPUTexture *first[5] = {copy, depth, lightScratch[1].texture, surfaceOr, shadows ? sunMap : nullptr},
                            *second[5] = {lightScratch[0].texture, depth, dummyTexture, dummyTexture, nullptr};
@@ -1876,6 +1906,8 @@ struct SdlGpuBackend::Impl {
                 uniforms[23 + axis * 4] = view.eye[axis];
             }
             std::copy_n(sunMapped, 20, uniforms + 32);
+            if (record::on())
+                std::copy_n(uniforms, 68, recordShaft);
             const SDL_Rect box = boxAt(1u);
             SDL_GPUTexture *first[5] = {copy, depth, dummyTexture, dummyTexture, sunMap},
                            *second[5] = {shaftScratch[0].texture, depth, dummyTexture, dummyTexture, nullptr};
@@ -1967,7 +1999,169 @@ struct SdlGpuBackend::Impl {
                                   color, colorWidth, colorHeight, boxAt(scale), sources, 8u,
                                   uniforms, error))
             return failed();
+        if (record::on()) {
+            const bool flags[11] = {shade, shadows, bounce, shafts, surfaced, redraw, viewed, sunny, smooth,
+                                    lit != dummyTexture, beams != dummyTexture};
+            recordFinish(view, flags, sharpen, occlusion, scale, colorWidth, colorHeight, highest,
+                         shade ? recordAo : nullptr, lit != dummyTexture ? recordLight : nullptr,
+                         beams != dummyTexture ? recordShaft : nullptr, uniforms);
+            const RecordSource buffers[7] = {
+                {copy, colorWidth, colorHeight, "before"},
+                {color, colorWidth, colorHeight, "after"},
+                {shade ? sceneScratch[1].texture : nullptr, sceneScratch[1].width, sceneScratch[1].height, "occlusion"},
+                {lit != dummyTexture ? lightScratch[1].texture : nullptr, lightScratch[1].width, lightScratch[1].height, "light"},
+                {beams != dummyTexture ? shaftScratch[1].texture : nullptr, shaftScratch[1].width, shaftScratch[1].height, "shafts"},
+                {surfaced ? surface : nullptr, colorWidth, colorHeight, "surface"},
+                {lit != dummyTexture ? lightScratch[0].texture : nullptr, lightScratch[0].width, lightScratch[0].height, "light-first"}};
+            recordBuffers(commands, buffers, lit != dummyTexture ? lightScratch[1].texture : nullptr);
+        }
         return true;
+    }
+
+    // The scene recording (scene_record.h): a buffer to copy and its name.
+    struct RecordSource {
+        SDL_GPUTexture *texture;
+        uint32_t width, height;
+        const char *name;
+    };
+
+    // finish.jsonl: one line for this frame, what the effects were given and which of them ran.
+    void recordFinish(const SdlGpuSceneView &view, const bool flags[11], int sharpen, int occlusion, uint32_t scale,
+                      uint32_t width, uint32_t height, float highest, const float *ao, const float *light,
+                      const float *shaft, const float *finish) {
+        using record::logic::number;
+        using record::logic::numbers;
+        std::string out;
+        out.reserve(8192u);
+        out += "{\"f\":" + std::to_string(record::frame()) + ",\"view\":{\"a\":";
+        number(out, view.a);
+        out += ",\"b\":";
+        number(out, view.b);
+        const float focal[4] = {view.focalX, view.focalY, view.centreX, view.centreY};
+        out += ",\"focalCentre\":";
+        numbers(out, focal, 4);
+        out += ",\"axes\":";
+        numbers(out, view.axes, 9);
+        out += ",\"eye\":";
+        numbers(out, view.eye, 3);
+        out += ",\"sun\":";
+        numbers(out, view.sun, 3);
+        out += ",\"focus\":";
+        numbers(out, view.focus, 3);
+        out += ",\"hasFocus\":" + std::to_string(int(view.hasFocus)) + ",\"sky\":" + std::to_string(int(view.sky)) +
+               ",\"scene\":" + std::to_string(int(view.scene)) + ",\"sunShare\":";
+        number(out, view.sunShare);
+        out += ",\"waters\":[";
+        for (int i = 0; i < view.waterCount; ++i) {
+            const float w[5] = {view.waters[i].x0, view.waters[i].z0, view.waters[i].x1, view.waters[i].z1, view.waters[i].y};
+            if (i)
+                out += ',';
+            numbers(out, w, 5);
+        }
+        out += "],\"roof\":{\"covered\":" + std::to_string(view.roofCovered) +
+               ",\"any\":" + std::to_string(view.roofAny) + ",\"shaded\":" + std::to_string(view.roofShaded) +
+               ",\"answer\":" + std::to_string(int(view.roofAnswer)) + ",\"high\":";
+        numbers(out, view.roofHigh, 9);
+        out += ",\"drawn\":";
+        numbers(out, view.roofDrawn, 9);
+        out += ",\"at\":";
+        numbers(out, view.roofAt, 3);
+        out += "}},\"ran\":{";
+        const char *names[11] = {"occlusion", "shadows", "bounce", "shafts", "surface", "redraw", "viewed", "sunny",
+                                 "smooth", "light", "shaftsBuffer"};
+        for (int i = 0; i < 11; ++i)
+            out += std::string(i ? ",\"" : "\"") + names[i] + "\":" + std::to_string(int(flags[i]));
+        out += "},\"settings\":{\"strength\":" + std::to_string(effectsStrength.load(std::memory_order_relaxed)) +
+               ",\"occlusion\":" + std::to_string(occlusion) + ",\"sharpen\":" + std::to_string(sharpen) +
+               ",\"surfacePass\":" + std::to_string(int(surfacePass.load(std::memory_order_relaxed))) +
+               ",\"fogUndo\":" + std::to_string(int(fogUndo.load(std::memory_order_relaxed))) +
+               ",\"lightShadow\":" + std::to_string(int(lightShadow.load(std::memory_order_relaxed))) +
+               ",\"oldGates\":" + std::to_string(int(oldGates.load(std::memory_order_relaxed))) +
+               ",\"reflections\":" + std::to_string(int(reflections.load(std::memory_order_relaxed))) +
+               ",\"closeShadows\":" + std::to_string(int(closeShadows.load(std::memory_order_relaxed))) +
+               ",\"softLight\":" + std::to_string(int(softLight.load(std::memory_order_relaxed))) +
+               ",\"lightShafts\":" + std::to_string(int(lightShafts.load(std::memory_order_relaxed))) +
+               ",\"effectsView\":" + std::to_string(g_effectsView.load(std::memory_order_relaxed)) +
+               "},\"gameLight\":";
+        numbers(out, gameLight, 6);
+        out += ",\"gameLightAge\":" + std::to_string(gameLightAge) + ",\"scale\":" + std::to_string(scale) +
+               ",\"size\":[" + std::to_string(width) + ',' + std::to_string(height) + "],\"highest\":";
+        number(out, highest);
+        const auto pass = [&](const char *name, const float *values, size_t count) {
+            out += std::string(",\"") + name + "\":";
+            if (values)
+                numbers(out, values, count);
+            else
+                out += "null";
+        };
+        pass("ao", ao, 32);
+        pass("light", light, 68);
+        pass("shafts", shaft, 68);
+        pass("finish", finish, 120);
+        out += '}';
+        record::line(record::Stream::Finish, out);
+    }
+
+    // Copies of this frame's buffers into the recording's own textures, in this frame's commands:
+    // every picture frame, and the light pass's first pixel every frame.
+    void recordBuffers(SDL_GPUCommandBuffer *commands, const RecordSource (&buffers)[7], SDL_GPUTexture *gate) {
+        const bool pictures = record::pictureFrame();
+        if (!pictures && !gate)
+            return;
+        SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(commands);
+        if (!pass)
+            return;
+        const auto copyInto = [&](RecordCopy &to, SDL_GPUTexture *from, uint32_t width, uint32_t height, std::string name) {
+            if (!from || width == 0u || height == 0u ||
+                !ensureScratch(to.texture, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
+                return;
+            SDL_GPUTextureLocation source{};
+            source.texture = from;
+            SDL_GPUTextureLocation destination{};
+            destination.texture = to.texture.texture;
+            SDL_CopyGPUTextureToTexture(pass, &source, &destination, width, height, 1u, false);
+            to.width = width;
+            to.height = height;
+            to.name = std::move(name);
+            to.waiting = true;
+        };
+        if (pictures) {
+            char frame[16];
+            std::snprintf(frame, sizeof(frame), "%05u-", record::frame());
+            for (int i = 0; i < 7; ++i)
+                copyInto(recordCopies[i], buffers[i].texture, buffers[i].width, buffers[i].height,
+                         std::string(frame) + buffers[i].name);
+        }
+        if (gate) {
+            copyInto(recordGate, gate, 1u, 1u, "gate");
+            recordGateFrame = record::frame();
+        }
+        SDL_EndGPUCopyPass(pass);
+    }
+
+    // The copies of the frame before, read back now that its commands have gone to the GPU.
+    void takeRecorded() {
+        if (!record::allowed())
+            return;
+        std::string error;
+        for (RecordCopy &copy : recordCopies) {
+            if (!copy.waiting)
+                continue;
+            copy.waiting = false;
+            std::vector<uint8_t> pixels;
+            if (record::on() && device.downloadTexture(copy.texture.texture, copy.width, copy.height, pixels, error))
+                record::picture(copy.name, std::move(pixels), copy.width, copy.height);
+        }
+        if (recordGate.waiting) {
+            recordGate.waiting = false;
+            std::vector<uint8_t> pixel;
+            if (record::on() && device.downloadTexture(recordGate.texture.texture, 1u, 1u, pixel, error) &&
+                pixel.size() >= 4u)
+                record::line(record::Stream::Finish,
+                                     "{\"gate\":" + std::to_string(recordGateFrame) + ",\"rgba\":[" +
+                                         std::to_string(pixel[0]) + ',' + std::to_string(pixel[1]) + ',' +
+                                         std::to_string(pixel[2]) + ',' + std::to_string(pixel[3]) + "]}");
+        }
     }
 
     // The same over the native renderer's scene.

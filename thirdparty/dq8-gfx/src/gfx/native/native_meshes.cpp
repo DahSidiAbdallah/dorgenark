@@ -6,6 +6,8 @@
 
 #include "gfx/native/native_pipeline.h"
 #include "gfx/backends/sdlgpu/sdlgpu_window.h"
+#include "gfx/native/scene_record.h"
+#include "gfx/native/scene_record_logic.h"
 #include "gfx/native/standing_logic.h"
 #include "gfx/native/surface_logic.h"
 
@@ -1409,8 +1411,12 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
     // Kept for the whole place: forgotten only at another one (the camera 20 m off in a frame, or
     // 5 m off after frames with no sun, as after a load), not when the store fills (what is kept
     // stays; nothing more is added) nor after a menu (Dah 2026-12-19: shadows came and went).
+    m_recordLetGo.clear();
     if (moved > 400.0f * 400.0f || (now > m_sunFrame + 5u && moved > 100.0f * 100.0f))
     {
+        if (record::on() && !m_standing.empty())
+            m_recordLetGo += "{\"why\":\"place\",\"count\":" + std::to_string(m_standing.size()) + "},";
+        m_recordKept.clear();
         m_standing.clear();
         m_standingVertexCount = m_standingIndexCount = 0u;
         g_castersLetGo.store(0u, std::memory_order_relaxed);
@@ -1505,6 +1511,19 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
         s.firstIndex = m_standingIndexCount;
         s.indices = indices;
         s.kept = true;
+        if (record::allowed())
+        {
+            // What it was kept with, for the recording to compare with what it is cut by later.
+            RecordedKeep &keep = m_recordKept[key];
+            keep.geometry = recordGeometry(d, &keep.blob);
+            const auto tex = m_recordTextures.find(d.material.texture);
+            keep.texture = tex != m_recordTextures.end() ? tex->second : RecordedTexels{};
+            const Id pal = d.material.palette ? d.material.palette : keep.texture.palette;
+            const auto paletteNow = m_recordPalettes.find(pal);
+            keep.palette = paletteNow != m_recordPalettes.end() ? paletteNow->second : RecordedTexels{};
+            keep.keptAt = now;
+            keep.cut = cutNow(d.material);
+        }
         m_standingVertexCount += vertices;
         m_standingIndexCount += indices;
     }
@@ -1584,10 +1603,32 @@ void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command
             }
             logic::KeptCount count{s.movedFor, s.goneFor};
             gone = logic::letGo(count, sight);
+            if (gone && record::on())
+            {
+                // Why, for the recording: moved (the same shape drawn close by in another pose),
+                // or gone (its place plainly seen and nothing drawn there).
+                m_recordLetGo += "{\"why\":\"";
+                m_recordLetGo += count.moved >= logic::kMovedFrames ? "moved" : "gone";
+                m_recordLetGo += "\",\"k\":";
+                record::logic::hex(m_recordLetGo, it->first);
+                m_recordLetGo += ",\"centreInView\":" + std::to_string(int(sight.centreInView)) +
+                                 ",\"wholeInView\":" + std::to_string(int(sight.wholeInView)) + ",\"distance\":";
+                record::logic::number(m_recordLetGo, sight.distance);
+                m_recordLetGo += "},";
+            }
             s.movedFor = count.moved;
             s.goneFor = count.gone;
             letGo += gone;
         }
+        else if (gone && s.kept && record::on())
+        {
+            // A kept object that the game draws elsewhere this frame.
+            m_recordLetGo += "{\"why\":\"object\",\"k\":";
+            record::logic::hex(m_recordLetGo, it->first);
+            m_recordLetGo += "},";
+        }
+        if (gone)
+            m_recordKept.erase(it->first);
         it = gone ? m_standing.erase(it) : std::next(it);
     }
     if (letGo)
@@ -2144,9 +2185,262 @@ bool Renderer::drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, si
     return true;
 }
 
+// The scene recording (scene_record.h). It reads what this frame drew and writes it out; it
+// draws nothing and changes nothing the frame uses.
+
+// The cutout drawSun's cast() would draw a caster with now: 0 none (solid), 1 its texture's
+// alpha, 2 by its palette. The same test as cast()'s, without its side effects.
+uint32_t Renderer::cutNow(const Material &m) const
+{
+    if (m.texture == 0u || m.sourceTarget != 0u || !m.textureAlpha || !(m.fixedTextureAlpha < 0 || m.alphaZeroOnBlack))
+        return 0u;
+    const auto it = m_images.find(m.texture);
+    if (it == m_images.end() || !it->second.texture)
+        return 0u;
+    const Image &img = it->second;
+    const bool index = img.format == PixelFormat::Index8;
+    const auto p = index ? m_palettes.find(m.palette ? m.palette : img.palette) : m_palettes.end();
+    const uint8_t least = p != m_palettes.end() ? p->second.minAlpha : img.minAlpha;
+    if ((!index || p != m_palettes.end()) && (least < 64u || m.alphaZeroOnBlack))
+        return index ? 2u : 1u;
+    return 0u;
+}
+
+// geometry.bin's record of a draw's geometry: "GEOM", its hash, the counts of vertices, indices
+// and indices facing away, then each vertex's position and uv, the indices, those facing away.
+// Written once a recording; the hash either way.
+uint64_t Renderer::recordGeometry(const MeshDraw &d, std::shared_ptr<const std::vector<uint8_t>> *blob)
+{
+    const uint32_t counts[3] = {uint32_t(d.vertices.size()), uint32_t(d.indices.size()), uint32_t(d.away.size())};
+    auto out = std::make_shared<std::vector<uint8_t>>();
+    out->reserve(24u + counts[0] * 20u + (counts[1] + counts[2]) * 4u);
+    const auto put = [&](const void *data, size_t bytes) {
+        const auto *p = static_cast<const uint8_t *>(data);
+        out->insert(out->end(), p, p + bytes);
+    };
+    put("GEOM", 4);
+    const uint64_t none = 0u;
+    put(&none, 8);
+    put(counts, sizeof(counts));
+    for (const Vertex &v : d.vertices)
+    {
+        put(v.position, 12);
+        put(v.uv, 8);
+    }
+    put(d.indices.data(), d.indices.size() * 4u);
+    put(d.away.data(), d.away.size() * 4u);
+    const uint64_t hash = record::logic::hashBytes(out->data() + 12, out->size() - 12u);
+    std::memcpy(out->data() + 4, &hash, 8);
+    if (record::first(hash))
+        record::write(record::Stream::Geometry, out->data(), out->size());
+    if (blob)
+        *blob = std::move(out);
+    return hash;
+}
+
+// textures.bin: "TEXT", id, upload count, format, width, height, palette, scale, byte count, the
+// texels; or "PALT", id, upload count, entries, byte count, the colours. Once for each upload.
+void Renderer::recordTexels(const RecordedTexels &t, Id id, bool palette)
+{
+    if (!t.bytes || id == 0u || !record::first(record::logic::hashBytes(&t.generation, 4, (uint64_t(palette) << 40) ^ id)))
+        return;
+    std::vector<uint8_t> head;
+    const auto put = [&](const void *data, size_t bytes) {
+        const auto *p = static_cast<const uint8_t *>(data);
+        head.insert(head.end(), p, p + bytes);
+    };
+    const uint32_t bytes = uint32_t(t.bytes->size());
+    put(palette ? "PALT" : "TEXT", 4);
+    put(&id, 4);
+    put(&t.generation, 4);
+    if (palette)
+    {
+        put(&t.width, 2);
+    }
+    else
+    {
+        const uint8_t format = uint8_t(t.format);
+        put(&format, 1);
+        put(&t.width, 2);
+        put(&t.height, 2);
+        put(&t.palette, 4);
+        put(&t.scale, 1);
+    }
+    put(&bytes, 4);
+    record::write(record::Stream::Textures, head.data(), head.size());
+    record::write(record::Stream::Textures, t.bytes->data(), bytes);
+}
+
+// frames.jsonl: one line for this frame. `last`: the scene's draws end there; `sun`: the sun's
+// map as drawn, or none.
+void Renderer::recordFrame(size_t last, Id depthTarget, const SunView *sun, const float view[16])
+{
+    using record::logic::hex;
+    using record::logic::number;
+    using record::logic::numbers;
+    std::string out;
+    out.reserve(1u << 16);
+    out += "{\"f\":" + std::to_string(record::frame()) + ",\"frames\":" + std::to_string(m_meshCounts.frames) +
+           ",\"depthTarget\":" + std::to_string(depthTarget) + ",\"view\":";
+    numbers(out, view, 16);
+    std::unordered_map<Id, bool> cameras;
+    for (size_t n = 0; n < last; ++n)
+        if (m_frameMeshes[n].hasModel && m_frameMeshes[n].camera != 0u)
+            cameras[m_frameMeshes[n].camera] = true;
+    out += ",\"cameras\":{";
+    bool firstCamera = true;
+    for (const auto &[id, used] : cameras)
+        if (const auto it = m_cameras.find(id); it != m_cameras.end())
+        {
+            out += firstCamera ? "\"" : ",\"";
+            firstCamera = false;
+            out += std::to_string(id) + "\":{\"view\":";
+            numbers(out, it->second.view, 16);
+            out += ",\"projection\":";
+            numbers(out, it->second.projection, 16);
+            out += ",\"viewport\":";
+            numbers(out, it->second.viewport, 16);
+            out += '}';
+        }
+    out += "},\"sun\":";
+    if (sun)
+    {
+        out += "{\"across\":";
+        numbers(out, sun->across, 3);
+        out += ",\"down\":";
+        numbers(out, sun->down, 3);
+        out += ",\"along\":";
+        numbers(out, sun->along, 4);
+        out += ",\"boxes\":";
+        numbers(out, &sun->boxes[0][0], 8);
+        out += ",\"size\":" + std::to_string(SunView::kSize) + '}';
+    }
+    else
+    {
+        out += "null";
+    }
+    const auto texels = [&](const Material &m, std::string &to) {
+        const auto tex = m_recordTextures.find(m.texture);
+        const Id pal = m.palette ? m.palette : tex != m_recordTextures.end() ? tex->second.palette : 0u;
+        const auto palNow = m_recordPalettes.find(pal);
+        to += ",\"tex\":" + std::to_string(m.texture) +
+              ",\"texGen\":" + std::to_string(tex != m_recordTextures.end() ? tex->second.generation : 0u) +
+              ",\"pal\":" + std::to_string(pal) +
+              ",\"palGen\":" + std::to_string(palNow != m_recordPalettes.end() ? palNow->second.generation : 0u) +
+              ",\"cut\":" + std::to_string(cutNow(m)) + ",\"texSize\":[" + std::to_string(m.textureWidth) + ',' +
+              std::to_string(m.textureHeight) + ']';
+    };
+    // The kept caster each draw is, by its key: only when drawSun ran this frame, since keepStanding
+    // made m_standingOf then (and its pointers are this frame's).
+    std::unordered_map<const Standing *, uint64_t> keyOf;
+    if (sun)
+        for (const auto &[key, s] : m_standing)
+            keyOf[&s] = key;
+    out += ",\"draws\":[";
+    bool firstDraw = true;
+    for (size_t n = 0; n < last; ++n)
+    {
+        const MeshDraw &d = m_frameMeshes[n];
+        if (!d.hasModel || d.camera == 0u)
+            continue;
+        const Material &m = d.material;
+        const bool caster = casts(d, depthTarget, m_maxAlpha[n]);
+        out += firstDraw ? "{" : ",{";
+        firstDraw = false;
+        out += "\"n\":" + std::to_string(n) + ",\"g\":";
+        hex(out, recordGeometry(d));
+        out += ",\"model\":";
+        numbers(out, d.model, 16);
+        out += ",\"camera\":" + std::to_string(d.camera) + ",\"target\":" + std::to_string(d.target) +
+               ",\"depthTarget\":" + std::to_string(d.depthTarget) + ",\"object\":";
+        hex(out, d.object);
+        texels(m, out);
+        out += ",\"casts\":" + std::to_string(int(caster)) + ",\"kept\":";
+        const auto keptAs = sun && n < m_standingOf.size() && m_standingOf[n] ? keyOf.find(m_standingOf[n]) : keyOf.end();
+        hex(out, keptAs != keyOf.end() ? keptAs->second : 0u);
+        out += ",\"depthWrite\":" + std::to_string(int(m.depthWrite)) +
+               ",\"depthTest\":" + std::to_string(int(m.depthTest)) +
+               ",\"alphaTest\":" + std::to_string(int(m.alphaTest)) + ",\"alphaRef\":" + std::to_string(m.alphaRef) +
+               ",\"alphaFail\":" + std::to_string(int(m.alphaFail)) +
+               ",\"textureAlpha\":" + std::to_string(int(m.textureAlpha)) +
+               ",\"fixedTextureAlpha\":" + std::to_string(m.fixedTextureAlpha) +
+               ",\"alphaZeroOnBlack\":" + std::to_string(int(m.alphaZeroOnBlack)) +
+               ",\"blending\":" + std::to_string(int(m.blending)) + ",\"blend\":[" +
+               std::to_string(int(m.srcFactor)) + ',' + std::to_string(int(m.dstFactor)) + ',' +
+               std::to_string(int(m.blendOp)) + ',' + std::to_string(m.blendFactor) + "]" +
+               ",\"function\":" + std::to_string(int(m.function)) + ",\"cullBack\":" + std::to_string(int(m.cullBack)) +
+               ",\"fog\":" + std::to_string(int(m.fog)) + ",\"fogParams\":";
+        numbers(out, d.fog, 4);
+        out += ",\"fogColor\":[" + std::to_string(d.fogColor[0]) + ',' + std::to_string(d.fogColor[1]) + ',' +
+               std::to_string(d.fogColor[2]) + "],\"shiny\":" + std::to_string(int(d.shiny)) +
+               ",\"hasNormals\":" + std::to_string(int(d.hasNormals)) +
+               ",\"maxAlpha\":" + std::to_string(m_maxAlpha[n]) + ",\"pass\":" + std::to_string(d.pass) +
+               ",\"source\":" + std::to_string(d.source) + ",\"depthScale\":";
+        number(out, d.depthScale);
+        out += ",\"strip\":" + std::to_string(int(d.indices.empty())) + '}';
+        if (caster)
+        {
+            const auto tex = m_recordTextures.find(m.texture);
+            if (tex != m_recordTextures.end())
+            {
+                recordTexels(tex->second, m.texture, false);
+                const Id pal = m.palette ? m.palette : tex->second.palette;
+                if (const auto p = m_recordPalettes.find(pal); p != m_recordPalettes.end())
+                    recordTexels(p->second, pal, true);
+            }
+        }
+    }
+    out += "],\"kept\":[";
+    bool firstKept = true;
+    for (const auto &[key, s] : m_standing)
+    {
+        if (!s.kept)
+            continue;
+        out += firstKept ? "{\"k\":" : ",{\"k\":";
+        firstKept = false;
+        hex(out, key);
+        const auto keep = m_recordKept.find(key);
+        if (keep != m_recordKept.end())
+        {
+            if (keep->second.blob && record::first(keep->second.geometry))
+                record::write(record::Stream::Geometry, keep->second.blob->data(), keep->second.blob->size());
+            out += ",\"g\":";
+            hex(out, keep->second.geometry);
+            const Id pal = s.material.palette ? s.material.palette : keep->second.texture.palette;
+            recordTexels(keep->second.texture, s.material.texture, false);
+            recordTexels(keep->second.palette, pal, true);
+            out += ",\"keptAt\":" + std::to_string(keep->second.keptAt) +
+                   ",\"texGenKept\":" + std::to_string(keep->second.texture.generation) +
+                   ",\"palGenKept\":" + std::to_string(keep->second.palette.generation) +
+                   ",\"cutKept\":" + std::to_string(keep->second.cut);
+        }
+        texels(s.material, out);
+        out += ",\"model\":";
+        numbers(out, s.model, 16);
+        out += ",\"middle\":";
+        numbers(out, s.middle, 3);
+        out += ",\"radius\":";
+        number(out, s.radius);
+        out += ",\"needed\":" + std::to_string(int(s.needed)) + ",\"seenFor\":" + std::to_string(s.seenFor) +
+               ",\"lastSeen\":" + std::to_string(s.lastSeen) + ",\"movedFor\":" + std::to_string(s.movedFor) +
+               ",\"goneFor\":" + std::to_string(s.goneFor) + ",\"object\":";
+        hex(out, s.object);
+        out += ",\"shape\":";
+        hex(out, s.shape);
+        out += '}';
+    }
+    out += "],\"letGo\":[";
+    if (sun && !m_recordLetGo.empty())
+        out.append(m_recordLetGo, 0, m_recordLetGo.size() - 1u); // without its last comma
+    out += "]}";
+    record::line(record::Stream::Frames, out);
+}
+
 bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, uint32_t scale, std::string &error)
 {
     scale = std::max(scale, 1u);
+    // RG_RECORD: Home starts and stops a scene recording (scene_record.h); nothing otherwise.
+    record::step();
     // The scene starts each frame cleared (the game's own clears are not
     // records yet); every other target keeps what it holds.
     {
@@ -2403,6 +2697,8 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
             end.area = {0, 0, int32_t(gameW), int32_t(gameH)};
             end.depthBase = float(v22 + v32);
             end.depthRange = float(-2.0 * v22);
+            if (record::on())
+                recordFrame(a, with->second, end.sun ? &end.sunView : nullptr, end.view);
             timeLabel(commands, "native finish");
             m_look.finishScene(end);
             return true;

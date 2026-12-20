@@ -58,6 +58,7 @@ target_link_libraries(dq8_gfx_gs PUBLIC dq8_host_simd ps2_runtime)
 add_library(dq8_gfx_native STATIC
     src/gfx/native/native_pipeline.cpp
     src/gfx/native/native_meshes.cpp
+    src/gfx/native/scene_record.cpp
 )
 target_include_directories(dq8_gfx_native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(dq8_gfx_native PUBLIC SDL3::SDL3-static)

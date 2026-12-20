@@ -150,6 +150,16 @@ float above(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, float x, flo
 // in between nothing changes, and three rounds must agree, or an arch would blink the shadows.
 // A scene looks down on people as often as not, and its room may have no ceiling to be seen: cut to
 // a place with nothing above, it has a sun only once open sky shows, by the lid.
+// The roof test's last whole round, for the scene recording (SdlGpuSceneView's roof fields); it
+// only reports, and nothing reads it back.
+struct RoofReport
+{
+    int covered = -1, any = 0, shaded = 0;
+    bool answer = false;
+    float high[9] = {}, drawn[9] = {}, at[3] = {};
+};
+RoofReport g_roofRound, g_roofReport;
+
 bool roofed(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, const float eye[3], bool cut, bool scene)
 {
     constexpr int kPlaces = 9, kCovered = 7, kOpen = 2, kRounds = 3, kNothing = 8;
@@ -170,6 +180,8 @@ bool roofed(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, const float 
         const float angle = 0.785398f * float(next), r = next == 8 ? 0.0f : kAround;
         const float high = above(rdram, ctx, runtime, eye[0] + r * std::cos(angle), eye[1], eye[2] + r * std::sin(angle));
         const float drawn = dq8::gfx::g_drawnOver[next].load(std::memory_order_relaxed);
+        g_roofRound.high[next] = high;
+        g_roofRound.drawn[next] = drawn;
         const bool here = (high > 0.0f && high < kNear) || (drawn > 0.0f && drawn < kNear);
         covered += here;
         shaded += scene && dq8::gfx::g_drawnSunward[next].load(std::memory_order_relaxed) > 0.0f;
@@ -195,6 +207,12 @@ bool roofed(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, const float 
                 agree = 0;
             if (tell)
                 std::fprintf(stderr, "[roof] %d covered of %d, %d shaded, %s%s\n", covered, any, shaded, roof ? "a roof" : "open", scene ? ", a scene" : "");
+            g_roofRound.covered = covered;
+            g_roofRound.any = any;
+            g_roofRound.shaded = shaded;
+            g_roofRound.answer = roof;
+            std::copy_n(eye, 3, g_roofRound.at);
+            g_roofReport = g_roofRound;
             next = covered = any = shaded = 0;
             break;
         }
@@ -304,6 +322,13 @@ void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::
     static float share = 1.0f;
     share = cut || !sky ? (roof ? 0.0f : 1.0f) : std::clamp(share + (roof ? -1.0f : 1.0f) / 45.0f, 0.0f, 1.0f);
     view.sunShare = share;
+    view.roofCovered = g_roofReport.covered;
+    view.roofAny = g_roofReport.any;
+    view.roofShaded = g_roofReport.shaded;
+    view.roofAnswer = g_roofReport.answer;
+    std::copy_n(g_roofReport.high, 9, view.roofHigh);
+    std::copy_n(g_roofReport.drawn, 9, view.roofDrawn);
+    std::copy_n(g_roofReport.at, 3, view.roofAt);
     view.sky = sky;
     view.scene = g_frame - g_sceneAt <= 2u;
     if (!view.scene || !sky)

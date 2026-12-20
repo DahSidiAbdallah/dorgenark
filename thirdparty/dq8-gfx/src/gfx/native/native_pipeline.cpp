@@ -1,4 +1,5 @@
 #include "gfx/native/native_pipeline.h"
+#include "gfx/native/scene_record.h"
 
 #include "native_view.frag.spv.h"
 #include "native_view.vert.spv.h"
@@ -653,6 +654,11 @@ void Renderer::apply(SDL_GPUDevice *device, Record &record, std::string &error)
                                                    : std::pair<uint8_t, uint8_t>(uint8_t(0), uint8_t(255));
                 const Image &image = m_images[r.id] =
                     Image{texture, r.format, r.width, r.height, r.palette, bytes, most, least, 0u, r.scale};
+                if (record::allowed())
+                {
+                    RecordedTexels &kept = m_recordTextures[r.id];
+                    kept = {r.texels, kept.generation + 1u, r.format, r.width, r.height, r.palette, r.scale};
+                }
                 heldOf(image).order.push_back(r.id);
                 heldOf(image).bytes += bytes;
                 m_uploads.push_back({texture, r.width, r.height, r.texels, r.scale > 1u ? r.id : 0u});
@@ -677,6 +683,11 @@ void Renderer::apply(SDL_GPUDevice *device, Record &record, std::string &error)
                 const auto [least, most] = texelAlphas(*r.colors, r.entries * 4u);
                 m_palettes[r.id] =
                     Image{texture, PixelFormat::Rgba8, r.entries, 1u, 0u, r.entries * 4u, most, least};
+                if (record::allowed())
+                {
+                    RecordedTexels &kept = m_recordPalettes[r.id];
+                    kept = {r.colors, kept.generation + 1u, PixelFormat::Rgba8, r.entries, 1u, 0u, 1u};
+                }
                 m_uploads.push_back({texture, r.entries, 1u, r.colors});
             }
             // The rest is drawn from step 4 on; counted above.
