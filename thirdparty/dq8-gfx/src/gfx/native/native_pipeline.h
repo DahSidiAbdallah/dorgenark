@@ -145,6 +145,9 @@ struct SceneEnd
     SDL_GPUTexture *sun = nullptr; // the depths the sun sees, with sunView; none: no sun
     SunView sunView;
     SDL_GPUTexture *shine = nullptr; // how much each pixel mirrors, the color's size; none: nothing does
+    // What each pixel's own triangle is (surface_logic.h), the color's size; none: the
+    // finishing takes its normals from the depth, as before.
+    SDL_GPUTexture *surface = nullptr;
 };
 
 // The player's picture options, as the owner has them for this frame.
@@ -156,6 +159,7 @@ struct Look
     bool smoothTextures = false; // every texture of the scene filtered, whatever the game asks
     uint32_t anisotropicTaps = 0;
     bool shine = false; // the finishing wants to know what mirrors
+    bool surface = false; // and what each pixel's triangle is (effects_surface_pass)
     std::function<void(const SceneEnd &)> finishScene; // none: nothing to finish
     // Fills where the sun looks from, given the scene's world to view; false: no sun.
     std::function<bool(const float view[16], SunView &)> sunView;
@@ -267,6 +271,11 @@ private:
                    uint32_t width, uint32_t height, float targetW, float targetH, uint32_t scale);
     bool drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget, const SunView &sun,
                  std::string &error);
+    // The scene's solid model draws once more, as drawMeshes drew them, at an equal depth:
+    // what each pixel's triangle is (surface_logic.h). False: nothing drawn, or it failed.
+    bool drawSurface(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
+                     SDL_GPUTexture *depth, uint32_t width, uint32_t height, float targetW, float targetH,
+                     uint32_t scale);
     bool drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, uint32_t scale, std::string &error);
     void drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, size_t first,
                     size_t last, Id target, bool depthAttached, float targetW, float targetH, uint32_t scale,
@@ -382,6 +391,28 @@ private:
     SDL_GPUTexture *m_sunMap = nullptr;
     SDL_GPUTexture *m_shine = nullptr;
     uint32_t m_shineW = 0, m_shineH = 0;
+    // The surface pass: each frame mesh's uniforms and bindings as drawMeshes drew it, kept
+    // while m_look.surface is on (valid: one the pass replays).
+    struct SurfaceRecord
+    {
+        bool valid = false;
+        bool solid = false;
+        uint32_t reads = 0;  // drawMeshes' fragment variant: 0 any, 1 nothing, 2 a target
+        uint32_t flags = 0;  // surface_logic.h kSurface*
+        float targetW = 0.0f, targetH = 0.0f;
+        SDL_Rect scissor{};
+        SDL_GPUTextureSamplerBinding bindings[3]{};
+        std::array<uint8_t, 256> draw{};     // DrawUniforms, as pushed
+        std::array<uint8_t, 160> material{}; // MaterialUniforms, as pushed
+        float world[16] = {};                // the draw's model to the world, from its camera's eye
+    };
+    std::vector<SurfaceRecord> m_surfaceRecords;
+    bool m_recordSurface = false; // this frame's draws are recorded
+    SDL_GPUTexture *m_surface = nullptr;
+    uint32_t m_surfaceW = 0, m_surfaceH = 0;
+    SDL_GPUShader *m_surfaceVertex = nullptr;
+    SDL_GPUGraphicsPipeline *m_surfacePipelines[2][3]{}; // [solid][reads]
+    bool m_surfaceFailed = false;
     SDL_GPUGraphicsPipeline *m_shinePipeline = nullptr;
     bool m_shineFailed = false;
     bool m_sunFailed = false;

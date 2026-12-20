@@ -7,6 +7,7 @@
 #include "gfx/native/native_pipeline.h"
 #include "gfx/backends/sdlgpu/sdlgpu_window.h"
 #include "gfx/native/standing_logic.h"
+#include "gfx/native/surface_logic.h"
 
 #include "native_mesh.frag.spv.h"
 #include "native_mesh.frag.reads0.spv.h"
@@ -21,6 +22,13 @@
 #include "native_mesh.frag.dual.solid.reads0.spv.h"
 #include "native_mesh.frag.dual.solid.reads3.spv.h"
 #include "native_mesh.vert.spv.h"
+#include "native_mesh.vert.surface.spv.h"
+#include "native_mesh.frag.surface.spv.h"
+#include "native_mesh.frag.surface.reads0.spv.h"
+#include "native_mesh.frag.surface.reads3.spv.h"
+#include "native_mesh.frag.solid.surface.spv.h"
+#include "native_mesh.frag.solid.surface.reads0.spv.h"
+#include "native_mesh.frag.solid.surface.reads3.spv.h"
 #include "native_map.vert.spv.h"
 #include "shine.frag.spv.h"
 #include "sun_shadow.frag.spv.h"
@@ -71,6 +79,16 @@ struct MaterialUniforms
     // written is, z: 1 FBA, 2 Material::markAlpha, w: anisotropic taps
     float alpha[4];
 };
+
+// The surface pass's vertex uniforms: the scene draw's, then model to the world from the eye
+// (native_mesh.vert DQ8_SURFACE).
+struct SurfaceDrawUniforms
+{
+    DrawUniforms draw;
+    float world[16];
+};
+static_assert(offsetof(SurfaceDrawUniforms, world) == sizeof(DrawUniforms), "the shader's block, in order");
+static_assert(sizeof(DrawUniforms) <= 256u && sizeof(MaterialUniforms) <= 160u, "Renderer::SurfaceRecord holds them");
 
 // a x b x c in double, rounded once: the clip matrix of a model under a
 // camera, and the reversed-depth row taken from it before rounding.
@@ -1220,6 +1238,48 @@ void Renderer::drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands,
             }
             else
                 SDL_PushGPUFragmentUniformData(commands, 0, &mu, sizeof(mu));
+            // As drawn, for the surface pass (drawSurface): the same uniforms and bindings.
+            if (m_recordSurface && n < m_surfaceRecords.size())
+            {
+                logic::SurfaceDraw kind;
+                kind.hasModel = d.hasModel;
+                kind.camera = camera != nullptr;
+                kind.depthWrite = made.depthWrite;
+                kind.depthAttached = depthAttached;
+                kind.sameDepth = true; // asked again when replayed, by the scene's depth
+                kind.map = map;
+                // A target (a copy of its own, or another, which a later draw may grow and so
+                // replace) or the destination alpha: only a draw that discards nothing.
+                kind.readsCopy = m.sourceTarget != 0u || m.destinationAlphaTest >= 0;
+                kind.solid = solid;
+                kind.sameSize = true; // and by the scene's size
+                SurfaceRecord &r = m_surfaceRecords[n];
+                r.valid = logic::replays(kind);
+                if (r.valid)
+                {
+                    r.solid = solid;
+                    r.reads = reads;
+                    r.targetW = targetW;
+                    r.targetH = targetH;
+                    r.scissor = scissor;
+                    std::copy_n(bindings, 3, r.bindings);
+                    // What a draw with no discard reads changes nothing written: the white texel,
+                    // which lives as long as the renderer, in place of a target's texture.
+                    if (kind.readsCopy)
+                        for (SDL_GPUTextureSamplerBinding &b : r.bindings)
+                            b.texture = m_white;
+                    std::memcpy(r.draw.data(), &du, sizeof(du));
+                    std::memcpy(r.material.data(), &mu, sizeof(mu));
+                    // The eye, from the camera's world to view (row vectors).
+                    const float *v = camera->view;
+                    double eye[3];
+                    for (int i = 0; i < 3; ++i)
+                        eye[i] = -(double(v[12]) * v[i * 4] + double(v[13]) * v[i * 4 + 1] + double(v[14]) * v[i * 4 + 2]);
+                    std::copy_n(d.model, 16, r.world);
+                    for (int i = 0; i < 3; ++i)
+                        r.world[12 + i] = float(double(d.model[12 + i]) - eye[i] * double(d.model[15]));
+                }
+            }
             SDL_DrawGPUIndexedPrimitives(pass, count, 1, m_firstIndex[n] + from, m_vertexOffset[n], 0);
         };
         const uint32_t total = static_cast<uint32_t>(d.indices.size());
@@ -1661,6 +1721,183 @@ bool Renderer::drawShine(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
     return true;
 }
 
+// The surface pass (effects plan step 2): the scene's solid model draws once more, each with the
+// uniforms and bindings drawMeshes drew it with (m_surfaceRecords) and the same vertex shader
+// code, at an EQUAL depth test and no depth write: a pixel is written only where this draw
+// made the depth the scene kept, so no bias and no halo. The fragment shader is the scene's
+// own with DQ8_SURFACE: every discard it makes, this makes. What it writes: surface_logic.h.
+bool Renderer::drawSurface(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
+                           SDL_GPUTexture *depth, uint32_t width, uint32_t height, float targetW, float targetH,
+                           uint32_t scale)
+{
+    g_surfaceDraws.store(-1, std::memory_order_relaxed);
+    if (m_surfaceFailed || !m_vertexBuffer || !m_indexBuffer || !m_recordSurface)
+        return false;
+    last = std::min(last, std::min(m_frameMeshes.size(), m_surfaceRecords.size()));
+    const auto replayed = [&](size_t n) {
+        const SurfaceRecord &r = m_surfaceRecords[n];
+        const MeshDraw &d = m_frameMeshes[n];
+        return r.valid && d.depthTarget == depthTarget && !d.indices.empty() && r.targetW == targetW &&
+               r.targetH == targetH;
+    };
+    bool any = false;
+    for (size_t n = 0; n < last && !any; ++n)
+        any = replayed(n);
+    if (!any)
+        return false;
+    if (m_surface && (m_surfaceW != width || m_surfaceH != height))
+    {
+        SDL_ReleaseGPUTexture(device, m_surface);
+        m_surface = nullptr;
+    }
+    if (!m_surface)
+    {
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = m_surfaceW = width;
+        info.height = m_surfaceH = height;
+        info.layer_count_or_depth = 1;
+        info.num_levels = 1;
+        m_surface = SDL_CreateGPUTexture(device, &info);
+    }
+    if (!m_surfaceVertex)
+    {
+        SDL_GPUShaderCreateInfo shader{};
+        shader.code = reinterpret_cast<const uint8_t *>(kNativeMeshSurfaceVertSpirv);
+        shader.code_size = sizeof(kNativeMeshSurfaceVertSpirv);
+        shader.entrypoint = "main";
+        shader.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        shader.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+        shader.num_uniform_buffers = 1u;
+        m_surfaceVertex = SDL_CreateGPUShader(device, &shader);
+    }
+    static const struct
+    {
+        const void *code;
+        size_t size;
+    } kFragments[2][3] = {
+        {{kNativeMeshSurfaceFragSpirv, sizeof(kNativeMeshSurfaceFragSpirv)},
+         {kNativeMeshSurfaceReads0FragSpirv, sizeof(kNativeMeshSurfaceReads0FragSpirv)},
+         {kNativeMeshSurfaceReads3FragSpirv, sizeof(kNativeMeshSurfaceReads3FragSpirv)}},
+        {{kNativeMeshSurfaceSolidFragSpirv, sizeof(kNativeMeshSurfaceSolidFragSpirv)},
+         {kNativeMeshSurfaceSolidReads0FragSpirv, sizeof(kNativeMeshSurfaceSolidReads0FragSpirv)},
+         {kNativeMeshSurfaceSolidReads3FragSpirv, sizeof(kNativeMeshSurfaceSolidReads3FragSpirv)}}};
+    const auto pipelineFor = [&](bool solid, uint32_t reads) -> SDL_GPUGraphicsPipeline * {
+        SDL_GPUGraphicsPipeline *&pipeline = m_surfacePipelines[solid ? 1 : 0][std::min(reads, 2u)];
+        if (pipeline || !m_surfaceVertex)
+            return pipeline;
+        SDL_GPUShaderCreateInfo shader{};
+        shader.code = static_cast<const uint8_t *>(kFragments[solid ? 1 : 0][std::min(reads, 2u)].code);
+        shader.code_size = kFragments[solid ? 1 : 0][std::min(reads, 2u)].size;
+        shader.entrypoint = "main";
+        shader.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        shader.num_samplers = 3u;
+        shader.num_uniform_buffers = 2u;
+        SDL_GPUShader *fragment = SDL_CreateGPUShader(device, &shader);
+        if (!fragment)
+            return nullptr;
+        SDL_GPUVertexBufferDescription buffer{};
+        buffer.pitch = sizeof(GpuVertex);
+        buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        SDL_GPUVertexAttribute attributes[4]{};
+        attributes[0] = {0u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(GpuVertex, position)};
+        attributes[1] = {1u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(GpuVertex, uv)};
+        attributes[2] = {2u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(GpuVertex, color)};
+        attributes[3] = {3u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(GpuVertex, fog)};
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_shader = m_surfaceVertex;
+        info.fragment_shader = fragment;
+        info.vertex_input_state.vertex_buffer_descriptions = &buffer;
+        info.vertex_input_state.num_vertex_buffers = 1u;
+        info.vertex_input_state.vertex_attributes = attributes;
+        info.vertex_input_state.num_vertex_attributes = 4u;
+        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE; // as the scene's: the producer culled
+        info.rasterizer_state.enable_depth_clip = false;         // as the scene's: clamped
+        info.depth_stencil_state.enable_depth_test = true;
+        info.depth_stencil_state.enable_depth_write = false;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_EQUAL;
+        info.target_info.color_target_descriptions = &color;
+        info.target_info.num_color_targets = 1u;
+        info.target_info.has_depth_stencil_target = true;
+        info.target_info.depth_stencil_format = m_depthFormat;
+        pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+        SDL_ReleaseGPUShader(device, fragment);
+        return pipeline;
+    };
+    if (!m_surface || !m_surfaceVertex || !pipelineFor(false, 0u))
+    {
+        std::fprintf(stderr, "[native-pipeline] the surface pass is off, the depth's normals used: %s\n",
+                     SDL_GetError());
+        m_surfaceFailed = true;
+        return false;
+    }
+    timeLabel(commands, "native surface");
+    SDL_GPUColorTargetInfo color{};
+    color.texture = m_surface;
+    color.load_op = SDL_GPU_LOADOP_CLEAR; // 0: no surface, the depth's normal there
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo against{};
+    against.texture = depth;
+    against.load_op = SDL_GPU_LOADOP_LOAD;
+    against.store_op = SDL_GPU_STOREOP_STORE;
+    against.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    against.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, &color, 1u, &against);
+    if (!pass)
+        return false;
+    const SDL_GPUBufferBinding vertexBinding{m_vertexBuffer, 0u}, indexBinding{m_indexBuffer, 0u};
+    SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
+    SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+    const SDL_GPUViewport viewport{0.0f, 0.0f, targetW * float(scale), targetH * float(scale), 0.0f, 1.0f};
+    SDL_SetGPUViewport(pass, &viewport);
+    SDL_GPUGraphicsPipeline *bound = nullptr;
+    int drawn = 0;
+    for (size_t n = 0; n < last; ++n)
+    {
+        if (!replayed(n))
+            continue;
+        const SurfaceRecord &r = m_surfaceRecords[n];
+        const MeshDraw &d = m_frameMeshes[n];
+        SDL_GPUGraphicsPipeline *pipeline = pipelineFor(r.solid, r.reads);
+        if (!pipeline)
+            continue; // its pixels keep the depth's normal
+        if (pipeline != bound)
+        {
+            SDL_BindGPUGraphicsPipeline(pass, pipeline);
+            bound = pipeline;
+        }
+        SurfaceDrawUniforms su{};
+        std::memcpy(&su.draw, r.draw.data(), sizeof(DrawUniforms));
+        std::copy_n(r.world, 16, su.world);
+        SDL_PushGPUVertexUniformData(commands, 0, &su, sizeof(su));
+        SDL_PushGPUFragmentUniformData(commands, 0, r.material.data(), sizeof(MaterialUniforms));
+        uint32_t flags = logic::kSurfaceValid;
+        if (d.shiny)
+            flags |= logic::kSurfaceShiny;
+        if (casts(d, depthTarget, m_maxAlpha[n]))
+            flags |= logic::kSurfaceCaster;
+        const float surfaceFlags[4] = {float(flags), 0.0f, 0.0f, 0.0f};
+        SDL_PushGPUFragmentUniformData(commands, 1, surfaceFlags, sizeof(surfaceFlags));
+        SDL_BindGPUFragmentSamplers(pass, 0, r.bindings, 3);
+        SDL_SetGPUScissor(pass, &r.scissor);
+        SDL_DrawGPUIndexedPrimitives(pass, uint32_t(d.indices.size()), 1, m_firstIndex[n], m_vertexOffset[n], 0);
+        ++drawn;
+    }
+    SDL_EndGPURenderPass(pass);
+    g_surfaceDraws.store(drawn, std::memory_order_relaxed);
+    static const bool log = std::getenv("RG_SURFACE_LOG") != nullptr;
+    if (static int told = 0; log && told++ % 120 == 0)
+        std::fprintf(stderr, "[surface] %d draws again of %zu, at %ux%u\n", drawn, last, width, height);
+    return drawn > 0;
+}
+
 bool Renderer::drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
                        const SunView &sun, std::string &error)
 {
@@ -1921,6 +2158,16 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
     }
     if (!uploadMeshes(device, commands, error))
         return false;
+    // The surface pass keeps each draw's uniforms as drawMeshes draws it (drawSurface).
+    m_recordSurface = m_look.surface && m_look.finishScene && !m_surfaceFailed;
+    if (m_recordSurface)
+    {
+        m_surfaceRecords.resize(m_frameMeshes.size());
+        for (SurfaceRecord &r : m_surfaceRecords)
+            r.valid = false;
+    }
+    else
+        g_surfaceDraws.store(-1, std::memory_order_relaxed);
     // RG_NATIVE_FRAME_DUMP=N: the N-th frame's draws, one line each.
     static const uint64_t dumpFrame = [] {
         const char *v = std::getenv("RG_NATIVE_FRAME_DUMP");
@@ -2131,6 +2378,9 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
             if (m_look.shine && drawShine(device, commands, a, with->second, depth->second.texture, colorW, colorH,
                                           float(gameW), float(gameH), scale))
                 end.shine = m_shine;
+            if (m_look.surface && drawSurface(device, commands, a, with->second, depth->second.texture, colorW,
+                                              colorH, float(gameW), float(gameH), scale))
+                end.surface = m_surface;
             end.commands = commands;
             end.color = color;
             end.depth = depth->second.texture;
@@ -2210,6 +2460,22 @@ void Renderer::releaseMeshes(SDL_GPUDevice *device)
     m_shinePipeline = nullptr;
     m_shine = nullptr;
     m_shineFailed = false;
+    for (auto &variants : m_surfacePipelines)
+        for (SDL_GPUGraphicsPipeline *&pipeline : variants)
+        {
+            if (pipeline)
+                SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+            pipeline = nullptr;
+        }
+    if (m_surfaceVertex)
+        SDL_ReleaseGPUShader(device, m_surfaceVertex);
+    if (m_surface)
+        SDL_ReleaseGPUTexture(device, m_surface);
+    m_surfaceVertex = nullptr;
+    m_surface = nullptr;
+    m_surfaceFailed = false;
+    m_surfaceRecords.clear();
+    m_recordSurface = false;
     if (m_sunPipeline)
         SDL_ReleaseGPUGraphicsPipeline(device, m_sunPipeline);
     if (m_sunMap)

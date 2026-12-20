@@ -87,7 +87,7 @@ endfunction()
 # generated header, which <target> can then #include. Embedding rather than
 # loading at runtime keeps a backend a single self-contained object.
 function(dq8_add_shader TARGET)
-    cmake_parse_arguments(ARG "FRAMEBUFFER_FETCH;DESTINATION_COPY;DUAL_SOURCE;MAP_RELIEF;SOLID;MSL_DECORATION_BINDING" "SOURCE;STAGE;SYMBOL;READS" ""
+    cmake_parse_arguments(ARG "FRAMEBUFFER_FETCH;DESTINATION_COPY;DUAL_SOURCE;MAP_RELIEF;SOLID;SURFACE;MSL_DECORATION_BINDING" "SOURCE;STAGE;SYMBOL;READS" ""
                           ${ARGN})
     if(NOT ARG_SOURCE OR NOT ARG_STAGE OR NOT ARG_SYMBOL)
         message(FATAL_ERROR "dq8_add_shader: SOURCE, STAGE and SYMBOL are required")
@@ -134,6 +134,11 @@ function(dq8_add_shader TARGET)
     if(ARG_SOLID)
         string(APPEND STEM ".solid")
         list(APPEND SHADER_DEFINES -DDQ8_SOLID=1)
+    endif()
+    # The surface pass's: what a pixel's triangle is, not its colour (Rogue Galaxy: added).
+    if(ARG_SURFACE)
+        string(APPEND STEM ".surface")
+        list(APPEND SHADER_DEFINES -DDQ8_SURFACE=1)
     endif()
     # What the draw reads, known (Rogue Galaxy: added).
     if(DEFINED ARG_READS)

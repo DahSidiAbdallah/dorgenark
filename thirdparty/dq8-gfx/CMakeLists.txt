@@ -110,6 +110,26 @@ foreach(dual IN ITEMS "" "Dual")
         endforeach()
     endforeach()
 endforeach()
+# The surface pass (native_meshes.cpp drawSurface): the mesh shaders with DQ8_SURFACE, which
+# keeps every discard of the scene's and writes what each pixel's triangle is.
+dq8_add_shader(dq8_gfx_native
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.vert"
+    STAGE vert SYMBOL kNativeMeshSurfaceVertSpirv SURFACE)
+foreach(solid IN ITEMS "" "Solid")
+    foreach(reads IN ITEMS "" "Reads0" "Reads3")
+        set(options SURFACE)
+        if(solid)
+            list(APPEND options SOLID)
+        endif()
+        if(reads)
+            string(REPLACE "Reads" "" number "${reads}")
+            list(APPEND options READS ${number})
+        endif()
+        dq8_add_shader(dq8_gfx_native
+            SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.frag"
+            STAGE frag SYMBOL kNativeMeshSurface${solid}${reads}FragSpirv ${options})
+    endforeach()
+endforeach()
 
 add_library(dq8_gfx_sdlgpu STATIC
     src/gfx/backends/sdlgpu/sdlgpu_backend.cpp

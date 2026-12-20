@@ -53,6 +53,12 @@ layout(set = 3, binding = 0) uniform Material {
     // texture may take (anisotropic filtering), 0 for one
     vec4 alpha;
 } material;
+#ifdef DQ8_SURFACE
+// The surface pass (native_meshes.cpp drawSurface; surface_logic.h): x the draw's flags.
+layout(set = 3, binding = 1) uniform Surface {
+    vec4 flags;
+} surface;
+#endif
 
 #ifdef DQ8_READS
 #define READS uint(DQ8_READS)
@@ -209,6 +215,9 @@ vec4 readAslant(vec2 texel, vec2 dx, vec2 dy, bool fetched) {
 layout(location = 0) in vec2 inUv;
 layout(location = 1) noperspective in vec4 inColor;
 layout(location = 2) noperspective in float inFog;
+#ifdef DQ8_SURFACE
+layout(location = 3) in vec3 inWorld; // native_mesh.vert: the place in the world, from the eye
+#endif
 #ifdef DQ8_DUAL_SOURCE
 layout(location = 0, index = 0) out vec4 outColor;
 layout(location = 0, index = 1) out vec4 outFactor;
@@ -238,6 +247,10 @@ void main() {
     // where between two it blurred (the shadows, the characters' edges).
     vec2 texel = inUv * material.size.xy;
     vec2 acrossX = dFdx(texel), acrossY = dFdy(texel);
+#ifdef DQ8_SURFACE
+    // The triangle's own lean, before any discard, where the derivatives are defined.
+    vec3 surfaceX = dFdx(inWorld), surfaceY = dFdy(inWorld);
+#endif
     // An unfiltered sprite with its texels given in integers (the text, the
     // icons) reads, on every host pixel of a game pixel, the texel the GS
     // reads for that one. Between them lies what the console never shows: a
@@ -344,4 +357,25 @@ void main() {
         else if (step != 2u)
             outColor.rgb = min(weighted, 1.0);
     }
+#ifdef DQ8_SURFACE
+    // Not the colour: what this pixel's triangle is (surface_logic.h). Every discard above
+    // is the scene's own, so a pixel this draw lost there is lost here too.
+    vec3 lean = cross(surfaceX, surfaceY);
+    float size = length(lean);
+    uint flags = uint(surface.flags.x + 0.5);
+    vec2 packed = vec2(0.0);
+    if (size > 1.0e-12 * max(dot(inWorld, inWorld), 1.0)) {
+        vec3 n = lean / size;
+        if (dot(n, -inWorld) < 0.0)
+            n = -n;
+        n /= abs(n.x) + abs(n.y) + abs(n.z);
+        if (n.z < 0.0)
+            n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+        packed = n.xy * 0.5 + 0.5;
+    } else {
+        flags &= ~1u; // too thin to tell: the depth's normal
+    }
+    float fogged = material.test.w != 0u ? clamp(floor(inFog), 0.0, 255.0) / 255.0 : 1.0;
+    outColor = vec4(packed, fogged, float(flags) / 255.0);
+#endif
 }

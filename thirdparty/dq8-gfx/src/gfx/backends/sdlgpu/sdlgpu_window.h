@@ -85,6 +85,10 @@ struct SdlGpuDisplayOptions {
     bool reflections = true, closeShadows = true, softLight = true, lightShafts = true;
     // How strong those are (Rogue Galaxy: added): 0 Natural (as in 0.7.0), 1 Rich, 2 Bold.
     int effectsStrength = 1;
+    // The effects' surfaces from the scene's own triangles (native_meshes.cpp drawSurface),
+    // not from its depth; the settings file's effects_surface_pass = 0 puts back the depth's,
+    // as before. No row of its own: a way back if the new surfaces show something wrong.
+    bool surfacePass = true;
     bool operator==(const SdlGpuDisplayOptions &) const = default;
 };
 
@@ -145,18 +149,25 @@ enum class EffectsView : int {
     Shine,     // what mirrors (metal and glass)
     Water,     // where a water level lies under the pixel (cyan)
     Gates,     // the whole frame's gates: the sun seen (red), the roof share (green), not blown out (blue)
+    Normals,   // the surface pass's normals in the view (x red, y green, z blue); black: none, the depth's used
+    NormalGap, // how far the surface pass's normal is from the depth's: black 0, mid grey 5 degrees, white 10+
+    Fog,       // the surface pass's fog factor: white no fog, black all fog; red: none
     Count,
 };
 inline std::atomic<int> g_effectsView{0};
 inline const char *effectsViewName(int view) {
     static const char *const names[] = {"off", "sun", "occlusion", "room", "shadow", "sunmap",
-                                        "shafts", "bounce", "shine", "water", "gates"};
+                                        "shafts", "bounce", "shine", "water", "gates",
+                                        "normals", "normalgap", "fog"};
     return view >= 0 && view < int(EffectsView::Count) ? names[view] : "off";
 }
 // The sun's casters at the last sun map (native_meshes.cpp): drawn by the game this frame,
 // kept from before, kept and drawn because their shadow meets the picture, and let go since
 // the place began, as moved or gone (standing_logic.h).
 inline std::atomic<uint32_t> g_castersDrawn{0u}, g_castersKept{0u}, g_castersNeeded{0u}, g_castersLetGo{0u};
+// The surface pass's draws at the last scene end (native_meshes.cpp drawSurface); -1: off or
+// failed, the depth's normals used.
+inline std::atomic<int> g_surfaceDraws{-1};
 
 struct SdlGpuRect {
     uint32_t x = 0u, y = 0u, width = 0u, height = 0u;

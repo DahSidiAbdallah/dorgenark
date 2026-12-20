@@ -18,6 +18,11 @@ layout(set = 1, binding = 0) uniform Draw {
     vec4 fog;      // F = clamp(fog.x + fog.w * w, at most fog.y, at least fog.z)
     vec4 depthRow; // reversed depth (w - z) / 2 from the position, made in double, with the program's depthScale
     vec4 depthLimit; // x: the program's depthMax as this depth; y: 1 when it applies
+#ifdef DQ8_SURFACE
+    // The surface pass (native_meshes.cpp drawSurface): model to the world, its place made
+    // relative to the camera's eye. Everything above is the scene draw's own, to the bit.
+    mat4 world;
+#endif
 } draw;
 
 // One surface drawn by several meshes in several pipelines (terrain layers,
@@ -35,6 +40,10 @@ layout(location = 0) out vec2 outUv;
 // shaded edge of the ground.
 layout(location = 1) noperspective out vec4 outColor;
 layout(location = 2) noperspective out float outFog;
+#ifdef DQ8_SURFACE
+// Perspective-correct: its steps across a pixel are the triangle's own plane.
+layout(location = 3) out vec3 outWorld;
+#endif
 
 void main() {
     vec4 clip = draw.clip * vec4(inPosition, 1.0);
@@ -54,4 +63,7 @@ void main() {
                        window.w - window.y * 2.0 / draw.target.y,
                        depth,
                        clip.w);
+#ifdef DQ8_SURFACE
+    outWorld = (draw.world * vec4(inPosition, 1.0)).xyz;
+#endif
 }
