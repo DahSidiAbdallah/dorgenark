@@ -43,3 +43,8 @@ Thumbs.db
 /borders/*
 !/borders/README.txt
 /cache/
+
+# Scene recordings (Record-Scene.bat, Replay-Scene.bat): what the game drew, its textures
+# included, so they stay local like the disc.
+/Recordings to send/
+/Replays to send/
