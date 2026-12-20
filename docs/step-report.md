@@ -1,237 +1,155 @@
-# Effects plan: step 2 report
+# Effects plan: steps 3 to 5 report (batch 1)
 
-Date: 2026-12-20. Branch `dev`. The plan is `effects-audit.md` (project files). Steps 0 and
-1 are reported in this file's earlier version (commits 8553beb and 41bf1cc).
-Status: written, compile-checked and unit-tested here. Not run in the game.
+Commits on `dev`, in order. Each step has its own `settings.ini` switch under `[display]`.
+Turning a switch to the "as before" value gives exactly the earlier picture.
 
-## 1. Files changed, and how the surface pass is wired
+| Step | Commit | Switch (default) | "As before" |
+|---|---|---|---|
+| 3 | cfdc883 | `effects_fog_undo = 1` | `0` |
+| 4 | 7f6e486 | `effects_light_shadow = 1` | `0` |
+| 5, part 1 | df353b3 | `effects_old_gates = 0` | `1` |
 
-Two commits:
-- **731ec01:** the surface pass itself (the renderer side).
-- **9f2f0ea:** the effects take its normals (the finishing side).
+Edit `settings.ini` only with the game closed; the game rewrites it when it quits.
 
-**What the surface pass is.** At the scene's end, the scene's solid model draws are drawn
-once more. Each one reuses exactly what drawMeshes drew it with:
-- the same vertex uniforms, copied byte for byte;
-- the same material uniforms and texture bindings;
-- the same scissor, viewport and vertex code.
+Status of all three: written, not run in the game.
 
-The depth test is **EQUAL** against the scene's own depth, with no depth write. So a pixel is
-written only where that draw made the depth the scene kept.
+## Step 3: shadows and occlusion under the game's fog
 
-It writes a picture the size of the scene (RGBA8):
-- **rg:** the triangle's normal in the world, packed (octahedral);
-- **b:** the game's fog factor (1 = no fog);
-- **a:** flags: bit 0 valid, bit 1 shiny, bit 2 caster.
+**What changed.**
+- Before, the sun's shadow and the occlusion (AO) were laid over the finished picture after the
+  game's fog. A shadow far away stayed dark inside thick fog.
+- Now, where the fog factor is known (from the step 2 surface pass), the fog is taken out of
+  the pixel, the shadow is applied to the surface, and the fog is put back. AO is darkened the
+  same way, under the fog.
+- The fog colour comes from the game's own draws in that frame. When those draws disagree on
+  the colour, it is not used, and the effects fall back to the old way for that frame.
+- Files:
+  - `surface_logic.h` (unfogged, refogged, darkenedUnderFog, FogColour);
+  - `native_meshes.cpp` (collects the fog colour);
+  - `native_pipeline.h`;
+  - `sdlgpu_backend.cpp` (uniforms 108..111);
+  - `scene_finish.frag` (fogAt, unfogged; the inLight and AO lines);
+  - `sdlgpu_window.h`;
+  - `ui_settings.cpp`.
+- **Off:** `effects_fog_undo = 0`. The surface pass off (`effects_surface_pass = 0`) also turns
+  it off, because the fog factor then is not known.
 
-A pixel no replayed draw made stays 0. There, every effect keeps today's normal from the depth.
+**Results.**
+- 3 new tests in `tests/test_surface.cpp`.
+- Shader builds (43) clean; only `scene_finish.frag`'s SPIR-V differs.
+- Compile output of the changed C++ files is identical before and after (exit 0).
 
-**The flow in one frame:**
-1. `drawFrame`: if the pass is wanted (`Look.surface`), the records are cleared and turned on.
-2. `drawMeshes`: each draw that may be replayed is recorded as it is drawn: its uniforms,
-   bindings, scissor and variant, plus its model matrix moved to the camera's eye.
-3. At the scene end, `finishScene` calls `drawShine`, then the new `drawSurface`. The picture
-   goes out in `SceneEnd.surface`.
-4. `sdlgpu_backend.cpp finishPasses` binds it in the occlusion, light and finish passes, with
-   `surfaceOn = 1`. Without it, a dummy texture is bound and `surfaceOn = 0`.
-5. Each of those shaders replaces its depth normal with the surface normal, only where the
-   surface pixel is valid. The normal is turned into the view by the view's own axes.
+**For Gemini review.**
+- The game's fog: `c = f·s + (1 − f)·F`, with `s` the surface colour, `F` the fog colour and `f`
+  the fog factor (1 = no fog).
+- Undo: `s = (c − (1 − f)·F) / f`, used only when `f > 0.001`.
+- Shadow under the fog: `out = c + f·(E(s) − s)`, where `E` is the shadow applied to the surface.
+  This equals `f·E(s) + (1 − f)·F`, the fog put back over the shaded surface.
+- AO under the fog, with AO factor `k`: `out = c·k + (1 − f)·F·(1 − k)`, which equals
+  `f·(s·k) + (1 − f)·F`.
+- With no fog (`f` near 1) both reduce to the old formulas. That is why `f ≥ 0.999` uses the
+  old path exactly.
 
-**Which draws are replayed** (`surface_logic.h replays`, tested):
-- the draw has a model and a camera;
-- it writes depth, into a pass that has the scene's depth target;
-- its target is the scene's size;
-- it is not the redrawn map;
-- a draw that reads a target's picture or the destination alpha is replayed only if it
-  discards nothing. A later draw may replace that picture, so its discards could differ.
-  (Its textures are swapped for the white texel, since nothing it writes depends on them.)
+## Step 4: the shadow as deep as the game's own light says
 
-**The alpha cutout** (the corrected rule from 2026-12-19). The fragment shader is the scene's
-own `native_mesh.frag` with `DQ8_SURFACE`:
-- every discard is the scene's: the texture fetch and filtering, `material.test`, TEXA/AEM,
-  the destination alpha test, the weighted-blend step discard;
-- the same SOLID (no discard) and READS variant as the draw used;
-- the colour is still worked out, then replaced at the very end by the surface data.
+**What changed.**
+- Before, every sun shadow used one fixed blue-grey tint (0.50, 0.54, 0.62).
+- Now the shadow keeps the game's ambient light and takes away only the sun's part, per colour,
+  scaled by how much the surface faces the sun. A warm place gets warm shade and a grey place
+  grey shade.
+- The light comes from the game's lit draws of characters (VU1: the sun colour in quads 33..36,
+  the ambient in quad 37). The brightest sun of each frame is used, eased in over a few frames.
+  If no lit draw has given a light for a second, the fixed tint is used again.
+- The shade is never darker than 40% (`kShadeFloor`).
+- Effects Strength does not deepen it, because deeper shade at Rich and Bold made people look
+  blue before.
+- Files:
+  - `shade_logic.h` (new);
+  - `vu1_native.cpp` (noteGameLight);
+  - `sdlgpu_backend.cpp` (easing, uniforms 112..119);
+  - `scene_finish.frag` (gameShade; debug view 14 "shaderatio");
+  - `sdlgpu_window.h`;
+  - `ui_settings.cpp`.
+- **Off:** `effects_light_shadow = 0`.
+- **Log:** start with `RG_LIGHT_LOG=1` to print the light in use every 2 seconds.
 
-**Files:**
+**Results.**
+- 5 new tests in `tests/test_shade.cpp`.
+- Shader builds (43) clean; only `scene_finish.frag`'s SPIR-V differs.
+- Compile output of `vu1_native.cpp`, `sdlgpu_backend.cpp`, `ui_settings.cpp` and
+  `native_meshes.cpp` is identical before and after (exit 0).
 
-| File | Change |
-|---|---|
-| `src/gfx/native/surface_logic.h` (new) | `replays`, `octEncode`/`octDecode`, `facingNormal`, `fogFactor`, `inView`, `degreesApart` |
-| `src/gfx/native/shaders/native_mesh.vert` | `DQ8_SURFACE`: a `world` matrix after the scene's uniforms, and an `outWorld` output |
-| `src/gfx/native/shaders/native_mesh.frag` | `DQ8_SURFACE`: derivatives of `inWorld` before any discard; the surface data written last |
-| `src/gfx/native/native_meshes.cpp` | records in `drawMeshes`; `drawSurface`; the call in `finishScene`; release |
-| `src/gfx/native/native_pipeline.h` | `Look.surface`, `SceneEnd.surface`, `SurfaceRecord`, the pass's members |
-| `src/gfx/backends/sdlgpu/sdlgpu_window.h` | `surfacePass` option; views `normals`, `normalgap`, `fog`; `g_surfaceDraws` |
-| `src/gfx/backends/sdlgpu/sdlgpu_backend.cpp` | `finishPasses` binds the picture and sets `surfaceOn`; `lookNative` asks for the pass |
-| `src/gfx/backends/sdlgpu/sdlgpu_display.cpp` | the scene passes take 2, 5 and 8 samplers |
-| `shaders/scene_ao.frag`, `scene_light.frag`, `scene_finish.frag` | the surface sampler (before the sun's map); the normal replaced where valid; views 11-13 |
-| `src/ui/ui_settings.cpp` | `effects_surface_pass` read and written, default 1 |
-| `src/ui/ui_pages.cpp` | "Surface draws" in the Shift+F3 panel |
-| `CMakeLists.txt`, `cmake/Dq8Shaders.cmake` | the `SURFACE` shader option and its 7 variants |
-| `tests/test_surface.cpp` (new), `tests/CMakeLists.txt` | 5 tests |
+**For Gemini review.**
+- The ratio per channel: `r = A / (A + S·max(n·l, 0))`, clamped to at least 0.40, where:
+  - `A` is the ambient;
+  - `S` is the sun colour;
+  - `n` is the view-space normal (the surface pass, else from depth);
+  - `l` is the sun's way, turned into view space with the view's axes.
+- Facing away from the sun (`n·l ≤ 0`), or no sun, gives `r = 1`: nothing is taken.
+- Final colour: `c · mix(1, r, sun·dark·smoothstep(0.06, 0.34, bright))`. This is the same blend
+  as before, with `r` in place of the fixed tint.
+- **Unconfirmed:**
+  - whether the map is lit by the same light as the characters (the log can tell);
+  - whether the colours are on the same scale as the screen. Only their ratio is used, so the
+    scale does not matter.
 
-(Paths above `tests/` are under `thirdparty/dq8-gfx/`.)
+## Step 5, part 1: the sun map's depth about the leader
 
-**The off switch.** In `settings.ini`, under `[display]`:
+**What changed.**
+- The sun map already sat about the party's leader across and down (0e98426). But its depth
+  (200 m each way along the sun's way) was still measured from the camera's eye.
+- Now, with a leader, the depth is measured from the leader too. Story scenes with no leader are
+  as before.
+- Files: `sun_window_logic.h` (new), `sdlgpu_backend.cpp` (sunView), `sdlgpu_window.h`,
+  `ui_settings.cpp`.
+- **Off:** `effects_old_gates = 1`.
 
-```
-effects_surface_pass = 0
-```
+**Results.**
+- 3 new tests in `tests/test_sun_window.cpp`, including one that checks the old formula on the
+  eye.
+- No shader changed.
+- Compile output of the changed files is identical before and after (exit 0).
 
-That gives today's picture: no records, no pass, and every effect takes its normal from the
-depth by the same sums as before. It has no menu row: it is a way back, not an option to play
-with. (A kSettings line needs a menu row, which the Play Style test checks, so none was added.)
+**For Gemini review.**
+- Map depth is `d = along·p + along₃`, where:
+  - `along = −sun / (2·4000)`;
+  - `along₃ = 0.5 + sun·centre / (2·4000)`.
+- `d = 0.5` at the centre, and 0 or 1 at 4000 units towards or away from the sun.
+- Every reader of the map takes `along` from the same struct, so the shaders need no change.
 
-**The new views** (Insert goes on to them after `gates`):
-- **11 normals:** the surface normal in the view as colour. Black where the pass has nothing.
-- **12 normalgap:** the angle between the surface normal and the depth normal. Black = they
-  agree, mid grey = 5 degrees, white = 10 or more. Black where the pass has nothing.
-- **13 fog:** the fog factor, white = no fog. Red where the pass has nothing.
+## Step 5, rest: not done, waiting on Dah's choice
 
-**Not changed:**
-- the scene's own draws, pipelines and shaders. The scene's `native_mesh.vert` and all 12
-  `native_mesh.frag` builds compile to the same SPIR-V as before, byte for byte;
-- every settings row and toggle;
-- steps 0 and 1;
-- the 8 plan-text files of 7b51a51 (diff empty), `settings_list.cpp`, `play_style_logic.h`;
-- the Toady fix, Exchange Points, menus, gameplay, the GS renderer's path.
+The plan's step 5 also says: shadows from every caster in the place, and then remove the screen
+gates (`sunSeen`/`sunLeft`, `roofed`/`sunShare`, `blownOut`). I stopped here, because both ways
+to do it carry a risk I cannot check without the game:
 
-## 2. Test, shader, compile and diff results
+- **(a) Call the game's own culling for the whole area.** Its side effects are unknown. It could
+  change what the game itself draws or keeps loaded.
+- **(b) Use the map's collision (roofs and walls) as extra casters.** The game already lets us
+  read the collision (we do it for water). But invisible walls (map edges, cliffs) are in it
+  too, and we do not know which collision kinds they are. They would cast shadows where nothing
+  stands.
+- Removing the gates **before** real roofs cast shadows would bring back the dark rooms in the
+  labyrinth and in Burkaqua. So the gates stay until (a) or (b) works.
 
-- **Unit tests:** `tests/test_surface.cpp`, 5 new tests:
-  1. which draws are replayed;
-  2. the packing round trip at 8 bits: under 1.5 degrees everywhere checked (measured worst
-     0.95 degrees over 531,440 directions; axes 0.23 degrees);
-  3. the normal is the triangle's own and faces the eye; a sliver gives none;
-  4. the fog factor as the scene applies it;
-  5. a world normal in the view.
-- **Full suite:** `rg_tests` 206 tests, 206 passed, 0 failed (201 before, plus the 5). Built
-  with the suite's strict warnings, none shown.
-- **glslangValidator 11:15.1.0:** 23 builds, all clean:
-  - `native_mesh.frag`: the 12 scene variants and the 6 surface variants;
-  - `native_mesh.vert`: scene and surface;
-  - `scene_ao.frag`, `scene_light.frag`, `scene_finish.frag`.
-- **Same SPIR-V:** the scene's vertex shader and all 12 fragment variants are byte for byte
-  as before. The surface vertex shader's `main` is the scene's instruction for instruction,
-  with only the `outWorld` lines after it, and `gl_Position` keeps its `Invariant`.
-- **Compile checks** (clang++ `-std=c++20 -fsyntax-only -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS
-  -Wall -Wextra`, the game's include paths):
-  - `native_meshes.cpp`, `sdlgpu_backend.cpp`, `sdlgpu_display.cpp`, `ui_pages.cpp`,
-    `ui_settings.cpp`, `src/scene_surfaces.cpp`, `src/scene_blur.cpp`: the output is the same
-    before and after (45 lines, line numbers aside: stb_image and u8path warnings, and the
-    2 known `SDL_GPU_BLENDFACTOR_SRC1_*` errors from this machine's unpatched SDL).
-  - With SDL's header patched as your build patches it, `native_meshes.cpp` is clean.
-- **Diff scope** (41bf1cc..9f2f0ea): 17 files, +801 / −24.
-  - Every removed line is one replaced: uniform array sizes, sampler counts and lists, the
-    sun map's binding number, the views list, `finishPasses`' last parameter and the CMake
-    option list.
-  - No test was removed or loosened: the only change to existing test files is one added line
-    in `tests/CMakeLists.txt`.
+**Suggestion.** I suggest (b), switched **off** by default. A debug view would show only the
+collision's shadows, so that one look in 2 or 3 places shows whether invisible walls cast
+anything. Only after that would it be turned on, and only then would the gates go.
 
-## 3. For Gemini review
+## Tests in total
 
-### The EQUAL depth test
+223 tests, 223 passed (215 before this batch; 11 added; none removed or loosened).
 
-1. **Same position, bit for bit.**
-   - The vertex uniforms are the bytes `drawMeshes` pushed (`clip` and `depthRow` made in
-     double with the draw's `depthScale`, `depthLimit`, `target.w`), not computed again.
-   - The vertex code before `gl_Position` is the same SPIR-V, and `gl_Position` is `Invariant`
-     in both modules.
-   - The same viewport, the same depth clamp (`enable_depth_clip = false`), no depth bias on
-     either.
-2. **EQUAL, no write, no epsilon.** A fragment passes only where this draw left the final
-   depth. Coplanar layers (terrain layers, a decal on a wall) pass together and share one
-   plane, so one normal. The last one drawn wins, as in the scene.
-3. **GPU rounding.** Invariance across two pipelines is what depth pre-passes rely on. Two
-   risks:
-   - A driver may compile the two modules differently in spite of `Invariant`.
-   - On D24 (used only where D32F is missing) the stored depth is quantised. The same value
-     still rounds the same way, so EQUAL holds there too.
+## What to check in the game
 
-   If a GPU misses, the symptom is black specks or rows in the `normals` view on solid
-   ground, and the "Surface draws" count is normal. A missed pixel falls back to the depth
-   normal: it is never wrong data, only less of the new one.
-4. **Cutouts.** The discard code is the scene's, with the same inputs, so a leaf's clear texel
-   is lost in both. Most clear texels fail EQUAL anyway, since what is behind holds the depth.
+Build `dev` (game closed), then with the debug view **off**:
 
-### The normal
+1. **Salgin canal pier:** shadows and dark corners far away fade into the fog, not dark patches
+   on top of it.
+2. **Zerard plaza in the sun:** the shade under the awning has the place's own colour (not
+   blue), and is not darker than before.
+3. **Burkaqua temple or a labyrinth room:** nothing worse than before.
+4. **Zerard plaza, camera turned far from the party:** the shadows near the party stay put.
 
-- n = normalize(cross(dFdx(P), dFdy(P))), P = the world position relative to the camera's
-  eye, interpolated with perspective. It is exact per triangle: no depth guessing.
-- It is turned to face the eye: dot(n, −P) > 0.
-- If |cross| ≤ 1e-12 · max(|P|², 1) (a sliver seen edge on), the pixel is not valid and the
-  depth normal is used.
-- Packing: octahedral, xy / (|x| + |y| + |z|), folded for z < 0, then × 0.5 + 0.5 at 8 bits.
-  Measured worst error 0.95 degrees.
-- In the finishing passes: n_view = (n · right, n · down, n · ahead), with the view's axes as
-  drawn (`asDrawn`), then turned to face the eye again.
-
-### The 3-spot check, under 5 degrees
-
-View 12 (`normalgap`) shows the angle between the surface normal and today's depth normal:
-grey level = angle / 10 degrees, clamped. So 5 degrees = 50% grey (RGB about 128).
-
-On **flat ground**, at 3 spots, the mean grey must stay under about 128. Measured from your
-F12 pictures:
-- the Zerard plaza floor;
-- the Salgin canal pier;
-- the Burkaqua temple floor.
-
-Expect:
-- near black on flat floors and walls;
-- white only at edges and on people, where the depth normal is the rough one.
-
-### Fog factor (for step 3)
-
-- f = clamp(floor(vertex fog), 0, 255) / 255 where the material has fog, else 1. It is the
-  same truncation `native_mesh.frag` uses for its fog mix.
-- Step 3 (fog undo) is unchanged from the earlier report: the multiplying effects use
-  c' = (1 − f)·F + k·(c − (1 − f)·F), and the adding ones use ŝ clamped with f ≥ 0.08.
-  Nothing in step 2 uses f yet. It is only shown in view 13.
-
-### Cost (unconfirmed)
-
-- A second vertex submit of the solid draws, plus one RGBA8 target. The estimate is 0.5 to
-  1.5 ms at 5x.
-- CPU: one copy of about 450 bytes per draw while the pass is on.
-- `effects_surface_pass = 0` costs nothing.
-
-## 4. What to film and photograph after step 2
-
-Build `dev` first (close the game):
-
-```
-cd C:\RGRecomp\recomp
-git fetch --no-tags dorgenark dev
-git merge --no-edit FETCH_HEAD
-powershell.exe -ExecutionPolicy Bypass -File C:\RGRecomp\build.ps1
-```
-
-In the game:
-- **Insert** goes to the next view, **Shift+Insert** back.
-- **Shift+F3** shows the view's name and "Surface draws" (a number means the pass runs; "off"
-  means it does not).
-- **F12** takes the screenshot.
-
-Take these:
-
-1. **Zerard plaza floor, under the awning:** one F12 each of **off**, **normals**,
-   **normalgap**, **occlusion**. Keep Shift+F3 open on one of them.
-2. **Salgin canal pier:** one F12 each of **normalgap** and **fog**. Then a 20 s video with the
-   view **off**, turning the camera all the way round.
-3. **Burkaqua temple floor:** one F12 of **normalgap**, and one with the view **off**.
-4. **Speed:** at the canal pier, two runs with the view **off**:
-   - first as it is;
-   - then with `effects_surface_pass = 0` in `settings.ini` under `[display]` (close the game,
-     change it, start it again).
-   Tell me the FPS of each, at 5x and Draw Distance 200%.
-5. **Anything metal close up** (a weapon in a story scene, or a shiny wall): one F12 with the
-   view **off**. Its mirror now takes the triangle's own lean.
-
-Also tell me:
-- if anything looks different with the view **off** that should not: occlusion, soft light
-  and metal should look the same or cleaner, never broken;
-- if any view shows black specks or rows on flat ground.
-
-Put `effects_surface_pass = 0` back to 1 (or remove the line) after the speed run.
+If a spot looks wrong, set that step's switch to its "as before" value to see whether it is the
+cause, and send one picture of each.
