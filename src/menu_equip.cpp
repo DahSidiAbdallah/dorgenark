@@ -1421,6 +1421,132 @@ void writePage(uint8_t *rdram)
 
 void takePlanUse(const uint8_t *rdram, bool onPlansScreen);
 
+// With RG_PLAN_BOX_LOG set: once for each of the two screens a run, what the screen is made
+// of (its widgets, their pictures and texts) and what the Factory's plan table holds, into
+// build/plan-box-log.txt. Only reads; nothing on the screen changes.
+void logScreenPieces(const uint8_t *rdram)
+{
+    static const bool wanted = std::getenv("RG_PLAN_BOX_LOG") != nullptr;
+    static bool done[2] = {false, false};
+    bool &once = done[g_screen->storage ? 1 : 0];
+    if (!wanted || once)
+    {
+        return;
+    }
+    once = true;
+    std::FILE *file = std::fopen("build/plan-box-log.txt", "a");
+    if (file == nullptr)
+    {
+        return;
+    }
+    const auto hex = [&](uint32_t at, uint32_t bytes) {
+        for (uint32_t i = 0u; i < bytes; ++i)
+        {
+            uint8_t b = 0u;
+            read(rdram, at + i, b);
+            std::fprintf(file, "%02X%s", b, (i & 3u) == 3u ? " " : "");
+        }
+    };
+    const auto text = [&](uint32_t at) {
+        std::string out;
+        for (uint32_t i = 0u; i < 32u; ++i)
+        {
+            uint8_t c = 0u;
+            if (at == 0u || !read(rdram, (at & 0x1FFFFFFFu) + i, c) || c == 0u)
+            {
+                break;
+            }
+            out += (c >= 32u && c < 127u) ? static_cast<char>(c) : '?';
+        }
+        return out;
+    };
+    std::fprintf(file, "== %s, layout %08X\n", g_screen->storage ? "Item Storage" : "Items", g_screen->layout);
+    // The plan table, as the game's factory completion (main 0x3E7AE0) reads it.
+    const uint32_t world = readU32(rdram, kGameData + kGameDataWorld);
+    const uint32_t factory = world != 0u ? readU32(rdram, world + kWorldFactory) : 0u;
+    const uint32_t table = factory != 0u ? readU32(rdram, factory + kFactoryPlans) : 0u;
+    const uint32_t records = factory != 0u ? readU32(rdram, factory + 0x10u) : 0u;
+    int16_t count = 0;
+    if (table != 0u)
+    {
+        read(rdram, table + kPlansCount, count);
+    }
+    const uint32_t first = table != 0u ? readU32(rdram, table + kPlansFirst) : 0u;
+    int owned = 0, finished = 0;
+    for (int i = 0; first != 0u && i < count && i < 512; ++i)
+    {
+        uint8_t flags = 0u;
+        read(rdram, first + static_cast<uint32_t>(i) * kPlanStride + kPlanFlags, flags);
+        owned += (flags & rg::menuequip::logic::kPlanOwned) != 0u ? 1 : 0;
+        finished += (flags & rg::menuequip::logic::kPlanFinished) != 0u ? 1 : 0;
+    }
+    std::fprintf(file, "plans: world %08X factory %08X table %08X records %08X count %d first %08X owned %d finished %d\n",
+                 world, factory, table, records, count, first, owned, finished);
+    if (table != 0u)
+    {
+        std::fprintf(file, "table +80: ");
+        hex(table + 0x80u, 16u);
+        std::fprintf(file, "\n");
+    }
+    if (records != 0u)
+    {
+        std::fprintf(file, "records +80: ");
+        hex(records + 0x80u, 16u);
+        std::fprintf(file, "\n");
+    }
+    // The screen's widgets, in the order they are drawn.
+    uint32_t node = readU32(rdram, readU32(rdram, g_screen->layout));
+    for (int guard = 0; node != 0u && guard < 512; ++guard)
+    {
+        const uint32_t widget = readU32(rdram, node);
+        if (widget == 0u)
+        {
+            break;
+        }
+        uint16_t id = 0u, parent = 0u, flags = 0u;
+        float x = 0.0f, y = 0.0f;
+        read(rdram, widget, id);
+        read(rdram, widget + kWidgetParent, parent);
+        read(rdram, widget + kWidgetX, x);
+        read(rdram, widget + kWidgetY, y);
+        read(rdram, widget + kWidgetFlags, flags);
+        const uint32_t sprites = readU32(rdram, widget + kWidgetSprites);
+        const uint32_t texts = readU32(rdram, widget + kWidgetTexts);
+        int spriteCount = 0;
+        for (; sprites != 0u && spriteCount < 64; ++spriteCount)
+        {
+            int16_t at = -1;
+            read(rdram, sprites + static_cast<uint32_t>(spriteCount) * 0x20u, at);
+            if (at == -1)
+            {
+                break;
+            }
+        }
+        std::fprintf(file, "widget %04X parent %04X at %.0f,%.0f flags %04X sprites %d\n", id, parent, x, y, flags, spriteCount);
+        for (int i = 0; i < spriteCount && i < 12; ++i)
+        {
+            std::fprintf(file, "  sprite %d: ", i);
+            hex(sprites + static_cast<uint32_t>(i) * 0x20u, 0x20u);
+            std::fprintf(file, "\n");
+        }
+        for (int i = 0; texts != 0u && i < 4; ++i)
+        {
+            const uint32_t entry = texts + static_cast<uint32_t>(i) * kTextBytes;
+            int16_t tx = -1, ty = 0;
+            read(rdram, entry, tx);
+            if (tx == -1)
+            {
+                break;
+            }
+            read(rdram, entry + 2u, ty);
+            std::fprintf(file, "  text %d,%d style %08X colour %08X \"%s\"\n", tx, ty, readU32(rdram, entry + 8u),
+                         readU32(rdram, entry + 0xCu), text(readU32(rdram, entry + kTextString)).c_str());
+        }
+        node = readU32(rdram, node + 8u);
+    }
+    std::fclose(file);
+}
+
 // "Sells for 320. Plans: Foo, Bar" for the item under the cursor.
 void writeDetail(uint8_t *rdram)
 {
@@ -1429,6 +1555,7 @@ void writeDetail(uint8_t *rdram)
     if (!g_planUseFresh)
     {
         g_planUseFresh = true;
+        logScreenPieces(rdram);
         takePlanUse(rdram, false);
     }
     int32_t first = 0, last = -1;
