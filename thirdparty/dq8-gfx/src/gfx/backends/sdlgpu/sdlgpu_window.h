@@ -89,6 +89,9 @@ struct SdlGpuDisplayOptions {
     // not from its depth; the settings file's effects_surface_pass = 0 puts back the depth's,
     // as before. No row of its own: a way back if the new surfaces show something wrong.
     bool surfacePass = true;
+    // The effects on the surface under the game's fog (plan step 3): the fog taken out first and
+    // put back after, so shadows and occlusion fade with it exactly; effects_fog_undo = 0: as before.
+    bool fogUndo = true;
     bool operator==(const SdlGpuDisplayOptions &) const = default;
 };
 

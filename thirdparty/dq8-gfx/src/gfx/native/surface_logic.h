@@ -117,4 +117,46 @@ inline float degreesApart(const float a[3], const float b[3])
     return std::acos(d) * 57.2957795f;
 }
 
+
+// The game's fog (plan step 3). It drew c = f * surface + (1 - f) * fog, f from 0 (all fog) to 1
+// (none). The surface again, each channel 0..1; f below 1/255 is taken as 1/255.
+inline float unfogged(float c, float fog, float f)
+{
+    const float k = f < 1.0f / 255.0f ? 1.0f / 255.0f : f;
+    const float s = (c - fog * (1.0f - k)) / k;
+    return s < 0.0f ? 0.0f : s > 1.0f ? 1.0f : s;
+}
+
+// An effect worked out on the surface, under the same fog again: only the surface's share changes.
+inline float refogged(float c, float surface, float withEffect, float f)
+{
+    return c + f * (withEffect - surface);
+}
+
+// A darkening by k (the occlusion) of the surface alone, the fog's share left as it was.
+inline float darkenedUnderFog(float c, float fog, float f, float k)
+{
+    return c * k + (1.0f - f) * fog * (1.0f - k);
+}
+
+// The frame's fog colour, from the fogged draws: known only when they all agree (within 1/255).
+struct FogColour
+{
+    bool known = false, mixed = false;
+    float rgb[3] = {0.0f, 0.0f, 0.0f};
+    void see(const float c[3])
+    {
+        if (!known)
+        {
+            known = true;
+            rgb[0] = c[0], rgb[1] = c[1], rgb[2] = c[2];
+            return;
+        }
+        for (int i = 0; i < 3; ++i)
+            if (c[i] - rgb[i] > 1.5f / 255.0f || rgb[i] - c[i] > 1.5f / 255.0f)
+                mixed = true;
+    }
+    bool usable() const { return known && !mixed; }
+};
+
 } // namespace dq8::gfx::native::logic

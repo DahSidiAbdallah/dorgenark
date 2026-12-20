@@ -145,3 +145,43 @@ TEST(surface_normal_in_the_view)
     inView(north, turned, v);
     CHECK(v[0] == -1.0f && v[1] == 0.0f && v[2] == 0.0f);
 }
+
+TEST(surface_fog_comes_off_and_goes_back)
+{
+    // What the game drew: c = f * surface + (1 - f) * fog.
+    const float fog = 0.7f, surface = 0.3f;
+    for (float f : {1.0f, 0.75f, 0.4f, 0.1f})
+    {
+        const float c = f * surface + (1.0f - f) * fog;
+        CHECK(std::fabs(unfogged(c, fog, f) - surface) < 1.0e-5f);
+        // No effect: the same picture.
+        CHECK(std::fabs(refogged(c, surface, surface, f) - c) < 1.0e-6f);
+        // A shade of half on the surface: under the fog again, as the game would have drawn it.
+        const float shaded = refogged(c, surface, surface * 0.5f, f);
+        CHECK(std::fabs(shaded - (f * surface * 0.5f + (1.0f - f) * fog)) < 1.0e-5f);
+        // The occlusion the same way.
+        CHECK(std::fabs(darkenedUnderFog(c, fog, f, 0.5f) - shaded) < 1.0e-5f);
+    }
+}
+
+TEST(surface_fog_undo_stays_in_range)
+{
+    // Thick fog: the surface is clamped, and the effect is all but gone under the fog.
+    CHECK(unfogged(1.0f, 0.0f, 0.001f) == 1.0f);
+    CHECK(unfogged(0.0f, 1.0f, 0.5f) == 0.0f);
+    const float f = 1.0f / 255.0f, c = 0.7f;
+    CHECK(std::fabs(refogged(c, unfogged(c, 0.7f, f), 0.0f, f) - c) < 0.01f);
+}
+
+TEST(surface_fog_colour_is_known_only_when_draws_agree)
+{
+    FogColour none;
+    CHECK(!none.usable());
+    FogColour one;
+    const float grey[3] = {0.5f, 0.5f, 0.5f}, nearly[3] = {0.5f + 1.0f / 255.0f, 0.5f, 0.5f}, red[3] = {0.8f, 0.2f, 0.2f};
+    one.see(grey);
+    one.see(nearly);
+    CHECK(one.usable());
+    one.see(red);
+    CHECK(!one.usable());
+}

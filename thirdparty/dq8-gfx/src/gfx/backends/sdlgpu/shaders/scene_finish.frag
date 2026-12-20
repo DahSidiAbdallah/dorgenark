@@ -27,6 +27,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 last;       // x: 1 with the light pass, y: how much sun there is, z: 1 with `shine`, 2 to show it alone; w: 1 in a story scene
     vec4 strength;   // x: Effects Strength, 1 Natural, 1.5 Rich, 2 Bold; yzw: the way to the sun in the world, 0 for none
     vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before
+    vec4 fog;        // rgb: the game's fog colour; w: 1 to take its fog out before the effects (plan step 3)
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -351,6 +352,20 @@ bool surfaceNormal(vec2 p, out vec3 normal) {
     return true;
 }
 
+// How much of the surface the game's fog leaves at a pixel (the surface pass has it): 1 none of
+// it fogged, or wherever the fog is not to be taken out.
+float fogAt(vec2 p) {
+    vec4 s;
+    if (params.fog.w < 0.5 || !surfaceAt(p, s))
+        return 1.0;
+    return s.b;
+}
+
+// The surface under the fog (surface_logic.h unfogged): c = f * surface + (1 - f) * fog.
+vec3 unfogged(vec3 c, float f) {
+    return clamp((c - params.fog.rgb * (1.0 - f)) / max(f, 1.0 / 255.0), 0.0, 1.0);
+}
+
 // The normal from the depth around a frame pixel, as mirrored() has always taken it.
 vec3 depthNormal(vec2 p, out vec3 here) {
     float s = params.extras.x;
@@ -513,6 +528,7 @@ void main() {
     // None of this belongs on a picture washed out to white.
     float much = params.last.x > 0.5 ? 1.0 - smoothstep(0.12, 0.40, texelFetch(light, ivec2(0), 0).a) : 1.0;
     float most = 0.0;
+    float fogged = fogAt(p);
     if (params.sizes.w < 0.5 && params.sizes.y > 0.5) {
         color = params.sizes.y > 1.5 ? smoothed(p) : at(p);
         float extras = params.centre.w;
@@ -523,7 +539,15 @@ void main() {
             color = sharpened(p, color, sharpen > 1.5 ? 1.6 : 0.9, step);
         most = max(color.r, max(color.g, color.b));
         if (params.extras.z + params.extras.w > 0.5 && much > 0.0) {
-            color = inLight(p, color, much);
+            // The shade and the thrown light on the surface itself, then the fog over them again
+            // as much as the game laid it (surface_logic.h refogged): far shadows fade as the
+            // scene does and never grey the fog.
+            if (fogged < 0.999) {
+                vec3 surface = unfogged(color, fogged);
+                color += fogged * (inLight(p, surface, much) - surface);
+            } else {
+                color = inLight(p, color, much);
+            }
         }
         if (params.extras.y > 0.5 && much > 0.0)
             color = mix(color, reflected(p, color), much);
@@ -549,7 +573,9 @@ void main() {
         float light = params.sizes.y > 0.5 ? most : 0.0;
         shade = mix(1.0, shade, much);
         // (The occlusion alone starts from white: shown whole.)
-        color *= params.sizes.w > 0.5 ? shade : mix(shade, 1.0, smoothstep(0.7, 0.95, light));
+        float k = params.sizes.w > 0.5 ? shade : mix(shade, 1.0, smoothstep(0.7, 0.95, light));
+        // On the surface alone, under the fog (surface_logic.h darkenedUnderFog).
+        color = fogged < 0.999 && params.sizes.w < 0.5 ? color * k + (1.0 - fogged) * params.fog.rgb * (1.0 - k) : color * k;
     }
     if (params.clock.w > 0.5)
         color = effectsView(int(params.clock.w + 0.5), p, color);

@@ -1859,11 +1859,18 @@ bool Renderer::drawSurface(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands
     SDL_SetGPUViewport(pass, &viewport);
     SDL_GPUGraphicsPipeline *bound = nullptr;
     int drawn = 0;
+    logic::FogColour fog;
     for (size_t n = 0; n < last; ++n)
     {
         if (!replayed(n))
             continue;
         const SurfaceRecord &r = m_surfaceRecords[n];
+        {
+            MaterialUniforms mu{};
+            std::memcpy(&mu, r.material.data(), sizeof(mu));
+            if (mu.test[3] != 0u)
+                fog.see(mu.fogColor);
+        }
         const MeshDraw &d = m_frameMeshes[n];
         SDL_GPUGraphicsPipeline *pipeline = pipelineFor(r.solid, r.reads);
         if (!pipeline)
@@ -1892,6 +1899,8 @@ bool Renderer::drawSurface(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands
     }
     SDL_EndGPURenderPass(pass);
     g_surfaceDraws.store(drawn, std::memory_order_relaxed);
+    m_surfaceFogKnown = fog.usable();
+    std::copy_n(fog.rgb, 3, m_surfaceFog);
     static const bool log = std::getenv("RG_SURFACE_LOG") != nullptr;
     if (static int told = 0; log && told++ % 120 == 0)
         std::fprintf(stderr, "[surface] %d draws again of %zu, at %ux%u\n", drawn, last, width, height);
@@ -2380,7 +2389,11 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
                 end.shine = m_shine;
             if (m_look.surface && drawSurface(device, commands, a, with->second, depth->second.texture, colorW,
                                               colorH, float(gameW), float(gameH), scale))
+            {
                 end.surface = m_surface;
+                end.fogKnown = m_surfaceFogKnown;
+                std::copy_n(m_surfaceFog, 3, end.fogColour);
+            }
             end.commands = commands;
             end.color = color;
             end.depth = depth->second.texture;

@@ -148,6 +148,10 @@ struct SceneEnd
     // What each pixel's own triangle is (surface_logic.h), the color's size; none: the
     // finishing takes its normals from the depth, as before.
     SDL_GPUTexture *surface = nullptr;
+    // The game's fog colour this frame (0..1), from the surface pass's fogged draws when they all
+    // agree (plan step 3); not known: the effects leave fog as before.
+    bool fogKnown = false;
+    float fogColour[3] = {0.0f, 0.0f, 0.0f};
 };
 
 // The player's picture options, as the owner has them for this frame.
@@ -413,6 +417,8 @@ private:
     SDL_GPUShader *m_surfaceVertex = nullptr;
     SDL_GPUGraphicsPipeline *m_surfacePipelines[2][3]{}; // [solid][reads]
     bool m_surfaceFailed = false;
+    bool m_surfaceFogKnown = false; // drawSurface's fogged draws agreed on one colour
+    float m_surfaceFog[3] = {0.0f, 0.0f, 0.0f};
     SDL_GPUGraphicsPipeline *m_shinePipeline = nullptr;
     bool m_shineFailed = false;
     bool m_sunFailed = false;
