@@ -1,6 +1,7 @@
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
 
 #include "gfx/native/native_pipeline.h"
+#include "gfx/native/shade_logic.h"
 
 #include "gfx/backends/sdlgpu/sdlgpu_device.h"
 #include "gfx/backends/sdlgpu/sdlgpu_input.h"
@@ -1581,6 +1582,11 @@ struct SdlGpuBackend::Impl {
     std::atomic<int> effectsStrength{1}; // 0 Natural, 1 Rich, 2 Bold
     std::atomic<bool> surfacePass{true}; // effects_surface_pass: the scene's own triangles' normals
     std::atomic<bool> fogUndo{true};     // effects_fog_undo: the effects under the fog, not over it
+    std::atomic<bool> lightShadow{true}; // effects_light_shadow: the shadow's depth from the game's light
+    // The game's light as the shadows use it (g_gameLight, eased: sun rgb, ambient rgb), and how
+    // many frames since a lit draw last gave it; past a second unseen it is let go.
+    float gameLight[6] = {};
+    int gameLightAge = 1000;
     ScratchTexture lightScratch[2], shaftScratch[2];
     SdlGpuBackend::MapReliefQuery mapReliefQuery = nullptr;
     int effectsShown = 1;
@@ -1877,7 +1883,7 @@ struct SdlGpuBackend::Impl {
         static const bool shadeAlone = std::getenv("DQ8_GFX_SHOW_SHADE") != nullptr;
         // centre.w: the sharpening and the scale times 100.
         const float extras = float(sharpen) + 100.0f * float(scale);
-        float uniforms[112] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
+        float uniforms[120] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
                                     float(openScale) / float(scale), smooth ? 2.0f : redraw ? 1.0f : 0.0f, shade ? 1.0f : 0.0f, shadeAlone ? 1.0f : 0.0f,
                                     float(area.x0 * scale), float(area.y0 * scale), float(area.x1 * scale),
                                     float(area.y1 * scale)};
@@ -1922,6 +1928,29 @@ struct SdlGpuBackend::Impl {
         if (surfaced && fogColour && fogUndo.load(std::memory_order_relaxed)) {
             std::copy_n(fogColour, 3, uniforms + 108);
             uniforms[111] = 1.0f;
+        }
+        // The game's own light, for how deep the sun's shadow is (plan step 4): the lit draws'
+        // brightest sun since the last frame, eased in; without one for a second, the fixed shade.
+        {
+            const float best = g_gameLightBest.exchange(-1.0f, std::memory_order_relaxed);
+            if (best >= 0.0f) {
+                const bool fresh = gameLightAge > 60;
+                for (int i = 0; i < 6; ++i)
+                    gameLight[i] = native::logic::eased(fresh ? g_gameLight[i].load(std::memory_order_relaxed) : gameLight[i],
+                                                        g_gameLight[i].load(std::memory_order_relaxed), 0.1f);
+                gameLightAge = 0;
+            } else if (gameLightAge < 1000) {
+                ++gameLightAge;
+            }
+            static const bool lightLog = std::getenv("RG_LIGHT_LOG") != nullptr;
+            if (static int told = 0; lightLog && told++ % 120 == 0)
+                std::fprintf(stderr, "[light] sun %.3f %.3f %.3f ambient %.3f %.3f %.3f, %d frames old\n", gameLight[0],
+                             gameLight[1], gameLight[2], gameLight[3], gameLight[4], gameLight[5], gameLightAge);
+            if (lightShadow.load(std::memory_order_relaxed) && gameLightAge <= 60 && sunny) {
+                std::copy_n(gameLight, 3, uniforms + 112);
+                std::copy_n(gameLight + 3, 3, uniforms + 116);
+                uniforms[119] = 1.0f;
+            }
         }
         SDL_GPUTexture *const sources[8] = {copy, open, depth, lit, beams, shine ? shine : dummyTexture, surfaceOr,
                                             shadows ? sunMap : nullptr};
@@ -7166,6 +7195,7 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->effectsStrength.store(options.effectsStrength, std::memory_order_relaxed);
     m_impl->surfacePass.store(options.surfacePass, std::memory_order_relaxed);
     m_impl->fogUndo.store(options.fogUndo, std::memory_order_relaxed);
+    m_impl->lightShadow.store(options.lightShadow, std::memory_order_relaxed);
     g_sunShadowsWanted.store(options.closeShadows, std::memory_order_relaxed);
     m_impl->textureFiltering.store(options.textureFiltering, std::memory_order_relaxed);
     m_impl->effectsLevel.store(options.effects, std::memory_order_relaxed);

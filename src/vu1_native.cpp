@@ -17,6 +17,8 @@
 #endif
 
 #include "native_renderer.h"
+#include "gfx/backends/sdlgpu/sdlgpu_window.h"
+#include "gfx/native/shade_logic.h"
 #include "gif_events.h"
 
 // The strip programs, piece by piece (byte addresses):
@@ -769,6 +771,37 @@ struct Reflection
 // A chunk read out of VU1 data memory: the FOGCOL packet, the first quads of
 // the program's output (GIF header, PRIM, PRMODE, the vertex tag) and the
 // strip as a mesh.
+// The game's own light for the sun's shadow (plan step 4, sdlgpu_window.h g_gameLight): the raw
+// colours, not times a material, of the brightest of the four directional lights and of the
+// ambient. The lit draw with the brightest sun since the renderer last took them wins, so one
+// dim indoor draw doesn't stand for a sunlit party.
+void noteGameLight(const VuData &vu)
+{
+    float colours[4][3];
+    for (uint32_t i = 0; i < 4u; ++i)
+    {
+        const Vec4 c = vu.quad(33u + i);
+        colours[i][0] = c.x, colours[i][1] = c.y, colours[i][2] = c.z;
+    }
+    const int sun = dq8::gfx::native::logic::brightestLight(colours);
+    if (sun < 0)
+    {
+        return;
+    }
+    const float bright = 0.299f * colours[sun][0] + 0.587f * colours[sun][1] + 0.114f * colours[sun][2];
+    if (!std::isfinite(bright) || bright < dq8::gfx::g_gameLightBest.load(std::memory_order_relaxed))
+    {
+        return;
+    }
+    const Vec4 a = vu.quad(37);
+    const float values[6] = {colours[sun][0], colours[sun][1], colours[sun][2], a.x, a.y, a.z};
+    for (int i = 0; i < 6; ++i)
+    {
+        dq8::gfx::g_gameLight[i].store(values[i], std::memory_order_relaxed);
+    }
+    dq8::gfx::g_gameLightBest.store(bright, std::memory_order_relaxed);
+}
+
 // The point lights of the lit-with-points C (127ca0b4), added to the
 // directional sum: four lights, their positions quads 44, 46, 48, 50 (w: the
 // falloff), their colors quads 45, 47, 49, 51 times the material (quad 82).
@@ -936,6 +969,10 @@ void readChunk(const Program &program, const VuData &vu, uint32_t top, Chunk &ch
     const bool normals = lit || program.uv == Uv::SphereMap || program.uv == Uv::Reflect || program.uv == Uv::Ramp ||
                          program.uv == Uv::Swell;
     const Lights lights(vu);
+    if (lit)
+    {
+        noteGameLight(vu);
+    }
     const PointLights points(vu);
     const SphereMap sphere(vu);
     const Wave wave(vu);

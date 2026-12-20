@@ -89,6 +89,9 @@ struct SdlGpuDisplayOptions {
     // not from its depth; the settings file's effects_surface_pass = 0 puts back the depth's,
     // as before. No row of its own: a way back if the new surfaces show something wrong.
     bool surfacePass = true;
+    // How deep the sun's shadow is from the game's own light (plan step 4); effects_light_shadow
+    // = 0 puts back the one fixed shade colour, as before.
+    bool lightShadow = true;
     // The effects on the surface under the game's fog (plan step 3): the fog taken out first and
     // put back after, so shadows and occlusion fade with it exactly; effects_fog_undo = 0: as before.
     bool fogUndo = true;
@@ -134,6 +137,12 @@ inline std::atomic<float> g_drawnOver[9];
 // In a story scene the same toward the sun, at any distance: how far the way to it goes sideways
 // for each unit up (both 0: not asked), and what it meets.
 inline std::atomic<float> g_sunwardX{0.0f}, g_sunwardZ{0.0f};
+// The game's own light on its lit characters (vu1_native.cpp, plan step 4): the sun's colour
+// (the brightest of its four directional lights) then the ambient, in the VU's units, from the
+// lit draw with the brightest sun since the renderer last took it; g_gameLightBest is that sun's
+// brightness, below 0 when none was seen.
+inline std::atomic<float> g_gameLight[6]{};
+inline std::atomic<float> g_gameLightBest{-1.0f};
 inline std::atomic<float> g_drawnSunward[9];
 inline constexpr uint8_t kSceneEndMark[3] = {0x5Bu, 0x33u, 0xC7u};
 
@@ -155,13 +164,14 @@ enum class EffectsView : int {
     Normals,   // the surface pass's normals in the view (x red, y green, z blue); black: none, the depth's used
     NormalGap, // how far the surface pass's normal is from the depth's: black 0, mid grey 5 degrees, white 10+
     Fog,       // the surface pass's fog factor: white no fog, black all fog; red: none
+    ShadeRatio, // what a shadow leaves of each colour here, from the game's light (step 4); grey: the fixed shade
     Count,
 };
 inline std::atomic<int> g_effectsView{0};
 inline const char *effectsViewName(int view) {
     static const char *const names[] = {"off", "sun", "occlusion", "room", "shadow", "sunmap",
                                         "shafts", "bounce", "shine", "water", "gates",
-                                        "normals", "normalgap", "fog"};
+                                        "normals", "normalgap", "fog", "shaderatio"};
     return view >= 0 && view < int(EffectsView::Count) ? names[view] : "off";
 }
 // The sun's casters at the last sun map (native_meshes.cpp): drawn by the game this frame,

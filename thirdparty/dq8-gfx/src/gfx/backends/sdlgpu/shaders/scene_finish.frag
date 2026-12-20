@@ -28,6 +28,8 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 strength;   // x: Effects Strength, 1 Natural, 1.5 Rich, 2 Bold; yzw: the way to the sun in the world, 0 for none
     vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before
     vec4 fog;        // rgb: the game's fog colour; w: 1 to take its fog out before the effects (plan step 3)
+    vec4 sunLight;   // rgb: the game's sun colour on its characters (plan step 4), in the VU's units
+    vec4 ambientLight; // rgb: its ambient, the same units; w: 1 to take the shadow's depth from them
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -171,6 +173,25 @@ float sunLeft() {
     return params.last.y * smoothstep(0.02, 0.10, first.r + first.g / 255.0);
 }
 
+// What the sun's shadow leaves of each colour at a pixel (shade_logic.h shadeRatio): the game's
+// own light decides, the sun's part taken away and the ambient left, by how much the surface
+// faces the sun. Without the game's light, the one fixed shade, as before.
+bool surfaceNormal(vec2 p, out vec3 normal);
+vec3 depthNormal(vec2 p, out vec3 here);
+vec3 gameShade(vec2 p) {
+    if (params.ambientLight.w < 0.5)
+        return vec3(0.50, 0.54, 0.62);
+    vec3 n, here;
+    if (!surfaceNormal(p, n))
+        n = depthNormal(p, here);
+    vec3 l = params.strength.yzw;
+    vec3 toSun = vec3(dot(l, params.ways[0].xyz), dot(l, params.ways[1].xyz), dot(l, params.ways[2].xyz));
+    float facing = max(dot(normalize(n), toSun), 0.0);
+    vec3 a = max(params.ambientLight.rgb, vec3(0.0)), lit = max(params.sunLight.rgb, vec3(0.0)) * facing;
+    vec3 r = a / max(a + lit, vec3(1.0e-6));
+    return mix(vec3(1.0), max(r, vec3(0.40)), step(vec3(1.0e-6), lit));
+}
+
 // A pixel with the sun's shadow and the light its surroundings throw on it. Also for what is
 // mirrored, so that a shaded wall is shaded in the water and the metal too. `soft`: how much
 // of it there is at all.
@@ -187,7 +208,7 @@ vec3 inLight(vec2 p, vec3 color, float soft) {
     if (params.extras.z > 0.5) {
         float more = clamp(params.strength.x - 1.0, 0.0, 1.0), sun = soft * sunLeft();
         float dark = shaded(p, lit.a);
-        color *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), sun * dark * smoothstep(0.06, 0.34, bright));
+        color *= mix(vec3(1.0), gameShade(p), sun * dark * smoothstep(0.06, 0.34, bright));
         // And what the sun reaches it lights, a little warm: the shade made deeper is given back
         // on the sunlit side, so the picture gains depth and not darkness. On the middle tones,
         // where it shows; black stays black and white white. Natural has none (0.7.0).
@@ -519,6 +540,8 @@ vec3 effectsView(int view, vec2 p, vec3 color) {
         vec4 s;
         return surfaceAt(p, s) ? vec3(s.b) : vec3(0.8, 0.1, 0.1);
     }
+    if (view == 14)
+        return params.ambientLight.w > 0.5 ? gameShade(p) : vec3(0.5);
     return color;
 }
 
