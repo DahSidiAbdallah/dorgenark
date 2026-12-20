@@ -339,7 +339,6 @@ constexpr uint16_t kItemNameWidget = 0x1AAu;
 // 0x25 a message, 0x37 an item in hand), its widgets, and what draws its page again.
 constexpr uint32_t kStorageGridState = 0x0037FB00u;
 constexpr uint32_t kStorageStates = 0x0048470Cu;
-constexpr uint32_t kStorageStateClose = 0x21u;
 constexpr uint32_t kStorageStateNotice = 0x25u;
 constexpr uint32_t kStorageStateInHand = 0x37u;
 constexpr uint16_t kStorageNoticeWidget = 0x764Eu;
