@@ -27,3 +27,17 @@ TEST(menu_equip_odd_game_limit_falls_back_to_99)
     CHECK_EQ(stackLimit(500), 99);
     CHECK_EQ(stackLimit(30), 30);
 }
+
+TEST(menu_equip_finished_plans_leave_the_plan_line)
+{
+    // Owned and finished (its item made): not listed.
+    CHECK(!planStillToMake(kPlanOwned | kPlanFinished));
+    // Owned and not finished, like the Star-blasting cannon: listed.
+    CHECK(planStillToMake(kPlanOwned));
+    // Not owned: not listed, finished or not.
+    CHECK(!planStillToMake(0u));
+    CHECK(!planStillToMake(kPlanFinished));
+    // Other bits of the byte change nothing.
+    CHECK(planStillToMake(static_cast<uint8_t>(kPlanOwned | 0xFCu)));
+    CHECK(!planStillToMake(static_cast<uint8_t>(kPlanOwned | kPlanFinished | 0xFCu)));
+}

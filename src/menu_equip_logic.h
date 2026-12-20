@@ -23,4 +23,15 @@ inline bool stackHasRoom(int16_t count, int16_t limit)
     return count > 0 && count < limit;
 }
 
+// The Factory's plan flags (plan +0x14): bit 0 = the player owns the plan, bit 1 = it is
+// solved, its item made (the game's own name screen shows the real item name only then).
+constexpr uint8_t kPlanOwned = 1u;
+constexpr uint8_t kPlanFinished = 2u;
+
+// Whether a plan goes on the items' plan line: owned and not yet finished.
+inline bool planStillToMake(uint8_t flags)
+{
+    return (flags & kPlanOwned) != 0u && (flags & kPlanFinished) == 0u;
+}
+
 } // namespace rg::menuequip::logic

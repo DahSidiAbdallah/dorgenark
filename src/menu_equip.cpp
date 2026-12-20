@@ -1514,7 +1514,7 @@ void blueprintGridBuild(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         read(rdram, plan + kPlanRowCount, rows);
         const uint32_t rowsAt = readU32(rdram, plan + kPlanRows);
         const uint32_t name = readU32(rdram, readU32(rdram, plan + kPlanProduct) + kProductPlanName) & 0x1FFFFFFFu;
-        if (!(flags & 1u) || rowsAt == 0u || name == 0u || name >= PS2_RAM_SIZE)
+        if (!rg::menuequip::logic::planStillToMake(flags) || rowsAt == 0u || name == 0u || name >= PS2_RAM_SIZE)
         {
             continue;
         }
