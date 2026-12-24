@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Item Storage tells you which Factory plan needs an item, without opening the
+  Factory first.
+
 ## 0.7.0 (beta)
 
 A graphics update. There is a new renderer that is faster in busy places, the

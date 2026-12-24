@@ -1,6 +1,7 @@
 ﻿#include "menu_equip.h"
 
 #include "alchemax_almanac.h"
+#include "bestiary.h"
 
 #include <fstream>
 #include <map>
@@ -537,6 +538,8 @@ std::map<int, std::vector<std::string>> g_planUse;
 uint32_t g_detailDef = 0u;
 // Whether the plan list was read from the Factory's table since Items or Item Storage came up.
 bool g_planUseFresh = false;
+// The plans came from the disc (takeDiscPlans): the kept list is not needed.
+bool g_discPlansRead = false;
 // Item Storage's plan box: its memory (node, widget, pieces, text), a scratch for measuring,
 // a string for each text (the game keeps a string's laid-out letters by its address), and
 // whether it showed this frame (then the plan line on the item's name is left out).
@@ -1578,7 +1581,10 @@ void writeDetail(uint8_t *rdram)
     {
         g_planUseFresh = true;
         logScreenPieces(rdram);
-        takePlanUse(rdram, false);
+        if (!g_discPlansRead)
+        {
+            takePlanUse(rdram, false);
+        }
     }
     int32_t first = 0, last = -1;
     bool overflow = false;
@@ -1914,6 +1920,69 @@ void takePlanUse(const uint8_t *rdram, bool onPlansScreen)
     {
         g_planUse = std::move(use);
         savePlanUse();
+    }
+}
+
+// The plans from the disc and the save's own flags, each time Items or Item Storage comes up: no
+// Factory opened first, and no list kept from another save.
+void takeDiscPlans(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
+{
+    namespace logic = rg::menuequip::logic;
+    if (g_planUseFresh)
+    {
+        return;
+    }
+    static const std::vector<uint8_t> pack = rg::bestiary::readDiscFile("rc\\param\\purpose\\factory_2_en.pac");
+    static const std::vector<logic::DiscPlan> plans = logic::discPlans(logic::discRows(pack, "factory_plan_param"));
+    static const std::vector<logic::DiscHint> hints = logic::discHints(logic::discRows(pack, "factory_hint_param"));
+    const uint32_t state = readU32(rdram, kGameData + kGameDataState);
+    const uint32_t items = readU32(rdram, readU32(rdram, readU32(rdram, kGameData + kGameDataWorld) + 0x40u) + 8u);
+    const uint32_t find = items != 0u ? readU32(rdram, readU32(rdram, items) + 0x70u) : 0u;
+    g_discPlansRead = !plans.empty() && !hints.empty() && state != 0u && find != 0u;
+    if (!g_discPlansRead)
+    {
+        static bool told = false;
+        if (!std::exchange(told, true))
+        {
+            std::fprintf(stderr, "[plans] not read from the disc: file %zu bytes, %zu plans, %zu hints, save %08X, products %08X\n",
+                         pack.size(), plans.size(), hints.size(), state, find);
+        }
+        return; // the Factory's table and the kept list, as before
+    }
+    std::map<int, uint32_t> found;
+    const auto product = [&](int id) {
+        const auto [at, fresh] = found.try_emplace(id, 0u);
+        if (fresh)
+        {
+            at->second = rg::callGame(rdram, ctx, runtime, find, {items, static_cast<uint32_t>(id)}) & 0x1FFFFFFFu;
+        }
+        return at->second;
+    };
+    // StateFlagTest's bits, and the progress of the product's group (0x3CBC20): begun is made.
+    const auto has = [&](int flag) {
+        uint8_t bits = 0u;
+        return flag >= 0 && flag < 0x800 && read(rdram, state + 0x28u + static_cast<uint32_t>(flag) / 8u, bits) &&
+               (bits >> (flag & 7) & 1) != 0;
+    };
+    const auto finished = [&](int id) {
+        int8_t group = -1, progress = -1;
+        const uint32_t def = product(id);
+        return def != 0u && read(rdram, def + 0x1Eu, group) && group >= 0 && group < 0x40 &&
+               read(rdram, state + 0x840u + static_cast<uint32_t>(group), progress) && progress >= 0;
+    };
+    const auto name = [&](int id) {
+        const uint32_t def = product(id), text = def != 0u ? readU32(rdram, def + kProductPlanName) & 0x1FFFFFFFu : 0u;
+        return text != 0u && text + 64u < PS2_RAM_SIZE
+                   ? std::string(reinterpret_cast<const char *>(rdram + text), strnlen(reinterpret_cast<const char *>(rdram + text), 63u))
+                   : std::string();
+    };
+    g_planUse = logic::plansByItem(plans, hints, has, finished, name);
+    if (std::getenv("RG_PLAN_BOX_LOG") != nullptr)
+    {
+        std::fprintf(stderr, "[plans] %zu plans, %zu hints on the disc; items named by plans to make: %zu\n", plans.size(), hints.size(), g_planUse.size());
+        for (const auto &[id, names] : g_planUse)
+            for (const std::string &called : names)
+                std::fprintf(stderr, "[plans] %d|%s\n", id, called.c_str());
     }
 }
 
@@ -2875,6 +2944,7 @@ void storageGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const bool stored = first >= readS32(rdram, kStorageFirst) && first <= readS32(rdram, kStorageLast);
     g_hintFirst = g_marks.empty() ? kStorageHints : stored ? kStorageMarkedStorage : kStorageMarkedBag;
     g_hintCount = kStorageHintCount;
+    takeDiscPlans(rdram, ctx, runtime);
     showItemHints(rdram);
     if (g_hintsShown.load(std::memory_order_relaxed) && !rg::alchemaxalmanac::visiting())
     {
@@ -3030,6 +3100,7 @@ void itemGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         refreshNewItems(rdram);
     }
+    takeDiscPlans(rdram, ctx, runtime);
     showItemHints(rdram);
     g_itemHint = true;
     bobMarks(rdram);

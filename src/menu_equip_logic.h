@@ -1,6 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -43,6 +46,120 @@ inline bool planStillToMake(uint8_t flags)
 inline bool takePlanList(bool tableRead, bool onPlansScreen, bool empty)
 {
     return tableRead && (onPlansScreen || !empty);
+}
+
+// The Factory's plans as the disc has them (factory_2_en.pac): what each makes and its
+// materials, and the hints that give them: the flag the save sets once the player has it, the
+// plan it is for, and which materials it names (the others stay a riddle). The game has them in
+// memory only while its Factory is open.
+struct DiscPlan
+{
+    int id = 0, product = 0;
+    std::vector<int> materials;
+};
+
+struct DiscHint
+{
+    int flag = 0, plan = 0;
+    std::vector<bool> named; // in the order of the plan's materials
+};
+
+// The rows of one of a pack's tables: its kind and its values. The table's file starts with the
+// count of rows; a row is its kind (2 bytes), how many values (1), 2 bits a value for its type,
+// padded to 4, and 4 bytes a value. In a pack, each file has a head: its name (0x40 bytes),
+// the head's size, the file's, and how far the next one is.
+struct DiscRow
+{
+    int kind = 0;
+    std::vector<int32_t> values;
+};
+
+inline std::vector<DiscRow> discRows(const std::vector<uint8_t> &pack, const char *name)
+{
+    std::vector<DiscRow> out;
+    const auto word = [&](size_t at) {
+        uint32_t value = 0u;
+        if (at + 4u <= pack.size())
+            std::memcpy(&value, pack.data() + at, 4u);
+        return value;
+    };
+    for (size_t head = 0u; head + 0x50u <= pack.size();)
+    {
+        const uint32_t headSize = word(head + 0x40u), size = word(head + 0x44u), next = word(head + 0x48u);
+        if (std::strncmp(reinterpret_cast<const char *>(pack.data() + head), name, std::strlen(name)) == 0)
+        {
+            const size_t file = head + headSize, end = std::min<size_t>(pack.size(), file + size);
+            const uint32_t count = word(file);
+            size_t at = file + 0x10u;
+            for (uint32_t i = 0u; i < count && at + 4u <= end; ++i)
+            {
+                DiscRow row;
+                row.kind = pack[at] | pack[at + 1u] << 8;
+                const size_t values = pack[at + 2u];
+                const size_t first = file + ((at - file + 3u + (values + 3u) / 4u + 3u) & ~size_t{3});
+                if (first + values * 4u > end)
+                    break;
+                for (size_t v = 0u; v < values; ++v)
+                    row.values.push_back(static_cast<int32_t>(word(first + v * 4u)));
+                out.push_back(std::move(row));
+                at = first + values * 4u;
+            }
+            break;
+        }
+        if (next == 0u || next == 0xFFFFFFFFu)
+            break;
+        head += next;
+    }
+    return out;
+}
+
+constexpr int kDiscHead = 4, kDiscMaterial = 100;
+
+inline std::vector<DiscPlan> discPlans(const std::vector<DiscRow> &rows)
+{
+    std::vector<DiscPlan> out;
+    for (const DiscRow &row : rows)
+        if (row.kind == kDiscHead && row.values.size() >= 2u)
+            out.push_back({row.values[0], row.values[1], {}});
+        else if (row.kind == kDiscMaterial && !row.values.empty() && !out.empty())
+            out.back().materials.push_back(row.values[0]);
+    return out;
+}
+
+inline std::vector<DiscHint> discHints(const std::vector<DiscRow> &rows)
+{
+    std::vector<DiscHint> out;
+    for (const DiscRow &row : rows)
+        if (row.kind == kDiscHead && row.values.size() >= 3u)
+            out.push_back({row.values[2], row.values[1], {}});
+        else if (row.kind == kDiscMaterial && row.values.size() >= 2u && !out.empty())
+            out.back().named.push_back((row.values[1] & 1) != 0);
+    return out;
+}
+
+// Which plans still to make name each item, as the game's Factory works it out when it opens
+// (0x3E7AE0): a plan is the player's by any of its hints, and each hint adds the materials it
+// names. `has`: a flag of the save; `finished`: a product; `name`: the plan's own name.
+template <typename Has, typename Finished, typename Name>
+std::map<int, std::vector<std::string>> plansByItem(const std::vector<DiscPlan> &plans, const std::vector<DiscHint> &hints,
+                                                    Has has, Finished finished, Name name)
+{
+    std::map<int, std::vector<std::string>> use;
+    for (const DiscPlan &plan : plans)
+    {
+        std::vector<bool> named(plan.materials.size(), false);
+        for (const DiscHint &hint : hints)
+            if (hint.plan == plan.product && has(hint.flag))
+                for (size_t i = 0u; i < named.size() && i < hint.named.size(); ++i)
+                    named[i] = named[i] || hint.named[i];
+        if (std::find(named.begin(), named.end(), true) == named.end() || finished(plan.product))
+            continue;
+        const std::string called = name(plan.product);
+        for (size_t i = 0u; i < named.size() && !called.empty(); ++i)
+            if (named[i])
+                use[plan.materials[i]].push_back(called);
+    }
+    return use;
 }
 
 // Item Storage's plan box, in the bounty hint's style: a copy of the frame of the box with the

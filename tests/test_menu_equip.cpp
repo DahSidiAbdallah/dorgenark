@@ -42,6 +42,45 @@ TEST(menu_equip_finished_plans_leave_the_plan_line)
     CHECK(!planStillToMake(static_cast<uint8_t>(kPlanOwned | kPlanFinished | 0xFCu)));
 }
 
+// The Factory's plans from the disc: without the Factory opened, and each save's own.
+TEST(menu_equip_plans_from_the_disc)
+{
+    // A pack of one table of three rows: a plan (id, product, kind, how many), two materials.
+    std::vector<uint8_t> pack(0x50u, 0u);
+    std::memcpy(pack.data(), "factory_plan_param_EN.cfg.bin", 29u);
+    const auto put = [&](uint32_t v) { for (int i = 0; i < 4; ++i) pack.push_back(uint8_t(v >> (8 * i))); };
+    put(3u); put(0u); put(0u); put(0u);
+    const auto row = [&](int kind, std::vector<int> values) {
+        pack.push_back(uint8_t(kind)); pack.push_back(0u); pack.push_back(uint8_t(values.size())); pack.push_back(0x55u);
+        for (const int v : values) put(uint32_t(v));
+    };
+    row(4, {1, 16043, 4, 2});
+    row(100, {16715, 13});
+    row(100, {16721, 1});
+    const uint32_t headSize = 0x50u, size = uint32_t(pack.size() - 0x50u), last = 0u;
+    std::memcpy(pack.data() + 0x40u, &headSize, 4u);
+    std::memcpy(pack.data() + 0x44u, &size, 4u);
+    std::memcpy(pack.data() + 0x48u, &last, 4u);
+    CHECK(discRows(pack, "factory_hint_param").empty());
+    const std::vector<DiscPlan> plans = discPlans(discRows(pack, "factory_plan_param"));
+    CHECK_EQ(plans.size(), size_t(1));
+    CHECK_EQ(plans[0].product, 16043);
+    CHECK_EQ(plans[0].materials.size(), size_t(2));
+    CHECK_EQ(plans[0].materials[1], 16721);
+    // Two hints, each naming one of the materials.
+    const std::vector<DiscHint> hints = discHints({{4, {201, 16043, 1102, 2}}, {100, {16715, 1, 0}}, {100, {16721, 0, 5}},
+                                                   {4, {202, 16043, 1103, 2}}, {100, {16715, 0, 9}}, {100, {16721, 1, 0}}});
+    const auto use = [&](std::vector<int> flags, bool finished) {
+        return plansByItem(plans, hints, [&](int f) { return std::find(flags.begin(), flags.end(), f) != flags.end(); },
+                           [&](int) { return finished; }, [](int) { return std::string("Bow"); });
+    };
+    CHECK(use({}, false).empty());                     // not the player's
+    CHECK_EQ(use({1102}, false).size(), size_t(1));    // the riddle stays one
+    CHECK_EQ(use({1102}, false).count(16715), size_t(1));
+    CHECK_EQ(use({1102, 1103}, false).size(), size_t(2));
+    CHECK(use({1102, 1103}, true).empty());            // made
+}
+
 TEST(menu_equip_plan_list_refresh_rules)
 {
     // A table that can't be read never replaces the kept list.
