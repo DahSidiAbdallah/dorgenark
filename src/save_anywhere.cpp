@@ -27,6 +27,17 @@ constexpr uint32_t kPad1 = 0x004B2570u;
 constexpr uint32_t kPadButtons = 0x4u;
 constexpr uint32_t kButtonR1 = 0x8u;
 
+// InvHasItemInCategory(inventory, item, category): the transporter's Exchange Points and the main
+// menu's bounties are open to who carries this item.
+constexpr uint32_t kInvHasItemInCategory = 0x003C7F40u;
+constexpr uint32_t kHunterItem = 16617u;
+// HunterBountyIterMatch(what is looked for, bounty): the bounty's marks at +0x1C, 4 beaten and
+// 8 its points already exchanged.
+constexpr uint32_t kHunterBountyIterMatch = 0x003FD070u;
+constexpr uint32_t kBountyMarks = 0x1Cu;
+
+PS2Runtime::RecompiledFunction g_invHasItem = nullptr;
+PS2Runtime::RecompiledFunction g_bountyMatch = nullptr;
 PS2Runtime::RecompiledFunction g_padIsTriggered = nullptr;
 PS2Runtime::RecompiledFunction g_pushBack = nullptr;
 std::atomic<bool> g_enabled{false};
@@ -61,6 +72,33 @@ void pushBack(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_pushBack(rdram, ctx, runtime);
 }
 
+// RG_TEST_HUNTER=1 (test aid): as if the item were carried and no beaten bounty's points were
+// exchanged yet, to see those screens on any save.
+void invHasItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const uint32_t item = getRegU32(ctx, 5);
+    g_invHasItem(rdram, ctx, runtime);
+    if (item == kHunterItem)
+    {
+        ctx->r[2] = _mm_set_epi64x(0, 1);
+    }
+}
+
+void bountyMatch(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    uint8_t *marks = getMemPtr(rdram, getRegU32(ctx, 5) + kBountyMarks);
+    const uint8_t were = getRegU32(ctx, 5) != 0u && marks ? *marks : uint8_t{0};
+    if ((were & 4u) != 0u)
+    {
+        *marks = were & ~uint8_t{8};
+    }
+    g_bountyMatch(rdram, ctx, runtime);
+    if ((were & 4u) != 0u)
+    {
+        *marks = were;
+    }
+}
+
 } // namespace
 
 void install(PS2Runtime &runtime)
@@ -68,6 +106,11 @@ void install(PS2Runtime &runtime)
     if (const char *value = std::getenv("RG_SAVE_ANYWHERE"))
     {
         setEnabled(*value && *value != '0');
+    }
+    if (std::getenv("RG_TEST_HUNTER") != nullptr)
+    {
+        rg::timing::hookFunction(runtime, kInvHasItemInCategory, &invHasItem, g_invHasItem);
+        rg::timing::hookFunction(runtime, kHunterBountyIterMatch, &bountyMatch, g_bountyMatch);
     }
     if (!rg::timing::hookFunction(runtime, kPadIsTriggered, &padIsTriggered, g_padIsTriggered) ||
         !rg::timing::hookFunction(runtime, kGameReqQueuePushBack, &pushBack, g_pushBack))

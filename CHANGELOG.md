@@ -11,6 +11,7 @@
 - Someone fading in no longer leaves a dark shape on what is behind them.
 - Item Storage tells you which Factory plan needs an item, without opening the
   Factory first.
+- Exchange Points shows your own controller's button in "Press X button".
 
 ## 0.7.0 (beta)
 

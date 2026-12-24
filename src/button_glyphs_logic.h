@@ -5,6 +5,7 @@
 // CLUT's order. No game calls and no framework, so tests/ runs them. button_glyphs.cpp is
 // the game's side.
 
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 
@@ -123,6 +124,34 @@ template <class Colour> CrossFound findCross(int width, int height, Colour colou
         }
     }
     return best;
+}
+
+// A picture with the PlayStation's cross in it, as menu\\rc\\transport_menu_rc_en.pac has them
+// (tp_menu_rslt_EN.img): its name, its size, the corner of the cross's 20x20 circle and the
+// FNV-1a of the circle's indices, row by row.
+struct CrossPicture
+{
+    const char *name;
+    int width, height;
+    int crossX, crossY;
+    uint64_t hash;
+};
+constexpr CrossPicture kCrossPictures[] = {
+    {"Sys_03", 256, 64, 104, 6, 0x61C7E275F7A09A49ull},  // "Press X button"
+    {"BR_01a", 256, 256, 1, 85, 0x07BEC99B9EDD0C6Aull}, // the screen's icons (the main menu's bounties have it too)
+};
+
+// The one of them a picture may be, by its name and size; null for any other.
+inline const CrossPicture *crossPicture(const char *name, int width, int height)
+{
+    for (const CrossPicture &known : kCrossPictures)
+    {
+        if (std::strcmp(name, known.name) == 0 && known.width == width && known.height == height)
+        {
+            return &known;
+        }
+    }
+    return nullptr;
 }
 
 // The CLUT position of colour `index`. CSM1 keeps a CLUT's entries 8-15 and 16-23 of every 32

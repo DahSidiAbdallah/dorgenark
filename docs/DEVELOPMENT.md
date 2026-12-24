@@ -67,8 +67,8 @@ and the first few of those get a `[gfx] depth lost, then tested` line
 ([TEXTURE_PACKS.md](TEXTURE_PACKS.md)).
 `debug\Dorgenark-prompts.bat` sets `RG_PROMPT_SAMPLES=1` and
 `RG_PROMPT_SAMPLE_MODE=20` (the transporter's menu), for finding a
-PlayStation button drawn from a picture of its own (Exchange Points'
-"Press X button"): the regions it draws go into `build\prompt-samples`,
+PlayStation button drawn from a picture of its own (as Exchange Points'
+"Press X button" was, now known by `kCrossPictures`): the regions it draws go into `build\prompt-samples`,
 named as `src/prompt_regions.cpp`'s table knows them.
 
 ## Variables
@@ -123,6 +123,7 @@ Most of these set an option of the F1 menu for one run, without saving it.
 | `RG_TEXT_LANG=FR` | The text in that language (FR, DE, ES, IT; EN for the game's), whatever the menu's "Text" says; needs `disc/EU/<LANG>.idx` from `setup.py extract-european` (`src/text_language.h`). Logs `[rg] text in FR`, and `[rg] in English: <path>` for a file the language has none of |
 | `RG_TEXT_TRACE=1` | With a European text language: logs each archive lookup and each file served from `disc/EU/<LANG>.DAT` |
 | `RG_MAP_CHESTS=1` | The chests not yet opened on the maps before a planet is complete (the menu's "Chests on the map"; `src/map_chests.h`) |
+| `RG_TEST_HUNTER=1` | Open the transporter's Exchange Points and the main menu's bounties on a save that has not reached them, with every beaten bounty's points still to exchange (test aid; the save itself is not changed) |
 | `RG_SAVE_ANYWHERE=1` | In the field, R1 + Triangle opens the transporter's menu (the menu's "Save anywhere"; `src/save_anywhere.h`) |
 | `RG_FULL_BAG_TO_STORAGE=1` | An item the bag has no room for goes to the transporter's item storage (the menu's "Full bag to storage"; `src/inventory.h`) |
 | `RG_STACK_LIMIT_99=1` | Every item that stacks can be carried up to 99 in the bag (the menu's "Item limit 99"; `src/inventory.h`) |

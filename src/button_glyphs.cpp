@@ -76,23 +76,10 @@ constexpr int kLoadingHeight = 64;
 // FNV-1a of the cross's 400 indices as loaded, row by row: drawn over only
 // when it is that one.
 constexpr uint64_t kLoadingCrossHash = 0x7B28227F944320B0ull;
-// The transporter's Exchange Points draws "Press X button" from pictures of their
-// own, registered with NameTableRegisterImArchive like Loading_01: tp_rslt_1 (256x64,
-// the whole line) and tp_rslt_0 (256x256, a sheet with the same cross among the
-// screen's icons). Their cross is the loading screen's 20x20 circle (its corner
-// measured from the user's pictures of them, 2026-12-13). Its indices were never
-// hashed, so a cross is redrawn only when its centre is the cross's blue and its
-// circle grey (crossLooksRight).
-struct CrossPicture
-{
-    const char *name;
-    int width, height;
-    int crossX, crossY;
-};
-constexpr CrossPicture kCrossPictures[] = {
-    {"tp_rslt_1", 256, 64, 104, 6},
-    {"tp_rslt_0", 256, 256, 1, 85},
-};
+// The transporter's Exchange Points draws "Press X button" from pictures of their own,
+// registered with NameTableRegisterImArchive like Loading_01: logic::kCrossPictures.
+using logic::CrossPicture;
+using logic::kCrossPictures;
 // The end of the PS2's 32 MB: no archive reaches past it.
 constexpr uint32_t kRdramEnd = 0x02000000u;
 // What the larger versions take (crossArt), for the renderer's thread and
@@ -820,24 +807,6 @@ void keepCrossArt(uint8_t *rdram, size_t which, const Picture &pic, int crossX, 
     g_crossPalettes[which].store(palette, std::memory_order_relaxed);
 }
 
-// A colour of the picture: its CLUT entry's red, green and blue.
-const uint8_t *colourOf(const Picture &pic, uint8_t index)
-{
-    return pic.clut + clutEntry(index, pic.csm1) * 4;
-}
-
-// The circle as the PlayStation's cross draws it: blue at its centre (the X's
-// crossing), grey a little in from its top (the circle's face).
-bool crossLooksRight(const Picture &pic, const CrossCell &cell)
-{
-    const uint8_t *centre = colourOf(pic, cell[9][9]);
-    const uint8_t *face = colourOf(pic, cell[4][9]);
-    const bool blue = centre[2] > centre[0] + 50 && centre[2] > centre[1] + 30;
-    const bool grey = std::abs(face[0] - face[1]) < 24 && std::abs(face[1] - face[2]) < 24 && face[0] > 30 &&
-                      face[0] < 160;
-    return blue && grey;
-}
-
 // What a picture's TIM2 header says it is, for the log: its size and its kind.
 std::string tim2Says(uint8_t *rdram, uint32_t tim2)
 {
@@ -855,12 +824,10 @@ std::string tim2Says(uint8_t *rdram, uint32_t tim2)
     return text;
 }
 
-// Exchange Points' pictures with a cross (kCrossPictures, and any other of the transporter's,
-// named tp_...), before they are registered: each cross as the button bound to Cross shows.
-// Where the cross is was measured from pictures of the screen and never seen in the picture
-// itself, and the redraw never showed in the game (Dah 2026-12-19): so where it is not, it is
-// looked for everywhere in the picture, in the GS's order of pixels and row by row. Every
-// outcome is in the log once, by the picture's name.
+// Exchange Points' pictures with a cross (kCrossPictures), before they are registered: each
+// cross as the button bound to Cross shows. Only the very cross that is known is drawn over: the
+// disc has other pictures of the same names, with the Japanese game's red circle. Every outcome
+// is in the log once, by the picture's name.
 void drawArchiveCrosses(uint8_t *rdram, uint32_t archive)
 {
     const Glyph glyph = glyphAt(g_wanted.load(std::memory_order_relaxed), 0);
@@ -896,15 +863,9 @@ void drawArchiveCrosses(uint8_t *rdram, uint32_t archive)
         {
             std::printf("[buttons] archive %08X picture %s\n", archive, name);
         }
-        const CrossPicture *wanted = nullptr;
-        for (const CrossPicture &known : kCrossPictures)
-        {
-            if (std::strncmp(name, known.name, 0x20) == 0)
-            {
-                wanted = &known;
-            }
-        }
-        if (!wanted && std::strncmp(name, "tp_", 3) != 0)
+        const bool named = std::any_of(std::begin(kCrossPictures), std::end(kCrossPictures),
+                                       [&](const CrossPicture &known) { return std::strcmp(name, known.name) == 0; });
+        if (!named)
         {
             continue;
         }
@@ -913,52 +874,24 @@ void drawArchiveCrosses(uint8_t *rdram, uint32_t archive)
         Picture pic;
         if (offset >= size || !tim2Picture(rdram, archive + offset, 0, 0, size - offset, pic))
         {
-            if (wanted)
-            {
-                tell(name, "not an 8-bit picture of 256 colours (" + tim2Says(rdram, archive + offset) + "), left as it is");
-            }
+            tell(name, "not an 8-bit picture of 256 colours (" + tim2Says(rdram, archive + offset) + "), left as it is");
             continue;
         }
-        int crossX = -1, crossY = -1;
+        const CrossPicture *wanted = logic::crossPicture(name, pic.width, pic.height);
         CrossCell cell;
-        uint64_t hash = 0u;
-        // Where it was measured to be, first.
-        if (wanted && wanted->width == pic.width && wanted->height == pic.height)
+        const uint64_t hash = wanted ? readCross(pic, pic.width, wanted->crossX, wanted->crossY, cell) : 0u;
+        if (!wanted || hash != wanted->hash)
         {
-            hash = readCross(pic, pic.width, wanted->crossX, wanted->crossY, cell);
-            if (crossLooksRight(pic, cell))
-            {
-                crossX = wanted->crossX;
-                crossY = wanted->crossY;
-            }
+            char what[96];
+            std::snprintf(what, sizeof(what), "%dx%d without the known cross (%016llX), left as it is", pic.width, pic.height,
+                          static_cast<unsigned long long>(hash));
+            tell(name, what);
+            continue;
         }
-        if (crossX < 0)
-        {
-            const logic::CrossFound found = logic::findCross(pic.width, pic.height, [&](uint32_t index) {
-                const uint8_t *c = colourOf(pic, pic.pixels[index]);
-                return logic::Rgb8{c[0], c[1], c[2]};
-            });
-            if (found.likeness <= 0)
-            {
-                if (wanted)
-                {
-                    tell(name, tim2Says(rdram, archive + offset) + ", no cross found in it, left as it is");
-                }
-                continue;
-            }
-            crossX = found.x;
-            crossY = found.y;
-            pic.linear = found.linear;
-            hash = readCross(pic, pic.width, crossX, crossY, cell);
-        }
-        redrawCross(pic, pic.width, pic.height, crossX, crossY, glyph, cell);
-        if (wanted)
-        {
-            keepCrossArt(rdram, 1u + static_cast<size_t>(wanted - kCrossPictures), pic, crossX, crossY, true);
-        }
-        char what[128];
-        std::snprintf(what, sizeof(what), "cross at %d,%d (%s) redrawn, it was %016llX", crossX, crossY,
-                      pic.linear ? "row by row" : "the GS's order", static_cast<unsigned long long>(hash));
+        redrawCross(pic, pic.width, pic.height, wanted->crossX, wanted->crossY, glyph, cell);
+        keepCrossArt(rdram, 1u + static_cast<size_t>(wanted - kCrossPictures), pic, wanted->crossX, wanted->crossY, true);
+        char what[96];
+        std::snprintf(what, sizeof(what), "%dx%d, cross at %d,%d redrawn", pic.width, pic.height, wanted->crossX, wanted->crossY);
         tell(name, what);
     }
 }

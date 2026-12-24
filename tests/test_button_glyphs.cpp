@@ -200,6 +200,18 @@ TEST(buttons_cross_not_found_where_there_is_none)
     CHECK_EQ(found.x, -1);
 }
 
+// Exchange Points kept the PlayStation's cross: its pictures were looked for by names the disc
+// does not have. A picture of the same name and another size (the Japanese circle's) is not one.
+TEST(buttons_cross_pictures_by_the_disc_s_names)
+{
+    const logic::CrossPicture *line = logic::crossPicture("Sys_03", 256, 64);
+    CHECK(line && line->crossX == 104 && line->crossY == 6);
+    const logic::CrossPicture *sheet = logic::crossPicture("BR_01a", 256, 256);
+    CHECK(sheet && sheet->crossX == 1 && sheet->crossY == 85);
+    CHECK(!logic::crossPicture("BR_01a", 256, 128));
+    CHECK(!logic::crossPicture("tp_rslt_1", 256, 64));
+}
+
 TEST(buttons_cross_colours)
 {
     CHECK(logic::crossBlue({121, 162, 251}));
