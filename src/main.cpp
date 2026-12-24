@@ -38,6 +38,7 @@
 #include "battle_rates.h"
 #include "factory_autobuild.h"
 #include "insect_care.h"
+#include "insect_team.h"
 #include "battle_hints.h"
 #include "gun_reload.h"
 #include "landing_marker.h"
@@ -85,6 +86,7 @@
 #include "inventory.h"
 #include "save_anywhere.h"
 #include "opening.h"
+#include "pcm_mixer.h"
 #include "modern_controls.h"
 #include "square_minimap.h"
 #include "scene_blur.h"
@@ -221,6 +223,8 @@ int run(int argc, char **argv)
     ps2_native_iop::setModules(runtime, {"LIBSD.IRX", "SDRDRV.IRX", "MODHSYN.IRX", "MODMIDI.IRX",
                                          "MODMSIN.IRX", "SKSOUND.IRX", "SKHSYNTH.IRX", "SKMIDI.IRX",
                                          "SKMSIN.IRX", "PCMPLAY.IRX"});
+    // PCMPLAY's mixing loop runs in C++, where its code is the disc's.
+    rg::pcm_mixer::install(runtime);
     if (const char *mute = std::getenv("RG_MUTE"); mute && *mute && *mute != '0')
     {
         ps2_native_iop::setVolume(0.0f);
@@ -308,6 +312,7 @@ int run(int argc, char **argv)
     rg::comboroutes::install(runtime);
     rg::helpsheets::install(runtime);
     rg::menurows::install(runtime);
+    rg::insectteam::install(runtime);
     rg::roaming::install(runtime);
     rg::shopprices::install(runtime);
     rg::instanttext::install(runtime);

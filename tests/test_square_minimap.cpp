@@ -52,6 +52,16 @@ logic::Mark mark(char kind, int32_t area, int32_t block, const std::string &map,
 
 // The corner map stands still: a small place in the middle wherever the leader is, a wide
 // one where most of it shows until the leader nears the square's edge.
+TEST(minimap_factory_halls_on_the_teleport_page)
+{
+    const std::string factory = "\x83\x74\x83\x40\x83\x4E\x83\x67\x83\x8A\x81\x5B", hall = factory + "\x8D\x48\x8F\xEA" "3";
+    CHECK(logic::onDrawnMap(hall, factory, true));
+    CHECK(!logic::onDrawnMap(hall, factory, false)); // the field's own maps, as before
+    CHECK(!logic::onDrawnMap(factory, hall, true));
+    CHECK(!logic::onDrawnMap(factory + "2", factory, true));
+    CHECK(logic::onDrawnMap("a", "a", false) && !logic::onDrawnMap("ab", "a", true));
+}
+
 TEST(minimap_holds_still)
 {
     std::vector<uint8_t> cells(20 * 10 * 3, 0xFFu);

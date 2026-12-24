@@ -125,6 +125,7 @@ add_executable(roguegalaxy
     items_menu.cpp
     menu_rows.cpp
     menu_pages.cpp
+    insect_team.cpp
     insectron_page.cpp
     toady_page.cpp
     menu_art.cpp
@@ -147,6 +148,8 @@ add_executable(roguegalaxy
     map_chests.cpp
     native_renderer.cpp
     opening.cpp
+    pcm_mixer.cpp
+    problem_report.cpp
     process_priority.cpp
     text_language.cpp
     insectron_layouts.cpp

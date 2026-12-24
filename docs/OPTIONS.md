@@ -33,7 +33,7 @@ differently in the project this one is built on.
 
 | Option | |
 |---|---|
-| Play Style | Modern (the default) or Classic. Classic sets the maps, camera, controls, movement, battles, menus and button prompts as the PS2 game has them, and the Extras back to 100%. Modern puts your own settings back as they were. It also sets the graphics to Low and turns off Sharp Letters, Sharper Picture, Color Boost and texture packs. 60 FPS, widescreen, the Native Renderer, the sound and the languages stay as you set them, and so do the bigger stacks of items, the faster saving and the new pages in Help and the Hunting Record. More Combos changes from the next area. Any switch can still be changed after. |
+| Play Style | Modern (the default), Classic, or one of four setups that change a few of your own settings: **Classic HD** plays as the PS2 game does with your picture settings, **Story** has fewer battles and bigger rewards, **Cinematic** clears the screen and turns the picture effects up, **Challenge** has more battles, smaller rewards and dearer shops. Classic sets the maps, camera, controls, movement, battles, menus and button prompts as the PS2 game has them, and the Extras back to 100%. Modern puts your own settings back as they were. It also sets the graphics to Low and turns off Sharp Letters, Sharper Picture, Color Boost and texture packs. 60 FPS, widescreen, the Native Renderer, the sound and the languages stay as you set them, and so do the bigger stacks of items, the faster saving and the new pages in Help and the Hunting Record. More Combos changes from the next area. Any switch can still be changed after. |
 | New Maps | The redesigned maps, their icons, the chests and the people on them. Off brings back the original maps. |
 | Button List: Explore, Button List: Battle | The list of what the buttons do, in the top right corner. |
 | Button Hints: Menus | The buttons shown in the Items, Item Storage and Allies menus. Hidden, they still work. |
@@ -42,7 +42,7 @@ differently in the project this one is built on.
 | Sprint and Walk | R2 sprints and L2 walks. Off: the stick's tilt walks or runs. |
 | Field Markers | The arrow and distance to where the story goes, and the mark where a jump will land. |
 | Quick Menus | Menus at twice the speed, equipment lists opened directly, and many items marked and moved at once. |
-| Insectron and Toady | Two more rows in the main menu: traps, Insectors and their collection, and weapon fusions. Off brings back the original eight rows. |
+| Insectron and Toady | Two more rows in the main menu: traps, Insectors, pairing them, the tournament team and the collection, and weapon fusions. Off brings back the original eight rows. |
 | Smarter Allies | Orders while Guard is held, and allies that look for what gets through a shield. |
 | Easier Guns | Faster reloads, and shots that don't use the Action Gauge. |
 | Autosave | Stepping on a transporter saves. |

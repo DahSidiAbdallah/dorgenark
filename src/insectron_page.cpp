@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include "insect_care.h"
+#include "insect_team.h"
 #include "insectron_logic.h"
 #include "menu_page_base.h"
 
@@ -25,6 +26,11 @@ constexpr uint32_t kTakeCatch = 0x003CFEA0u; // (cage, trap): the Insector, in t
 constexpr uint32_t kIsFood = 0x003D45B0u, kRollCatches = 0x003E8510u;
 constexpr uint32_t kInsectData = 0x0040E0B0u, kApplyItem = 0x003CF310u;
 constexpr uint32_t kStackCount = 0x14u;
+// Pairing, as the cage's own menu does it once its item is used on two (kApplyItem).
+constexpr uint32_t kUsable = 0x003CF910u, kBreed = 0x003CF0C0u, kClearPair = 0x003CF2F0u, kClearMessages = 0x003CEED0u;
+constexpr uint32_t kMoveInsect = 0x003CFD50u, kSwapInsects = 0x003CFCB0u, kFindKind = 0x0040C6B0u;
+constexpr uint32_t kCreateInsect = 0x003CFF30u, kSetAdult = 0x003D11B0u, kAddItem = 0x003C6540u; // for a test
+constexpr int kPairItemKind = 0xD, kPairItemFamily = 0x515, kPairMessage = 2;
 // An Insector's virtuals.
 constexpr uint32_t kGetName = 0x118u, kLifeMost = 0x138u, kLifeLeft = 0x13Cu, kHpMost = 0x154u, kSatiety = 0x164u,
                    kAttack = 0x170u, kDefense = 0x17Cu, kSex = 0x19Cu, kAdult = 0x1A0u, kLevel = 0x1A4u,
@@ -50,7 +56,11 @@ enum Answer : int
     kAskEmpty,
     kEmpty,
     kAskLetGo,
-    kRelease
+    kRelease,
+    kFeed,
+    kTeam,
+    kPartner,
+    kPair
 };
 
 class InsectronPage final : public Page
@@ -60,6 +70,7 @@ class InsectronPage final : public Page
         kTrapsTab,
         kHereTab,
         kMineTab,
+        kPairsTab,
         kAllTab,
         kGuideTab
     };
@@ -80,6 +91,23 @@ class InsectronPage final : public Page
         uint16_t id = 0;
         int count = 0;
     };
+    // A grown female and a grown male, and what they would make.
+    struct Couple
+    {
+        Insector she, he;
+        uint16_t child = 0;
+        bool special = false;
+        rg::insectron::logic::PairWorth worth;
+        int hp = 0, attack = 0, defense = 0;
+    };
+    std::vector<Couple> m_pairs;
+    size_t m_goodPairs = 0u; // of all, those for a kind not had yet
+    rg::insectron::logic::Had m_pairShow = rg::insectron::logic::Had::All;
+    uint32_t m_partner = 0u; // an Insector whose pairs alone are shown
+    std::vector<rg::insectron::logic::Special> m_specials;
+    std::map<std::array<int, 4>, uint16_t> m_kinds; // the game's look-ups, once each
+    uint16_t m_pairItem = 0u;
+    std::vector<rg::insectteam::Member> m_team;
     std::vector<uint32_t> m_traps, m_cages;
     std::vector<Insector> m_mine;
     std::vector<rg::insectcare::Visitor> m_here;
@@ -141,6 +169,25 @@ class InsectronPage final : public Page
         return {kBeetle, !seen, std::move(name), std::move(note), tone, -1.0f, model(game, d, colour)};
     }
 
+    static bool adult(const Game &game, uint32_t insector) { return (game.ask(insector, kAdult) & 0xFFu) != 0u; }
+    static bool female(const Game &game, uint32_t insector) { return (game.ask(insector, kSex) & 0xFFu) == 1u; }
+    static int rank(const Game &game, uint32_t d) { return game.get<int8_t>(d + 3u); }
+    static rg::insectteam::Member member(const Game &game, uint32_t insector)
+    {
+        return {game.get<int16_t>(insector + 4u), game.id(def(game, insector))};
+    }
+    bool inTeam(const Game &game, uint32_t insector) const
+    {
+        return std::find(m_team.begin(), m_team.end(), member(game, insector)) != m_team.end();
+    }
+    void leavesTeam(const Game &game, uint32_t insector)
+    {
+        const auto at = std::find(m_team.begin(), m_team.end(), member(game, insector));
+        if (at == m_team.end())
+            return;
+        m_team.erase(at);
+        rg::insectteam::keep(m_team);
+    }
     static uint32_t def(const Game &game, uint32_t object) { return game.word(object + kDefinition) & 0x1FFFFFFFu; }
     static uint32_t record(const Game &game, uint32_t object) { return game.word(object + kRecord) & 0x1FFFFFFFu; }
     static bool placed(const Game &game, uint32_t trap)
@@ -174,7 +221,9 @@ class InsectronPage final : public Page
         const uint32_t to = callScratch(game.ctx);
         std::memset(game.rdram + (to & 0x1FFFFFFFu), 0, 32u);
         game.ask(insector, kGetName, {to});
-        return game.text(to, 16u);
+        std::string name = game.text(to, 16u);
+        name.erase(name.find_last_not_of(' ') + 1u);
+        return name;
     }
 
     void gather(const Game &game)
@@ -217,16 +266,40 @@ class InsectronPage final : public Page
     {
         m_view.title = "Insectron";
         m_view.picture = 0;
-        m_view.tabs = {"Traps", "This Place", "Insectors", "Collection", "Guide"};
+        m_view.tabs = {"Traps", "This Place", "Insectors", "Pairs", "Collection", "Guide"};
         m_compare = -1;
+        m_partner = 0u;
+        m_pairs.clear();
+        m_team = rg::insectteam::load();
         m_choosing = kNothing;
         had(0u);
         gather(game);
+        static const bool test = std::getenv("RG_TEST_INSECTS") != nullptr;
+        if (test && m_mine.empty())
+            testInsects(game);
         findHere(game);
     }
-    void turned() override { m_choosing = kNothing; }
-    // The area's list, or what each food does, comes from the disc.
-    int needs() const { return m_view.tab == kMineTab ? 5 : 4; }
+    // RG_TEST_INSECTS=1: empty cages get grown Insectors of every sixth kind, and the bag
+    // three of what pairs them, to try the page on a test card.
+    void testInsects(const Game &game)
+    {
+        catalogue(game);
+        for (size_t i = 0; i < m_all.size(); i += 6u)
+            if (const uint32_t cage = freeCage(game))
+                if (const uint32_t made = game.call(kCreateInsect, {cage, m_all[i]}))
+                    game.call(kSetAdult, {made, 1u});
+        for (int i = 0; i < 3 && m_pairItem; ++i)
+            game.call(kAddItem, {game.party(), m_pairItem, 0u, 1u, 0xFFFFFFFFu, 0u, 0u});
+        gather(game);
+        std::fprintf(stderr, "[pages] test: %zu Insectors in %zu cages, pairing item %04X\n", m_mine.size(), m_cages.size(), m_pairItem);
+    }
+    void turned() override
+    {
+        m_choosing = kNothing;
+        m_partner = 0u;
+    }
+    // The area's list, or what each food and each pair does, comes from the disc.
+    int needs() const { return m_view.tab == kMineTab || m_view.tab == kPairsTab || m_view.tab == kAllTab ? 5 : 4; }
     bool changed(const Game &game) override
     {
         const bool ready = game.loaded(needs());
@@ -241,6 +314,8 @@ class InsectronPage final : public Page
         gather(game);
         if (m_view.tab == kMineTab)
             arrange(game);
+        else if (m_view.tab == kPairsTab || m_view.tab == kAllTab)
+            findPairs(game);
         else
             findHere(game);
         if (m_choosing != kNothing)
@@ -251,6 +326,8 @@ class InsectronPage final : public Page
             listHere(game);
         else if (m_view.tab == kMineTab)
             listMine(game);
+        else if (m_view.tab == kPairsTab)
+            listPairs(game);
         else if (m_view.tab == kAllTab)
             listAll(game);
         else
@@ -336,14 +413,16 @@ class InsectronPage final : public Page
         m_anyMine = !m_mine.empty();
         m_mine.erase(std::remove_if(m_mine.begin(), m_mine.end(),
                                     [&](const Insector &one) {
-                                        return !shows(m_show, (game.ask(one.object, kAdult) & 0xFFu) != 0u, (game.ask(one.object, kSex) & 0xFFu) == 1u);
+                                        return !shows(m_show, adult(game, one.object), female(game, one.object), inTeam(game, one.object));
                                     }),
                      m_mine.end());
         if (m_sort == Sort::Name)
             std::stable_sort(m_mine.begin(), m_mine.end(), [&](const Insector &a, const Insector &b) { return nameOf(game, a.object) < nameOf(game, b.object); });
+        else if (m_sort == Sort::Rank)
+            std::stable_sort(m_mine.begin(), m_mine.end(), [&](const Insector &a, const Insector &b) { return rank(game, def(game, a.object)) > rank(game, def(game, b.object)); });
         else if (m_sort != Sort::Cage)
         {
-            const uint32_t slot = m_sort == Sort::Level ? kLevel : m_sort == Sort::Hp ? kHpMost : kAttack;
+            const uint32_t slot = m_sort == Sort::Level ? kLevel : m_sort == Sort::Hp ? kHpMost : m_sort == Sort::Attack ? kAttack : kDefense;
             std::stable_sort(m_mine.begin(), m_mine.end(), [&](const Insector &a, const Insector &b) { return number(game, a.object, slot) > number(game, b.object, slot); });
         }
     }
@@ -352,15 +431,228 @@ class InsectronPage final : public Page
         for (const Insector &one : m_mine)
         {
             const uint32_t d = def(game, one.object);
-            m_view.rows.push_back(insect(game, d, true, nameOf(game, one.object), game.name(d) + ", level " + std::to_string(number(game, one.object, kLevel)), Tone::Dim, colourOf(game, one.object)));
+            const bool team = inTeam(game, one.object);
+            m_view.rows.push_back(insect(game, d, true, nameOf(game, one.object),
+                                         game.name(d) + ", level " + std::to_string(number(game, one.object, kLevel)) + (team ? ", in your team" : ""),
+                                         team ? Tone::Gold : Tone::Dim, colourOf(game, one.object)));
         }
-        if (m_anyMine)
+        if (m_anyMine && m_show == rg::insectron::logic::Show::Team)
+            m_view.empty = {{"You have no tournament team yet."}, {"Choose an Insector and put it in: five make a team.", Tone::Dim}};
+        else if (m_anyMine)
             m_view.empty = {{"None of those in your cages."}};
         else
             m_view.empty = {{"Your cages are empty."},
                             {"Catch Insectors with your traps: This Place shows what lives where you stand.", Tone::Dim}};
     }
-    void listAll(const Game &game)
+    // Every grown female with every grown male: what the game would make of them.
+    void findPairs(const Game &game)
+    {
+        using namespace rg::insectron::logic;
+        m_pairs.clear();
+        m_goodPairs = 0u;
+        if (!m_ready)
+            return;
+        if (m_specials.empty())
+        {
+            const uint32_t table = game.word(game.word(game.word(0x004838ECu) + 0x9Cu) + 0x14u), iterator = callScratch(game.ctx);
+            if (table)
+                game.call(0x00370170u, {iterator, table + 0x88u});
+            for (int n = 0; table && n < 1024; ++n)
+            {
+                const uint32_t entry = game.call(0x00370040u, {iterator});
+                if (!entry)
+                    break;
+                m_specials.push_back({game.get<uint16_t>(entry + 2u), game.get<uint16_t>(entry + 4u), game.get<uint16_t>(entry + 6u)});
+            }
+        }
+        struct Grown
+        {
+            Insector one;
+            Parent as;
+            int hp, attack, defense;
+        };
+        std::vector<Grown> grown;
+        for (const Insector &one : m_mine)
+        {
+            const uint32_t o = one.object, d = def(game, o);
+            if (adult(game, o))
+                grown.push_back({one,
+                                 {game.id(d), game.get<int8_t>(d + 2u), rank(game, d), game.get<uint16_t>(d + 4u), game.get<int16_t>(d + 6u), female(game, o)},
+                                 number(game, o, kHpMost), number(game, o, kAttack), number(game, o, kDefense)});
+        }
+        const uint32_t table = game.word(game.word(game.word(game.data() + 8u) + 0x40u) + 8u);
+        const auto find = [&](int kind, uint16_t family, int rank, int variety) -> uint16_t {
+            const std::array<int, 4> key{kind, family, rank, variety};
+            const auto had = m_kinds.find(key);
+            if (had != m_kinds.end())
+                return had->second;
+            const uint32_t d = game.call(kFindKind, {table, static_cast<uint32_t>(kind), family, static_cast<uint32_t>(rank), static_cast<uint32_t>(variety)});
+            return m_kinds[key] = game.id(d & 0x1FFFFFFFu);
+        };
+        for (const Grown &she : grown)
+            for (const Grown &he : grown)
+            {
+                if (!she.as.female || he.as.female)
+                    continue;
+                Couple pair{she.one, he.one};
+                pair.child = child(m_specials, she.as, he.as, find);
+                if (!pair.child)
+                    continue;
+                pair.special = std::any_of(m_specials.begin(), m_specials.end(), [&](const Special &s) {
+                    return (s.a == she.as.id && s.b == he.as.id) || (s.a == he.as.id && s.b == she.as.id);
+                });
+                pair.hp = inherited(she.hp, he.hp);
+                pair.attack = inherited(she.attack, he.attack);
+                pair.defense = inherited(she.defense, he.defense);
+                pair.worth = {known(pair.child), rank(game, game.definition(pair.child)), pair.hp + pair.attack + pair.defense};
+                m_goodPairs += pair.worth.known ? 0u : 1u;
+                m_pairs.push_back(pair);
+            }
+        std::stable_sort(m_pairs.begin(), m_pairs.end(), [](const Couple &a, const Couple &b) { return better(a.worth, b.worth); });
+    }
+    void listPairs(const Game &game)
+    {
+        using namespace rg::insectron::logic;
+        const bool any = !m_pairs.empty();
+        m_pairs.erase(std::remove_if(m_pairs.begin(), m_pairs.end(),
+                                     [&](const Couple &pair) {
+                                         return !shows(m_pairShow, pair.worth.known) ||
+                                                (m_partner && pair.she.object != m_partner && pair.he.object != m_partner);
+                                     }),
+                      m_pairs.end());
+        for (const Couple &pair : m_pairs)
+        {
+            const uint32_t d = game.definition(pair.child);
+            const bool seen = pair.worth.known;
+            m_view.rows.push_back(insect(game, d, seen, seen ? game.name(d) : "? ? ?",
+                                         nameOf(game, pair.she.object) + " + " + nameOf(game, pair.he.object), seen ? Tone::Dim : Tone::Gold));
+        }
+        if (!m_ready)
+            m_view.empty = {{"Looking at your Insectors...", Tone::Dim}};
+        else if (any)
+            m_view.empty = {{m_partner ? "Nobody here to pair it with." : "No pairs like that."}, {"Show turns through the others.", Tone::Dim}};
+        else
+            m_view.empty = {{"A pair is a grown male and a grown female."}, {"Feed your larvae until they grow up.", Tone::Dim}};
+    }
+    // The item that pairs them, one the party has (0 none), and what it is called.
+    uint32_t pairItem(const Game &game)
+    {
+        for (const uint32_t stack : game.stacks())
+            if (const uint32_t d = def(game, stack); d && game.get<int8_t>(d + 2u) == kPairItemKind && game.get<uint16_t>(d + 4u) == kPairItemFamily)
+                return stack;
+        return 0u;
+    }
+    void besidePair(const Game &game, const Couple &pair)
+    {
+        const uint32_t d = game.definition(pair.child);
+        const bool seen = pair.worth.known;
+        const auto parent = [&](const Insector &one, const char *sex) {
+            const uint32_t k = def(game, one.object);
+            return insect(game, k, true, nameOf(game, one.object), game.name(k) + ", " + sex, Tone::Dim, colourOf(game, one.object));
+        };
+        const int before = std::max(rank(game, def(game, pair.she.object)), rank(game, def(game, pair.he.object)));
+        m_view.heading = !seen ? "A good pair: one you never had!" : pair.worth.rank > before ? "A good pair: a higher rank" : "A pair";
+        m_view.parts = {parent(pair.she, "female"), parent(pair.he, "male"),
+                        insect(game, d, seen, seen ? game.name(d) : "? ? ?", "Rank " + std::to_string(pair.worth.rank + 1), seen ? Tone::Dim : Tone::Gold)};
+        auto &lines = m_view.lines;
+        if (pair.special)
+            lines.push_back({"Only these two kinds make this one.", Tone::Gold});
+        lines.push_back({"It starts with the best of both, a little less. About:", Tone::Dim});
+        lines.push_back({"HP " + std::to_string(pair.hp) + " or more", Tone::Plain, std::min(1.0f, static_cast<float>(pair.hp) / 255.0f)});
+        lines.push_back({"Attack " + std::to_string(pair.attack) + " or more", Tone::Plain, std::min(1.0f, static_cast<float>(pair.attack) / 127.0f)});
+        lines.push_back({"Defense " + std::to_string(pair.defense) + " or more", Tone::Plain, std::min(1.0f, static_cast<float>(pair.defense) / 127.0f)});
+        lines.push_back({"Both parents leave for good.", Tone::Bad});
+        if (inTeam(game, pair.she.object) || inTeam(game, pair.he.object))
+            lines.push_back({"One of them is in your tournament team.", Tone::Gold});
+        if (const uint32_t item = pairItem(game))
+        {
+            lines.push_back({"Uses one " + game.name(def(game, item)) + ".", Tone::Dim});
+            m_keys.push_back({"(X)", "Pair"});
+        }
+        else
+        {
+            catalogue(game);
+            lines.push_back({"You need " + (m_pairItem ? itemName(game, m_pairItem) : std::string("an item")) + " to pair them.", Tone::Bad});
+        }
+    }
+    // Both in one cage first, as the game's own menu has them.
+    bool together(const Game &game, const Insector &she, const Insector &he)
+    {
+        if (she.cage == he.cage)
+            return true;
+        if (static_cast<int32_t>(game.call(kCageRoom, {she.cage})) >= 0)
+            game.call(kMoveInsect, {he.cage, she.cage, he.object});
+        else if (static_cast<int32_t>(game.call(kCageRoom, {he.cage})) >= 0)
+            game.call(kMoveInsect, {she.cage, he.cage, she.object});
+        else
+            for (uint32_t at = 0; at < kPlaces; ++at)
+                if (const uint32_t other = game.call(kCageItem, {she.cage, at}); other && other != she.object)
+                {
+                    game.call(kSwapInsects, {she.cage, other, he.cage, he.object});
+                    break;
+                }
+        return cageOf(game, she.object) != 0u && cageOf(game, she.object) == cageOf(game, he.object);
+    }
+    uint32_t cageOf(const Game &game, uint32_t insector) const
+    {
+        for (const uint32_t cage : m_cages)
+            for (uint32_t at = 0; at < kPlaces; ++at)
+                if (game.call(kCageItem, {cage, at}) == insector)
+                    return cage;
+        return 0u;
+    }
+    void pairThem(const Game &game)
+    {
+        const size_t row = static_cast<size_t>(m_view.row);
+        if (row >= m_pairs.size())
+            return;
+        const Couple pair = m_pairs[row];
+        const uint32_t item = pairItem(game);
+        if (!game.loaded(5) || !item)
+        {
+            say("One moment...", Tone::Dim);
+            return;
+        }
+        if (!together(game, pair.she, pair.he))
+        {
+            refuse(game, "They can't be put in one cage.");
+            return;
+        }
+        const uint32_t cage = cageOf(game, pair.she.object);
+        if (!(game.call(kUsable, {cage, item, pair.she.object, pair.he.object}) & 0xFFu) ||
+            !(game.call(kUsable, {cage, item, pair.he.object, pair.she.object}) & 0xFFu))
+        {
+            refuse(game, "One of them is too full just now. Try again later.");
+            return;
+        }
+        const rg::insectteam::Member gone[] = {member(game, pair.she.object), member(game, pair.he.object)};
+        if (!(game.call(kApplyItem, {cage, item, pair.she.object, pair.he.object}) & 0xFFu))
+        {
+            refuse(game, "They don't want to be paired.");
+            return;
+        }
+        const uint32_t made = game.call(kBreed, {cage});
+        game.call(kClearPair, {cage});
+        game.call(kClearMessages, {cage, static_cast<uint32_t>(kPairMessage)});
+        m_team.erase(std::remove_if(m_team.begin(), m_team.end(), [&](const auto &one) { return one == gone[0] || one == gone[1]; }), m_team.end());
+        rg::insectteam::keep(m_team);
+        m_partner = 0u;
+        m_compare = -1;
+        if (!made)
+        {
+            refuse(game, "Nothing came of it.");
+            return;
+        }
+        game.sound(kSoundYes);
+        const uint16_t id = game.id(def(game, made));
+        std::fprintf(stderr, "[pages] paired: %04X, foretold %04X; HP %d attack %d defense %d, foretold %d %d %d\n", id, pair.child,
+                     number(game, made, kHpMost), number(game, made, kAttack), number(game, made, kDefense), pair.hp, pair.attack, pair.defense);
+        const bool first = !known(id);
+        had(id);
+        say(game.name(def(game, made)) + (first ? " is born, your first! It is called " : " is born! It is called ") + nameOf(game, made) + ".",
+            first ? Tone::Gold : Tone::Good);
+    }
+    void catalogue(const Game &game)
     {
         if (m_all.empty())
         {
@@ -369,10 +661,19 @@ class InsectronPage final : public Page
             const uint32_t methods = game.word(list);
             const int count = methods ? static_cast<int>(game.call(game.word(methods + 8u), {list})) : 0;
             for (int i = 0; i < count && i < 8192; ++i)
-                if (const uint32_t d = game.call(game.word(methods + 0xCu), {list, static_cast<uint32_t>(i)}); d && game.get<int8_t>(d + 2u) == kInsectorKind)
+            {
+                const uint32_t d = game.call(game.word(methods + 0xCu), {list, static_cast<uint32_t>(i)});
+                if (d && game.get<int8_t>(d + 2u) == kInsectorKind)
                     m_all.push_back(game.id(d));
+                else if (d && game.get<int8_t>(d + 2u) == kPairItemKind && game.get<uint16_t>(d + 4u) == kPairItemFamily)
+                    m_pairItem = game.id(d);
+            }
             std::sort(m_all.begin(), m_all.end());
         }
+    }
+    void listAll(const Game &game)
+    {
+        catalogue(game);
         m_allShown.clear();
         for (const uint16_t id : m_all)
         {
@@ -382,9 +683,15 @@ class InsectronPage final : public Page
             m_allShown.push_back(id);
             const uint32_t d = game.definition(id);
             const std::string where = seen ? m_had.at(id) : std::string();
-            m_view.rows.push_back(insect(game, d, seen, seen ? game.name(d) : "? ? ?", !seen ? "Not caught yet" : where.empty() ? "You have had this one" : where, Tone::Dim));
+            const bool pair = !seen && madeBy(id);
+            m_view.rows.push_back(insect(game, d, seen, seen ? game.name(d) : "? ? ?", pair ? "Two of yours can make it!" : !seen ? "Not caught yet" : where.empty() ? "You have had this one" : where, pair ? Tone::Gold : Tone::Dim));
         }
         m_view.empty = {{"None yet."}};
+    }
+    const Couple *madeBy(uint16_t id) const
+    {
+        const auto found = std::find_if(m_pairs.begin(), m_pairs.end(), [&](const Couple &pair) { return pair.child == id; });
+        return found != m_pairs.end() ? &*found : nullptr;
     }
     void besideAll(const Game &game, uint16_t id)
     {
@@ -396,7 +703,10 @@ class InsectronPage final : public Page
         auto &lines = m_view.lines;
         if (!seen)
         {
-            lines.push_back({"You have not had this one yet. Catch it, or raise it by pairing others.", Tone::Dim});
+            if (const Couple *pair = madeBy(id))
+                lines.push_back({"Pair " + nameOf(game, pair->she.object) + " and " + nameOf(game, pair->he.object) + " to get it: see Pairs.", Tone::Gold});
+            else
+                lines.push_back({"You have not had this one yet. Catch it, or raise it by pairing others.", Tone::Dim});
             return;
         }
         if (const std::string &where = m_had.at(id); !where.empty())
@@ -482,6 +792,8 @@ class InsectronPage final : public Page
             besideKind(game, m_here[row]);
         else if (m_view.tab == kMineTab && row < m_mine.size())
             besideMine(game, m_mine[row], row);
+        else if (m_view.tab == kPairsTab && row < m_pairs.size())
+            besidePair(game, m_pairs[row]);
         else if (m_view.tab == kAllTab && row < m_allShown.size())
             besideAll(game, m_allShown[row]);
         else if (m_view.tab == kGuideTab)
@@ -494,6 +806,8 @@ class InsectronPage final : public Page
             m_keys.push_back({"[l2]", "Sort", kSortNames[static_cast<int>(m_sort)]});
             m_keys.push_back({"[r2]", "Show", kShowNames[static_cast<int>(m_show)]});
         }
+        else if (m_view.tab == kPairsTab)
+            m_keys.push_back({"[r2]", "Show", m_pairShow == Had::Caught ? "Known" : kHadNames[static_cast<int>(m_pairShow)]});
         else if (m_view.tab == kHereTab || m_view.tab == kAllTab)
             m_keys.push_back({"[r2]", "Show", kHadNames[static_cast<int>(m_view.tab == kHereTab ? m_hereShow : m_allShow)]});
     }
@@ -575,8 +889,9 @@ class InsectronPage final : public Page
     void besideMine(const Game &game, const Insector &one, size_t row)
     {
         const uint32_t d = def(game, one.object), o = one.object;
-        const bool adult = (game.ask(o, kAdult) & 0xFFu) != 0u, female = (game.ask(o, kSex) & 0xFFu) == 1u;
-        m_view.heading = "Cage " + std::to_string(one.cageNumber);
+        const bool adult = InsectronPage::adult(game, o), female = InsectronPage::female(game, o), team = inTeam(game, o);
+        m_view.heading = "Cage " + std::to_string(one.cageNumber) + ", rank " + std::to_string(rank(game, d) + 1) +
+                         (team ? ", in your team of " + std::to_string(m_team.size()) : "");
         m_view.parts = {insect(game, d, true, nameOf(game, o), game.name(d) + (adult ? ", adult" : ", larva") + (female ? ", female" : ", male"), Tone::Dim, colourOf(game, o))};
         auto &lines = m_view.lines;
         const Insector *other = m_compare >= 0 && static_cast<size_t>(m_compare) < m_mine.size() && static_cast<size_t>(m_compare) != row
@@ -608,7 +923,7 @@ class InsectronPage final : public Page
         lines.push_back({"Fed", Tone::Plain, part(number(game, o, kSatiety), static_cast<int32_t>(game.word(kSatietyMost)))});
         if (const auto like = likes(game, d); like[0])
             lines.push_back({"Favourite food: " + itemName(game, like[0]), Tone::Gold});
-        m_keys = {{"(X)", "Feed"}, {"(#)", "Match", m_compare >= 0 ? "off" : ""}, {"(A)", "Let go"}};
+        m_keys = {{"(X)", "Choose"}, {"(#)", "Match", m_compare >= 0 ? "off" : ""}, {"(A)", "Let go"}};
     }
     void besideFood(const Game &game, size_t row)
     {
@@ -686,8 +1001,10 @@ class InsectronPage final : public Page
              {"Feeding uses up life, and with none left they grow no more. Easy Insector Care keeps it full."},
              {"A larva grows up as it is fed."}},
             {{"A grown male and a grown female can be paired for a new kind."},
-             {"To pair them, or to move them between cages, open the cage in Items."},
-             {"Enter a team of them in the Insectron tournament."}}};
+             {"Pairs shows what each two would make, the ones you never had first.", Tone::Gold},
+             {"The next rank comes from the higher ranked of the two. A few pairs make a kind of their own."},
+             {"Both parents leave, and their child keeps the best of them, a little less."},
+             {"For the Insectron tournament, choose five under Insectors and put them in your team: they stand ready when you enter."}}};
         if (row < kPages.size())
         {
             m_view.heading = kGuideNames[row];
@@ -722,6 +1039,11 @@ class InsectronPage final : public Page
                 m_sort = next(m_sort);
             else if (pressed.r2 && m_view.tab == kMineTab)
                 m_show = next(m_show);
+            else if (pressed.r2 && m_view.tab == kPairsTab)
+            {
+                m_pairShow = next(m_pairShow);
+                m_partner = 0u;
+            }
             else if (pressed.r2 && m_view.tab == kHereTab)
                 m_hereShow = next(m_hereShow);
             else if (pressed.r2 && m_view.tab == kAllTab)
@@ -779,7 +1101,23 @@ class InsectronPage final : public Page
         {
             game.sound(kSoundYes);
             m_target = row;
-            choose(game, kForInsector);
+            const uint32_t one = m_mine[row].object;
+            std::vector<std::pair<std::string, int>> answers = {{"Feed it", kFeed}, {inTeam(game, one) ? "Take it off your tournament team" : "Put it in your tournament team", kTeam}};
+            if (adult(game, one))
+                answers.push_back({"Find it a partner", kPartner});
+            answers.push_back({"Not now", kNo});
+            ask(nameOf(game, one), std::move(answers));
+        }
+        else if (m_view.tab == kPairsTab && row < m_pairs.size() && pressed.cross)
+        {
+            if (!pairItem(game))
+            {
+                refuse(game, "You need " + (m_pairItem ? itemName(game, m_pairItem) : std::string("an item")) + " to pair them.");
+                return;
+            }
+            game.sound(kSoundYes);
+            ask("Both leave for good, and their child comes. Pair " + nameOf(game, m_pairs[row].she.object) + " and " + nameOf(game, m_pairs[row].he.object) + "?",
+                {{"Not now", kNo}, {"Pair them", kPair}});
         }
         else if (m_view.tab == kMineTab && row < m_mine.size() && pressed.square)
         {
@@ -866,6 +1204,30 @@ class InsectronPage final : public Page
             placeTrap(game, trap);
         }
     }
+    void changeTeam(const Game &game, uint32_t one)
+    {
+        const std::string name = nameOf(game, one);
+        if (inTeam(game, one))
+        {
+            leavesTeam(game, one);
+            say(name + " is off your team.", Tone::Plain);
+            return;
+        }
+        // Whoever is gone from the cages makes room.
+        gather(game);
+        m_team.erase(std::remove_if(m_team.begin(), m_team.end(),
+                                    [&](const auto &had) { return std::none_of(m_mine.begin(), m_mine.end(), [&](const Insector &i) { return member(game, i.object) == had; }); }),
+                     m_team.end());
+        if (m_team.size() >= rg::insectteam::kPlaces)
+        {
+            refuse(game, "Your team has its five. Take one off first.");
+            return;
+        }
+        m_team.push_back(member(game, one));
+        rg::insectteam::keep(m_team);
+        const size_t left = rg::insectteam::kPlaces - m_team.size();
+        say(name + " is in your team. " + (left ? std::to_string(left) + " more to go." : std::string("All five are chosen!")), Tone::Gold);
+    }
     bool mayPlace(const Game &game)
     {
         // As the game asks before Setup.
@@ -934,10 +1296,37 @@ class InsectronPage final : public Page
             if (m_target < m_mine.size())
             {
                 const std::string name = nameOf(game, m_mine[m_target].object);
+                leavesTeam(game, m_mine[m_target].object);
                 game.call(kCageRemove, {m_mine[m_target].cage, m_mine[m_target].object, 1u});
                 m_compare = -1;
                 say(name + " is free again.", Tone::Plain);
             }
+            return;
+        }
+        if (answer == kFeed)
+        {
+            choose(game, kForInsector);
+            return;
+        }
+        if (answer == kTeam)
+        {
+            if (m_target < m_mine.size())
+                changeTeam(game, m_mine[m_target].object);
+            return;
+        }
+        if (answer == kPartner)
+        {
+            if (m_target < m_mine.size())
+            {
+                m_partner = m_mine[m_target].object;
+                m_pairShow = rg::insectron::logic::Had::All;
+                turn(game, kPairsTab);
+            }
+            return;
+        }
+        if (answer == kPair)
+        {
+            pairThem(game);
             return;
         }
         if (answer == kPlaceHere)

@@ -2,6 +2,7 @@
 // menu_row_art_logic.h, insectron_logic.h, toady_logic.h).
 
 #include "check.h"
+#include "insect_team.h"
 #include "insectron_logic.h"
 #include "menu_row_art_logic.h"
 #include "menu_rows_logic.h"
@@ -168,4 +169,52 @@ TEST(insectron_shows_by_kind)
     CHECK(at == Show::All);
     CHECK(std::size(insects::kShowNames) == size_t(Show::Count) && std::size(insects::kSortNames) == size_t(insects::Sort::Count));
     CHECK(std::size(toady::kSortNames) == size_t(toady::Sort::Count));
+}
+
+TEST(toady_sorts_each_way)
+{
+    using namespace toady;
+    Keys a, b;
+    a.gain = 5, a.upgrade = -3, a.attack = 40, a.near = kReadyNow, a.level = 12, a.fighter = 1, a.have = true, a.named = true, a.name = "Alpha";
+    b.gain = 9, b.upgrade = 7, b.attack = 30, b.near = kOwnBoth, b.level = 8, b.fighter = 0, b.named = false, b.name = "Aaa";
+    const auto first = [&](Sort by, bool turned = false) { return compare(a, b, {by, turned}) < 0; };
+    CHECK(!first(Sort::Gain) && first(Sort::Gain, true));
+    CHECK(!first(Sort::Upgrade) && first(Sort::Attack) && first(Sort::Soonest) && !first(Sort::New) && !first(Sort::Level) && !first(Sort::Fighter));
+    CHECK(first(Sort::Name) && first(Sort::Name, true)); // a secret stays last
+    b.attack = 40;
+    CHECK(!first(Sort::Attack) && !first(Sort::Attack, true)); // level: the more gained
+    // The same again turns it round, another starts the usual way.
+    Sorting now = chosen({Sort::Gain, false}, Sort::Gain);
+    CHECK(now.turned && !chosen(now, Sort::Gain).turned && !chosen(now, Sort::Name).turned);
+    CHECK(std::size(kOrders) == size_t(Sort::Count) && std::size(kShowNames) == size_t(Show::Count));
+    CHECK(shows(Show::Second, true, true) && !shows(Show::First, true, true) && !shows(Show::New, true, true) && shows(Show::New, false, false));
+}
+
+TEST(insectron_pairs_as_the_game_does)
+{
+    using namespace insects;
+    const std::vector<Special> specials = {{500, 1, 2}};
+    const auto find = [](int kind, uint16_t family, int rank, int variety) { return static_cast<uint16_t>(kind * 1000 + family * 10 + rank + variety * 100); };
+    const Parent low{1, 1, 0, 3, 0, true}, high{7, 1, 2, 4, 0, false}, level{8, 1, 2, 5, 0, true}, top{9, 1, 7, 6, 0, true};
+    Parent two = high;
+    two.id = 2;
+    CHECK(child(specials, low, two, find) == 500 && child(specials, two, low, find) == 500);
+    CHECK(child(specials, low, high, find) == 1043);   // the higher rank's next
+    CHECK(child(specials, level, high, find) == 1053); // level: the female's
+    CHECK(child(specials, high, level, find) == 1053);
+    CHECK(child(specials, top, high, find) == 1067); // never past the last rank
+    Parent old = low;
+    old.family = kOldFamily;
+    CHECK(child(specials, old, high, find) == kOldFamilyChild);
+    CHECK(better({false, 1, 0}, {true, 5, 90}) && better({true, 5, 0}, {true, 4, 90}) && better({true, 4, 9}, {true, 4, 8}));
+    CHECK(inherited(50, 100) == 90);
+}
+
+TEST(insectron_team_finds_its_places)
+{
+    using rg::insectteam::Member;
+    const std::vector<Member> pool = {{4, 10}, {9, 11}, {2, 12}};
+    CHECK((rg::insectteam::places({{2, 12}, {4, 10}}, pool) == std::vector<int>{2, 0}));
+    CHECK(rg::insectteam::places({{4, 99}, {8, 10}}, pool).empty()); // gone, or its number another's now
+    CHECK(rg::insectteam::places({{4, 10}, {4, 10}}, pool).size() == 1u);
 }

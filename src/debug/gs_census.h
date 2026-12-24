@@ -33,5 +33,7 @@ std::unique_ptr<GSRasterBackend> censusGsBackend(std::unique_ptr<GSRasterBackend
 
 // F7 (from the window's pump): log the next frame when RG_GS_CAPTURE is set.
 void requestFrameCapture();
+// Whether a frame asked for is written at all (somewhere to write it to was given).
+bool frameCaptureReady();
 
 } // namespace rg::debug

@@ -35,6 +35,7 @@ add_executable(rg_tests
     test_recomplauncher.cpp
     test_revelation_storage.cpp
     test_save_marks.cpp
+    test_problem_report.cpp
     test_toady.cpp
     test_sun_way.cpp
     test_standing.cpp

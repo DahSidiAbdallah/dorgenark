@@ -1776,7 +1776,8 @@ uint32_t nextMark(uint8_t *rdram, const R5900Context *ctx, bool chest)
         {
             const Mark &mark = g_marks[next++];
             // The chests of the party's district are all in the game's own list.
-            if (mark.quarry || mark.chest != chest || mark.map.size() != length || std::memcmp(mark.map.data(), text, length) != 0 ||
+            if (mark.quarry || mark.chest != chest ||
+                !logic::onDrawnMap(mark.map, std::string_view(text, length), !g_active && !g_inField) ||
                 (mark.area == area && (chest || std::find(g_passLive.begin(), g_passLive.end(), mark.source) != g_passLive.end())))
                 continue;
             const int32_t flags = chest ? 0 : mapOrbs(rdram, mark.bytes);

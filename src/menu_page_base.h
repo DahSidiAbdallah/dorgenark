@@ -197,7 +197,8 @@ protected:
 
     void turn(const Game &game, int tab);
     void renew(const Game &game); // the same tab again, the cursor kept where it can be
-    void ask(std::string question, std::vector<std::pair<std::string, int>> answers)
+    // `at` the answer the cursor starts on.
+    void ask(std::string question, std::vector<std::pair<std::string, int>> answers, int at = 0)
     {
         m_view.ask = std::move(question);
         m_view.answers.clear();
@@ -207,7 +208,7 @@ protected:
             m_view.answers.push_back(std::move(text));
             m_answers.push_back(id);
         }
-        m_view.answer = 0;
+        m_view.answer = std::clamp(at, 0, std::max(0, static_cast<int>(m_view.answers.size()) - 1));
     }
     void say(std::string text, Tone tone = Tone::Good)
     {

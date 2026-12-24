@@ -351,6 +351,7 @@ float motionTime(const uint8_t *rdram, uint32_t chara)
 momentum::logic::Carry g_blow;
 float g_blowStep[2] = {}; // this frame's, taken once by addActMove
 float g_blowSwing = 1.0f; // how much quicker this blow swings
+momentum::logic::Way g_runWay, g_blowRunWay; // where the run went: the last frame's, and as the blow began
 float g_runs[6] = {};     // the last frames' speeds, units a second
 char g_blowName[24] = {};
 
@@ -377,7 +378,9 @@ void momentumFrame(uint8_t *rdram)
     {
         return;
     }
-    const float ran = std::hypot(at[0] - was[0], at[2] - was[2]) / seconds;
+    const float moved = std::hypot(at[0] - was[0], at[2] - was[2]), ran = moved / seconds;
+    const momentum::logic::Way went = moved > 0.05f ? momentum::logic::Way{(at[0] - was[0]) / moved, (at[2] - was[2]) / moved}
+                                                    : momentum::logic::Way{};
     std::memcpy(was, at, sizeof(was));
     char motion[24] = {};
     if (!g_snappy.load(std::memory_order_relaxed) || !read(rdram, 0x004B51A0u, mode) || mode != 7u ||
@@ -396,6 +399,8 @@ void momentumFrame(uint8_t *rdram)
         g_blowSwing = 1.0f;
         std::memmove(g_runs, g_runs + 1, sizeof(g_runs) - sizeof(float));
         g_runs[std::size(g_runs) - 1u] = ran < 600.0f ? ran : 0.0f; // not a warp
+        if (ran >= momentum::logic::kLeastRun && ran < 600.0f)
+            g_runWay = went;
         return;
     }
     if (!struck || std::strcmp(motion, g_blowName) != 0)
@@ -405,6 +410,7 @@ void momentumFrame(uint8_t *rdram)
         const float running = *std::max_element(std::begin(g_runs), std::end(g_runs));
         momentum::logic::begin(g_blow, running, !struck, std::hypot(stick[0], stick[1]) > 0.5f);
         g_blowSwing = struck ? 1.0f : momentum::logic::swing(running);
+        g_blowRunWay = struck ? momentum::logic::Way{} : g_runWay;
         if (g_probe)
         {
             std::fprintf(stderr, "[blow] %s at %.0f a second, carry %.0f, swing %.2f\n", struck ? "next" : "first",
@@ -429,9 +435,13 @@ void momentumFrame(uint8_t *rdram)
             dir[1] = dz / apart;
         }
     }
+    const momentum::logic::Way to =
+        momentum::logic::turned(g_blowRunWay, {dir[0], dir[1]}, g_blow.age / momentum::logic::kCarrySeconds);
     const float way = momentum::logic::step(g_blow, seconds, gap);
-    g_blowStep[0] = dir[0] * way;
-    g_blowStep[1] = dir[1] * way;
+    g_blowStep[0] = to.x * way;
+    g_blowStep[1] = to.z * way;
+    if (g_probe && way > 0.0f)
+        std::fprintf(stderr, "[blow] step %.2f in %.4f s\n", static_cast<double>(way), static_cast<double>(seconds));
 }
 
 void addActMove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)

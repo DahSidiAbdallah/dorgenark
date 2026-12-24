@@ -173,6 +173,12 @@ SHEETS = [
         ('Feed your Insectors|whenever you like!',
          'No wait between meals, and feeding or|combining no longer shortens their life.',
          ('hb0250', (72, 97, 222, 190))),
+        ('Pairs shows what every two|of them would make!',
+         'The ones you never had come first.|Press {X} to pair them: both leave for good.',
+         ('hb0250', (72, 97, 222, 190))),
+        ('Off to the tournament?|Choose your five before you go!',
+         'Under Insectors, press {X} on each one.|They stand ready when you enter.',
+         ('hb0250', (72, 97, 222, 190))),
     ]),
     ('Ally Orders', [
         ('In battle, hold {R1} to see your|orders, and press one to give it!',
@@ -193,7 +199,7 @@ SHEETS = [
          'Tracked keeps each step to get it. Once it|is ready, Toady is marked New in the menu.',
          ('hb0120', (78, 99, 186, 222))),
         ('Find the right weapon|with {L2} and {R2}!',
-         '{L2} sorts by gain, attack, level or name.|{R2} shows one fighter at a time.',
+         '{L2} asks how to sort, and {R2} what to show.|The same order again turns it round.',
          ('hb0120', (78, 99, 186, 222))),
     ]),
 ]

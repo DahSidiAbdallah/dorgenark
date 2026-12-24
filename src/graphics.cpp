@@ -76,6 +76,7 @@
 #include "native_renderer.h"
 #include "loading_screen.h"
 #include "opening.h"
+#include "problem_report.h"
 #include "process_priority.h"
 #include "quick_scenes.h"
 // RG_REVISION, written by the build (src/CMakeLists.txt).
@@ -616,6 +617,7 @@ void applyGameOption(const std::string &key, bool on)
 // at the start: its settings are saved as well, so nothing is set over them.
 int g_playStyle = -1;
 int g_styleChosen = -1;
+int g_styleBefore = -1; // the one left for it
 
 void applyGameNumber(const std::string &key, int value)
 {
@@ -623,7 +625,11 @@ void applyGameNumber(const std::string &key, int value)
     if (key == rg::playstyle::logic::kKey)
     {
         if (g_playStyle >= 0 && g_playStyle != value)
+        {
+            if (g_styleChosen < 0)
+                g_styleBefore = g_playStyle;
             g_styleChosen = value;
+        }
         g_playStyle = value;
     }
     if (key == "field_of_view")
@@ -678,7 +684,12 @@ void followPlayStyle(dq8::ui::Overlay &menu)
     const std::filesystem::path file =
         std::filesystem::path(dq8::ui::defaultSettingsPath()).parent_path() / "modern-settings.txt";
     style::Values kept;
-    if (chosen == style::kClassic)
+    // Turned past the others and back to the one it was: nothing to do.
+    const int before = std::exchange(g_styleBefore, -1);
+    if (chosen == before)
+        return;
+    // The player's own, on the way out of Modern alone.
+    if (before == style::kModern)
     {
         for (const style::Setting &setting : style::kSettings)
             kept[setting.key] = menu.settingValue(setting.key);
@@ -704,11 +715,12 @@ void followPlayStyle(dq8::ui::Overlay &menu)
     for (const rg::texturePack::PackInfo &pack : rg::texturePack::packs())
     {
         const std::string key = "texture_pack_" + pack.key;
-        const int value = style::wanted({key.c_str(), style::kAsItIs, 0}, chosen, kept);
+        const int value = chosen == style::kClassic ? 0 : style::wanted({key.c_str(), style::kAsItIs, 0}, style::kModern, kept);
         if (value != style::kAsItIs && menu.settingValue(key) != value)
             menu.setSettingValue(key, value);
     }
-    std::printf("[rg] play style: %s\n", chosen == style::kClassic ? "Classic" : "Modern");
+    menu.notify(style::kStyleNotes[std::clamp(chosen, 0, style::kStyles - 1)], dq8::ui::Icon::Info, 5.0);
+    std::printf("[rg] play style: %s\n", style::kStyleNames[std::clamp(chosen, 0, style::kStyles - 1)]);
 }
 
 // F9 and F10 presses, counted as SDL queues their key-down events. pump()
@@ -983,8 +995,15 @@ bool pump(void *userData)
     for (unsigned n = g_f7Presses.exchange(0u, std::memory_order_relaxed); n > 0u; --n)
     {
         std::fprintf(stderr, "[mark] F7: frame capture requested\n");
-        rg::landingmarker::showNote("Frame saved (F7)", 2.0f);
-        debug::requestFrameCapture();
+        // The native renderer's draws never pass where frames are logged (nor any with
+        // RG_GS_CAPTURE empty): a screenshot then, which says itself what it did.
+        if (debug::frameCaptureReady() && !rg::nativerenderer::enabled())
+        {
+            debug::requestFrameCapture();
+            rg::landingmarker::showNote("Frame saved (F7)", 2.0f);
+        }
+        else if (g_menu)
+            g_menu->takeScreenshot(false);
         rg::timing::requestStateReport();
     }
     // F8 under RenderDoc (Capture-Run.bat): the next frame is captured, every
@@ -1286,8 +1305,11 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
          false, 50, 100, 100, kTimes, 5},
         {rg::playstyle::logic::kKey, "Play Style",
          "Modern: everything this version adds. Classic: the maps, camera, controls, movement and battles of the "
-         "PS2 game. Choosing Modern again brings your own settings back.",
-         false, 0, 1, 0, "", 1, true, false, "", {"Modern", "Classic"}},
+         "PS2 game. Classic HD: plays like it, with Modern's picture. Story: fewer battles, bigger rewards. "
+         "Cinematic: a clear screen and the best picture. Challenge: more battles, smaller rewards. Choosing "
+         "Modern again brings your own settings back.",
+         false, 0, rg::playstyle::logic::kStyles - 1, 0, "", 1, true, false, "",
+         {std::begin(rg::playstyle::logic::kStyleNames), std::end(rg::playstyle::logic::kStyleNames)}},
         {"map_relief", "New maps",
          "The redesigned maps, with their icons, chests and the people you have met. Off: the game's own maps.", true},
         {rg::playstyle::logic::kMenuHints, "Button hints in menus",
@@ -1651,6 +1673,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     host.setGameOption = &applyGameOption;
     host.gameOptionState = [](const std::string &key) { return key == "free_camera" && rg::freecamera::enabled(); };
     host.setGameNumber = &applyGameNumber;
+    host.writeReport = [] { return rg::problemreport::write(); };
     host.newerRelease = [] {
         rg::updates::Release newer = rg::updates::newer();
         return std::make_pair(std::move(newer.version), std::move(newer.url));

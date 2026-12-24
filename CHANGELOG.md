@@ -12,6 +12,20 @@
 - Item Storage tells you which Factory plan needs an item, without opening the
   Factory first.
 - Exchange Points shows your own controller's button in "Press X button".
+- **Play Style** has four more ready-made setups: Classic HD, Story, Cinematic
+  and Challenge. Modern still brings your own settings back.
+- System > **Report a Problem** puts the crash log in one file, ready to send.
+- Insectron can pair your Insectors, and shows what each pair would make, the
+  ones you never had first.
+- Choose your five for the Insectron tournament from the main menu: they stand
+  ready when you enter.
+- Toady's weapons can be sorted in eight ways, each both ways round, and each
+  list remembers its own. You can also show only first weapons, second weapons
+  or those you don't have.
+- Attacking out of a sprint is smoother.
+- The Teleport map shows the people inside the Starship Factory's halls.
+- F7 no longer says it saved a frame when it did not.
+- The game uses less of the processor, while it waits and for its sound.
 
 ## 0.7.0 (beta)
 

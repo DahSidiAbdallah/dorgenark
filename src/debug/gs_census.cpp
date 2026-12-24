@@ -76,6 +76,7 @@ bool unsupported(const GSDrawState &state)
 
 // F7 presses not yet turned into a captured frame (RG_GS_CAPTURE).
 std::atomic<unsigned> g_captureRequests{0u};
+std::atomic<bool> g_captureReady{false};
 
 class CensusBackend final : public GSRasterBackend
 {
@@ -561,8 +562,14 @@ std::unique_ptr<GSRasterBackend> censusGsBackend(std::unique_ptr<GSRasterBackend
     std::printf("[rg] GS census%s%s%s%s\n", enabled ? " on" : "", mask ? ", skipping some draws (RG_GS_SKIP)" : "",
                 logPath.empty() ? "" : ", logging a frame (RG_GS_FRAMELOG)",
                 captureDir.empty() ? "" : ", F7 logs a frame (RG_GS_CAPTURE)");
+    g_captureReady.store(!captureDir.empty(), std::memory_order_relaxed);
     return std::make_unique<CensusBackend>(std::move(backend), enabled, mask, value, std::move(logPath), logAt, snapAt,
                                            std::move(captureDir));
+}
+
+bool frameCaptureReady()
+{
+    return g_captureReady.load(std::memory_order_relaxed);
 }
 
 void requestFrameCapture()

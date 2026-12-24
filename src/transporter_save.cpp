@@ -447,6 +447,23 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 // here must hold it: test-shots/scene_index.txt says which do.
                 int part = -1;
                 const bool scene = std::fscanf(file, "scene %d", &part) == 1;
+                // "request N": the game's own request N, as its scripts make one (15 an
+                // Insectron match).
+                int request = -1;
+                if (!scene)
+                    std::rewind(file);
+                if (!scene && std::fscanf(file, "request %d", &request) == 1)
+                {
+                    std::fclose(file);
+                    if (std::remove(testWarp) == 0)
+                    {
+                        std::fprintf(stderr, "[tour] request %d\n", request);
+                        setReg(ctx, 4, static_cast<uint32_t>(request));
+                        setReg(ctx, 5, 0xFFFFFFFFu);
+                        ctx->pc = 0x001F5B50u;
+                    }
+                    return;
+                }
                 if (!scene)
                     std::rewind(file);
                 const int read = scene ? 0 : std::fscanf(file, "%d %d %f %f %f", &first, &block, &place[0], &place[1], &place[2]);

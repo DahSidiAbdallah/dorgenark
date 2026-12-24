@@ -19,6 +19,7 @@
 #include "ui/ui_canvas.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -599,6 +600,18 @@ void Overlay::activateRow(const MenuRow &row) {
                                                                {"about", View::About}};
     if (row.key == "quit") {
         m_quitAsk = true;
+        return;
+    }
+    if (row.key == "problem_report") {
+        const std::string path = m_host.writeReport ? m_host.writeReport() : std::string();
+        if (path.empty()) {
+            notify("The report could not be written", Icon::Warning, 5.0);
+            return;
+        }
+        const std::filesystem::path file = std::filesystem::absolute(path);
+        notify("Report written: " + file.filename().string() + ". Send this file", Icon::Check, 8.0);
+        if (!std::getenv("DQ8_GFX_HIDDEN_WINDOW")) // a test run opens no windows
+            SDL_OpenURL(("file:///" + file.parent_path().generic_string()).c_str());
         return;
     }
     for (const auto &[key, view] : kViews)

@@ -10,6 +10,11 @@
 // player had before (kept in modern-settings.txt beside settings.ini), or this table's
 // Modern when there is none. Each row can still be changed on its own after either.
 //
+// The other styles start from what the player had in Modern and change a few things of it
+// (kChanges): Classic HD plays as Classic with Modern's picture, Story is an easy ride through
+// the tale, Cinematic clears the screen and gives the picture its best, Challenge makes the
+// battles count. Going back to Modern puts the player's own settings back from any of them.
+//
 // The graphics go to the Low preset (2x: at 1x small text can not be read), and the texture
 // packs off (graphics.cpp, followPlayStyle). Left alone: the window, 60 FPS, widescreen, the sound, the
 // languages, the controller's own settings and what waits for the next start.
@@ -17,7 +22,17 @@ namespace rg::playstyle::logic
 {
 
 constexpr const char *kKey = "play_style";
-constexpr int kModern = 0, kClassic = 1;
+constexpr int kModern = 0, kClassic = 1, kClassicHd = 2, kStory = 3, kCinematic = 4, kChallenge = 5;
+constexpr const char *kStyleNames[] = {"Modern", "Classic", "Classic HD", "Story", "Cinematic", "Challenge"};
+constexpr const char *kStyleNotes[] = {
+    "Modern: your own settings are back",
+    "Classic: plays and looks like the PS2 game",
+    "Classic HD: plays like the PS2 game, with your picture",
+    "Story: fewer battles, bigger rewards",
+    "Cinematic: a clear screen and the richest picture",
+    "Challenge: more battles, smaller rewards, dearer shops",
+};
+constexpr int kStyles = static_cast<int>(sizeof(kStyleNames) / sizeof(kStyleNames[0]));
 
 // The switches with a row of their own from 2026-12-17.
 constexpr const char *kMenuHints = "menu_hints";
@@ -107,6 +122,78 @@ constexpr Setting kSettings[] = {
     {"compass_size", 100, 100},
 };
 
+// The rows of kSettings that are the picture: Classic HD leaves them as in Modern.
+constexpr const char *kPicture[] = {
+    "resolution",        "smooth_edges",  "texture_filtering", "effects_quality", "sharper_picture",
+    "color_boost",       "typeface_letters", "distance_blur",  "ambient_occlusion", "sharpening",
+    "reflections",       "close_shadows", "soft_light",        "light_shafts",    "effects_strength",
+    "field_of_view",     "draw_distance",
+};
+constexpr bool sameText(const char *a, const char *b)
+{
+    for (; *a && *a == *b; ++a, ++b)
+    {
+    }
+    return *a == *b;
+}
+constexpr bool picture(const char *key)
+{
+    for (const char *one : kPicture)
+        if (sameText(one, key))
+            return true;
+    return false;
+}
+
+// What the other styles change of the player's own settings.
+struct Change
+{
+    int style;
+    const char *key;
+    int value;
+};
+constexpr Change kChanges[] = {
+    {kStory, "encounter_rate", 50},
+    {kStory, "battle_experience", 200},
+    {kStory, "battle_money", 200},
+    {kStory, "weapon_growth", 300},
+    {kStory, "item_drops", 200},
+    {kStory, "shop_prices", 75},
+    {kStory, "action_gauge", 300},
+    {kStory, "skip_ability_scene", 1},
+    {kStory, kAutosave, 1},
+    {kStory, kMarkers, 1},
+    {kStory, kAllies, 1},
+    {kCinematic, "control_guide_field", 0},
+    {kCinematic, "control_guide_battle", 0},
+    {kCinematic, kMarkers, 0},
+    {kCinematic, "minimap_size", 50},
+    {kCinematic, "compass_size", 50},
+    {kCinematic, "encounter_rate", 75},
+    {kCinematic, "smooth_edges", 1},
+    {kCinematic, "effects_quality", 2},
+    {kCinematic, "distance_blur", 1},
+    {kCinematic, "ambient_occlusion", 2},
+    {kCinematic, "reflections", 1},
+    {kCinematic, "close_shadows", 1},
+    {kCinematic, "soft_light", 1},
+    {kCinematic, "light_shafts", 1},
+    {kCinematic, "effects_strength", 1},
+    {kChallenge, "encounter_rate", 125},
+    {kChallenge, "battle_experience", 75},
+    {kChallenge, "battle_money", 75},
+    {kChallenge, "weapon_growth", 100},
+    {kChallenge, "item_drops", 75},
+    {kChallenge, "shop_prices", 150},
+    {kChallenge, "action_gauge", 100},
+    {kChallenge, "drop_amount", 1},
+    {kChallenge, "full_action_gauge", 0},
+    {kChallenge, "always_drop", 0},
+    {kChallenge, "keep_items", 0},
+    {kChallenge, "allies_keep_distance", 0},
+    {kChallenge, "insects_never_escape", 0},
+    {kChallenge, "challenges_any_level", 1},
+};
+
 using Values = std::map<std::string, int>;
 
 // "key = value" a line.
@@ -136,8 +223,11 @@ inline Values parsed(const std::string &text)
 // What a setting takes going to a style; `kept` is what the player had in Modern.
 inline int wanted(const Setting &setting, int style, const Values &kept)
 {
-    if (style == kClassic)
+    if (style == kClassic || (style == kClassicHd && !picture(setting.key)))
         return setting.classic;
+    for (const Change &change : kChanges)
+        if (change.style == style && sameText(change.key, setting.key))
+            return change.value;
     const auto had = kept.find(setting.key);
     return had != kept.end() ? had->second : setting.modern;
 }

@@ -61,9 +61,8 @@ constexpr Row kGame[] = {
 
 // What this version adds to how the game plays, each with its switch, and one for them all
 // (play_style_logic.h; the rest of them are on Feel, Gameplay and Extras).
-constexpr const char *kStyle[] = {"Modern", "Classic"};
 constexpr Row kRemaster[] = {
-    choice(playstyle::logic::kKey, "Play Style", kStyle, "Classic plays and looks like the PS2 game."),
+    choice(playstyle::logic::kKey, "Play Style", playstyle::logic::kStyleNames, "Ready-made setups. Modern brings yours back."),
     toggle("map_relief", "New Maps", "Off brings back the original maps."),
     toggle(controlguide::logic::kFieldKey, "Button List: Explore", "The button list, top right, as you explore."),
     toggle(controlguide::logic::kBattleKey, "Button List: Battle", "The button list, top right, in battle."),
@@ -198,7 +197,8 @@ constexpr Row kSystem[] = {
     open("achievements_list", "Achievements", "Sign in, and see what you have earned."),
     open("bestiary", "Bestiary", "Monsters, what they drop, and weapons."),
     open("shortcuts", "Shortcuts", "Every key and button of this menu."),
-    open("about", "About", "Version, credits, and reporting a problem."),
+    open("problem_report", "Report a Problem", "Puts the crash log in one file, ready to send."),
+    open("about", "About", "Version, credits and the project's pages."),
     open("quit", "Quit the Game", "Asks first."),
 };
 

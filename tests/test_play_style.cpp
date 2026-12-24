@@ -27,6 +27,30 @@ TEST(play_style_every_setting_has_a_row)
     }
 }
 
+TEST(play_style_the_others_change_what_there_is)
+{
+    std::set<std::string> known, seen;
+    for (const logic::Setting &setting : logic::kSettings)
+        known.insert(setting.key);
+    for (const logic::Change &change : logic::kChanges)
+    {
+        CHECK(known.count(change.key) == 1u);
+        CHECK(seen.insert(std::to_string(change.style) + change.key).second);
+        CHECK(change.style > logic::kClassicHd && change.style < logic::kStyles);
+    }
+    CHECK(std::size(logic::kStyleNotes) == size_t(logic::kStyles));
+    for (const char *key : logic::kPicture)
+        CHECK(known.count(key) == 1u);
+    const logic::Values kept = {{"encounter_rate", 25}, {"sprint", 0}, {"resolution", 5}};
+    const logic::Setting rate{"encounter_rate", 100, 100}, sprint{"sprint", 1, 0}, scale{"resolution", logic::kAsItIs, 2};
+    CHECK(logic::wanted(rate, logic::kStory, kept) == 50);
+    CHECK(logic::wanted(sprint, logic::kStory, kept) == 0); // the player's own where nothing is changed
+    CHECK(logic::wanted(rate, logic::kModern, kept) == 25);
+    CHECK(logic::wanted(rate, logic::kClassicHd, kept) == 100);
+    CHECK(logic::wanted(scale, logic::kClassicHd, kept) == 5);
+    CHECK(logic::wanted(scale, logic::kClassic, kept) == 2);
+}
+
 TEST(play_style_modern_comes_back_as_it_was)
 {
     const logic::Setting gauge{"action_gauge", 200, 100};

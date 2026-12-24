@@ -14,10 +14,24 @@
 #include <istream>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rg::squareminimap::logic
 {
+
+// Whether what stands on the map `kept` is drawn on the map called `drawn`. The Starship
+// Factory's halls have maps of their own (its name, then "hall" and a number), but the
+// Teleport page (`otherPlaces`) shows them as plain blocks of the factory's: the people in
+// them go on those, or they were on no page at all.
+inline bool onDrawnMap(std::string_view kept, std::string_view drawn, bool otherPlaces)
+{
+    if (kept == drawn)
+        return true;
+    constexpr std::string_view kFactory = "\x83\x74\x83\x40\x83\x4E\x83\x67\x83\x8A\x81\x5B", kHall = "\x8D\x48\x8F\xEA";
+    return otherPlaces && drawn == kFactory && kept.substr(0, kFactory.size()) == kFactory &&
+           kept.substr(kFactory.size(), kHall.size()) == kHall;
+}
 
 // The PS2's main memory, as the framework's PS2_RAM_SIZE (square_minimap.cpp checks).
 constexpr uint32_t kRamSize = 32u * 1024u * 1024u;

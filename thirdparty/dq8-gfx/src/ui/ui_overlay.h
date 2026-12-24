@@ -251,6 +251,8 @@ struct HostServices {
     // A newer release than this build, its version and page, empty while
     // none is known: the About window says so (Rogue Galaxy: added).
     std::function<std::pair<std::string, std::string>()> newerRelease;
+    // System > Report a Problem: writes the file to send and returns where (empty when it could not).
+    std::function<std::string()> writeReport;
     // A Steam Deck, whose Steam button belongs to Steam: Back + Start is the
     // only way to the menu there, so it cannot be turned off, and the menu
     // names the Deck's buttons (Rogue Galaxy: added).
