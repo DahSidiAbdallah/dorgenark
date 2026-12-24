@@ -11,6 +11,7 @@
 // GS here.
 
 #include "gfx/native/native_records.h"
+#include "gfx/native/place_logic.h"
 
 #include <atomic>
 #include <SDL3/SDL_gpu.h>
@@ -130,6 +131,14 @@ struct SunView
     float boxes[2][4] = {};                 // centre by the axes, 1 / half its width
 };
 
+// The level of water whose mirror is drawn (mirror_logic.h).
+struct MirrorView
+{
+    float level = 0.0f;
+    float box[4] = {};     // what it can take of the picture, in game pixels
+    float sunShare = 1.0f; // as SdlGpuSceneView's
+};
+
 inline constexpr float kSceneEnd[3] = {91.0f, 51.0f, 199.0f};
 struct SceneEnd
 {
@@ -149,6 +158,10 @@ struct SceneEnd
     // What each pixel's own triangle is (surface_logic.h), the color's size; none: the
     // finishing takes its normals from the depth, as before.
     SDL_GPUTexture *surface = nullptr;
+    // The scene as the water throws it back, over the same area at its own size, its alpha how much
+    // it covers; none: no water seen, or effects_water_mirror = 0.
+    SDL_GPUTexture *mirror = nullptr;
+    float mirrorLevel = 0.0f;
     // The game's fog colour this frame (0..1), from the surface pass's fogged draws when they all
     // agree (plan step 3); not known: the effects leave fog as before.
     bool fogKnown = false;
@@ -168,6 +181,8 @@ struct Look
     std::function<void(const SceneEnd &)> finishScene; // none: nothing to finish
     // Fills where the sun looks from, given the scene's world to view; false: no sun.
     std::function<bool(const float view[16], SunView &)> sunView;
+    // Fills which water shows; false: none does. Empty: no mirror.
+    std::function<bool(const float view[16], MirrorView &)> mirrorView;
 };
 
 // The readiness counters, docs/NATIVE-PIPELINE.md's R1-R5, over the mesh
@@ -232,6 +247,7 @@ private:
         uint8_t minAlpha = 0u;   // and the smallest
         uint64_t lastDrawn = 0u; // the frame (MeshCounts::frames) that last drew it
         uint32_t scale = 1u;     // Texture::scale
+        bool highCloth = false;  // place_logic.h kHighCloth
     };
     struct PendingUpload
     {
@@ -375,7 +391,7 @@ private:
         float model[16] = {};
         float middle[3] = {}, radius = 0.0f;
         bool needed = false; // its shadow can fall into the picture
-        uint32_t firstIndex = 0, indices = 0;
+        uint32_t firstIndex = 0, indices = 0, vertices = 0;
         int32_t vertexOffset = 0;
         uint32_t seenFor = 0; // frames on end
         uint64_t lastSeen = 0;
@@ -383,17 +399,40 @@ private:
         uint64_t shape = 0;  // its vertices and texture, without its place (standing_logic.h)
         uint32_t movedFor = 0, goneFor = 0; // frames on end it was seen moved or gone
         bool kept = false;
+        // As drawMeshes drew it when it was kept, for the water's mirror: its uniforms, samplers
+        // and picture (0: not known, not mirrored).
+        std::array<uint8_t, 160> look{};
+        float fog[4] = {};
+        SDL_GPUSampler *sampler = nullptr;
+        Id picture = 0;
+        bool looks = false;
     };
     static constexpr uint32_t kStandingVertices = 600000u, kStandingIndices = 2400000u;
     std::unordered_map<uint64_t, Standing> m_standing;
     SDL_GPUBuffer *m_standingVertices = nullptr, *m_standingIndices = nullptr;
     uint32_t m_standingVertexCount = 0, m_standingIndexCount = 0;
+    // effects_place_memory: the store full, what is far off makes room for what is near.
+    void packStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const float eye[3]);
+    uint32_t m_sunPlace = 0;
+    // effects_roof_sticks: the solid ceilings seen in this place, kept also where no sun is.
+    void rememberCeilings(size_t last, Id depthTarget, const float eye[3]);
+    logic::CeilingMemory m_ceilings;
+    uint32_t m_ceilingPlace = 0;
+    float m_ceilingEye[3] = {};
     uint64_t m_sunFrame = 0;
     float m_sunEye[3] = {};
     std::vector<const Standing *> m_standingOf; // per frame mesh; null: not kept
     void keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
                       const SunView &sun);
     SDL_GPUTexture *m_sunMap = nullptr;
+    // The water's mirror (mirror_logic.h).
+    bool drawMirror(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
+                    const MirrorView &water, const SunView *sun, float targetW, float targetH, uint32_t scale);
+    SDL_GPUTexture *m_mirror = nullptr, *m_mirrorDepth = nullptr;
+    uint32_t m_mirrorW = 0, m_mirrorH = 0;
+    SDL_GPUGraphicsPipeline *m_mirrorPipelines[2] = {}; // solid, blended
+    SDL_GPUSampler *m_mirrorSun = nullptr;
+    bool m_mirrorFailed = false;
     SDL_GPUTexture *m_shine = nullptr;
     uint32_t m_shineW = 0, m_shineH = 0;
     // The surface pass: each frame mesh's uniforms and bindings as drawMeshes drew it, kept
@@ -412,6 +451,7 @@ private:
         float world[16] = {};                // the draw's model to the world, from its camera's eye
     };
     std::vector<SurfaceRecord> m_surfaceRecords;
+    std::vector<uint8_t> m_laidFaint; // each draw's: its picture is laid over the scene hardly to be seen
     bool m_recordSurface = false; // this frame's draws are recorded
     SDL_GPUTexture *m_surface = nullptr;
     uint32_t m_surfaceW = 0, m_surfaceH = 0;

@@ -19,4 +19,17 @@ inline bool sunWayFromLeader(const float sun[3], const float leader[3], float wa
     return true;
 }
 
+// The way to the sun by the game's own clock (TimeOfDaySunDir), of any length: true and `way`
+// set to it at length 1, false for none. SceneGetSunPos makes a place of it, 5000 along it from
+// something that is not the leader, so a way measured back from that place swings with the camera.
+inline bool sunWayFromClock(const float direction[3], float way[3])
+{
+    const float length = std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]);
+    if (!(length > 1.0e-3f && length < 1.0e6f))
+        return false;
+    for (int i = 0; i < 3; ++i)
+        way[i] = direction[i] / length;
+    return true;
+}
+
 } // namespace rg::surfaces::logic

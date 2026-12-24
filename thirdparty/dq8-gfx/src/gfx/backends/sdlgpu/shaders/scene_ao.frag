@@ -50,6 +50,14 @@ bool surfaceNormal(vec2 gs, out vec3 normal) {
     return true;
 }
 
+// What the game has faded out before the camera, but whose depth is here (surface_logic.h faint).
+bool faintAt(vec2 gs) {
+    if (params.surfaceOn.x < 0.5)
+        return false;
+    vec4 s = texelFetch(surface, ivec2(clamp(gs, params.bounds.xy + 0.5, params.bounds.zw - 0.5) * params.sizes.y), 0);
+    return (uint(s.a * 255.0 + 0.5) & 8u) != 0u;
+}
+
 vec4 packed(float open, float w) {
     float d = clamp(w / DEPTH_RANGE, 0.0, 1.0) * 255.0;
     return vec4(open, floor(d) / 255.0, fract(d), 1.0);
@@ -99,7 +107,7 @@ void main() {
 
     vec2 gs = gl_FragCoord.xy * params.sizes.x;
     float w = distanceAt(gs);
-    if (w > FADE_TO) {
+    if (w > FADE_TO || faintAt(gs)) {
         outColor = packed(1.0, w);
         return;
     }

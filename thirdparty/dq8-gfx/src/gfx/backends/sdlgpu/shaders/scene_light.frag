@@ -100,6 +100,14 @@ float sunReachesSeen(vec3 v) {
     return -1.0;
 }
 
+// What the game has faded out before the camera, but whose depth is here (surface_logic.h faint).
+bool faintAt(vec2 gs) {
+    if (params.surfaceOn.x < 0.5)
+        return false;
+    vec4 s = texelFetch(surface, ivec2(clamp(gs, params.bounds.xy + 0.5, params.bounds.zw - 0.5) * params.sizes.y), 0);
+    return (uint(s.a * 255.0 + 0.5) & 8u) != 0u;
+}
+
 float sunSeen() {
     if (params.sizes.z < 0.5 || params.sun.w < 0.5)
         return 1.0;
@@ -175,6 +183,10 @@ void main() {
     outColor = vec4(0.0, 0.0, 0.0, 1.0);
     if (w > FADE_TO)
         return;
+    if (faintAt(gs)) {
+        outColor.a = 0.0; // no shadow and no light of its own either
+        return;
+    }
     float fade = 1.0 - smoothstep(FADE_FROM, FADE_TO, w);
     vec3 p = placeAt(gs, w);
     float e = max(params.sizes.x, 1.0 / params.sizes.y);

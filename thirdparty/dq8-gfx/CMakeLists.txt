@@ -116,6 +116,10 @@ endforeach()
 dq8_add_shader(dq8_gfx_native
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.vert"
     STAGE vert SYMBOL kNativeMeshSurfaceVertSpirv SURFACE)
+# The water's mirror (drawMirror): the surface pass's vertices, the scene's own colours.
+dq8_add_shader(dq8_gfx_native
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.frag"
+    STAGE frag SYMBOL kNativeMeshMirrorFragSpirv MIRROR)
 foreach(solid IN ITEMS "" "Solid")
     foreach(reads IN ITEMS "" "Reads0" "Reads3")
         set(options SURFACE)

@@ -35,4 +35,9 @@ void setFastTransporter(bool on);
 // from guest RAM; the main thread's.
 double speed(const uint8_t *rdram);
 
+// A transporter's own scene plays, leaving or arriving: the leader stands in the place as in play.
+bool transporterPlays(const uint8_t *rdram);
+// Another scene of an area's script does: a door, a lift, a story scene.
+bool otherScriptPlays(const uint8_t *rdram);
+
 } // namespace rg::quickscenes

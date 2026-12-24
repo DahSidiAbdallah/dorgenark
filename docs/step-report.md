@@ -117,7 +117,46 @@ Status of all three: written, not run in the game.
 - `d = 0.5` at the centre, and 0 or 1 at 4000 units towards or away from the sun.
 - Every reader of the map takes `along` from the same struct, so the shaders need no change.
 
-## Step 5, rest: not done, waiting on Dah's choice
+## Step 5, rest: the shadows no longer follow the camera
+
+Written 2026-12-23. One switch each, so each can be undone alone:
+
+| Part | Switch (default) | "As before" |
+|---|---|---|
+| 1, the place's memory | `effects_place_memory = 1` | `0` |
+| 2, the roof sticks | `effects_roof_sticks = 1` | `0` |
+| 3, no screen gate where the leader is known | `effects_screen_gate = 0` | `1` |
+| Salgin's high cloths cast (since 2026-12-24) | `effects_cloth_shadow = 1` | `0`: nothing |
+| 4, the log | `RG_SUN_LOG=1` (environment) | unset |
+
+**The cause.** What the shadows went by was worked out from what the frame drew, and that
+follows the camera:
+
+- A mesh the picture's edge cuts gets new corners, so its key changed with every turn, and it
+  was taken for another object: kept late, kept twice, or let go. Its own corners come first and
+  are always all there; the key and the kept copy are now of those alone.
+- The game's sun was taken to stand 5000 from the leader. `SceneGetSunPos` (0x1C4FC0) says:
+  `TimeOfDaySunDir(sky) * 5000`, plus x and z of a tracked object, plus a height of the sky's own.
+  The way is now asked of `TimeOfDaySunDir` (0x18D2D0), which goes by the hour alone.
+- The roof test counted anything drawn over the camera, also a lattice with holes. Now: the solid
+  ceilings seen so far in the place, over nine places round the leader, however high.
+
+**On the five recordings of 2026-12-20** (places covered of nine, by the new rule): labyrinth 7
+to 9, temple 7 to 9 once its ceiling was seen, plaza 0 or 1, pier 0, Zerard 0 or 1.
+
+**For Gemini review.**
+- `way = normalize(TimeOfDaySunDir)`. Boxes and depth window are centred on the leader as in part 1.
+- Ceiling: triangle with `ny^2 >= 0.04 |n|^2`; height at (x, z) by barycentric weights of its
+  xz projection; the lowest more than 20 over a point 40 above the leader's feet.
+- Roof on at 7 of 9, a place without a ceiling behind a wall counting when the leader has one
+  overhead (a room smaller than the nine places); off at 2 or fewer, or at 4 or fewer with nothing
+  overhead; three rounds of nine frames agreeing. A wall: the triangle cut level at head height is
+  a line, and the way from the leader to the place crosses it.
+- Processor time, `RG_SUN_LOG=1`, 5x and Draw Distance 200%: ceilings 0.07 ms a frame (looked for
+  one frame of four; 0.24 before), kept casters 0.43 ms (0.59 before), by the first region measured.
+- Another place: another planet, a jump over 4000, or over 400 with the area changed.
+
+## Step 5, rest: the choice as it stood before 2026-12-23
 
 The plan's step 5 also says: shadows from every caster in the place, and then remove the screen
 gates (`sunSeen`/`sunLeft`, `roofed`/`sunShare`, `blownOut`). I stopped here, because both ways
@@ -153,3 +192,136 @@ Build `dev` (game closed), then with the debug view **off**:
 
 If a spot looks wrong, set that step's switch to its "as before" value to see whether it is the
 cause, and send one picture of each.
+
+## Step 6: the water's mirror
+
+Written 2026-12-23. **Off:** `effects_water_mirror = 0`: the water mirrors only what the picture
+itself shows, as before.
+
+**The cause.** The water's reflections were looked for in the finished picture. Tilt the camera
+down, and what stands over the water leaves the picture, and its reflection with it.
+
+**What changed.**
+- While water shows (1 % of the picture or more), what stands over its level is drawn once more,
+  upside down under it, by the same camera (`native_meshes.cpp` drawMirror). A place of the water
+  shows what lies at the same place of that picture, moved a little by the waves.
+- It draws what the frame drew and also what is kept of the place for the sun's shadows, whole.
+  Walls facing away from the camera are recorded too: the water sees their front.
+- Where the mirror holds nothing (the sky), the picture is searched as before.
+- Cost is held down four ways: one level of water, the box it takes in the picture, twice the
+  game's size at most, and nothing that would be a speck in it.
+- Rules without the GPU: `mirror_logic.h`, tests in `tests/test_mirror.cpp`.
+
+**For Gemini review.**
+- Under a level `L`, a model's row vectors become `m[r][1] = 2 L m[r][3] - m[r][1]`. View and
+  projection stay, so a reflected ray meets the same thing at the same pixel.
+- A pixel is thrown away when its own height, before the turn, is under `L + 1`.
+- Sun's shadow in it: the sun's map read at the true place; in shade `x (1 - 0.38 * sun share)`.
+  That number is an estimate, not the game's.
+- Waves: the pixel moves by `0.6 * focal * lean`. Also an estimate: the true factor depends on how
+  far away the mirrored thing is.
+
+## Step 7: what is hardly to be seen takes no shade
+
+Written 2026-12-23. **Off:** `effects_see_through = 0`.
+
+**The cause.** Dark corners, shadows and soft light are worked out from the scene's depth. The game
+leaves a full depth also for what it shows hardly or not at all, so its shape lay dark on what is
+behind it. Two ways it does so:
+- a thing blended by its corners' alpha (leaves before the camera);
+- someone fading in or out: drawn solid into a picture of their own against the scene's depth, and
+  that picture laid over the scene (scene 13046: with 11 of 128).
+
+**What changed.**
+- The surface pass marks such pixels (`kSurfaceFaint`), and the passes leave them alone. Under half
+  (64 of 128) counts as faint, the same line the sun's map already drew for the first kind.
+- Someone in a faint picture of their own casts no sun shadow either.
+- Rules: `surface_logic.h` (`faint`, `LaidOver`), two tests in `tests/test_surface.cpp`.
+
+**For Gemini review.**
+- `LaidOver` goes over the frame's draws last to first and keeps, for each picture, the most it was
+  laid with since it was last drawn into. A laying into another picture counts at most what that one
+  is laid with. One pass over the draws, no reading back from the graphics card.
+- The mark switches at half: a figure fading in gets its shade in one step, not gradually.
+
+## Step 8: what light falls through is no roof in story scenes either
+
+Written 2026-12-23. **Off:** `effects_roof_sticks = 0` (the same switch as the roof rule outside scenes).
+
+**The cause.** Outside scenes a ceiling with holes in its picture already counted as no roof. Story
+scenes kept the older rule, which took any level thing overhead. Salgin's metal grid over the plaza
+made scene 11072 a room, and its sun shadows faded out.
+
+**What changed.** `ceilingOver` passes over a material with holes cut in its picture (`cutNow`),
+straight up and towards the sun. It is asked only about things that do hang over the place, so it
+costs next to nothing.
+
+**For Gemini review.**
+- A real roof drawn wholly with a picture with holes would now count as open. The indoor scenes
+  13046, 16005 and 14081 kept their roof. Scene 15022, which went back and forth between the two,
+  is now open in most shots; its shadows look right, but it is worth a look.
+
+## The cost of steps 5 to 8
+
+Measured 2026-12-23 at 5x, four launches, new and old by turns, no logs (average FPS, and the graphics
+card's time for a frame):
+
+| Place | New | Old |
+| --- | --- | --- |
+| Salgin plaza | 58.8, 16.6 ms | 59.7, 15.4 ms |
+| Salgin pier | 55.4, 18.0 ms | 55.4, 18.0 ms |
+| Mariglenn | 56.5, 17.6 ms | 56.2, 17.7 ms |
+
+The plaza was cheaper before because it counted as indoors: no sun's map was drawn at all. The water's
+mirror takes 0.2 to 0.5 ms. The finishing pass takes about 7 ms with either.
+
+## A place is known before it is looked at
+
+Written 2026-12-24, after Dah found Leo King's Castle and the Rosa labyrinth dark on coming in.
+**Off:** `effects_place_scan = 0`.
+
+**The cause.** Ceilings and casters were remembered only once the camera had seen them. On coming into
+a room with a sky by the map's flags, the ceiling was unknown, the sun shone, and the walls laid their
+shadow over everything until the ceiling was known.
+
+**What changed.** The game leaves things out at three levels, and each is opened for a while near the
+leader (`place_scan_logic.h`, hooks in `scene_surfaces.cpp`), so the renderer learns them:
+
+- a whole piece of the map, by its box (0x1886B0, `+0x554`): opened until all in it was shown;
+- an object (0x194200, 0x194100): shown once for 20 frames, 16 at a time, the nearest first, only if it
+  lies outside the picture: what the game hides inside it stays hidden;
+- a part of an object, by its own box (0x14F760 through 0x14FED0): all parts for 20 frames when the object
+  is first drawn, and again once the leader is 800 units on. Without this level the other two taught
+  nothing: an object let through had every part left out one by one.
+
+After a jump to another place the sun waits until what is around the leader is known, 20 to 150 frames
+from the first thing about the leader, then the roof is answered at once and the sun is there at once.
+
+**A transporter** (Dah 2026-12-24: the shadows vanish while teleporting). Its two scenes (mode 11, scripts
+0x320 and 0x321) and the loading between them (mode 5) counted as a story scene, so nothing of the new
+place was looked at until they were over: no sun for about 1.5 s of visible picture. The whole trip is
+now play (`Trip` in `place_scan_logic.h`), and the wait is over behind the black picture. A jump is told
+by the leader (400 units in a frame), as the camera glides after a near one and never cuts.
+The wait counts from when the ground under the leader was drawn (`Ground`): a piece of the place before
+could reach near them, and in the labyrinth the sun came on before its ceiling was known. Where no ground
+is ever found, 150 frames are waited instead. While it waits, 64 objects at once are shown, not 16.
+
+**The blink in the beam** (Dah 2026-12-24, still there after the above). As the beam comes and goes the
+game lays a faint copy of the whole scene back over it. `LaidOver` (`surface_logic.h`), which finds people
+faded in a picture of their own, took the scene for such a picture: every draw counted as faint, and all
+shadows were left out for some frames, leaving and landing. A picture that a copy of itself is laid back
+into is now never the faint one. Seen with the shadow layer alone (`view shadow`) on two trips in Salgin.
+Found by `RG_SUN_FRAMES=1`, which said the sun was on while the picture had no shadows.
+
+**Salgin's cloths** (`effects_cloth_shadow`, 0: none) are parts of the plaza, overhead, and sway: they
+were kept only after looking up, and under a new key each frame. They are now known by their uv.
+
+| First hall of the castle, light of the picture | 1.6 s after arriving | 2.4 s |
+| --- | --- | --- |
+| Before | 0.121 | 0.210 |
+| After | 0.168 (the game's own fade in) | 0.208 |
+
+**For Gemini review.** The roof is still one answer for the whole picture: in a doorway the outdoors
+loses its shadows too. The black patch a building's shadow makes on the pier's water is older than this step.
+Walking back out of the castle and story scenes were not tested. Transporters were tried on Rosa only,
+with Fast Transporters on.

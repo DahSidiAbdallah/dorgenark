@@ -160,6 +160,16 @@ void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
         m_backend.setDisplayOptions(m_settings.display);
     } else if (command == "sides" && pick(first, kSides, kSidesValues, m_settings.display.sides)) {
         m_backend.setDisplayOptions(m_settings.display);
+    } else if (command == "watermirror") {
+        // effects_water_mirror, which has no row, for looking at both in one place.
+        m_settings.display.waterMirror = on;
+        m_backend.setDisplayOptions(m_settings.display);
+    } else if (command == "placescan") { // effects_place_scan, the same way
+        m_settings.display.placeScan = on;
+        m_backend.setDisplayOptions(m_settings.display);
+    } else if (command == "highcloths") { // effects_cloth_shadow
+        m_settings.display.highCloths = on;
+        m_backend.setDisplayOptions(m_settings.display);
     } else if (command == "integer") {
         m_settings.display.integerScale = on;
         m_backend.setDisplayOptions(m_settings.display);
@@ -215,6 +225,11 @@ void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
         };
         push(left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX, step.arguments[1]);
         push(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY, step.arguments[2]);
+    } else if (command == "view") {
+        // "view shadow": one effect by itself (EffectsView), "view off" the picture again.
+        for (int i = 0; i < int(gfx::EffectsView::Count); ++i)
+            if (first == gfx::effectsViewName(i))
+                gfx::g_effectsView.store(i, std::memory_order_relaxed);
     } else if (command == "screenshot") {
         takeScreenshot(first == "menu");
     } else if (command == "notify") {

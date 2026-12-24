@@ -185,3 +185,45 @@ TEST(surface_fog_colour_is_known_only_when_draws_agree)
     one.see(red);
     CHECK(!one.usable());
 }
+
+// A leaf the game has faded out before the camera takes no shade; a wall and a light do as before.
+TEST(surface_faded_out_is_seen_through)
+{
+    CHECK(faint(true, 0u));
+    CHECK(faint(true, 63u));
+    CHECK(!faint(true, 64u));
+    CHECK(!faint(false, 0u)); // solid whatever its alpha says
+}
+
+// Someone fading in, in a picture of their own: as faint as the picture is laid (scene 13046).
+TEST(surface_faded_layer_is_seen_through)
+{
+    LaidOver laid; // last to first; 1 the scene, 11 the picture
+    CHECK_EQ(laid.before(23u, 1u, 128u), 128u); // the scene copied whole
+    CHECK_EQ(laid.before(1u, 11u, 128u), 128u); // the second one, whole
+    CHECK_EQ(laid.before(11u, 0u, 128u), 128u);
+    CHECK_EQ(laid.before(1u, 11u, 11u), 128u); // the first one, hardly
+    CHECK_EQ(laid.before(1u, 11u, 5u), 128u);  // twice: the most counts
+    CHECK_EQ(laid.before(11u, 0u, 128u), 11u);
+    CHECK_EQ(laid.before(11u, 0u, 128u), 11u);
+    CHECK_EQ(laid.before(1u, 0u, 128u), 128u); // the scene's own
+    CHECK_EQ(laid.before(5u, 0u, 128u), 128u); // never laid: as before
+}
+
+// A transporter's beam goes out: a small copy of the scene is laid back over it, hardly to be seen.
+// The whole scene was taken for someone fading, and lost its shadows for a moment.
+TEST(surface_scene_with_its_own_glow_is_not_faded)
+{
+    LaidOver laid; // last to first; 1 the scene, 7 and 8 the glow's pictures, 11 a person's
+    CHECK_EQ(laid.before(23u, 1u, 128u), 128u);
+    CHECK_EQ(laid.before(1u, 8u, 6u), 128u); // the glow, over the scene
+    CHECK_EQ(laid.before(8u, 7u, 128u), 6u);
+    CHECK_EQ(laid.before(7u, 1u, 128u), 6u); // from the scene
+    CHECK_EQ(laid.before(1u, 0u, 128u), 128u);
+    CHECK_EQ(laid.before(1u, 11u, 9u), 128u); // someone fading under it still is
+    CHECK_EQ(laid.before(11u, 0u, 128u), 9u);
+    LaidOver shown; // the scene shown as it is, never read whole
+    CHECK_EQ(shown.before(1u, 7u, 6u), 128u);
+    CHECK_EQ(shown.before(7u, 1u, 128u), 6u);
+    CHECK_EQ(shown.before(1u, 0u, 128u), 128u);
+}

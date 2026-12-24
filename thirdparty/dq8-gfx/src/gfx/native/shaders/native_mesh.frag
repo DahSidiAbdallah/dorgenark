@@ -60,6 +60,17 @@ layout(set = 3, binding = 1) uniform Surface {
 } surface;
 #endif
 
+#ifdef DQ8_MIRROR
+// The water's mirror (native_meshes.cpp drawMirror): drawn upside down under the water's level,
+// `inWorld` where it really stands, from the eye.
+layout(set = 2, binding = 3) uniform sampler2DShadow sunMap;
+layout(set = 3, binding = 1) uniform Mirror {
+    vec4 plane;       // x: the water's height from the eye; y: 1 for a draw that blends; z: how bright the sun's shadow leaves a thing, 1 for no sun
+    vec4 sunAxes[3];  // the sun's map (scene_finish.frag), from the eye
+    vec4 sunBoxes[2];
+} mirror;
+#endif
+
 #ifdef DQ8_READS
 #define READS uint(DQ8_READS)
 #else
@@ -215,7 +226,7 @@ vec4 readAslant(vec2 texel, vec2 dx, vec2 dy, bool fetched) {
 layout(location = 0) in vec2 inUv;
 layout(location = 1) noperspective in vec4 inColor;
 layout(location = 2) noperspective in float inFog;
-#ifdef DQ8_SURFACE
+#if defined(DQ8_SURFACE) || defined(DQ8_MIRROR)
 layout(location = 3) in vec3 inWorld; // native_mesh.vert: the place in the world, from the eye
 #endif
 #ifdef DQ8_DUAL_SOURCE
@@ -357,6 +368,27 @@ void main() {
         else if (step != 2u)
             outColor.rgb = min(weighted, 1.0);
     }
+#ifdef DQ8_MIRROR
+    // What lies under the water is not in its mirror.
+    if (inWorld.y < mirror.plane.x)
+        discard;
+    if (mirror.plane.z < 1.0) {
+        vec4 at = vec4(inWorld, 1.0);
+        vec2 on = vec2(dot(mirror.sunAxes[0], at), dot(mirror.sunAxes[1], at));
+        float far = dot(mirror.sunAxes[2], at);
+        for (int box = 0; box < 2; ++box) {
+            vec2 b = (on - mirror.sunBoxes[box].xy) * mirror.sunBoxes[box].z;
+            if (max(abs(b.x), abs(b.y)) < 0.98) {
+                float lit = textureLod(sunMap, vec3((b.x * 0.5 + 0.5 + float(box)) * 0.5, b.y * 0.5 + 0.5, far - 0.0005), 0.0);
+                outColor.rgb *= mix(mirror.plane.z, 1.0, lit);
+                break;
+            }
+        }
+    }
+    // Its alpha: how much of the mirror it covers.
+    outColor.a = mirror.plane.y > 0.5 ? min(c.a / 128.0, 1.0) : 1.0;
+    outColor.rgb *= outColor.a;
+#endif
 #ifdef DQ8_SURFACE
     // Not the colour: what this pixel's triangle is (surface_logic.h). Every discard above
     // is the scene's own, so a pixel this draw lost there is lost here too.

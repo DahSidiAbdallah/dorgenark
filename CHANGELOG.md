@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Sun shadows stay put when you turn the camera, and rooms no longer get
+  shadows meant for outside.
+- Rooms are no longer dark for a moment when you walk in.
+- Shadows no longer vanish while a transporter takes you somewhere.
+- The torn cloths above Salgin's plaza cast their shadow on the ground.
+- Water keeps mirroring the buildings around it when you look down at it.
+- Someone fading in no longer leaves a dark shape on what is behind them.
 - Item Storage tells you which Factory plan needs an item, without opening the
   Factory first.
 

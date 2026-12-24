@@ -106,15 +106,20 @@ double speed(const uint8_t *rdram)
     {
         return kBlackScreen;
     }
-    bool hurry = false;
-    if (mode == kModeTransporterWarp)
-    {
-        int32_t script = 0;
-        std::memcpy(&script, rdram + kWarpScript, sizeof(script));
-        hurry = (script == kScriptTransporterLeave || script == kScriptTransporterArrive) &&
-                g_fastTransporter.load(std::memory_order_relaxed);
-    }
-    return hurry ? kFast : 1.0;
+    return g_fastTransporter.load(std::memory_order_relaxed) && transporterPlays(rdram) ? kFast : 1.0;
+}
+
+bool transporterPlays(const uint8_t *rdram)
+{
+    int32_t script = 0;
+    std::memcpy(&script, rdram + kWarpScript, sizeof(script));
+    return word(rdram, kGameMode) == kModeTransporterWarp &&
+           (script == kScriptTransporterLeave || script == kScriptTransporterArrive);
+}
+
+bool otherScriptPlays(const uint8_t *rdram)
+{
+    return word(rdram, kGameMode) == kModeTransporterWarp && !transporterPlays(rdram);
 }
 
 } // namespace rg::quickscenes

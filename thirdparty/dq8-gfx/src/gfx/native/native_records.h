@@ -271,6 +271,10 @@ struct MeshDraw
     // With keepAway: the triangles left out for facing away from the camera.
     // The sun sees them (Rogue Galaxy: added).
     std::vector<uint32_t> away;
+    // The mesh as the game sent it, before the camera's edges cut it: its first vertices (0: all
+    // of them), and how many of `indices`, from the start, draw what was cut. The same from
+    // every side, so what stands still is known again (place_logic.h; Rogue Galaxy: added).
+    uint32_t whole = 0u, cutIndices = 0u;
     bool hasNormals = false;
     bool floatDepth = false; // depth written as float (linear or reversed), not the game's integers
     // With material.fog: the fog factor F = clamp(fog[0] + fog[3] * w, at

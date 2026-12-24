@@ -2405,6 +2405,8 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
 
     // The program runs slot E first: what it cut is drawn before the rest.
     draw.indices.insert(draw.indices.begin(), cutIndices.begin(), cutIndices.end());
+    draw.whole = count;
+    draw.cutIndices = static_cast<uint32_t>(cutIndices.size());
 
     // Each vertex its color whole, as the program hands it to the GS; no
     // normal, no fog of its own (the resize's). Position and uv are the

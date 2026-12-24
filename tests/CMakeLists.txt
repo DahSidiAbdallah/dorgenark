@@ -38,6 +38,9 @@ add_executable(rg_tests
     test_toady.cpp
     test_sun_way.cpp
     test_standing.cpp
+    test_place.cpp
+    test_place_scan.cpp
+    test_mirror.cpp
     test_surface.cpp
     test_shade.cpp
     test_sun_window.cpp

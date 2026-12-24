@@ -95,6 +95,26 @@ struct SdlGpuDisplayOptions {
     // Plan step 5 undone (effects_old_gates = 1): the sun map's depth about the camera's eye
     // again, exactly as before; 0: about the party's leader.
     bool oldGates = false;
+    // What the sun's shadows know of a place no longer follows the camera (place_logic.h). Each
+    // has its way back in the settings file, as before when changed:
+    // effects_place_memory = 0: a caster known by what the camera left of it, forgotten at every
+    // camera cut, and the sun's way guessed from the party's leader.
+    bool placeMemory = true;
+    // effects_roof_sticks = 0: a roof is what is drawn over the camera now, holes and all.
+    bool roofSticks = true;
+    // effects_place_scan = 0: ceilings and casters are known only once the camera has seen them.
+    bool placeScan = true;
+    // effects_screen_gate = 1: the shadows fade by how much of the picture the sun reaches,
+    // also where the party's leader and the roofs are known.
+    bool screenGate = false;
+    // effects_cloth_shadow = 0: Salgin's torn cloths over the plaza cast no shadow.
+    bool highCloths = true;
+    // effects_water_mirror = 0: the water mirrors only what the picture itself shows, as before,
+    // so what it mirrors goes as the camera tilts away from it (native_meshes.cpp drawMirror).
+    bool waterMirror = true;
+    // effects_see_through = 0: what the game has faded out before the camera, and is hardly to be
+    // seen, has occlusion, soft light and shadows laid on it again (surface_logic.h faint).
+    bool seeThrough = true;
     // The effects on the surface under the game's fog (plan step 3): the fog taken out first and
     // put back after, so shadows and occlusion fade with it exactly; effects_fog_undo = 0: as before.
     bool fogUndo = true;
@@ -144,6 +164,21 @@ void setSceneView(const SdlGpuSceneView &view);
 // How far over the camera the lowest ceiling drawn is, at nine places around it (the last one
 // straight above, the others 6 m away); 0: none. Asked of the scene's models, a place a frame.
 inline std::atomic<float> g_drawnOver[9];
+// The same from the ceilings remembered of the place (effects_roof_sticks), around g_roofAt: the
+// party's leader, a little over the head; below 0: none, and behind a wall. g_roofKnown: it is
+// asked. A place a frame.
+inline std::atomic<float> g_roofOver[9];
+inline std::atomic<bool> g_floorKnown{false}; // the ground below that place was drawn, and is remembered
+inline std::atomic<float> g_roofAt[3];
+inline std::atomic<bool> g_roofKnown{false}, g_roofSticks{true}, g_placeMemory{true}, g_highCloths{true}, g_seeThrough{true}, g_placeScan{true};
+// How often the renderer has forgotten what it kept of a place, for coming to another.
+inline std::atomic<uint32_t> g_placeForgotten{0u};
+// RG_SUN_LOG: the processor's time for the ceilings and the kept casters, in microseconds.
+inline std::atomic<uint32_t> g_ceilingMicros{0u}, g_keepMicros{0u};
+// The water's mirror: the same time, and what it drew last, of the frame and of what is kept.
+inline std::atomic<uint32_t> g_mirrorMicros{0u}, g_mirrorDrawn{0u}, g_mirrorKept{0u};
+// Where the party is, planet << 16 | area.
+inline std::atomic<uint32_t> g_placeNow{0u};
 // In a story scene the same toward the sun, at any distance: how far the way to it goes sideways
 // for each unit up (both 0: not asked), and what it meets.
 inline std::atomic<float> g_sunwardX{0.0f}, g_sunwardZ{0.0f};

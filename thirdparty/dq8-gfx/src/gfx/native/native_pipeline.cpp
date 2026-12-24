@@ -646,14 +646,20 @@ void Renderer::apply(SDL_GPUDevice *device, Record &record, std::string &error)
                         m_again.emplace_back(r.id, m_meshCounts.frames);
                     return;
                 }
+                // Known by the game's own bytes; a larger picture put in its place stays known.
+                bool highCloth = r.scale == 1u && r.format == PixelFormat::Index8 && r.width == 128u && r.height == 256u &&
+                                 logic::pictureHash(r.texels->data(), size_t(bytes)) == logic::kHighCloth;
                 if (const auto old = m_images.find(r.id); old != m_images.end())
+                {
+                    highCloth = highCloth || (r.scale > 1u && old->second.highCloth);
                     letGo(device, old);
+                }
                 const auto [least, most] =
                     r.format == PixelFormat::Rgba8 ? texelAlphas(*r.texels, bytes)
                     : r.format == PixelFormat::Bc3 ? blockAlphas(*r.texels, bytes)
                                                    : std::pair<uint8_t, uint8_t>(uint8_t(0), uint8_t(255));
                 const Image &image = m_images[r.id] =
-                    Image{texture, r.format, r.width, r.height, r.palette, bytes, most, least, 0u, r.scale};
+                    Image{texture, r.format, r.width, r.height, r.palette, bytes, most, least, 0u, r.scale, highCloth};
                 if (record::allowed())
                 {
                     RecordedTexels &kept = m_recordTextures[r.id];

@@ -138,6 +138,8 @@ the project's fixes off to compare.
 
 | Variable | Effect |
 |---|---|
+| `RG_SUN_LOG=1` | What the sun's shadows go by, twice a second and at every change: the place, the camera, the leader, the way to the sun and whose it is, the roof's answer, the casters drawn and kept, the processor's time for them; now and then what the water's mirror drew and left out |
+| `RG_SUN_FRAMES=1` | One line a frame for what decides the sun's shadows (`[step]`) and one for what the picture was drawn with (`[drawn]`): finds a blink of a single frame. |
 | `RG_UI_SCRIPT=file\|text` | Drive the menu for tests and screenshots: `<guest frame> <command> [args]` entries, `;`-separated (see `thirdparty/dq8-gfx/src/ui/ui_script.cpp`) |
 | `RG_INPUT="30:CROSS:150,..."` | Scripted pad input: seconds, buttons (`+`-joined; `LUP` etc. for the left stick, `RUP` etc. for the right), milliseconds; with `RG_INPUT_CLOCK=pad` both numbers count the game's pad reads, so a script replays alike at any host speed |
 | `RG_MC0_DIR=path` | Memory card folder instead of `disc/mc0` (`mc1` is its sibling). The benchmarks point it at `build/run/mc0-bench`, a copy holding only the save they load, since a second save changes what the scripted load menu picks |
@@ -165,6 +167,8 @@ the project's fixes off to compare.
 | `RG_MOVIE_AUDIO=game` | The game's own movie PCM callback, which drops packets the runtime's demux delivers too early (noise) |
 | `RG_STICK_SQUARE=0` | Hand the game the host's round analog stick range as it is. By default `src/stick_response.cpp` reshapes both sticks onto the DualShock 2's square range (the direction and the pushed distance stay, the distance counts as the longer axis, so a full diagonal reads full on both), which the game's run threshold was tuned for: with a round stick the party only runs within about 20 degrees of each of the four directions and walks in between |
 | `RG_TEXTURE_DUMP=DIR` | Write each piece of 2D art drawn (font glyphs, icons, window pieces) once into DIR, named by its content; `debug\Dorgenark-collect.bat` sets it to `textures\collected`, for making a pack |
+| `RG_ROOF_LOG=1` | Print, now and then, the draw taken for a ceiling over a story scene (`[over]`: how high, its picture, its place) |
+| `RG_PLAN_BOX_LOG=1` | Print what the plan box in Items and Item Storage is made of, and the items the disc's Factory plans still need (`[plans]`) |
 | `RG_ARCHIVE_LOG=1` | Print each picture's name in every IM3 archive the game registers (NameTableRegisterImArchive), for finding the picture a screen draws a button from (`src/button_glyphs.cpp`'s `kCrossPictures`) |
 | `RG_PROMPT_SAMPLES=1` | Above 1x, keep each region drawn (8x8 to 160x48) once as `build/prompt-samples/TEXELS_PALETTE_WxH.png`, and wider ones (up to 512x128, a whole line drawn as one picture) in its `wide` folder, 800 at most, for adding a PlayStation button to `src/prompt_regions.cpp`'s table; `RG_PROMPT_SAMPLE_MODE=N` keeps only game mode N's (7 battle, 17 the main menu, 20 the transporter's menu); `debug\Dorgenark-prompts.bat` sets both for the transporter |
 | `RG_TEXTURE_DUMP_WHOLE=DIR` | Write each texture the game builds, whole, as `TEX0HASH-CLUTHASH-BITS.pam` ([TEXTURE_PACKS.md](TEXTURE_PACKS.md)) |

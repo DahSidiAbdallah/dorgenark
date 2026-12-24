@@ -134,6 +134,13 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         else if (key == "effects_fog_undo") parseBool(value, s.display.fogUndo);
         else if (key == "effects_light_shadow") parseBool(value, s.display.lightShadow);
         else if (key == "effects_old_gates") parseBool(value, s.display.oldGates);
+        else if (key == "effects_place_memory") parseBool(value, s.display.placeMemory);
+        else if (key == "effects_roof_sticks") parseBool(value, s.display.roofSticks);
+        else if (key == "effects_place_scan") parseBool(value, s.display.placeScan);
+        else if (key == "effects_screen_gate") parseBool(value, s.display.screenGate);
+        else if (key == "effects_cloth_shadow") parseBool(value, s.display.highCloths);
+        else if (key == "effects_water_mirror") parseBool(value, s.display.waterMirror);
+        else if (key == "effects_see_through") parseBool(value, s.display.seeThrough);
         else if (key == "present") parseNamed(kPresentModes, value, s.display.presentMode);
     } else if (section == "sound") {
         if (key == "volume") parseNumber(value, s.volume, 0, 100);
@@ -215,6 +222,13 @@ std::string serializeSettings(const Settings &s) {
         << "\neffects_fog_undo = " << flag(s.display.fogUndo)
         << "\neffects_light_shadow = " << flag(s.display.lightShadow)
         << "\neffects_old_gates = " << flag(s.display.oldGates)
+        << "\neffects_place_memory = " << flag(s.display.placeMemory)
+        << "\neffects_roof_sticks = " << flag(s.display.roofSticks)
+        << "\neffects_place_scan = " << flag(s.display.placeScan)
+        << "\neffects_screen_gate = " << flag(s.display.screenGate)
+        << "\neffects_cloth_shadow = " << flag(s.display.highCloths)
+        << "\neffects_water_mirror = " << flag(s.display.waterMirror)
+        << "\neffects_see_through = " << flag(s.display.seeThrough)
         << "\npresent = " << nameOf(kPresentModes, s.display.presentMode) << "\n\n"
         << "[sound]\nvolume = " << s.volume << "\nmuted = " << flag(s.muted)
         << "\nmute_in_background = " << flag(s.muteInBackground) << "\n\n"

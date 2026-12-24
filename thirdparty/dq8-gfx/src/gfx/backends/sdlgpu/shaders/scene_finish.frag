@@ -11,7 +11,8 @@ layout(set = 2, binding = 3) uniform sampler2D light; // scene_light.frag's
 layout(set = 2, binding = 4) uniform sampler2D shafts; // its pass 2's
 layout(set = 2, binding = 5) uniform sampler2D shine; // how much a pixel mirrors: native_meshes.cpp drawShine
 layout(set = 2, binding = 6) uniform sampler2D surface; // native_meshes.cpp drawSurface, with surfaceOn
-layout(set = 2, binding = 7) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
+layout(set = 2, binding = 7) uniform sampler2D mirror; // native_meshes.cpp drawMirror, with mirrorAt
+layout(set = 2, binding = 8) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // w: sharpening + 100 * scale
@@ -24,12 +25,13 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 levels[2];  // their heights
     vec4 sunAxes[3]; // the sun's map: across, down, depth, in the world
     vec4 sunBoxes[2]; // the fine box and the wide: centre, 1 / half its width
-    vec4 last;       // x: 1 with the light pass, y: how much sun there is, z: 1 with `shine`, 2 to show it alone; w: 1 in a story scene
+    vec4 last;       // x: 1 with the light pass, 2 when sunLeft() does not go by it, y: how much sun there is, z: 1 with `shine`, 2 to show it alone; w: 1 in a story scene
     vec4 strength;   // x: Effects Strength, 1 Natural, 1.5 Rich, 2 Bold; yzw: the way to the sun in the world, 0 for none
     vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before
     vec4 fog;        // rgb: the game's fog colour; w: 1 to take its fog out before the effects (plan step 3)
     vec4 sunLight;   // rgb: the game's sun colour on its characters (plan step 4), in the VU's units
     vec4 ambientLight; // rgb: its ambient, the same units; w: 1 to take the shadow's depth from them
+    vec4 mirrorAt;   // x: 1 with the water's mirror; y: the level it is of
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -167,7 +169,9 @@ float shaded(vec2 p, float room) {
 // down into): there the shadow lies over everything and only darkens the room. From 2% of what
 // is seen in sunlight it comes in, whole from 10%.
 float sunLeft() {
-    if (params.extras.z < 0.5 || params.last.x < 0.5)
+    // last.x 2: the place's own roofs are known, and the picture is not asked: what it shows
+    // changes with every turn of the camera (effects_screen_gate).
+    if (params.extras.z < 0.5 || params.last.x < 0.5 || params.last.x > 1.5)
         return params.last.y;
     vec4 first = texelFetch(light, ivec2(0), 0);
     return params.last.y * smoothstep(0.02, 0.10, first.r + first.g / 255.0);
@@ -308,15 +312,17 @@ vec3 reflected(vec2 p, vec3 color) {
     vec3 right = params.ways[0].xyz, down = params.ways[1].xyz, ahead = params.ways[2].xyz;
     vec3 eye = vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w);
     vec3 way = right * v.x + down * v.y + ahead * v.z;
-    float w = 1.0e6, seenAt = distanceOf(p);
+    float w = 1.0e6, seenAt = distanceOf(p), level = 0.0;
     for (int i = 0; i < int(params.extras.y); ++i) {
         float y = params.levels[i >> 2][i & 3];
         float t = (y - eye.y) / way.y;
         if (eye.y < y + 1.0 || t <= 0.0 || t > w)
             continue;
         vec2 at = eye.xz + way.xz * t;
-        if (all(greaterThan(at, params.waters[i].xy)) && all(lessThan(at, params.waters[i].zw)))
+        if (all(greaterThan(at, params.waters[i].xy)) && all(lessThan(at, params.waters[i].zw))) {
             w = t;
+            level = y;
+        }
     }
     // Something stands before the water (the surface itself may have written its depth).
     if (w > 1.0e5 || seenAt < w - 1.5 - w * 0.004)
@@ -329,10 +335,21 @@ vec3 reflected(vec2 p, vec3 color) {
     vec4 sum = vec4(0.0);
     // From 3x on a pixel of the screen is several here: two of the ways each, in turn.
     bool turns = params.extras.x > 2.5;
+    bool drawn = params.mirrorAt.x > 0.5 && abs(level - params.mirrorAt.y) < 0.5;
     int first = turns ? (int(p.x) + int(p.y)) & 1 : 0, by = turns ? 2 : 1;
     for (int i = first; i < 4; i += by) {
         vec2 tilt = lean * (0.7 + 0.2 * float(i)) + along * (float(i) - 1.5) * 0.016 +
                     vec2(-along.y, along.x) * (i == 0 || i == 3 ? 0.02 : -0.02);
+        if (drawn) {
+            // The scene drawn upside down under the water lies there as the water shows it; a wave
+            // that leans moves what is seen by as much.
+            vec2 shift = 0.6 * vec2(dot(tilt, normalize(right.xz + vec2(1.0e-5))), dot(tilt, along));
+            vec4 there = textureLod(mirror, (gs + shift * params.projection.zw) * params.extras.x / vec2(textureSize(frame, 0)), 0.0);
+            if (there.a > 0.5) {
+                sum += vec4(there.rgb / there.a, 1.0) * 0.85;
+                continue;
+            }
+        }
         vec3 off = reflect(from, normalize(vec3(tilt.x, 1.0, tilt.y)));
         off.y = max(off.y, 0.02);
         off = normalize(off);
@@ -519,7 +536,13 @@ vec3 effectsView(int view, vec2 p, vec3 color) {
     if (view == 8)
         return vec3(params.last.z > 0.5 ? texelFetch(shine, ivec2(p), 0).r : 0.0);
     if (view == 9)
-        return params.extras.y > 0.5 && waterUnder(p) > 0.5 ? vec3(0.1, 0.9, 1.0) : luma(color) * vec3(0.3);
+    {
+        if (params.extras.y < 0.5 || waterUnder(p) < 0.5)
+            return luma(color) * vec3(0.3);
+        // What the water's mirror holds there; cyan where nothing, or without one.
+        vec4 there = params.mirrorAt.x > 0.5 ? textureLod(mirror, p / vec2(textureSize(frame, 0)), 0.0) : vec4(0.0);
+        return there.rgb + (1.0 - there.a) * vec3(0.1, 0.9, 1.0);
+    }
     if (view == 10) {
         float much = params.last.x > 0.5 ? 1.0 - smoothstep(0.12, 0.40, texelFetch(light, ivec2(0), 0).a) : 1.0;
         return vec3(sunLeft() / max(params.last.y, 1.0e-3) * step(1.0e-3, params.last.y), params.last.y, much);
