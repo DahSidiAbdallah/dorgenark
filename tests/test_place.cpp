@@ -18,6 +18,50 @@ void square(CeilingMemory &m, float x, float y, float z, float half)
 }
 } // namespace
 
+// A hall whose door opens on a garden: the garden keeps its sun, the hall has none, and neither has
+// what nothing is known of.
+TEST(place_roof_map_tells_the_hall_from_the_garden)
+{
+    CeilingMemory m;
+    square(m, 0.0f, 0.0f, 0.0f, 2000.0f);     // the ground, in the hall and out
+    square(m, -1000.0f, 300.0f, 0.0f, 1000.0f); // the hall's roof, over x -2000 to 0
+    RoofMap map;
+    const float at[3] = {-300.0f, 40.0f, 0.0f};
+    const auto here = [&](const std::vector<float> &shown, float x, float z) {
+        const int sx = int(std::floor(x / RoofMap::kSpot)), sz = int(std::floor(z / RoofMap::kSpot));
+        return shown[size_t(sz & (RoofMap::kSide - 1)) * RoofMap::kSide + size_t(sx & (RoofMap::kSide - 1))];
+    };
+    CHECK(!underSky(0.0f, here(map.shown(at[1]), 500.0f, 0.0f))); // not looked at yet
+    CHECK(map.open() == 0);
+    map.look(m, at, 127 * 127);
+    const std::vector<float> &shown = map.shown(at[1]);
+    CHECK(underSky(0.0f, here(shown, 500.0f, 0.0f)));
+    CHECK(!underSky(0.0f, here(shown, -500.0f, 0.0f)));
+    CHECK(underSky(300.0f, here(shown, -500.0f, 0.0f)));  // on the roof itself
+    CHECK(!underSky(0.0f, here(shown, 500.0f, 2600.0f))); // past the ground: nothing known
+    CHECK(map.open() > RoofMap::kEnough);
+    // Standing still, there is nothing new to show; walking on, there is.
+    map.look(m, at, 127 * 127);
+    CHECK(!map.changed(at[1]));
+    const float on[3] = {-200.0f, 40.0f, 0.0f};
+    map.look(m, on, 1);
+    CHECK(map.changed(on[1]));
+}
+
+// A gap in a hall's ceiling is no outdoors.
+TEST(place_roof_map_a_gap_is_no_sky)
+{
+    CeilingMemory m;
+    square(m, 0.0f, 0.0f, 0.0f, 1000.0f); // the hall, all of it under the two slabs
+    square(m, -1025.0f, 300.0f, 0.0f, 1000.0f); // 2.5 m between the two
+    square(m, 1025.0f, 300.0f, 0.0f, 1000.0f);
+    RoofMap map;
+    const float at[3] = {0.0f, 40.0f, 0.0f};
+    map.look(m, at, 127 * 127);
+    map.shown(at[1]);
+    CHECK(map.open() < RoofMap::kEnough / 2);
+}
+
 // A story scene cuts from one face to another across the plaza: the same place.
 TEST(place_kept_over_a_camera_cut)
 {

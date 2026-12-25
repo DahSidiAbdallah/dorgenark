@@ -162,6 +162,9 @@ struct SceneEnd
     // it covers; none: no water seen, or effects_water_mirror = 0.
     SDL_GPUTexture *mirror = nullptr;
     float mirrorLevel = 0.0f;
+    // What lies highest over each spot about the leader (place_logic.h RoofMap); none: not known.
+    SDL_GPUTexture *roofs = nullptr;
+    float roofCentre[2] = {};
     // The game's fog colour this frame (0..1), from the surface pass's fogged draws when they all
     // agree (plan step 3); not known: the effects leave fog as before.
     bool fogKnown = false;
@@ -417,6 +420,11 @@ private:
     // effects_roof_sticks: the solid ceilings seen in this place, kept also where no sun is.
     void rememberCeilings(size_t last, Id depthTarget, const float eye[3]);
     logic::CeilingMemory m_ceilings;
+    logic::RoofMap m_roofs;
+    SDL_GPUTexture *m_roofTexture = nullptr;
+    SDL_GPUTransferBuffer *m_roofTransfer = nullptr;
+    bool m_roofsKnown = false;
+    void uploadRoofs(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands);
     uint32_t m_ceilingPlace = 0;
     float m_ceilingEye[3] = {};
     uint64_t m_sunFrame = 0;

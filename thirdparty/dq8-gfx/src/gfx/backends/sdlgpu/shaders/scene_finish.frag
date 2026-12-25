@@ -12,7 +12,8 @@ layout(set = 2, binding = 4) uniform sampler2D shafts; // its pass 2's
 layout(set = 2, binding = 5) uniform sampler2D shine; // how much a pixel mirrors: native_meshes.cpp drawShine
 layout(set = 2, binding = 6) uniform sampler2D surface; // native_meshes.cpp drawSurface, with surfaceOn
 layout(set = 2, binding = 7) uniform sampler2D mirror; // native_meshes.cpp drawMirror, with mirrorAt
-layout(set = 2, binding = 8) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
+layout(set = 2, binding = 8) uniform sampler2D roofs; // place_logic.h RoofMap, with mirrorAt.w
+layout(set = 2, binding = 9) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // w: sharpening + 100 * scale
@@ -31,7 +32,8 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 fog;        // rgb: the game's fog colour; w: 1 to take its fog out before the effects (plan step 3)
     vec4 sunLight;   // rgb: the game's sun colour on its characters (plan step 4), in the VU's units
     vec4 ambientLight; // rgb: its ambient, the same units; w: 1 to take the shadow's depth from them
-    vec4 mirrorAt;   // x: 1 with the water's mirror; y: the level it is of
+    vec4 mirrorAt;   // x: 1 with the water's mirror; y: the level it is of; z: waters that take a fainter shadow; w: the sun's share under the open sky
+    vec4 roofAt;     // xy: the spot the roof map is about
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -153,10 +155,17 @@ float shaded(vec2 p, float room) {
         float apart = mix(params.last.w > 0.5 ? 60.0 : 9.0, own, smoothstep(0.45, 0.85, room)) + w * 0.0008;
         float far = dot(params.sunAxes[2].xyz, at) + params.sunAxes[2].w - apart * length(params.sunAxes[2].xyz);
         vec2 uv = vec2((c.x * 0.5 + 0.5 + float(box)) * 0.5, c.y * 0.5 + 0.5);
-        lit = 0.0;
-        for (int i = 0; i < 9; ++i)
-            lit += textureLod(sunMap, vec3(uv + vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 1.1 / size, far), 0.0) *
-                   (i == 4 ? 4.0 : (i & 1) == 1 ? 2.0 : 1.0);
+        // The corners first: all alike, nearly every pixel, the rest would say the same.
+        vec2 o = 1.1 / size;
+        float corners = textureLod(sunMap, vec3(uv - o, far), 0.0) + textureLod(sunMap, vec3(uv + o, far), 0.0) +
+                        textureLod(sunMap, vec3(uv + vec2(o.x, -o.y), far), 0.0) + textureLod(sunMap, vec3(uv + vec2(-o.x, o.y), far), 0.0);
+        if (corners <= 0.0 || corners >= 4.0) {
+            lit = corners * 0.25;
+            break;
+        }
+        lit = corners + 4.0 * textureLod(sunMap, vec3(uv, far), 0.0) +
+              2.0 * (textureLod(sunMap, vec3(uv - vec2(o.x, 0.0), far), 0.0) + textureLod(sunMap, vec3(uv + vec2(o.x, 0.0), far), 0.0) +
+                     textureLod(sunMap, vec3(uv - vec2(0.0, o.y), far), 0.0) + textureLod(sunMap, vec3(uv + vec2(0.0, o.y), far), 0.0));
         lit /= 16.0;
         break;
     }
@@ -175,6 +184,41 @@ float sunLeft() {
         return params.last.y;
     vec4 first = texelFetch(light, ivec2(0), 0);
     return params.last.y * smoothstep(0.02, 0.10, first.r + first.g / 255.0);
+}
+
+// How far a pixel lies under the open sky, by what the roof map has over its spot: with the party
+// under a roof, what is seen out of the door is not. 0 where nothing is known.
+bool surfaceNormal(vec2 p, out vec3 normal);
+float underSky(vec2 p) {
+    float w = distanceOf(p);
+    if (w > 1.0e5)
+        return 1.0;
+    vec3 v = vec3((p / params.extras.x - params.centre.xy) / params.projection.zw, 1.0) * w;
+    vec3 at = vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w) + params.ways[0].xyz * v.x +
+              params.ways[1].xyz * v.y + params.ways[2].xyz * v.z, n;
+    // A wall belongs to the side it is seen from.
+    if (surfaceNormal(p, n)) {
+        n = dot(n, v) > 0.0 ? -n : n;
+        at.xz += 50.0 * (params.ways[0].xz * n.x + params.ways[1].xz * n.y + params.ways[2].xz * n.z);
+    }
+    vec2 on = at.xz / 50.0 - 0.5;
+    ivec2 base = ivec2(floor(on));
+    if (any(greaterThan(abs(vec2(base) - params.roofAt.xy), vec2(60.0))))
+        return 1.0; // farther than any room goes
+    vec2 f = on - vec2(base);
+    float open = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 o = ivec2(i & 1, i >> 1);
+        float top = texelFetch(roofs, (base + o) & 127, 0).r;
+        vec2 s = mix(1.0 - f, f, vec2(o));
+        open += at.y + 60.0 > top ? s.x * s.y : 0.0;
+    }
+    return open;
+}
+// The sun's share at a pixel: the party's, or under the open sky its own.
+float sunAt(vec2 p) {
+    float all = sunLeft();
+    return params.mirrorAt.w > all ? max(all, params.mirrorAt.w * underSky(p)) : all;
 }
 
 // What the sun's shadow leaves of each colour at a pixel (shade_logic.h shadeRatio): the game's
@@ -199,6 +243,10 @@ vec3 gameShade(vec2 p) {
 // A pixel with the sun's shadow and the light its surroundings throw on it. Also for what is
 // mirrored, so that a shaded wall is shaded in the water and the metal too. `soft`: how much
 // of it there is at all.
+// Water throws most of its light back and lets the rest in: a shadow on it is faint, and as dark as
+// on stone it wiped the waves out, a black patch with a hard edge (Salgin's pier).
+bool own = false; // the pixel being finished, and not what is mirrored in it
+float waterUnder(vec2 p, int count);
 vec3 inLight(vec2 p, vec3 color, float soft) {
     if (params.extras.z + params.extras.w < 0.5 || soft <= 0.0)
         return color;
@@ -210,8 +258,10 @@ vec3 inLight(vec2 p, vec3 color, float soft) {
     // it turns a little blue. The same shade at every Effects Strength: made deeper at Rich and
     // Bold it turned people under an awning blue (Dah's video, Zerard).
     if (params.extras.z > 0.5) {
-        float more = clamp(params.strength.x - 1.0, 0.0, 1.0), sun = soft * sunLeft();
-        float dark = shaded(p, lit.a);
+        float more = clamp(params.strength.x - 1.0, 0.0, 1.0), sun = soft * sunAt(p);
+        float dark = sun > 0.0 ? shaded(p, lit.a) : 0.0;
+        if (own && dark > 0.0 && params.mirrorAt.z > 0.5)
+            dark *= 1.0 - 0.75 * waterUnder(p, int(params.mirrorAt.z));
         color *= mix(vec3(1.0), gameShade(p), sun * dark * smoothstep(0.06, 0.34, bright));
         // And what the sun reaches it lights, a little warm: the shade made deeper is given back
         // on the sunlit side, so the picture gains depth and not darkness. On the middle tones,
@@ -471,7 +521,7 @@ vec3 mirrored(vec2 p, vec3 color, float polish) {
         float toward = pow(max(dot(normalize(world), params.strength.yzw), 0.0), 48.0);
         if (toward > 0.01) {
             float room = lightAt(light, params.clock.y, p).a;
-            float sunlit = (1.0 - shaded(p, room)) * smoothstep(0.02, 0.20, room) * sunLeft();
+            float sunlit = (1.0 - shaded(p, room)) * smoothstep(0.02, 0.20, room) * sunAt(p);
             vec3 glint = vec3(1.0, 0.95, 0.85) * mix(vec3(1.0), own, 0.5) * toward * sunlit * glinting;
             result += (1.0 - result) * min(glint, vec3(0.6));
         }
@@ -480,13 +530,13 @@ vec3 mirrored(vec2 p, vec3 color, float polish) {
 }
 
 // Where a level of water lies under a pixel and shows (as reflected() finds it): 1, or 0.
-float waterUnder(vec2 p) {
+float waterUnder(vec2 p, int count) {
     vec2 gs = p / params.extras.x;
     vec3 v = vec3((gs - params.centre.xy) / params.projection.zw, 1.0);
     vec3 way = params.ways[0].xyz * v.x + params.ways[1].xyz * v.y + params.ways[2].xyz * v.z;
     vec3 eye = vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w);
     float w = 1.0e6, seenAt = distanceOf(p);
-    for (int i = 0; i < int(params.extras.y); ++i) {
+    for (int i = 0; i < count; ++i) {
         float y = params.levels[i >> 2][i & 3];
         float t = (y - eye.y) / way.y;
         if (eye.y < y + 1.0 || t <= 0.0 || t > w)
@@ -537,7 +587,7 @@ vec3 effectsView(int view, vec2 p, vec3 color) {
         return vec3(params.last.z > 0.5 ? texelFetch(shine, ivec2(p), 0).r : 0.0);
     if (view == 9)
     {
-        if (params.extras.y < 0.5 || waterUnder(p) < 0.5)
+        if (params.extras.y < 0.5 || waterUnder(p, int(params.extras.y)) < 0.5)
             return luma(color) * vec3(0.3);
         // What the water's mirror holds there; cyan where nothing, or without one.
         vec4 there = params.mirrorAt.x > 0.5 ? textureLod(mirror, p / vec2(textureSize(frame, 0)), 0.0) : vec4(0.0);
@@ -545,7 +595,7 @@ vec3 effectsView(int view, vec2 p, vec3 color) {
     }
     if (view == 10) {
         float much = params.last.x > 0.5 ? 1.0 - smoothstep(0.12, 0.40, texelFetch(light, ivec2(0), 0).a) : 1.0;
-        return vec3(sunLeft() / max(params.last.y, 1.0e-3) * step(1.0e-3, params.last.y), params.last.y, much);
+        return vec3(sunAt(p), params.last.y, much);
     }
     if (view == 11 || view == 12) {
         vec3 own;
@@ -585,6 +635,7 @@ void main() {
             color = sharpened(p, color, sharpen > 1.5 ? 1.6 : 0.9, step);
         most = max(color.r, max(color.g, color.b));
         if (params.extras.z + params.extras.w > 0.5 && much > 0.0) {
+            own = true;
             // The shade and the thrown light on the surface itself, then the fog over them again
             // as much as the game laid it (surface_logic.h refogged): far shadows fade as the
             // scene does and never grey the fog.
@@ -595,6 +646,7 @@ void main() {
                 color = inLight(p, color, much);
             }
         }
+        own = false;
         if (params.extras.y > 0.5 && much > 0.0)
             color = mix(color, reflected(p, color), much);
         if (params.last.z > 0.5 && much > 0.0) {

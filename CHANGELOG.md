@@ -5,6 +5,9 @@
 - Sun shadows stay put when you turn the camera, and rooms no longer get
   shadows meant for outside.
 - Rooms are no longer dark for a moment when you walk in.
+- From a doorway you see the sun and shadows outside, and they are already
+  there when you walk out.
+- A building's shadow no longer turns the water under it black.
 - Shadows no longer vanish while a transporter takes you somewhere.
 - The torn cloths above Salgin's plaza cast their shadow on the ground.
 - Water keeps mirroring the buildings around it when you look down at it.

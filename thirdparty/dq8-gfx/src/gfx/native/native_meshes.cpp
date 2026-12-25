@@ -1508,6 +1508,9 @@ void Renderer::rememberCeilings(size_t last, Id depthTarget, const float eye[3])
     if (logic::anotherPlace(m_ceilingPlace, place, std::hypot(eye[0] - m_ceilingEye[0], eye[1] - m_ceilingEye[1], eye[2] - m_ceilingEye[2])))
     {
         m_ceilings.clear();
+        m_roofs.clear();
+        m_roofsKnown = false;
+        g_openSpots.store(0, std::memory_order_relaxed);
         g_placeForgotten.fetch_add(1u, std::memory_order_relaxed);
     }
     m_ceilingPlace = place;
@@ -1565,6 +1568,57 @@ void Renderer::rememberCeilings(size_t last, Id depthTarget, const float eye[3])
     if (asked == 8)
         g_floorKnown.store(m_ceilings.floorUnder(centre), std::memory_order_relaxed);
     asked = (asked + 1) % 9;
+}
+
+// The map of what hangs over each spot about the leader, for the finishing: looked at a little a
+// frame, given to the shader every eighth.
+void Renderer::uploadRoofs(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands)
+{
+    if (!g_openSky.load(std::memory_order_relaxed) || !g_roofKnown.load(std::memory_order_relaxed) ||
+        !g_roofMapped.load(std::memory_order_relaxed))
+    {
+        m_roofsKnown = false;
+        g_openSpots.store(0, std::memory_order_relaxed);
+        return;
+    }
+    const Spent spent(g_ceilingMicros);
+    const float at[3] = {g_roofAt[0].load(std::memory_order_relaxed), g_roofAt[1].load(std::memory_order_relaxed),
+                         g_roofAt[2].load(std::memory_order_relaxed)};
+    m_roofs.look(m_ceilings, at, 160);
+    if (m_roofsKnown && (m_meshCounts.frames % 8u != 0u || !m_roofs.changed(at[1])))
+        return;
+    constexpr uint32_t kSide = logic::RoofMap::kSide, kBytes = kSide * kSide * 4u;
+    if (!m_roofTexture)
+    {
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = info.height = kSide;
+        info.layer_count_or_depth = info.num_levels = 1u;
+        m_roofTexture = SDL_CreateGPUTexture(device, &info);
+        SDL_GPUTransferBufferCreateInfo transfer{};
+        transfer.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        transfer.size = kBytes;
+        m_roofTransfer = SDL_CreateGPUTransferBuffer(device, &transfer);
+    }
+    void *to = m_roofTexture && m_roofTransfer ? SDL_MapGPUTransferBuffer(device, m_roofTransfer, true) : nullptr;
+    if (!to)
+        return;
+    std::memcpy(to, m_roofs.shown(at[1]).data(), kBytes);
+    SDL_UnmapGPUTransferBuffer(device, m_roofTransfer);
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
+    SDL_GPUTextureTransferInfo source{};
+    source.transfer_buffer = m_roofTransfer;
+    source.pixels_per_row = source.rows_per_layer = kSide;
+    SDL_GPUTextureRegion region{};
+    region.texture = m_roofTexture;
+    region.w = region.h = kSide;
+    region.d = 1u;
+    SDL_UploadToGPUTexture(copy, &source, &region, true);
+    SDL_EndGPUCopyPass(copy);
+    m_roofsKnown = true;
+    g_openSpots.store(m_roofs.open(), std::memory_order_relaxed);
 }
 
 void Renderer::keepStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
@@ -3132,9 +3186,17 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
         if (n > 0 && n < mark && m_frameMeshes[n - 1].target == m_frameMeshes[mark].target)
             solidEnd = n;
         static const bool log = std::getenv("RG_SUN_ALONE") || std::getenv("RG_SURFACE_LOG");
-        if (static int told = 0; log && told++ % 120 == 0)
-            std::fprintf(stderr, "[solid] %zu draws, the mark at %zu, solid until %zu\n", m_frameMeshes.size(), mark,
-                         solidEnd == SIZE_MAX ? mark : solidEnd);
+        // Glows (light added, no depth of their own) drawn before the last solid thing: those are shaded.
+        size_t glows = 0, after = 0;
+        for (size_t k = 0; log && k < mark && k < m_frameMeshes.size(); ++k)
+            if (const Material &m = m_frameMeshes[k].material; m.blending && !m.depthWrite && m.dstFactor == BlendFactor::One)
+                ++(k < (solidEnd == SIZE_MAX ? mark : solidEnd) ? glows : after);
+        static size_t most = 0;
+        static int told = 0;
+        if (log && (told++ % 120 == 0 || glows > most + 2))
+            std::fprintf(stderr, "[solid] %zu draws, the mark at %zu, solid until %zu, glows before %zu after %zu\n", m_frameMeshes.size(), mark,
+                         solidEnd == SIZE_MAX ? mark : solidEnd, glows, after);
+        most = glows > most + 2 ? glows : told % 120 == 1 ? 0 : most;
     }
     bool finished = false;
     std::vector<Id> depthsCleared;
@@ -3242,6 +3304,12 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
                     eye[i] = -(v[12] * v[i * 4] + v[13] * v[i * 4 + 1] + v[14] * v[i * 4 + 2]);
                 if (g_roofSticks.load(std::memory_order_relaxed) && g_roofKnown.load(std::memory_order_relaxed))
                     rememberCeilings(a, with->second, eye);
+                uploadRoofs(device, commands);
+                if (m_roofsKnown)
+                {
+                    end.roofs = m_roofTexture;
+                    std::copy_n(m_roofs.centre(), 2, end.roofCentre);
+                }
                 eye[0] += r * std::cos(angle);
                 eye[2] += r * std::sin(angle);
                 const auto holes = [&](const Material &m) { return g_roofSticks.load(std::memory_order_relaxed) && cutNow(m) != 0u; };
@@ -3374,6 +3442,13 @@ void Renderer::releaseMeshes(SDL_GPUDevice *device)
         SDL_ReleaseGPUGraphicsPipeline(device, m_sunPipeline);
     if (m_sunMap)
         SDL_ReleaseGPUTexture(device, m_sunMap);
+    if (m_roofTexture)
+        SDL_ReleaseGPUTexture(device, m_roofTexture);
+    if (m_roofTransfer)
+        SDL_ReleaseGPUTransferBuffer(device, m_roofTransfer);
+    m_roofTexture = nullptr;
+    m_roofTransfer = nullptr;
+    m_roofsKnown = false;
     if (m_standingVertices)
         SDL_ReleaseGPUBuffer(device, m_standingVertices);
     if (m_standingIndices)

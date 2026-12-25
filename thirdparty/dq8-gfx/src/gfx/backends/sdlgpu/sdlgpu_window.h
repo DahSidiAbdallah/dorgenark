@@ -104,6 +104,12 @@ struct SdlGpuDisplayOptions {
     bool roofSticks = true;
     // effects_place_scan = 0: ceilings and casters are known only once the camera has seen them.
     bool placeScan = true;
+    // effects_open_sky = 0: with the party under a roof the outdoors seen from there has no sun either.
+    bool openSky = true;
+    // effects_water_shade = 0: water takes a shadow as the ground does.
+    bool waterShade = true;
+    // effects_small_depth = 0: the occlusion and the light read the whole depth, at 5x too.
+    bool smallDepth = true;
     // effects_screen_gate = 1: the shadows fade by how much of the picture the sun reaches,
     // also where the party's leader and the roofs are known.
     bool screenGate = false;
@@ -145,6 +151,7 @@ struct SdlGpuSceneView {
     bool sky = false;        // the map has one: there is a sun, or a roof hides it
     bool scene = false;      // a story scene plays: people stand close to the camera
     float sunShare = 1.0f; // how much of it there is: less as one walks in under a roof
+    float skyShare = 0.0f; // and what lies under the open sky has this much at least, whatever hangs over the party
     // Level water, as rectangles of the world seen from above, the nearest first.
     struct Water {
         float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f, y = 0.0f;
@@ -170,7 +177,11 @@ inline std::atomic<float> g_drawnOver[9];
 inline std::atomic<float> g_roofOver[9];
 inline std::atomic<bool> g_floorKnown{false}; // the ground below that place was drawn, and is remembered
 inline std::atomic<float> g_roofAt[3];
-inline std::atomic<bool> g_roofKnown{false}, g_roofSticks{true}, g_placeMemory{true}, g_highCloths{true}, g_seeThrough{true}, g_placeScan{true};
+inline std::atomic<bool> g_roofKnown{false}, g_roofSticks{true}, g_placeMemory{true}, g_highCloths{true}, g_seeThrough{true}, g_placeScan{true}, g_openSky{true}, g_waterShade{true}, g_smallDepth{true};
+// effects_open_sky: how many spots about the leader lie under the sky (place_logic.h RoofMap);
+// asked for while something hangs over them.
+inline std::atomic<int> g_openSpots{0};
+inline std::atomic<bool> g_roofMapped{false};
 // How often the renderer has forgotten what it kept of a place, for coming to another.
 inline std::atomic<uint32_t> g_placeForgotten{0u};
 // RG_SUN_LOG: the processor's time for the ceilings and the kept casters, in microseconds.

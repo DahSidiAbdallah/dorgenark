@@ -263,7 +263,7 @@ public:
     // One pass over the scene before the 2D (scene_ao.frag, scene_finish.frag;
     // Rogue Galaxy: added), into `scissor` of `target`. Multiply: the target
     // times what the shader gives; its alpha is kept in both finishing passes.
-    enum class ScenePass : uint8_t { Occlusion, Smooth, Multiply, Light };
+    enum class ScenePass : uint8_t { Occlusion, Smooth, Multiply, Light, Depth };
     bool drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind, SDL_GPUTexture *target,
                        uint32_t width, uint32_t height, const SDL_Rect &scissor,
                        SDL_GPUTexture *const *sources, uint32_t sourceCount,
@@ -345,7 +345,7 @@ private:
     SDL_GPUTextureFormat m_depthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     bool m_framebufferFetch = false;
     bool m_depthReadable = false;
-    SDL_GPUGraphicsPipeline *m_scenePipelines[4] = {}; // by ScenePass
+    SDL_GPUGraphicsPipeline *m_scenePipelines[5] = {}; // by ScenePass
     SDL_GPUSampler *m_sunSampler = nullptr;
     SDL_GPUTexture *m_noSun = nullptr;
     bool createIndex8(std::string &error);

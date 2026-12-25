@@ -14,7 +14,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 sizes;      // GS pixels a pixel here covers, the depth's pixels to a GS pixel, samples, strength
     vec4 bounds;     // the scene's rectangle in GS pixels: left, top, right, bottom
     vec4 axes[3];    // the view's right, down and ahead in the world (for the surface's normals)
-    vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before
+    vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before; y: the depth's pixels to a GS pixel, when it is scene_depth.frag's
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -24,7 +24,7 @@ const float FADE_FROM = 900.0, FADE_TO = 1800.0;
 
 float distanceAt(vec2 gs) {
     gs = clamp(gs, params.bounds.xy + 0.5, params.bounds.zw - 0.5);
-    float z = texelFetch(source, ivec2(gs * params.sizes.y), 0).r * params.centre.z;
+    float z = texelFetch(source, ivec2(gs * (params.surfaceOn.y > 0.0 ? params.surfaceOn.y : params.sizes.y)), 0).r * params.centre.z;
     float over = z - params.projection.x;
     // Nothing was drawn here (the sky): as far as can be.
     return z < 1.0 || over * params.projection.y <= 0.0 ? 1.0e6 : params.projection.y / over;

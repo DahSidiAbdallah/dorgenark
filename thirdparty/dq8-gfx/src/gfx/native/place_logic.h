@@ -132,6 +132,27 @@ public:
         return lowest;
     }
 
+    // The highest level surface over or under a place of the map, ground or roof; false: none known.
+    bool top(float x, float z, float &highest) const
+    {
+        const auto cell = m_cells.find(keyOf(static_cast<int32_t>(std::floor(x / kCell)), static_cast<int32_t>(std::floor(z / kCell))));
+        bool any = false;
+        if (cell == m_cells.end())
+            return any;
+        for (const Triangle &t : cell->second.ceilings)
+        {
+            const float ax = t[0] - x, az = t[2] - z, bx = t[3] - x, bz = t[5] - z, cx = t[6] - x, cz = t[8] - z;
+            const float s0 = ax * bz - az * bx, s1 = bx * cz - bz * cx, s2 = cx * az - cz * ax, all = s0 + s1 + s2;
+            if (std::fabs(all) < 1.0f || !((s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0)))
+                continue;
+            const float high = (s1 * t[1] + s2 * t[4] + s0 * t[7]) / all;
+            if (!any || high > highest)
+                highest = high;
+            any = true;
+        }
+        return any;
+    }
+
     // Whether there is ground below `at`, to 10 m down: the place it is in has been drawn.
     bool floorUnder(const float at[3]) const
     {
@@ -203,6 +224,118 @@ private:
     std::unordered_map<uint64_t, Seen> m_seen;
     size_t m_count = 0u;
 };
+
+// What lies highest over each spot about the party's leader (effects_open_sky): with them under a
+// roof, what is seen out of the door still lies under the sky, and keeps the sun and its shadows.
+// A spot is under a roof when something lies well above it. A few spots are looked at a frame, the
+// nearest first; the map is laid on the world, so walking on throws nothing known away.
+class RoofMap
+{
+public:
+    static constexpr int kSide = 128, kHalf = 62;
+    static constexpr float kSpot = 50.0f;     // 2.5 m
+    static constexpr float kCovered = 1.0e6f; // not known, or no ground there: counts as a roof
+    static constexpr float kAbove = 60.0f;    // 3 m: more than a slope climbs from one spot to the next
+    static constexpr int kEnough = 100;       // open spots, 25 m by 25 m: the outdoors, and no hole in a ceiling
+
+    RoofMap() { clear(); }
+    void clear()
+    {
+        std::fill(m_top.begin(), m_top.end(), kCovered);
+        std::fill(m_key.begin(), m_key.end(), ~uint64_t(0));
+        std::fill(m_shown.begin(), m_shown.end(), kCovered);
+        m_next = 0u;
+    }
+    void look(const CeilingMemory &memory, const float at[3], int spots)
+    {
+        const std::vector<std::array<int16_t, 2>> &order = nearestFirst();
+        const int32_t x = spot(at[0]), z = spot(at[2]);
+        if (x != m_x || z != m_z)
+        {
+            // The rows that came in say nothing yet; those near are looked at first again.
+            m_next = m_next > 1500u ? 0u : m_next;
+            m_x = x;
+            m_z = z;
+            m_changed = true;
+        }
+        for (int i = 0; i < spots; ++i)
+        {
+            const int32_t sx = x + order[m_next][0], sz = z + order[m_next][1];
+            const size_t slot = slotOf(sx, sz);
+            float high = 0.0f;
+            const float top = memory.top((float(sx) + 0.5f) * kSpot, (float(sz) + 0.5f) * kSpot, high) ? high : kCovered;
+            m_changed |= topOf(sx, sz) != top;
+            m_top[slot] = top;
+            m_key[slot] = keyOf(sx, sz);
+            m_next = (m_next + 1u) % order.size();
+        }
+    }
+    // What the shader reads, by spot & (kSide - 1): the middle one of the nine about each, so a gap
+    // between two slabs is no sky and a post is no roof. Counts the open spots about as high as `y`.
+    const std::vector<float> &shown(float y)
+    {
+        m_open = 0;
+        m_changed = false;
+        m_y = y;
+        for (int32_t z = m_z - kHalf; z <= m_z + kHalf; ++z)
+            for (int32_t x = m_x - kHalf; x <= m_x + kHalf; ++x)
+            {
+                std::array<float, 9> nine;
+                for (int i = 0; i < 9; ++i)
+                    nine[size_t(i)] = topOf(x + i % 3 - 1, z + i / 3 - 1);
+                const auto [low, high] = std::minmax_element(nine.begin(), nine.end());
+                if (*high - *low > 1.0f) // most are alike
+                    std::nth_element(nine.begin(), nine.begin() + 4, nine.end());
+                m_shown[slotOf(x, z)] = nine[4];
+                m_open += nine[4] < y + kAbove;
+            }
+        return m_shown;
+    }
+    int open() const { return m_open; }
+    // Whether shown() would say anything new: in a room one stands still in, nothing does.
+    bool changed(float y) const { return m_changed || std::fabs(y - m_y) > 20.0f; }
+    const float *centre()
+    {
+        m_centre[0] = float(m_x);
+        m_centre[1] = float(m_z);
+        return m_centre;
+    }
+
+private:
+    static int32_t spot(float v) { return static_cast<int32_t>(std::floor(v / kSpot)); }
+    static size_t slotOf(int32_t x, int32_t z) { return size_t(z & (kSide - 1)) * kSide + size_t(x & (kSide - 1)); }
+    static uint64_t keyOf(int32_t x, int32_t z) { return uint64_t(uint32_t(x)) << 32 | uint32_t(z); }
+    float topOf(int32_t x, int32_t z) const
+    {
+        const size_t slot = slotOf(x, z);
+        return m_key[slot] == keyOf(x, z) ? m_top[slot] : kCovered;
+    }
+    static const std::vector<std::array<int16_t, 2>> &nearestFirst()
+    {
+        static const std::vector<std::array<int16_t, 2>> order = [] {
+            std::vector<std::array<int16_t, 2>> all;
+            for (int z = -kHalf - 1; z <= kHalf + 1; ++z)
+                for (int x = -kHalf - 1; x <= kHalf + 1; ++x)
+                    all.push_back({int16_t(x), int16_t(z)});
+            std::stable_sort(all.begin(), all.end(), [](const auto &a, const auto &b) {
+                return a[0] * a[0] + a[1] * a[1] < b[0] * b[0] + b[1] * b[1];
+            });
+            return all;
+        }();
+        return order;
+    }
+    std::vector<float> m_top = std::vector<float>(size_t(kSide) * kSide), m_shown = m_top;
+    std::vector<uint64_t> m_key = std::vector<uint64_t>(size_t(kSide) * kSide);
+    int32_t m_x = 0, m_z = 0;
+    size_t m_next = 0u;
+    int m_open = 0;
+    bool m_changed = true;
+    float m_y = 0.0f;
+    float m_centre[2] = {};
+};
+
+// Whether a place counts as under the open sky, by the highest thing over its spot.
+inline bool underSky(float y, float top) { return y + RoofMap::kAbove > top; }
 
 // Whether the party is under a roof, from nine places about the leader (the last straight above):
 // `covered` have a ceiling, `walled` have none but lie behind a wall. `was`: the answer before;

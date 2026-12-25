@@ -554,6 +554,16 @@ void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::
     static float share = 1.0f;
     share = waits ? 0.0f : cut || settled || !sky ? (roof ? 0.0f : 1.0f) : std::clamp(share + (roof ? -1.0f : 1.0f) / 45.0f, 0.0f, 1.0f);
     view.sunShare = share;
+    // Under a roof with the outdoors in sight: the sun stays there, spot by spot (place_logic.h
+    // RoofMap), and only what is under the roof loses it (Dah 2026-12-24: from a doorway the garden
+    // had no shadows, and coming out of the castle the temple's came in only then).
+    static float skyShare = 0.0f;
+    static bool outdoors = false;
+    const int spots = dq8::gfx::g_openSpots.load(std::memory_order_relaxed);
+    outdoors = sticks && sky && !waits && spots >= (outdoors ? dq8::gfx::native::logic::RoofMap::kEnough / 2 : dq8::gfx::native::logic::RoofMap::kEnough);
+    skyShare = outdoors ? (cut || settled || share >= 1.0f ? 1.0f : std::min(skyShare + 1.0f / 45.0f, 1.0f)) : 0.0f;
+    view.skyShare = skyShare;
+    dq8::gfx::g_roofMapped.store(sticks && sky && (roof || g_roofReport.covered > 0), std::memory_order_relaxed);
     if (waits && sky) // the shadows are drawn, so their casters are kept, but not to be seen
         view.sunShare = share = 0.002f;
     static const bool sunFrames = std::getenv("RG_SUN_FRAMES") != nullptr;
@@ -580,7 +590,7 @@ void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::
         dq8::gfx::g_sunwardX.store(0.0f, std::memory_order_relaxed);
         dq8::gfx::g_sunwardZ.store(0.0f, std::memory_order_relaxed);
     }
-    if (!sky || (share <= 0.0f && !view.scene))
+    if (!sky || (share <= 0.0f && skyShare <= 0.0f && !view.scene))
     {
         static int told = 0;
         if (log && told++ % 60 == 0)
@@ -653,7 +663,7 @@ void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::
         if (led || exact)
             for (int i = 0; i < 3; ++i)
                 held[i] = d[i] / far; // the game's own way: nothing to hold against
-        if (share > 0.0f)
+        if (share > 0.0f || skyShare > 0.0f)
         {
             std::copy_n(held, 3, view.sun);
             if (led || (exact && followed))

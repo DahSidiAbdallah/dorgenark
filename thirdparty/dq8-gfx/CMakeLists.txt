@@ -160,6 +160,7 @@ foreach(shader IN ITEMS
         "present_fsr.frag;frag;kPresentFsrFragSpirv"
         "scene_ao.frag;frag;kSceneAoFragSpirv"
         "scene_light.frag;frag;kSceneLightFragSpirv"
+        "scene_depth.frag;frag;kSceneDepthFragSpirv"
         "scene_finish.frag;frag;kSceneFinishFragSpirv")
     list(GET shader 0 file)
     list(GET shader 1 stage)

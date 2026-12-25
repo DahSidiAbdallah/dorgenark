@@ -323,5 +323,48 @@ were kept only after looking up, and under a new key each frame. They are now kn
 
 **For Gemini review.** The roof is still one answer for the whole picture: in a doorway the outdoors
 loses its shadows too. The black patch a building's shadow makes on the pier's water is older than this step.
-Walking back out of the castle and story scenes were not tested. Transporters were tried on Rosa only,
+(Both changed in the next section.) Story scenes were not tested. Transporters were tried on Rosa only,
 with Fast Transporters on.
+
+## The sun outdoors, seen from indoors; water in shade; a small depth
+
+Written 2026-12-24. One switch each:
+
+| Part | Switch (default) | "As before" |
+|---|---|---|
+| Outdoors keeps its sun from a doorway | `effects_open_sky = 1` | `0` |
+| A shadow on water is faint | `effects_water_shade = 1` | `0` |
+| The occlusion and the light read a small depth | `effects_small_depth = 1` | `0` |
+
+**From a doorway** (`RoofMap` in `place_logic.h`). The roof was one answer for the whole picture, the
+leader's: under one, the garden outside lost its shadows, and coming out of the castle the temple's came
+in only then. Now the ceilings already remembered are laid out as a map of 128 by 128 spots of 2.5 m
+about the leader: what lies highest over each. A pixel well below that is indoors. Nothing known counts as
+indoors, and a spot takes the middle one of the nine about it, so a gap between two slabs is no sky. The sun
+stays only while at least 100 open spots are known. 160 spots are looked at a frame, and the map goes to
+the GPU only when something in it changed. Outdoors none of this runs.
+
+**Water** (the pier in Salgin). The shade of a building laid on water as on stone wiped the waves out, a
+flat black patch with a hard edge. Water throws light back more than it takes shade: it now has a quarter
+of it. It is looked for only at pixels that are in shade. The levels are the reflections' own.
+
+**The small depth** (`scene_depth.frag`). The occlusion and the light look about each pixel, over the
+whole 5x depth. They now read a copy at their own size, each pixel the depth they would have read there.
+
+**Looked at and left alone.** The desert's haze is the game's own sandstorm (Rosa's Kuje Desert: the
+same with every effect off, by turns, seven times each). Special moves have no dark smears with the native
+renderer (Flash Sword and Whirlwind, occlusion strong): it shades the scene before the glows are drawn.
+They remain with it off.
+
+| 5x, by turns with the three switches on and off | On | Off |
+| --- | --- | --- |
+| Pier, the finish on the GPU | 6.20 ms | 7.85 ms |
+| Pier, frames a second | 57.7 | 53.0 |
+| Mariglenn, the finish on the GPU | 5.80 ms | 7.39 ms |
+| Mariglenn, frames a second | 50.8 | 50.1 |
+
+Two unit tests for the roof map. In 37 places, one after the other, `effects_open_sky` changed the light
+of none. The door of Leo King's Castle was walked through, with the views `shadow` and `gates`.
+
+**For Gemini review.** In `RoofMap` a tree's crown or a bridge counts as a roof for what is under it; its
+own shadow lies there anyway, and only while the leader is under a roof too.

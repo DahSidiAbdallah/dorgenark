@@ -137,6 +137,9 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         else if (key == "effects_place_memory") parseBool(value, s.display.placeMemory);
         else if (key == "effects_roof_sticks") parseBool(value, s.display.roofSticks);
         else if (key == "effects_place_scan") parseBool(value, s.display.placeScan);
+        else if (key == "effects_open_sky") parseBool(value, s.display.openSky);
+        else if (key == "effects_water_shade") parseBool(value, s.display.waterShade);
+        else if (key == "effects_small_depth") parseBool(value, s.display.smallDepth);
         else if (key == "effects_screen_gate") parseBool(value, s.display.screenGate);
         else if (key == "effects_cloth_shadow") parseBool(value, s.display.highCloths);
         else if (key == "effects_water_mirror") parseBool(value, s.display.waterMirror);
@@ -225,6 +228,9 @@ std::string serializeSettings(const Settings &s) {
         << "\neffects_place_memory = " << flag(s.display.placeMemory)
         << "\neffects_roof_sticks = " << flag(s.display.roofSticks)
         << "\neffects_place_scan = " << flag(s.display.placeScan)
+        << "\neffects_open_sky = " << flag(s.display.openSky)
+        << "\neffects_water_shade = " << flag(s.display.waterShade)
+        << "\neffects_small_depth = " << flag(s.display.smallDepth)
         << "\neffects_screen_gate = " << flag(s.display.screenGate)
         << "\neffects_cloth_shadow = " << flag(s.display.highCloths)
         << "\neffects_water_mirror = " << flag(s.display.waterMirror)
