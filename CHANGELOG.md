@@ -1,25 +1,40 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 (beta)
 
-- Sun shadows stay put when you turn the camera, and rooms no longer get
-  shadows meant for outside.
-- Rooms are no longer dark for a moment when you walk in.
-- From a doorway you see the sun and shadows outside, and they are already
-  there when you walk out.
-- A building's shadow no longer turns the water under it black.
-- Shadows no longer vanish while a transporter takes you somewhere.
-- The torn cloths above Salgin's plaza cast their shadow on the ground.
-- Water keeps mirroring the buildings around it when you look down at it.
-- Someone fading in no longer leaves a dark shape on what is behind them.
-- Item Storage tells you which Factory plan needs an item, without opening the
-  Factory first.
-- The game no longer stands still for several seconds after loading a save on a
-  first start. The corner map may come up a moment later instead.
-- Exchange Points shows your own controller's button in "Press X button".
+A fix for the long stop after loading a save, steadier light and water, and
+new things for Insectron, Toady and Play Style.
+
+You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
+`.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
+
+### Install
+
+1. Download **Dorgenark-0.7.1.zip** below (not "Source code").
+2. Extract it to a short path, such as `C:\`.
+3. Run `Install.bat` and choose your `.iso`.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Run `Dorgenark.exe` to play.
+
+### Update
+
+From 0.5.2 or later, double-click `Update.bat` in your game folder: it
+downloads this release. From 0.5.0 or 0.5.1, download
+**Dorgenark-0.7.1.zip** below and drop it onto `Update.bat`. Your saves and
+settings stay. With [RecompLauncher](https://recomplauncher.com), the
+launcher updates it.
+
+### New
+
 - **Play Style** has four more ready-made setups: Classic HD, Story, Cinematic
   and Challenge. Modern still brings your own settings back.
+- **Effects Strength** (Settings > Graphics): Natural, Rich or Bold, for
+  reflections, sun shadows and light. Rich is the default, and Natural is as
+  in 0.7.0.
+- Polished metal mirrors a little of what is around it.
 - System > **Report a Problem** puts the crash log in one file, ready to send.
+- Item Storage tells you which Factory plan needs an item, without opening the
+  Factory first.
 - Insectron can pair your Insectors, and shows what each pair would make, the
   ones you never had first.
 - Choose your five for the Insectron tournament from the main menu: they stand
@@ -27,10 +42,45 @@
 - Toady's weapons can be sorted in eight ways, each both ways round, and each
   list remembers its own. You can also show only first weapons, second weapons
   or those you don't have.
+
+### Changed
+
+- Water keeps mirroring the buildings around it when you look down at it.
+- The torn cloths above Salgin's plaza cast their shadow on the ground.
 - Attacking out of a sprint is smoother.
 - The Teleport map shows the people inside the Starship Factory's halls.
-- F7 no longer says it saved a frame when it did not.
 - The game uses less of the processor, while it waits and for its sound.
+
+### Fixed
+
+- The game no longer stands still for several seconds after loading a save on a
+  first start. The corner map may come up a moment later instead.
+- Sun shadows stay put when you turn the camera, and rooms no longer get
+  shadows meant for outside.
+- Rooms are no longer dark for a moment when you walk in.
+- From a doorway you see the sun and shadows outside, and they are already
+  there when you walk out.
+- Shadows no longer vanish while a transporter takes you somewhere.
+- A building's shadow no longer turns the water under it black.
+- Water no longer shows a faint outline beside people who stand in front of it.
+- Someone fading in no longer leaves a dark shape on what is behind them.
+- Exchange Points shows your own controller's button in "Press X button".
+- F7 no longer says it saved a frame when it did not.
+
+### Known issues
+
+- The stop after loading was fixed on NVIDIA and Intel graphics. It hasn't
+  been tried on an AMD card. If the game still freezes there, please send the
+  file from System > Report a Problem.
+- Native Renderer is still off by default. If something looks wrong with it,
+  turn it off and restart.
+- Factory at 60 FPS: a full production run hasn't been tested. Turn it off if
+  something goes wrong there.
+- With Native Renderer off, Occlusion can leave dark smears on some special
+  moves.
+- Kisala's mouth sometimes stays still for a few seconds during a cutscene
+  line.
+- Some areas can still drop below 60 FPS at 5x resolution and above.
 
 ## 0.7.0 (beta)
 
