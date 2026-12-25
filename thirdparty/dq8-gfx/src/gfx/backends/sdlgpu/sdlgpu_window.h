@@ -110,6 +110,9 @@ struct SdlGpuDisplayOptions {
     bool waterShade = true;
     // effects_small_depth = 0: the occlusion and the light read the whole depth, at 5x too.
     bool smallDepth = true;
+    // effects_water_edges = 0: the waves over what the water mirrors are told from everything near
+    // on the picture, people and piers too, as before.
+    bool waterEdges = true;
     // effects_screen_gate = 1: the shadows fade by how much of the picture the sun reaches,
     // also where the party's leader and the roofs are known.
     bool screenGate = false;
@@ -177,7 +180,7 @@ inline std::atomic<float> g_drawnOver[9];
 inline std::atomic<float> g_roofOver[9];
 inline std::atomic<bool> g_floorKnown{false}; // the ground below that place was drawn, and is remembered
 inline std::atomic<float> g_roofAt[3];
-inline std::atomic<bool> g_roofKnown{false}, g_roofSticks{true}, g_placeMemory{true}, g_highCloths{true}, g_seeThrough{true}, g_placeScan{true}, g_openSky{true}, g_waterShade{true}, g_smallDepth{true};
+inline std::atomic<bool> g_roofKnown{false}, g_roofSticks{true}, g_placeMemory{true}, g_highCloths{true}, g_seeThrough{true}, g_placeScan{true}, g_openSky{true}, g_waterShade{true}, g_smallDepth{true}, g_waterEdges{true};
 // effects_open_sky: how many spots about the leader lie under the sky (place_logic.h RoofMap);
 // asked for while something hangs over them.
 inline std::atomic<int> g_openSpots{0};

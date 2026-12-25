@@ -33,7 +33,7 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 sunLight;   // rgb: the game's sun colour on its characters (plan step 4), in the VU's units
     vec4 ambientLight; // rgb: its ambient, the same units; w: 1 to take the shadow's depth from them
     vec4 mirrorAt;   // x: 1 with the water's mirror; y: the level it is of; z: waters that take a fainter shadow; w: the sun's share under the open sky
-    vec4 roofAt;     // xy: the spot the roof map is about
+    vec4 roofAt;     // xy: the spot the roof map is about; z: 1 when only water tells the waves over a reflection
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -354,6 +354,17 @@ vec4 met(vec3 start, vec3 go, float w) {
     return vec4(inLight(hit * params.extras.x, at(hit * params.extras.x), 1.0), 1.0) * sure;
 }
 
+// Whether a frame pixel shows water of a level: what is seen there stands no higher than it, nor
+// far below (mirror_logic.h isWater).
+bool showsWater(vec2 p, float level) {
+    float w = distanceOf(p);
+    if (w > 1.0e5)
+        return false;
+    vec3 v = vec3((p / params.extras.x - params.centre.xy) / params.projection.zw, 1.0);
+    float above = params.ways[1].w + (params.ways[0].y * v.x + params.ways[1].y * v.y + params.ways[2].y) * w - level;
+    return above < 2.0 + w * 0.004 && above > -120.0;
+}
+
 // What the water shows of the scene above it. Four ways a little apart, as small waves
 // throw them: what is mirrored has soft, broken edges and not a cut-out's.
 vec3 reflected(vec2 p, vec3 color) {
@@ -412,8 +423,17 @@ vec3 reflected(vec2 p, vec3 color) {
     float much = (0.14 + 0.76 * slant * slant) * sum.a * (turns ? 0.5 : 0.25);
     // The water's own waves go over what it mirrors, light and dark.
     float reach = 7.0 * params.extras.x;
-    float mean = 0.25 * (luma(at(p + vec2(reach, 0.0))) + luma(at(p - vec2(reach, 0.0))) +
-                         luma(at(p + vec2(0.0, reach * 0.6))) + luma(at(p - vec2(0.0, reach * 0.6))));
+    // Told from the water about it alone: someone standing before it, or a pier, left the shape of
+    // their outline on it that far aside (Dah 2026-12-25).
+    float mean = 0.0, count = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 q = p + (i < 2 ? vec2(reach, 0.0) : vec2(0.0, reach * 0.6)) * ((i & 1) == 0 ? 1.0 : -1.0);
+        if (params.roofAt.z > 0.5 && !showsWater(q, level))
+            continue;
+        mean += luma(at(q));
+        count += 1.0;
+    }
+    mean = count > 0.0 ? mean / count : luma(color);
     other *= clamp((luma(color) + 0.03) / (mean + 0.03), 0.55, 1.5);
     return min(mix(color, other, much), vec3(1.0));
 }

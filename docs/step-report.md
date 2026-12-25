@@ -390,3 +390,19 @@ of none. The door of Leo King's Castle was walked through, with the views `shado
 
 **For Gemini review.** In `RoofMap` a tree's crown or a bridge counts as a roof for what is under it; its
 own shadow lies there anyway, and only while the leader is under a roof too.
+
+## No outlines on the water beside people
+
+Written 2026-12-25, after Dah saw a halo about Jaster before the pier's water. **Off:** `effects_water_edges = 0`.
+
+**The cause.** The water's own waves are laid over what it mirrors, by how light a pixel is against the
+mean of four places about it, 7 GS pixels to the sides and 4 up and down. Next to a person or the pier one
+of the four was their clothes or the sand, so their outline lay on the water that far aside. As old as
+the reflections (0.7.0). The small depth and the water's mirror had no part in it.
+
+**What changed.** Only places that show the water itself count (`mirror_logic.h` isWater, `scene_finish.frag`
+showsWater). With none left, the reflection is laid on as it is.
+
+Seen at Salgin's pier, five pictures laid over each other to still the waves: the outlines are there with
+the switch off and gone with it on. By turns at 5x: 59.5 frames a second with it, 59.1 without; the
+finish 5.77 and 5.72 ms. One unit test. Other waters were not looked at.

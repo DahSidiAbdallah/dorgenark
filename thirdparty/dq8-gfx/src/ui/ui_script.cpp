@@ -176,6 +176,9 @@ void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
     } else if (command == "smalldepth") { // effects_small_depth
         m_settings.display.smallDepth = on;
         m_backend.setDisplayOptions(m_settings.display);
+    } else if (command == "wateredges") { // effects_water_edges
+        m_settings.display.waterEdges = on;
+        m_backend.setDisplayOptions(m_settings.display);
     } else if (command == "highcloths") { // effects_cloth_shadow
         m_settings.display.highCloths = on;
         m_backend.setDisplayOptions(m_settings.display);

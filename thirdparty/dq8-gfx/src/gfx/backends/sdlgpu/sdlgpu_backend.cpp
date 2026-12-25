@@ -2055,6 +2055,7 @@ struct SdlGpuBackend::Impl {
         uniforms[120] = mirror ? 1.0f : 0.0f;
         uniforms[121] = mirrorLevel;
         uniforms[122] = shadows && g_waterShade.load(std::memory_order_relaxed) ? float(view.waterCount) : 0.0f;
+        uniforms[126] = g_waterEdges.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
         if (roofs && roofCentre) {
             uniforms[123] = view.skyShare;
             std::copy_n(roofCentre, 2, uniforms + 124);
@@ -7529,6 +7530,7 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     g_openSky.store(options.openSky && options.roofSticks, std::memory_order_relaxed);
     g_waterShade.store(options.waterShade, std::memory_order_relaxed);
     g_smallDepth.store(options.smallDepth, std::memory_order_relaxed);
+    g_waterEdges.store(options.waterEdges, std::memory_order_relaxed);
     g_placeScan.store(options.placeScan && (options.closeShadows || options.lightShafts), std::memory_order_relaxed);
     m_impl->waterMirror.store(options.waterMirror, std::memory_order_relaxed);
     g_seeThrough.store(options.seeThrough, std::memory_order_relaxed);

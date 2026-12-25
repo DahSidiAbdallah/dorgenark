@@ -66,3 +66,16 @@ TEST(mirror_leaves_out_what_cannot_show)
     CHECK(!ballMeets(view, projection, behind, 10.0f, 0.01f, all));
     CHECK(!ballMeets(view, projection, ahead, 0.2f, 0.01f, all)); // a speck
 }
+
+// The waves over a reflection were told from everything near on the picture: a person's clothes and
+// the pier's sand left their outlines on the water.
+TEST(mirror_waves_are_told_from_water_alone)
+{
+    CHECK(isWater(-40.0f, -40.0f, 200.0f));
+    CHECK(isWater(-39.0f, -40.0f, 200.0f)); // a wave
+    CHECK(isWater(-90.0f, -40.0f, 200.0f)); // its bed, where the water wrote no depth
+    CHECK(!isWater(0.0f, -40.0f, 100.0f));  // the pier
+    CHECK(!isWater(25.0f, -40.0f, 100.0f)); // who stands on it
+    CHECK(!isWater(-30.0f, -40.0f, 600.0f)); // a wall's foot far off
+    CHECK(!isWater(-400.0f, -40.0f, 200.0f));
+}

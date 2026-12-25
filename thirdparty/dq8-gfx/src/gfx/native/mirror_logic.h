@@ -77,6 +77,15 @@ inline float waterSeen(const MirrorEye &eye, const float rect[4], float y, float
     return std::fabs(area) * 0.5f / (eye.size[0] * eye.size[1]);
 }
 
+// Whether what is seen at a height is the water of a level, for the waves laid over what it mirrors
+// (scene_finish.frag showsWater does the same sum): not who stands before it, nor the pier.
+// `distance`: how far it is seen from; the depth is coarser there.
+inline bool isWater(float height, float level, float distance)
+{
+    const float above = height - level;
+    return above < 2.0f + distance * 0.004f && above > -120.0f;
+}
+
 // A model's place (row vectors) upside down under a level: every point's height y becomes
 // 2 * level - y, whatever the model turns or scales by.
 inline void mirrored(const float model[16], float level, float out[16])
