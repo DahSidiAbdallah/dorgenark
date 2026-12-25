@@ -109,6 +109,9 @@ If you find a bug, please
 it happened and what you were doing, and attach `build\last-run.log` (or
 `install.log` if the install failed).
 
+For questions, ideas or to share how it runs on your PC, head to
+[Discussions](https://github.com/DahSidiAbdallah/dorgenark/discussions).
+
 ## Install (Windows)
 
 You need:
