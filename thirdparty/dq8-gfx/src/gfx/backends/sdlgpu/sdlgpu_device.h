@@ -6,6 +6,9 @@
 
 #include "gfx/gs/gs_state.h"
 
+#include "gfx/prepared_store.h"
+
+#include <unordered_set>
 #include <SDL3/SDL_gpu.h>
 
 #include <array>
@@ -205,6 +208,7 @@ public:
 
     // Pipelines are created on demand and live for the device's lifetime;
     // the set of distinct GS states a game uses is small and bounded.
+    // Null with no error: the map's, still being prepared; its draw is left out until then.
     SDL_GPUGraphicsPipeline *pipeline(const GsPipelineKey &key, std::string &error);
 
     // Reinterprets identical GS pages between CT32 and CT16 views, of
@@ -309,7 +313,6 @@ public:
     SDL_GPUSampler *sampler() const { return m_sampler; }
 
     size_t pipelineCount() const {
-        std::lock_guard lock(m_pipelineMutex);
         return m_pipelines.size() + (m_reinterpretPipeline ? 1u : 0u) + (m_displayPipeline ? 1u : 0u);
     }
     // Nanoseconds spent in SDL_CreateGPUGraphicsPipeline for draw pipelines:
@@ -345,7 +348,7 @@ private:
     SDL_GPUTextureFormat m_depthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     bool m_framebufferFetch = false;
     bool m_depthReadable = false;
-    SDL_GPUGraphicsPipeline *m_scenePipelines[5] = {}; // by ScenePass
+    prepared::Store<int, SDL_GPUGraphicsPipeline> m_scenePipelines; // by ScenePass
     SDL_GPUSampler *m_sunSampler = nullptr;
     SDL_GPUTexture *m_noSun = nullptr;
     bool createIndex8(std::string &error);
@@ -386,20 +389,19 @@ private:
         SDL_GPUFence *fence;
     };
     std::deque<Submission> m_inFlight;
-    std::unordered_map<GsPipelineKey, SDL_GPUGraphicsPipeline *, GsPipelineKeyHash> m_pipelines;
+    prepared::Store<GsPipelineKey, SDL_GPUGraphicsPipeline, GsPipelineKeyHash> m_pipelines;
     uint64_t m_pipelineCreateNanos = 0u;
     // Warm-up (Rogue Galaxy: added): every pipeline made is listed in a file
     // (DQ8_GFX_PIPELINE_LIST, default cache/pipelines.bin), and at the next
     // start a thread builds the listed ones, so a pipeline the driver has
     // to compile cold (300-400 ms each when its cache lost them) does it
-    // then, not in the middle of a fight. m_pipelineMutex guards m_pipelines.
-    SDL_GPUGraphicsPipeline *createPipeline(const GsPipelineKey &key, std::string &error);
+    // then, not in the middle of a fight. With those, the ones the game is known to use
+    // (gs_setups.inc), so that a first start is no slower than the next ones.
+    SDL_GPUGraphicsPipeline *createPipeline(const GsPipelineKey &key, std::string &error, bool ahead = false);
     void startWarmUp();
     void notePipeline(const GsPipelineKey &key);
-    mutable std::mutex m_pipelineMutex;
-    std::mutex m_listMutex;
-    std::thread m_warmThread;
-    std::atomic<bool> m_warmStop{false};
+    std::unordered_set<GsPipelineKey, GsPipelineKeyHash> m_listed; // in the file already
+    SDL_GPUGraphicsPipeline *createScenePipeline(ScenePass kind, std::string &error, bool ahead);
 };
 
 // Upload transfer buffers for the pending command buffer (Rogue Galaxy:

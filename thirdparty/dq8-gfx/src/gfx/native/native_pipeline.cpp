@@ -1,3 +1,4 @@
+#include "gfx/prepared.h"
 #include "gfx/native/native_pipeline.h"
 #include "gfx/native/scene_record.h"
 
@@ -905,8 +906,8 @@ bool Renderer::ensureView(SDL_GPUDevice *device, std::string &error)
     fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
     fragmentInfo.num_samplers = 2u;
     fragmentInfo.num_uniform_buffers = 1u;
-    SDL_GPUShader *vertex = SDL_CreateGPUShader(device, &vertexInfo);
-    SDL_GPUShader *fragment = vertex ? SDL_CreateGPUShader(device, &fragmentInfo) : nullptr;
+    SDL_GPUShader *vertex = prepared::shader(device, &vertexInfo);
+    SDL_GPUShader *fragment = vertex ? prepared::shader(device, &fragmentInfo) : nullptr;
     if (!vertex || !fragment)
     {
         error = std::string("SDL_CreateGPUShader(native view): ") + SDL_GetError();
@@ -922,7 +923,7 @@ bool Renderer::ensureView(SDL_GPUDevice *device, std::string &error)
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
     info.target_info.color_target_descriptions = &colorTarget;
     info.target_info.num_color_targets = 1u;
-    m_viewPipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+    m_viewPipeline = prepared::pipeline(device, &info, "view");
     SDL_ReleaseGPUShader(device, vertex);
     SDL_ReleaseGPUShader(device, fragment);
     if (!m_viewPipeline)

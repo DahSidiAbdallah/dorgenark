@@ -4,6 +4,7 @@
 // (cleared to 0 at their first use in a frame, nearer is greater, as the
 // game compares). Nothing of the GS here.
 
+#include "gfx/prepared.h"
 #include "gfx/native/native_pipeline.h"
 #include "gfx/backends/sdlgpu/sdlgpu_window.h"
 #include "gfx/native/scene_record.h"
@@ -513,7 +514,7 @@ bool Renderer::ensureMeshes(SDL_GPUDevice *device, std::string &error)
     vertexInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
     vertexInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
     vertexInfo.num_uniform_buffers = 1u;
-    m_meshVertex = SDL_CreateGPUShader(device, &vertexInfo);
+    m_meshVertex = prepared::shader(device, &vertexInfo);
     static const struct
     {
         const void *code;
@@ -543,7 +544,7 @@ bool Renderer::ensureMeshes(SDL_GPUDevice *device, std::string &error)
                 info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
                 info.num_samplers = 3u;
                 info.num_uniform_buffers = 1u;
-                if (!(m_meshFragments[dual][solid][reads] = SDL_CreateGPUShader(device, &info)))
+                if (!(m_meshFragments[dual][solid][reads] = prepared::shader(device, &info)))
                     return false;
             }
         return true;
@@ -552,6 +553,25 @@ bool Renderer::ensureMeshes(SDL_GPUDevice *device, std::string &error)
     {
         error = std::string("SDL_CreateGPUShader(native mesh): ") + SDL_GetError();
         return false;
+    }
+    // The map's: without them it is not drawn.
+    {
+        SDL_GPUShaderCreateInfo shader{};
+        shader.entrypoint = "main";
+        shader.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        shader.num_uniform_buffers = 1u;
+        shader.code = reinterpret_cast<const uint8_t *>(kNativeMapVertSpirv);
+        shader.code_size = sizeof(kNativeMapVertSpirv);
+        shader.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+        m_mapVertex = prepared::shader(device, &shader);
+        shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        shader.num_samplers = 1u;
+        for (const bool dual : {false, true})
+        {
+            shader.code = reinterpret_cast<const uint8_t *>(dual ? kGsDrawMapDualFragSpirv : kGsDrawMapFragSpirv);
+            shader.code_size = dual ? sizeof(kGsDrawMapDualFragSpirv) : sizeof(kGsDrawMapFragSpirv);
+            m_mapFragments[dual] = prepared::shader(device, &shader);
+        }
     }
     m_depthFormat = SDL_GPUTextureSupportsFormat(device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D,
                                                  SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
@@ -620,6 +640,7 @@ bool Renderer::usable(SDL_GPUDevice *device, std::string &error)
             if (!meshPipeline(device, pipelineKey(scenery, true, false, solid, reads)) ||
                 !meshPipeline(device, pipelineKey(blended, false, m_dualSource, solid, reads)))
                 return refuse(std::string("SDL_CreateGPUGraphicsPipeline(native mesh): ") + SDL_GetError());
+    prepareAhead(device);
     return true;
 }
 
@@ -670,10 +691,53 @@ SDL_GPUSampler *Renderer::meshSampler(SDL_GPUDevice *device, uint32_t key)
     return sampler;
 }
 
+// Beside the GS's own list (sdlgpu_device.cpp): what this player's game has used, a key a line.
+static const char *setupListPath()
+{
+    const char *value = std::getenv("DQ8_GFX_NATIVE_LIST");
+    return value && *value ? value : "cache/native-setups.txt";
+}
+
+void Renderer::prepareAhead(SDL_GPUDevice *device)
+{
+    if (std::getenv("DQ8_GFX_NO_WARM_UP") || m_meshPipelines.running())
+        return;
+    std::vector<uint32_t> keys;
+    {
+        std::ifstream in(setupListPath());
+        for (std::string line; std::getline(in, line);)
+            if (const uint32_t key = uint32_t(std::strtoul(line.c_str(), nullptr, 16)); key != 0u && key < 1u << 23 && m_listedSetups.insert(key).second)
+                keys.push_back(key);
+    }
+    static constexpr uint32_t kSetups[] = {
+#include "mesh_setups.inc"
+    };
+    for (const uint32_t key : kSetups)
+        if ((m_dualSource || !((key >> 19) & 1u)) && !m_listedSetups.count(key))
+            keys.push_back(key);
+    // The map's take the longest by far: the first ones begun.
+    std::stable_partition(keys.begin(), keys.end(), [](uint32_t key) { return ((key >> 21) & 3u) == kReadsMap; });
+    m_meshPipelines.start([this, device](const uint32_t &key, bool ahead) { return makeMeshPipeline(device, key, ahead); },
+                          keys, prepared::aheadThreads());
+}
+
+// Null: refused, or the map's and still being prepared; the draw is left out.
 SDL_GPUGraphicsPipeline *Renderer::meshPipeline(SDL_GPUDevice *device, uint32_t key)
 {
-    if (const auto it = m_meshPipelines.find(key); it != m_meshPipelines.end())
-        return it->second;
+    SDL_GPUGraphicsPipeline *made = nullptr;
+    const bool ready = ((key >> 21) & 3u) == kReadsMap && m_meshPipelines.running() && m_meshPipelines.poll(key, made);
+    if (!ready && ((key >> 21) & 3u) == kReadsMap && m_meshPipelines.running())
+        return nullptr;
+    if (!made)
+        made = m_meshPipelines.get(key, [&](const uint32_t &wanted, bool ahead) { return makeMeshPipeline(device, wanted, ahead); });
+    if (made && m_meshPipelines.running() && m_listedSetups.insert(key).second)
+        if (std::ofstream out(setupListPath(), std::ios::app); out)
+            out << std::hex << key << '\n';
+    return made;
+}
+
+SDL_GPUGraphicsPipeline *Renderer::makeMeshPipeline(SDL_GPUDevice *device, uint32_t key, bool ahead)
+{
     const Compare depthTest = static_cast<Compare>(key & 7u);
     const bool depthWrite = (key >> 3) & 1u;
     const bool attached = (key >> 9) & 1u;
@@ -708,25 +772,6 @@ SDL_GPUGraphicsPipeline *Renderer::meshPipeline(SDL_GPUDevice *device, uint32_t 
     attributes[3] = {3u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(GpuVertex, fog)};
 
     const uint32_t reads = (key >> 21) & 3u;
-    if (reads == kReadsMap && !m_mapFragments[dualSource])
-    {
-        SDL_GPUShaderCreateInfo shader{};
-        shader.entrypoint = "main";
-        shader.format = SDL_GPU_SHADERFORMAT_SPIRV;
-        shader.num_uniform_buffers = 1u;
-        if (!m_mapVertex)
-        {
-            shader.code = reinterpret_cast<const uint8_t *>(kNativeMapVertSpirv);
-            shader.code_size = sizeof(kNativeMapVertSpirv);
-            shader.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-            m_mapVertex = SDL_CreateGPUShader(device, &shader);
-        }
-        shader.code = reinterpret_cast<const uint8_t *>(dualSource ? kGsDrawMapDualFragSpirv : kGsDrawMapFragSpirv);
-        shader.code_size = dualSource ? sizeof(kGsDrawMapDualFragSpirv) : sizeof(kGsDrawMapFragSpirv);
-        shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        shader.num_samplers = 1u;
-        m_mapFragments[dualSource] = SDL_CreateGPUShader(device, &shader);
-    }
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = reads == kReadsMap ? m_mapVertex : m_meshVertex;
     info.fragment_shader =
@@ -748,10 +793,9 @@ SDL_GPUGraphicsPipeline *Renderer::meshPipeline(SDL_GPUDevice *device, uint32_t 
     info.target_info.has_depth_stencil_target = attached;
     info.target_info.depth_stencil_format = attached ? m_depthFormat : SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUGraphicsPipeline *pipeline =
-        info.vertex_shader && info.fragment_shader ? SDL_CreateGPUGraphicsPipeline(device, &info) : nullptr;
+        info.vertex_shader && info.fragment_shader ? prepared::pipeline(device, &info, reads == kReadsMap ? "map" : "mesh", key, ahead) : nullptr;
     if (!pipeline)
         std::fprintf(stderr, "[native-pipeline] mesh pipeline %x refused: %s\n", key, SDL_GetError());
-    m_meshPipelines.emplace(key, pipeline); // a refusal is kept too: not retried every draw
     return pipeline;
 }
 
@@ -1950,7 +1994,7 @@ bool Renderer::drawShine(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
         shader.code = reinterpret_cast<const uint8_t *>(kShineFragSpirv);
         shader.code_size = sizeof(kShineFragSpirv);
         shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        SDL_GPUShader *fragment = SDL_CreateGPUShader(device, &shader);
+        SDL_GPUShader *fragment = prepared::shader(device, &shader);
         SDL_GPUVertexBufferDescription buffer{};
         buffer.pitch = sizeof(GpuVertex);
         buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
@@ -1977,7 +2021,7 @@ bool Renderer::drawShine(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
         info.target_info.has_depth_stencil_target = true;
         info.target_info.depth_stencil_format = m_depthFormat;
         if (fragment && m_meshVertex)
-            m_shinePipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+            m_shinePipeline = prepared::pipeline(device, &info, "shine");
         if (fragment)
             SDL_ReleaseGPUShader(device, fragment);
     }
@@ -2086,7 +2130,7 @@ bool Renderer::drawSurface(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands
         shader.format = SDL_GPU_SHADERFORMAT_SPIRV;
         shader.stage = SDL_GPU_SHADERSTAGE_VERTEX;
         shader.num_uniform_buffers = 1u;
-        m_surfaceVertex = SDL_CreateGPUShader(device, &shader);
+        m_surfaceVertex = prepared::shader(device, &shader);
     }
     static const struct
     {
@@ -2111,7 +2155,7 @@ bool Renderer::drawSurface(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands
         shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
         shader.num_samplers = 3u;
         shader.num_uniform_buffers = 2u;
-        SDL_GPUShader *fragment = SDL_CreateGPUShader(device, &shader);
+        SDL_GPUShader *fragment = prepared::shader(device, &shader);
         if (!fragment)
             return nullptr;
         SDL_GPUVertexBufferDescription buffer{};
@@ -2142,7 +2186,7 @@ bool Renderer::drawSurface(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands
         info.target_info.num_color_targets = 1u;
         info.target_info.has_depth_stencil_target = true;
         info.target_info.depth_stencil_format = m_depthFormat;
-        pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+        pipeline = prepared::pipeline(device, &info, "surface");
         SDL_ReleaseGPUShader(device, fragment);
         return pipeline;
     };
@@ -2251,12 +2295,12 @@ bool Renderer::drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, si
         shader.code = reinterpret_cast<const uint8_t *>(kSunShadowVertSpirv);
         shader.code_size = sizeof(kSunShadowVertSpirv);
         shader.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-        SDL_GPUShader *vertex = SDL_CreateGPUShader(device, &shader);
+        SDL_GPUShader *vertex = prepared::shader(device, &shader);
         shader.code = reinterpret_cast<const uint8_t *>(kSunShadowFragSpirv);
         shader.code_size = sizeof(kSunShadowFragSpirv);
         shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
         shader.num_samplers = 2u;
-        SDL_GPUShader *fragment = SDL_CreateGPUShader(device, &shader);
+        SDL_GPUShader *fragment = prepared::shader(device, &shader);
         SDL_GPUVertexBufferDescription buffer{};
         buffer.pitch = sizeof(GpuVertex);
         buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
@@ -2281,7 +2325,7 @@ bool Renderer::drawSun(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, si
         info.target_info.has_depth_stencil_target = true;
         info.target_info.depth_stencil_format = m_depthFormat;
         if (vertex && fragment)
-            m_sunPipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+            m_sunPipeline = prepared::pipeline(device, &info, "sun");
         if (vertex)
             SDL_ReleaseGPUShader(device, vertex);
         if (fragment)
@@ -2562,13 +2606,13 @@ bool Renderer::drawMirror(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands,
         shader.code_size = sizeof(kNativeMeshSurfaceVertSpirv);
         shader.stage = SDL_GPU_SHADERSTAGE_VERTEX;
         shader.num_uniform_buffers = 1u;
-        SDL_GPUShader *vertex = SDL_CreateGPUShader(device, &shader);
+        SDL_GPUShader *vertex = prepared::shader(device, &shader);
         shader.code = reinterpret_cast<const uint8_t *>(kNativeMeshMirrorFragSpirv);
         shader.code_size = sizeof(kNativeMeshMirrorFragSpirv);
         shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
         shader.num_samplers = 4u;
         shader.num_uniform_buffers = 2u;
-        SDL_GPUShader *fragment = SDL_CreateGPUShader(device, &shader);
+        SDL_GPUShader *fragment = prepared::shader(device, &shader);
         SDL_GPUVertexBufferDescription buffer{};
         buffer.pitch = sizeof(GpuVertex);
         buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
@@ -2601,7 +2645,7 @@ bool Renderer::drawMirror(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands,
             info.target_info.num_color_targets = 1u;
             info.target_info.has_depth_stencil_target = true;
             info.target_info.depth_stencil_format = m_depthFormat;
-            m_mirrorPipelines[blended] = SDL_CreateGPUGraphicsPipeline(device, &info);
+            m_mirrorPipelines[blended] = prepared::pipeline(device, &info, "mirror");
         }
         if (vertex)
             SDL_ReleaseGPUShader(device, vertex);
@@ -3405,10 +3449,7 @@ bool Renderer::drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, 
 
 void Renderer::releaseMeshes(SDL_GPUDevice *device)
 {
-    for (auto &[key, pipeline] : m_meshPipelines)
-        if (pipeline)
-            SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
-    m_meshPipelines.clear();
+    m_meshPipelines.clear([device](SDL_GPUGraphicsPipeline *pipeline) { SDL_ReleaseGPUGraphicsPipeline(device, pipeline); });
     for (SDL_GPUSampler *&sampler : m_meshSamplers)
     {
         if (sampler)

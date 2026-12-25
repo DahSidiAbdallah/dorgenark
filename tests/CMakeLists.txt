@@ -42,6 +42,7 @@ add_executable(rg_tests
     test_place.cpp
     test_place_scan.cpp
     test_mirror.cpp
+    test_prepared.cpp
     test_surface.cpp
     test_shade.cpp
     test_sun_window.cpp

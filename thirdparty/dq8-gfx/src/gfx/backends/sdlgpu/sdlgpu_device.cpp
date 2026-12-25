@@ -1,3 +1,4 @@
+#include "gfx/prepared.h"
 #include "gfx/backends/sdlgpu/sdlgpu_device.h"
 
 #include <cstdio>
@@ -225,7 +226,7 @@ bool SdlGpuDevice::create(std::string &error) {
         vertexInfo.format = SDL_GPU_SHADERFORMAT_MSL;
     }
 #endif
-    m_vertexShader = SDL_CreateGPUShader(m_device, &vertexInfo);
+    m_vertexShader = prepared::shader(m_device, &vertexInfo);
     if (!m_vertexShader) {
         error = std::string("SDL_CreateGPUShader(vertex): ") + SDL_GetError();
         destroy();
@@ -242,7 +243,7 @@ bool SdlGpuDevice::create(std::string &error) {
         vertexInfo.code_size = sizeof(kGsNativeVertSpirvMsl);
     }
 #endif
-    m_nativeVertexShader = SDL_CreateGPUShader(m_device, &vertexInfo);
+    m_nativeVertexShader = prepared::shader(m_device, &vertexInfo);
     if (!m_nativeVertexShader) {
         error = std::string("SDL_CreateGPUShader(native vertex): ") + SDL_GetError();
         destroy();
@@ -272,7 +273,7 @@ bool SdlGpuDevice::create(std::string &error) {
 #endif
     }
 #endif
-    m_fragmentShader = SDL_CreateGPUShader(m_device, &fragmentInfo);
+    m_fragmentShader = prepared::shader(m_device, &fragmentInfo);
     if (!m_fragmentShader) {
         error = std::string("SDL_CreateGPUShader(fragment): ") + SDL_GetError();
         destroy();
@@ -289,7 +290,7 @@ bool SdlGpuDevice::create(std::string &error) {
         destinationInfo.code = reinterpret_cast<const uint8_t *>(kGsDrawDstCopyFragSpirv);
         destinationInfo.code_size = sizeof(kGsDrawDstCopyFragSpirv);
         destinationInfo.num_samplers = 2u;
-        m_destinationShader = SDL_CreateGPUShader(m_device, &destinationInfo);
+        m_destinationShader = prepared::shader(m_device, &destinationInfo);
         if (!m_destinationShader)
             std::fprintf(stderr, "[gfx] no destination-copy shader: %s\n", SDL_GetError());
     }
@@ -303,10 +304,10 @@ bool SdlGpuDevice::create(std::string &error) {
         SDL_GPUShaderCreateInfo mapInfo = fragmentInfo;
         mapInfo.code = reinterpret_cast<const uint8_t *>(kGsDrawMapFragSpirv);
         mapInfo.code_size = sizeof(kGsDrawMapFragSpirv);
-        m_mapShader = SDL_CreateGPUShader(m_device, &mapInfo);
+        m_mapShader = prepared::shader(m_device, &mapInfo);
         mapInfo.code = reinterpret_cast<const uint8_t *>(kGsDrawMapDualFragSpirv);
         mapInfo.code_size = sizeof(kGsDrawMapDualFragSpirv);
-        m_mapDualShader = SDL_CreateGPUShader(m_device, &mapInfo);
+        m_mapDualShader = prepared::shader(m_device, &mapInfo);
     }
     const char *noDualSource = std::getenv("DQ8_GFX_NO_DUAL_SOURCE");
     if (!m_framebufferFetch && fragmentInfo.format == SDL_GPU_SHADERFORMAT_SPIRV &&
@@ -314,7 +315,7 @@ bool SdlGpuDevice::create(std::string &error) {
         SDL_GPUShaderCreateInfo dualInfo = fragmentInfo;
         dualInfo.code = reinterpret_cast<const uint8_t *>(kGsDrawDualFragSpirv);
         dualInfo.code_size = sizeof(kGsDrawDualFragSpirv);
-        m_dualSourceShader = SDL_CreateGPUShader(m_device, &dualInfo);
+        m_dualSourceShader = prepared::shader(m_device, &dualInfo);
         if (m_dualSourceShader) {
             GsPipelineKey probe{};
             probe.colorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -368,44 +369,53 @@ void SdlGpuDevice::startWarmUp() {
             header[1] == sizeof(GsPipelineKey)) {
             GsPipelineKey key;
             while (in.read(reinterpret_cast<char *>(&key), sizeof(key)))
-                keys.push_back(key);
+                if (m_listed.insert(key).second)
+                    keys.push_back(key);
         }
     }
-    if (keys.empty())
-        return;
-    m_warmStop.store(false);
-    m_warmThread = std::thread([this, keys = std::move(keys)] {
-        const auto started = std::chrono::steady_clock::now();
-        size_t built = 0u, slow = 0u;
-        for (const GsPipelineKey &key : keys) {
-            if (m_warmStop.load(std::memory_order_relaxed))
-                break;
-            {
-                std::lock_guard lock(m_pipelineMutex);
-                if (m_pipelines.count(key))
-                    continue;
-            }
+    static constexpr uint8_t kSetups[][13] = {
+#include "gs_setups.inc"
+    };
+    std::unordered_set<GsPipelineKey, GsPipelineKeyHash> seen = m_listed;
+    for (const auto &setup : kSetups) {
+        GsPipelineKey key;
+        key.colorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        key.depthFormat = setup[0] ? static_cast<uint32_t>(m_depthFormat) : 0u;
+        key.hasDepth = setup[0];
+        key.depthCompare = setup[1];
+        key.depthWrite = setup[2];
+        key.colorWriteMask = setup[3];
+        key.blendEnabled = setup[4];
+        key.sourceFactor = setup[5];
+        key.destinationFactor = setup[6];
+        key.blendOperation = setup[7];
+        key.destinationCopy = setup[8];
+        key.nativeMesh = setup[9];
+        key.cullMode = setup[10];
+        key.dualSource = setup[11];
+        key.mapRelief = setup[12];
+        if ((!key.dualSource || m_dualSourceBlend) && seen.insert(key).second)
+            keys.push_back(key);
+    }
+    // The map's take the longest by far: the first ones begun.
+    std::stable_partition(keys.begin(), keys.end(), [](const GsPipelineKey &key) { return key.mapRelief != 0u; });
+    m_scenePipelines.start(
+        [this](const int &kind, bool ahead) {
             std::string error;
-            const auto one = std::chrono::steady_clock::now();
-            SDL_GPUGraphicsPipeline *made = createPipeline(key, error);
-            if (!made)
-                continue;
-            if (std::chrono::steady_clock::now() - one > std::chrono::milliseconds(50))
-                ++slow;
-            std::lock_guard lock(m_pipelineMutex);
-            if (!m_pipelines.emplace(key, made).second)
-                SDL_ReleaseGPUGraphicsPipeline(m_device, made);
-            else
-                ++built;
-        }
-        std::fprintf(stderr, "[gfx] pipelines warmed up: %zu of %zu listed in %.0f ms (%zu compiled cold)\n",
-                     built, keys.size(),
-                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(), slow);
-    });
+            return createScenePipeline(static_cast<ScenePass>(kind), error, ahead);
+        },
+        {int(ScenePass::Smooth), int(ScenePass::Light), int(ScenePass::Occlusion), int(ScenePass::Depth), int(ScenePass::Multiply)}, 1u);
+    m_pipelines.start(
+        [this](const GsPipelineKey &key, bool ahead) {
+            std::string error;
+            return createPipeline(key, error, ahead);
+        },
+        keys, prepared::aheadThreads());
 }
 
 void SdlGpuDevice::notePipeline(const GsPipelineKey &key) {
-    std::lock_guard lock(m_listMutex);
+    if (!m_listed.insert(key).second)
+        return;
     const char *path = pipelineListPath();
     bool fresh = false;
     {
@@ -429,9 +439,8 @@ void SdlGpuDevice::notePipeline(const GsPipelineKey &key) {
 
 void SdlGpuDevice::destroy() {
     m_framebufferFetch = false;
-    m_warmStop.store(true);
-    if (m_warmThread.joinable())
-        m_warmThread.join();
+    m_pipelines.stop();
+    m_scenePipelines.stop();
     if (!m_device)
         return;
     cancelPending();
@@ -439,12 +448,9 @@ void SdlGpuDevice::destroy() {
     for (const Submission &submission : m_inFlight)
         SDL_ReleaseGPUFence(m_device, submission.fence);
     m_inFlight.clear();
-    for (auto &[key, pipeline] : m_pipelines) {
-        (void)key;
-        if (pipeline)
-            SDL_ReleaseGPUGraphicsPipeline(m_device, pipeline);
-    }
-    m_pipelines.clear();
+    const auto release = [this](SDL_GPUGraphicsPipeline *pipeline) { SDL_ReleaseGPUGraphicsPipeline(m_device, pipeline); };
+    m_pipelines.clear(release);
+    m_scenePipelines.clear(release);
     if (m_reinterpretPipeline)
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_reinterpretPipeline);
     m_reinterpretPipeline = nullptr;
@@ -454,11 +460,6 @@ void SdlGpuDevice::destroy() {
     if (m_displayPipeline)
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_displayPipeline);
     m_displayPipeline = nullptr;
-    for (SDL_GPUGraphicsPipeline *&pipeline : m_scenePipelines) {
-        if (pipeline)
-            SDL_ReleaseGPUGraphicsPipeline(m_device, pipeline);
-        pipeline = nullptr;
-    }
     if (m_sidesPipeline)
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_sidesPipeline);
     m_sidesPipeline = nullptr;
@@ -559,12 +560,12 @@ bool SdlGpuDevice::recordReinterpret(SDL_GPUCommandBuffer *commands, SDL_GPUText
             fragmentInfo.format = SDL_GPU_SHADERFORMAT_MSL;
         }
 #endif
-        SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
+        SDL_GPUShader *vertex = prepared::shader(m_device, &vertexInfo);
         if (!vertex) {
             error = std::string("SDL_CreateGPUShader(reinterpret vertex): ") + SDL_GetError();
             return false;
         }
-        SDL_GPUShader *fragment = SDL_CreateGPUShader(m_device, &fragmentInfo);
+        SDL_GPUShader *fragment = prepared::shader(m_device, &fragmentInfo);
         if (!fragment) {
             error = std::string("SDL_CreateGPUShader(reinterpret fragment): ") + SDL_GetError();
             SDL_ReleaseGPUShader(m_device, vertex);
@@ -581,7 +582,7 @@ bool SdlGpuDevice::recordReinterpret(SDL_GPUCommandBuffer *commands, SDL_GPUText
         info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
         info.target_info.color_target_descriptions = &colorTarget;
         info.target_info.num_color_targets = 1u;
-        m_reinterpretPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+        m_reinterpretPipeline = prepared::pipeline(m_device, &info, "reinterpret");
         SDL_ReleaseGPUShader(m_device, fragment);
         SDL_ReleaseGPUShader(m_device, vertex);
         if (!m_reinterpretPipeline) {
@@ -648,12 +649,12 @@ bool SdlGpuDevice::localCopy(SDL_GPUTexture *source, SDL_GPUTexture *destination
             fragmentInfo.format = SDL_GPU_SHADERFORMAT_MSL;
         }
 #endif
-        SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
+        SDL_GPUShader *vertex = prepared::shader(m_device, &vertexInfo);
         if (!vertex) {
             error = std::string("SDL_CreateGPUShader(local copy vertex): ") + SDL_GetError();
             return false;
         }
-        SDL_GPUShader *fragment = SDL_CreateGPUShader(m_device, &fragmentInfo);
+        SDL_GPUShader *fragment = prepared::shader(m_device, &fragmentInfo);
         if (!fragment) {
             error = std::string("SDL_CreateGPUShader(local copy fragment): ") + SDL_GetError();
             SDL_ReleaseGPUShader(m_device, vertex);
@@ -670,7 +671,7 @@ bool SdlGpuDevice::localCopy(SDL_GPUTexture *source, SDL_GPUTexture *destination
         info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
         info.target_info.color_target_descriptions = &colorTarget;
         info.target_info.num_color_targets = 1u;
-        m_localCopyPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+        m_localCopyPipeline = prepared::pipeline(m_device, &info, "copy");
         SDL_ReleaseGPUShader(m_device, fragment);
         SDL_ReleaseGPUShader(m_device, vertex);
         if (!m_localCopyPipeline) {
@@ -848,12 +849,12 @@ bool SdlGpuDevice::createIndex8(std::string &error) {
         fragmentInfo.format = SDL_GPU_SHADERFORMAT_MSL;
     }
 #endif
-    SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
+    SDL_GPUShader *vertex = prepared::shader(m_device, &vertexInfo);
     if (!vertex) {
         error = std::string("SDL_CreateGPUShader(index8 vertex): ") + SDL_GetError();
         return false;
     }
-    SDL_GPUShader *fragment = SDL_CreateGPUShader(m_device, &fragmentInfo);
+    SDL_GPUShader *fragment = prepared::shader(m_device, &fragmentInfo);
     if (!fragment) {
         error = std::string("SDL_CreateGPUShader(index8 fragment): ") + SDL_GetError();
         SDL_ReleaseGPUShader(m_device, vertex);
@@ -870,7 +871,7 @@ bool SdlGpuDevice::createIndex8(std::string &error) {
     info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
     info.target_info.color_target_descriptions = &colorTarget;
     info.target_info.num_color_targets = 1u;
-    m_index8Pipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+    m_index8Pipeline = prepared::pipeline(m_device, &info, "index8");
     SDL_ReleaseGPUShader(m_device, fragment);
     SDL_ReleaseGPUShader(m_device, vertex);
     // Failing part-way leaves nothing behind, so the next texture tries again.
@@ -1031,30 +1032,30 @@ bool SdlGpuDevice::expandIndexed8(SDL_GPUTexture *target, const uint32_t *palett
 SDL_GPUGraphicsPipeline *SdlGpuDevice::pipeline(const GsPipelineKey &key, std::string &error) {
     if (!m_device)
         return nullptr;
-    {
-        std::lock_guard lock(m_pipelineMutex);
-        if (auto found = m_pipelines.find(key); found != m_pipelines.end())
-            return found->second;
-    }
-    const auto started = std::chrono::steady_clock::now();
-    SDL_GPUGraphicsPipeline *made = createPipeline(key, error);
-    m_pipelineCreateNanos += static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
-    if (!made)
-        return nullptr;
-    {
-        std::lock_guard lock(m_pipelineMutex);
-        const auto [at, inserted] = m_pipelines.emplace(key, made);
-        if (!inserted) {
-            SDL_ReleaseGPUGraphicsPipeline(m_device, made);
-            return at->second;
+    SDL_GPUGraphicsPipeline *made = nullptr;
+    if (key.mapRelief && m_pipelines.running()) {
+        if (!m_pipelines.poll(key, made))
+            return nullptr;
+        if (made) {
+            notePipeline(key);
+            return made;
         }
     }
-    notePipeline(key);
+    bool here = false;
+    made = m_pipelines.get(key, [&](const GsPipelineKey &wanted, bool) {
+        here = true;
+        const auto started = std::chrono::steady_clock::now();
+        SDL_GPUGraphicsPipeline *one = createPipeline(wanted, error);
+        m_pipelineCreateNanos += static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
+        return one;
+    });
+    if (made && here)
+        notePipeline(key);
     return made;
 }
 
-SDL_GPUGraphicsPipeline *SdlGpuDevice::createPipeline(const GsPipelineKey &key, std::string &error) {
+SDL_GPUGraphicsPipeline *SdlGpuDevice::createPipeline(const GsPipelineKey &key, std::string &error, bool ahead) {
 
     static constexpr std::array<SDL_GPUVertexAttribute, 5> kAttributes{{
         {0u, 0u, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(GsGpuVertex, x)},
@@ -1120,7 +1121,7 @@ SDL_GPUGraphicsPipeline *SdlGpuDevice::createPipeline(const GsPipelineKey &key, 
     info.target_info.has_depth_stencil_target = key.hasDepth != 0u;
     info.target_info.depth_stencil_format = static_cast<SDL_GPUTextureFormat>(key.depthFormat);
 
-    SDL_GPUGraphicsPipeline *pipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+    SDL_GPUGraphicsPipeline *pipeline = prepared::pipeline(m_device, &info, key.mapRelief ? "gs map" : "gs", 0u, ahead);
     if (!pipeline) {
         error = std::string("SDL_CreateGPUGraphicsPipeline: ") + SDL_GetError();
         return nullptr;

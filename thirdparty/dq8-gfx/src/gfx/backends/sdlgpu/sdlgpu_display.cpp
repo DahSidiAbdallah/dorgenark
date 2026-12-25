@@ -1,3 +1,4 @@
+#include "gfx/prepared.h"
 #include "gfx/backends/sdlgpu/sdlgpu_device.h"
 #include "gfx/backends/sdlgpu/sdlgpu_window.h"
 
@@ -109,12 +110,12 @@ bool SdlGpuDevice::composeDisplay(SDL_GPUTexture *circuit1, SDL_GPUTexture *circ
             fragmentInfo.format = SDL_GPU_SHADERFORMAT_MSL;
         }
 #endif
-        SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
+        SDL_GPUShader *vertex = prepared::shader(m_device, &vertexInfo);
         if (!vertex) {
             error = std::string("SDL_CreateGPUShader(display vertex): ") + SDL_GetError();
             return false;
         }
-        SDL_GPUShader *fragment = SDL_CreateGPUShader(m_device, &fragmentInfo);
+        SDL_GPUShader *fragment = prepared::shader(m_device, &fragmentInfo);
         if (!fragment) {
             error = std::string("SDL_CreateGPUShader(display fragment): ") + SDL_GetError();
             SDL_ReleaseGPUShader(m_device, vertex);
@@ -131,7 +132,7 @@ bool SdlGpuDevice::composeDisplay(SDL_GPUTexture *circuit1, SDL_GPUTexture *circ
         info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
         info.target_info.color_target_descriptions = &colorTarget;
         info.target_info.num_color_targets = 1u;
-        m_displayPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+        m_displayPipeline = prepared::pipeline(m_device, &info, "display");
         SDL_ReleaseGPUShader(m_device, fragment);
         SDL_ReleaseGPUShader(m_device, vertex);
         if (!m_displayPipeline) {
@@ -212,12 +213,12 @@ bool SdlGpuDevice::drawSides(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *tar
         fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
         fragmentInfo.num_samplers = 1u;
         fragmentInfo.num_uniform_buffers = 1u;
-        SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
+        SDL_GPUShader *vertex = prepared::shader(m_device, &vertexInfo);
         if (!vertex) {
             error = std::string("SDL_CreateGPUShader(sides vertex): ") + SDL_GetError();
             return false;
         }
-        SDL_GPUShader *fragment = SDL_CreateGPUShader(m_device, &fragmentInfo);
+        SDL_GPUShader *fragment = prepared::shader(m_device, &fragmentInfo);
         if (!fragment) {
             error = std::string("SDL_CreateGPUShader(sides fragment): ") + SDL_GetError();
             SDL_ReleaseGPUShader(m_device, vertex);
@@ -234,7 +235,7 @@ bool SdlGpuDevice::drawSides(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *tar
         info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
         info.target_info.color_target_descriptions = &colorTarget;
         info.target_info.num_color_targets = 1u;
-        m_sidesPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+        m_sidesPipeline = prepared::pipeline(m_device, &info, "sides");
         SDL_ReleaseGPUShader(m_device, fragment);
         SDL_ReleaseGPUShader(m_device, vertex);
         if (!m_sidesPipeline) {
@@ -297,12 +298,12 @@ bool SdlGpuDevice::drawFsr(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *targe
         fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
         fragmentInfo.num_samplers = 1u;
         fragmentInfo.num_uniform_buffers = 1u;
-        SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
+        SDL_GPUShader *vertex = prepared::shader(m_device, &vertexInfo);
         if (!vertex) {
             error = std::string("SDL_CreateGPUShader(fsr vertex): ") + SDL_GetError();
             return false;
         }
-        SDL_GPUShader *fragment = SDL_CreateGPUShader(m_device, &fragmentInfo);
+        SDL_GPUShader *fragment = prepared::shader(m_device, &fragmentInfo);
         if (!fragment) {
             error = std::string("SDL_CreateGPUShader(fsr fragment): ") + SDL_GetError();
             SDL_ReleaseGPUShader(m_device, vertex);
@@ -319,7 +320,7 @@ bool SdlGpuDevice::drawFsr(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *targe
         info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
         info.target_info.color_target_descriptions = &colorTarget;
         info.target_info.num_color_targets = 1u;
-        m_fsrPipelines[slot] = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+        m_fsrPipelines[slot] = prepared::pipeline(m_device, &info, "fsr");
         SDL_ReleaseGPUShader(m_device, fragment);
         SDL_ReleaseGPUShader(m_device, vertex);
         if (!m_fsrPipelines[slot]) {
@@ -367,68 +368,75 @@ bool SdlGpuDevice::drawFsr(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *targe
     return true;
 }
 
+SDL_GPUGraphicsPipeline *SdlGpuDevice::createScenePipeline(ScenePass kind, std::string &error, bool ahead) {
+    const bool light = kind == ScenePass::Light, depthOnly = kind == ScenePass::Depth;
+    const bool occlusion = kind == ScenePass::Occlusion || light || depthOnly;
+    SDL_GPUShaderCreateInfo vertexInfo{};
+    vertexInfo.code = reinterpret_cast<const uint8_t *>(kGsReinterpretVertSpirv);
+    vertexInfo.code_size = sizeof(kGsReinterpretVertSpirv);
+    vertexInfo.entrypoint = "main";
+    vertexInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    vertexInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+    SDL_GPUShaderCreateInfo fragmentInfo{};
+    fragmentInfo.code = reinterpret_cast<const uint8_t *>(depthOnly ? kSceneDepthFragSpirv : light ? kSceneLightFragSpirv : occlusion ? kSceneAoFragSpirv : kSceneFinishFragSpirv);
+    fragmentInfo.code_size = depthOnly ? sizeof(kSceneDepthFragSpirv) : light ? sizeof(kSceneLightFragSpirv) : occlusion ? sizeof(kSceneAoFragSpirv) : sizeof(kSceneFinishFragSpirv);
+    fragmentInfo.entrypoint = "main";
+    fragmentInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    // With the surface pass's picture (native_meshes.cpp drawSurface) before the sun's map.
+    fragmentInfo.num_samplers = depthOnly ? 1u : light ? 5u : occlusion ? 2u : 10u;
+    fragmentInfo.num_uniform_buffers = 1u;
+    SDL_GPUShader *vertex = prepared::shader(m_device, &vertexInfo);
+    SDL_GPUShader *fragment = vertex ? prepared::shader(m_device, &fragmentInfo) : nullptr;
+    if (!fragment) {
+        error = std::string("SDL_CreateGPUShader(scene): ") + SDL_GetError();
+        if (vertex)
+            SDL_ReleaseGPUShader(m_device, vertex);
+        return nullptr;
+    }
+    SDL_GPUColorTargetDescription colorTarget{};
+    colorTarget.format = depthOnly ? SDL_GPU_TEXTUREFORMAT_R32_FLOAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    if (!occlusion) {
+        SDL_GPUColorTargetBlendState &blend = colorTarget.blend_state;
+        blend.enable_color_write_mask = true;
+        blend.color_write_mask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
+        blend.enable_blend = kind == ScenePass::Multiply;
+        blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
+        blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    }
+    SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.vertex_shader = vertex;
+    info.fragment_shader = fragment;
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    info.target_info.color_target_descriptions = &colorTarget;
+    info.target_info.num_color_targets = 1u;
+    SDL_GPUGraphicsPipeline *pipeline = prepared::pipeline(m_device, &info, "scene", uint32_t(kind), ahead);
+    SDL_ReleaseGPUShader(m_device, fragment);
+    SDL_ReleaseGPUShader(m_device, vertex);
+    if (!pipeline) {
+        error = std::string("SDL_CreateGPUGraphicsPipeline(scene): ") + SDL_GetError();
+        return nullptr;
+    }
+    return pipeline;
+}
+
 bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind, SDL_GPUTexture *target,
                                  uint32_t width, uint32_t height, const SDL_Rect &scissor,
                                  SDL_GPUTexture *const *sources, uint32_t sourceCount, std::span<const float> uniforms,
                                  std::string &error) {
-    SDL_GPUGraphicsPipeline *&pipeline = m_scenePipelines[static_cast<size_t>(kind)];
     const bool light = kind == ScenePass::Light, depthOnly = kind == ScenePass::Depth;
     const bool occlusion = kind == ScenePass::Occlusion || light || depthOnly;
-    if (!pipeline) {
-        SDL_GPUShaderCreateInfo vertexInfo{};
-        vertexInfo.code = reinterpret_cast<const uint8_t *>(kGsReinterpretVertSpirv);
-        vertexInfo.code_size = sizeof(kGsReinterpretVertSpirv);
-        vertexInfo.entrypoint = "main";
-        vertexInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
-        vertexInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-        SDL_GPUShaderCreateInfo fragmentInfo{};
-        fragmentInfo.code = reinterpret_cast<const uint8_t *>(depthOnly ? kSceneDepthFragSpirv : light ? kSceneLightFragSpirv : occlusion ? kSceneAoFragSpirv : kSceneFinishFragSpirv);
-        fragmentInfo.code_size = depthOnly ? sizeof(kSceneDepthFragSpirv) : light ? sizeof(kSceneLightFragSpirv) : occlusion ? sizeof(kSceneAoFragSpirv) : sizeof(kSceneFinishFragSpirv);
-        fragmentInfo.entrypoint = "main";
-        fragmentInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
-        fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        // With the surface pass's picture (native_meshes.cpp drawSurface) before the sun's map.
-        fragmentInfo.num_samplers = depthOnly ? 1u : light ? 5u : occlusion ? 2u : 10u;
-        fragmentInfo.num_uniform_buffers = 1u;
-        SDL_GPUShader *vertex = SDL_CreateGPUShader(m_device, &vertexInfo);
-        SDL_GPUShader *fragment = vertex ? SDL_CreateGPUShader(m_device, &fragmentInfo) : nullptr;
-        if (!fragment) {
-            error = std::string("SDL_CreateGPUShader(scene): ") + SDL_GetError();
-            if (vertex)
-                SDL_ReleaseGPUShader(m_device, vertex);
-            return false;
-        }
-        SDL_GPUColorTargetDescription colorTarget{};
-        colorTarget.format = depthOnly ? SDL_GPU_TEXTUREFORMAT_R32_FLOAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        if (!occlusion) {
-            SDL_GPUColorTargetBlendState &blend = colorTarget.blend_state;
-            blend.enable_color_write_mask = true;
-            blend.color_write_mask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
-            blend.enable_blend = kind == ScenePass::Multiply;
-            blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
-            blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-            blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-            blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        }
-        SDL_GPUGraphicsPipelineCreateInfo info{};
-        info.vertex_shader = vertex;
-        info.fragment_shader = fragment;
-        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        info.target_info.color_target_descriptions = &colorTarget;
-        info.target_info.num_color_targets = 1u;
-        pipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
-        SDL_ReleaseGPUShader(m_device, fragment);
-        SDL_ReleaseGPUShader(m_device, vertex);
-        if (!pipeline) {
-            error = std::string("SDL_CreateGPUGraphicsPipeline(scene): ") + SDL_GetError();
-            return false;
-        }
-    }
+    SDL_GPUGraphicsPipeline *pipeline = m_scenePipelines.get(
+        int(kind), [&](const int &, bool ahead) { return createScenePipeline(kind, error, ahead); });
+    if (!pipeline)
+        return false;
     if (!m_linearSampler) {
         SDL_GPUSamplerCreateInfo samplerInfo{};
         samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;

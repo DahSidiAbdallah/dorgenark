@@ -10,6 +10,7 @@
 // draws of the last frame a Present record closed (step 4b). Nothing of the
 // GS here.
 
+#include "gfx/prepared_store.h"
 #include "gfx/native/native_records.h"
 #include "gfx/native/place_logic.h"
 
@@ -23,6 +24,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -287,6 +289,7 @@ private:
     // scene target, with a depth target of its own.
     bool ensureMeshes(SDL_GPUDevice *device, std::string &error);
     SDL_GPUGraphicsPipeline *meshPipeline(SDL_GPUDevice *device, uint32_t key);
+    SDL_GPUGraphicsPipeline *makeMeshPipeline(SDL_GPUDevice *device, uint32_t key, bool ahead);
     SDL_GPUSampler *meshSampler(SDL_GPUDevice *device, uint32_t key);
     bool uploadMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, std::string &error);
     // The frame's draws in order, a render pass per run of draws into one
@@ -491,7 +494,11 @@ private:
     std::unordered_map<Id, std::array<float, 2>> m_wholeAlpha;
     bool storesWholeAlpha(Id target) const { return m_dualSource || m_wholeAlpha.contains(target); }
     SDL_GPUTexture *m_white = nullptr;
-    std::unordered_map<uint32_t, SDL_GPUGraphicsPipeline *> m_meshPipelines;
+    // Those the game is known to use (mesh_setups.inc) and those this player's has (setupListPath,
+    // native_meshes.cpp) are made ahead, on threads. A refusal is kept: not retried every draw.
+    prepared::Store<uint32_t, SDL_GPUGraphicsPipeline> m_meshPipelines{true};
+    std::unordered_set<uint32_t> m_listedSetups;
+    void prepareAhead(SDL_GPUDevice *device);
     SDL_GPUSampler *m_meshSamplers[8] = {};
     SDL_GPUBuffer *m_vertexBuffer = nullptr;
     SDL_GPUBuffer *m_indexBuffer = nullptr;

@@ -14,6 +14,8 @@
 - Someone fading in no longer leaves a dark shape on what is behind them.
 - Item Storage tells you which Factory plan needs an item, without opening the
   Factory first.
+- The game no longer stands still for several seconds after loading a save on a
+  first start. The corner map may come up a moment later instead.
 - Exchange Points shows your own controller's button in "Press X button".
 - **Play Style** has four more ready-made setups: Classic HD, Story, Cinematic
   and Challenge. Modern still brings your own settings back.

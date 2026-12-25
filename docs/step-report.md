@@ -275,6 +275,28 @@ card's time for a frame):
 The plaza was cheaper before because it counted as indoors: no sun's map was drawn at all. The water's
 mirror takes 0.2 to 0.5 ms. The finishing pass takes about 7 ms with either.
 
+## The stop after loading a save on a first start
+
+Not an effects step; written 2026-12-23 after a player's report on 0.7.0. **Off:** `DQ8_GFX_NO_WARM_UP=1`.
+
+**The cause.** A driver compiles a pipeline when it is made. The map's draw shader takes 9 to 13 s, the
+others 0.2 to 0.6 s each, and they were made in the middle of a frame. The GS path prepared only what
+that player's list held; the native renderer prepared nothing.
+
+**What changed.** `prepared_store.h`: setups by key, made ahead on up to three low-priority threads. One
+being made is waited for, not made twice. The map's is never waited for: its draw is left out until
+it is ready. `gs_setups.inc` (80) and `mesh_setups.inc` (97) hold those the game is known to use.
+
+| First start, longest frame after launch | Before | After |
+| --- | --- | --- |
+| NVIDIA, native renderer | 14.5 s | 0.55 s |
+| NVIDIA, GS path | 13.0 s | 0.56 s |
+| Intel, native renderer | 8.6 s | 0.76 s |
+| Intel, GS path | 6.1 s | 1.5 s |
+
+**For Gemini review.** No AMD card was tested. Battles were not in the tour that filled the list; what
+they need beyond it is made when first drawn, as before, and noted for the next start.
+
 ## A place is known before it is looked at
 
 Written 2026-12-24, after Dah found Leo King's Castle and the Rosa labyrinth dark on coming in.
