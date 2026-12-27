@@ -79,15 +79,15 @@ by victor-takai.
 
 **Graphics**
 - Real sun shadows from people, monsters, buildings and trees, and light shafts
-  (experimental; turn on Native Renderer)
-- Reflections in water and on metal, and soft light (experimental, Native Renderer too)
+  (experimental, off until you turn them on)
+- Reflections in water and on metal, and soft light (experimental)
 - Soft shade in corners, smooth edges and sharpening
-- A fuller world (experimental, Native Renderer too): grass and ivy that move,
+- A fuller world (experimental): grass and ivy that move,
   depth in stone and wood, rounder people and things, finer water, drifting
   clouds, and lamps and fires that light whoever stands near
 - Something small of its own in every region and dungeon, such as steam,
-  fireflies, embers or petals (experimental, Native Renderer too)
-- Motion blur, from low to high or off (experimental, Native Renderer too)
+  fireflies, embers or petals (experimental)
+- Motion blur, from low to high or off (experimental)
 - Quality presets for slower and faster PCs
 
 **Comfort**
@@ -127,9 +127,10 @@ the [full list of options](docs/OPTIONS.md).
   resolution helps.
 - The game hasn't been tested from start to finish yet. Save often and use
   more than one slot.
-- Native Renderer is experimental and off by default, and so is every light
-  effect that needs it. Settings marked experimental in Settings > Graphics
-  can be switched off one by one.
+- The light effects and the fuller world are experimental and start off. Turn
+  them on one by one in Settings > Graphics, or all at once with Quality on High.
+- Native Renderer is on by default and hasn't been tried on an AMD card yet. If
+  the picture looks wrong, turn it off in Settings > Graphics and restart.
 - Roaming Battles and the French, German, Spanish and Italian texts are
   experimental.
 

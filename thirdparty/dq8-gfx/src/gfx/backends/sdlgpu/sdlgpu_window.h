@@ -83,8 +83,9 @@ struct SdlGpuDisplayOptions {
     // Over the 3D scene only (scene_finish.frag): sharpening, 0 off, 1 low, 2 high.
     int sharpening = 1;
     // Worked out from the scene's depth: what water mirrors, shadows up close, and the light
-    // surfaces throw on each other (scene_light.frag).
-    bool reflections = true, closeShadows = true, softLight = true, lightShafts = true;
+    // surfaces throw on each other (scene_light.frag). These and the new look below start off:
+    // they are experimental (ui/effects_start_logic.h).
+    bool reflections = false, closeShadows = false, softLight = false, lightShafts = false;
     // How strong those are (Rogue Galaxy: added): 0 Natural (as in 0.7.0), 1 Rich, 2 Bold.
     int effectsStrength = 1;
     // The effects' surfaces from the scene's own triangles (native_meshes.cpp drawSurface),
@@ -123,29 +124,29 @@ struct SdlGpuDisplayOptions {
     // Surface Detail (detail_logic.h): 0 off, 1 fine grain on what the place is built of, 2 and
     // bumps from its textures, 3 and whole stones and grooves, 4 and their small shadows. With
     // the native renderer and the surface pass.
-    int surfaceDetail = 2;
+    int surfaceDetail = 0;
     // The new look past it, all with the native renderer and the surface pass:
     // Plants (grass_logic.h): 0 off, 1 few to 4 thick and far; and leaves that sway.
-    int grass = 2;
+    int grass = 0;
     // What water shows (scene_finish.frag): 0 as before, 1 finer waves, 2 and a light shore, 3 and
     // the sun's glints, 4 and its light on the bottom.
-    int waterDetail = 2;
+    int waterDetail = 0;
     // Plates and machines of the place itself mirror a little (material_logic.h).
     // 0 off, 1 faint to 4, where rough metal mirrors softly.
-    int metalShine = 2;
+    int metalShine = 0;
     // Fires light who stands by them (fire_logic.h): 0 off, 1 light, 2 and their shadows,
     // 3 and sparks, 4 more of them.
-    int fireLight = 2;
+    int fireLight = 0;
     // The sky (sky_logic.h): 0 as before, 1 drifting clouds, 2 and their shadows, 3 birds,
     // butterflies, dust, falling leaves and blown sand too, 4 more of them.
-    int skyLife = 2;
+    int skyLife = 0;
     // Rounder Shapes: 0 off; people and the world made of more, curved triangles (round_logic.h).
-    int rounderShapes = 2;
+    int rounderShapes = 0;
     // The living world (living_logic.h): 0 off, 1 each region's own dust and light, 2 and its animals,
     // steam and mist, 3 and the wisps' light, 4 more of all.
-    int livingWorld = 2;
+    int livingWorld = 0;
     // How far a moving camera smears the picture (scene_blur.frag): 0 off to 3.
-    int motionBlur = 1;
+    int motionBlur = 0;
     // effects_mipmaps = 0: what is far reads the whole textures, as before, and blinks
     // (mip_logic.h). No row of its own: it is a mend, not a look.
     bool mipmaps = true;

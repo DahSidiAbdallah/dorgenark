@@ -75,7 +75,7 @@ struct Quality {
 };
 constexpr Quality kQualities[] = {
     {2u, 0, false, 0, 0, 0, false, false, false, false, 0, 0, 0, 0, 0, 0, 0, 0}, // Low: at 1x the button list can not be read
-    {2u, 1, true, 2, 1, 1, true, true, true, true, 2, 2, 2, 2, 2, 2, 2, 2}, // Medium: how a new install starts
+    {2u, 1, true, 2, 1, 1, false, false, false, false, 0, 0, 0, 0, 0, 0, 0, 0}, // Medium: how a new install starts, the experimental effects off
     {4u, 1, true, 3, 1, 1, true, true, true, true, 3, 3, 3, 3, 3, 3, 3, 3}, // High
     {6u, 2, true, 4, 2, 2, true, true, true, true, 4, 4, 4, 4, 4, 4, 4, 4}, // Ultra
 };

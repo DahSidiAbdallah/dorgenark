@@ -30,6 +30,8 @@ struct Settings {
     // stays as the game draws it (the option only acts on DQ8's pattern).
     gfx::SdlGpuDisplayOptions display{.presentMode = SDL_GPU_PRESENTMODE_MAILBOX};
     uint32_t resolutionScale = 2u;
+    // This load turned off the effects of an older file (effects_start_logic.h). Not saved.
+    bool effectsStartedOff = false;
 
     // Sound
     int volume = 100; // percent

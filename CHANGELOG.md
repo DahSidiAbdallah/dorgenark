@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.8.1 (beta)
+
+Native Renderer is now on by default, so the game asks much less of the
+processor. The experimental effects start off, for you to turn on.
+
+You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
+`.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
+
+### Install
+
+1. Download **Dorgenark-0.8.1.zip** below (not "Source code").
+2. Extract it to a short path, such as `C:\`.
+3. Run `Install.bat` and choose your `.iso`.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Run `Dorgenark.exe` to play.
+
+### Update
+
+From 0.5.2 or later, double-click `Update.bat` in your game folder: it
+downloads this release. From 0.5.0 or 0.5.1, download
+**Dorgenark-0.8.1.zip** below and drop it onto `Update.bat`. Your saves and
+settings stay. With [RecompLauncher](https://recomplauncher.com), the
+launcher updates it.
+
+### Changed
+
+- **Native Renderer** is on by default. A graphics card that can't run it goes
+  back to the old renderer by itself, and you can still turn it off in
+  Settings > Graphics. If you turned it off yourself, it stays off.
+- The experimental effects, such as Sun Shadows, Plants and Living World, start
+  off. Turn them on one by one in Settings > Graphics, or all at once with
+  Quality on High. If you already played with Native Renderer on, they stay as
+  you had them.
+- Quality on Medium no longer turns those effects on.
+
+### Known issues
+
+- Native Renderer hasn't been tried on an AMD card. If the picture looks wrong,
+  turn it off in Settings > Graphics, restart, and please report it.
+- The effects have been tried in many places, but not in every one. If something
+  looks wrong, turn that row off.
+- The other known issues of 0.8.0 are still there.
+
 ## 0.8.0 (beta)
 
 A fuller world: grass and ivy, depth in stone and wood, rounder people, and

@@ -3,6 +3,7 @@
 #include "check.h"
 #include "play_style_logic.h"
 #include "settings_list.h"
+#include "../thirdparty/dq8-gfx/src/ui/effects_start_logic.h"
 
 #include <algorithm>
 #include <cstring>
@@ -43,10 +44,30 @@ TEST(settings_marked_experimental_fit_and_the_proven_are_not)
             // The game's box holds about 43 letters.
             CHECK(std::strlen(rg::settingslist::kExperimentalHint) + std::strlen(one.hint) <= 43u);
         }
-    for (const char *key : {"native_renderer", "close_shadows", "surface_detail", "living_world", "motion_blur"})
+    for (const char *key : {"reflections", "close_shadows", "surface_detail", "living_world", "motion_blur"})
         CHECK(marked.count(key) == 1u);
-    for (const char *key : {"resolution", "smooth_edges", "texture_filtering", "brightness", "draw_distance"})
+    for (const char *key : {"native_renderer", "resolution", "smooth_edges", "texture_filtering", "brightness", "draw_distance"})
         CHECK(marked.count(key) == 0u);
+}
+
+// The effects that need Native Renderer start off, in a new install and in one that never had it on.
+TEST(effects_that_need_the_native_renderer_start_off)
+{
+    namespace start = dq8::ui::logic;
+    int off = 0;
+    for (const logic::Setting &setting : logic::kSettings)
+        if (start::nativeEffect(setting.key))
+        {
+            ++off;
+            CHECK_EQ(logic::wanted(setting, logic::kModern, {}), 0);
+        }
+    CHECK_EQ(off, 13);
+    CHECK(!start::keepsEffects(false, false)); // an older file, Native Renderer never on
+    CHECK(start::keepsEffects(false, true));   // an older file, played with it on
+    CHECK(start::keepsEffects(true, false));   // a file from now on
+    CHECK_EQ(start::withoutEffects("grass = 3\nsprint = 1\nmotion_blur = 1\nambient_occlusion = 2\n"),
+             std::string("sprint = 1\nambient_occlusion = 2\n"));
+    CHECK_EQ(start::withoutEffects(""), std::string());
 }
 
 TEST(play_style_classic_has_none_of_the_added_effects)

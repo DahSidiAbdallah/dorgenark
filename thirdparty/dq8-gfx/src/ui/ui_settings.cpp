@@ -1,4 +1,5 @@
 #include "ui/ui_settings.h"
+#include "ui/effects_start_logic.h"
 
 #include "gfx/native/detail_logic.h"
 
@@ -230,6 +231,7 @@ std::string serializeSettings(const Settings &s) {
         << "\ntexture_filtering = " << s.display.textureFiltering
         << "\neffects_quality = " << s.display.effects
         << "\nsharpening = " << s.display.sharpening
+        << "\n" << logic::kEffectsOwnKey << " = 1"
         << "\nreflections = " << flag(s.display.reflections)
         << "\nclose_shadows = " << flag(s.display.closeShadows)
         << "\nsoft_light = " << flag(s.display.softLight)
@@ -293,6 +295,13 @@ std::string serializeSettings(const Settings &s) {
     return out.str();
 }
 
+namespace {
+bool keepsEffects(const Settings &s, bool marked) {
+    const auto native = s.gameOptions.find("native_renderer");
+    return logic::keepsEffects(marked, native != s.gameOptions.end() && native->second);
+}
+} // namespace
+
 void parseSettings(const std::string &text, Settings &settings) {
     std::istringstream in(text);
     std::string section;
@@ -340,6 +349,13 @@ void parseSettings(const std::string &text, Settings &settings) {
         settings.display.livingWorld = look;
     if (older("motion_blur"))
         settings.display.motionBlur = look >= 2 ? 1 : 0;
+    if (!keepsEffects(settings, lookRead.count(logic::kEffectsOwnKey) != 0u)) {
+        gfx::SdlGpuDisplayOptions &look = settings.display;
+        look.reflections = look.closeShadows = look.softLight = look.lightShafts = false;
+        look.surfaceDetail = look.grass = look.waterDetail = look.metalShine = look.fireLight = look.skyLife =
+            look.rounderShapes = look.livingWorld = look.motionBlur = 0;
+        settings.effectsStartedOff = true;
+    }
 }
 
 std::string defaultSettingsPath() {
@@ -380,6 +396,15 @@ bool loadSettings(const std::string &path, Settings &settings) {
     std::ostringstream text;
     text << file.rdbuf();
     parseSettings(text.str(), settings);
+    if (settings.effectsStartedOff) {
+        // What Play Style kept of Modern (src/graphics.cpp), the same way.
+        const std::filesystem::path kept = std::filesystem::path(path).parent_path() / "modern-settings.txt";
+        std::ostringstream was;
+        if (std::ifstream in(kept, std::ios::binary); in)
+            was << in.rdbuf();
+        if (const std::string now = logic::withoutEffects(was.str()); now != was.str())
+            std::ofstream(kept, std::ios::binary | std::ios::trunc) << now;
+    }
     return true;
 }
 

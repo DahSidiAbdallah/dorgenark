@@ -130,7 +130,7 @@ constexpr Row kGraphics[] = {
     toggle("distance_blur", "Distance Blur", "Blurs what is far away, as the game did."),
     toggle("color_boost", "Color Boost", "Brighter, richer colors."),
     number("brightness", "Brightness", "%", "Lighter or darker picture, menus too."),
-    experimental(toggle("native_renderer", "Native Renderer", "Smoother, from next start.", true)),
+    toggle("native_renderer", "Native Renderer", "Smoother, from next start.", true),
     experimental(toggle("typeface_letters", "Sharp Letters", "Text drawn sharp, from fonts.")),
 };
 constexpr Row kView[] = {

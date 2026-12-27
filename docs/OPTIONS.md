@@ -62,10 +62,10 @@ game's settings. High Occlusion is experimental too.
 | Texture Filter | Off to 16x: keeps floors and walls sharp when seen at a slant. |
 | Effects | How finely glows and spell effects are drawn: Low, Medium or High. |
 | Sharpening | Crisper textures and edges in the 3D picture: Off, Low or High. Medium and High use Low, Ultra High. Classic turns it off. |
-| Reflections* | Water mirrors what stands around it, and polished metal and glass a little of it, as far as it is in the picture. Low and Classic turn it off. |
-| Sun Shadows* | People, buildings and trees cast one sharp shadow from the sun, in place of the game's soft ones. Only outdoors, and with the Native Renderer. Low and Classic turn it off. |
-| Soft Light* | Bright ground and walls light up what is beside them, in their own color. Low and Classic turn it off. |
-| Light Shafts* | Sunlight shows in the air past walls and trees. Only outdoors, and with the Native Renderer. Low and Classic turn it off. |
+| Reflections* | Water mirrors what stands around it, and polished metal and glass a little of it, as far as it is in the picture. Off by default; High and Ultra turn it on. |
+| Sun Shadows* | People, buildings and trees cast one sharp shadow from the sun, in place of the game's soft ones. Only outdoors, and with the Native Renderer. Off by default; High and Ultra turn it on. |
+| Soft Light* | Bright ground and walls light up what is beside them, in their own color. Off by default; High and Ultra turn it on. |
+| Light Shafts* | Sunlight shows in the air past walls and trees. Only outdoors, and with the Native Renderer. Off by default; High and Ultra turn it on. |
 | Surface Detail* | Gives flat walls, floors and ground some depth. Low: fine grain. Medium: and bumps from their own pictures, and ripples in sand. High: and whole stones and grooves stand out. Ultra: and each stone throws a small shadow. With each step things are also lit more by the way they face, so pillars, stairs and buildings have a light and a dark side, and leaves have depth. |
 | Round Shapes* | Rounds the hard corners of people, monsters, gear and round things in the world, such as pipes, barrels, pillars and hanging balls. Off, or Low to Ultra: finer, and farther away. Flat walls and floors stay as they are. |
 | Plants* | Grass where the ground's own picture is green, in its color; broad-leaved plants, moss plants between old stones, and leaves and vines on green cliffs and old walls. They move in the wind and bend around people. Low to Ultra: more of them, and farther away. |
@@ -73,8 +73,8 @@ game's settings. High Occlusion is experimental too.
 | Metal Shine* | Metal walls, floors, pipes and machines mirror a little of what is around them, more with each step. Ultra looks two ways for it, and the sun gives metal a sheen outdoors. |
 | Fire and Lamps* | Low: fires, torches and lamps light up people who stand near them, and fires the walls that face them. Medium: and people throw a shadow into a fire's glow. High: and sparks fly. Ultra: more of them. |
 | Sky and Air* | Only outdoors. Low: clouds drift over a day sky. Medium: and their shadows over the ground. High: and birds, butterflies over grass, falling leaves, sand in the wind and dust in the sun. Ultra: more of them. |
-| Living World* | Every region and dungeon has something of its own: gulls and fish at Salgin, lizards and dust devils in the desert, wandering lights in the labyrinth, fireflies under the trees, embers in a king's castle, petals and pigeons in Zerard, dripping water in a prison, steam from the drains of Vedan, and more. Dungeons get mist on the floor, and each place a light mood of its own. Low: small things in the air and the mood. Medium: and mist, animals and steam. High: and more mist, and lights that wander. Ultra: more of all. Animals keep out of story scenes. These eight, from Surface Detail on, need the Native Renderer. The Medium preset sets them to Medium, High to High and Ultra to Ultra; Low and Classic turn them off. |
-| Motion Blur* | Smears the picture a little the way the camera turns and moves: Off, Low, Medium or High. People and menus stay sharp. Not part of Quality. Modern uses Low, Cinematic Medium, Classic turns it off. Needs the Native Renderer. |
+| Living World* | Every region and dungeon has something of its own: gulls and fish at Salgin, lizards and dust devils in the desert, wandering lights in the labyrinth, fireflies under the trees, embers in a king's castle, petals and pigeons in Zerard, dripping water in a prison, steam from the drains of Vedan, and more. Dungeons get mist on the floor, and each place a light mood of its own. Low: small things in the air and the mood. Medium: and mist, animals and steam. High: and more mist, and lights that wander. Ultra: more of all. Animals keep out of story scenes. These eight, from Surface Detail on, need the Native Renderer. They start off, as do Reflections, Sun Shadows, Soft Light, Light Shafts and Motion Blur. The High preset sets them to High and Ultra to Ultra; Low, Medium and Classic turn them off. |
+| Motion Blur* | Smears the picture a little the way the camera turns and moves: Off, Low, Medium or High. People and menus stay sharp. Off by default, and not part of Quality. Cinematic uses Medium, Classic turns it off. Needs the Native Renderer. |
 | Effects Strength* | How strong Reflections, Sun Shadows, Soft Light and Light Shafts are: Mild (as in 0.7.0), Rich (the default, about one and a half times) or Bold (about twice). Each is held back before it turns things white or black. Water keeps its Mild strength for now. |
 | Draw Distance | How far away things are drawn, from the next map loaded. Above 100%, a place's next buildings are loaded earlier too, as far as the game's memory allows. |
 | Distance Blur | The game's own blur of what is far away. |
@@ -156,7 +156,7 @@ The numbers are against the game's own, 1.0x.
 
 | Option | |
 |---|---|
-| Native Renderer* | Experimental, off by default. Draws the game directly with the PC's graphics card instead of through the emulation of the PS2's graphics chip, which is faster at high resolutions. The redesigned maps, occlusion, smooth edges, sharpening, brightness, texture filtering and texture packs work with it too; the effects' own resolution option does not apply, as everything is drawn at full resolution. Takes effect at the next start. |
+| Native Renderer | On by default. Draws the game directly with the PC's graphics card instead of through the emulation of the PS2's graphics chip, which is much less work for the processor and faster at high resolutions. A graphics card that cannot run it uses the emulation instead. The redesigned maps, occlusion, smooth edges, sharpening, brightness, texture filtering and texture packs work with it too; the effects' own resolution option does not apply, as everything is drawn at full resolution. Takes effect at the next start. |
 
 **Developers**
 
