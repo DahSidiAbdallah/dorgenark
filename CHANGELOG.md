@@ -1,5 +1,103 @@
 # Changelog
 
+## 0.8.0 (beta)
+
+A fuller world: grass and ivy, depth in stone and wood, rounder people, and
+something small of its own in every region and dungeon. All of it is
+experimental, and can be turned off.
+
+You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
+`.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
+
+### Install
+
+1. Download **Dorgenark-0.8.0.zip** below (not "Source code").
+2. Extract it to a short path, such as `C:\`.
+3. Run `Install.bat` and choose your `.iso`.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Run `Dorgenark.exe` to play.
+
+### Update
+
+From 0.5.2 or later, double-click `Update.bat` in your game folder: it
+downloads this release. From 0.5.0 or 0.5.1, download
+**Dorgenark-0.8.0.zip** below and drop it onto `Update.bat`. Your saves and
+settings stay. With [RecompLauncher](https://recomplauncher.com), the
+launcher updates it.
+
+### New (experimental)
+
+These need Native Renderer, which is off until you turn it on (Settings >
+Graphics, then restart). Each has a row of its own there, from Off to Ultra.
+
+- **Surface Detail**: walls, floors and ground get depth, from fine grain to
+  stones that stand out. Pillars, stairs and buildings have a light and a dark
+  side.
+- **Round Shapes**: people, monsters, gear, pipes, barrels, pillars and other
+  round things lose their hard corners.
+- **Plants**: grass, broad leaves, and ivy and vines on old walls. They move in
+  the wind and bend around people.
+- **Water**: finer waves, a shore line and the sun on the water.
+- **Metal Shine**: metal walls, floors and machines mirror a little of what is
+  around them.
+- **Fire and Lamps**: fires and lamps light who stands near. Fires also throw
+  shadows and spit sparks.
+- **Sky and Air**: drifting clouds with their shadows, birds, butterflies,
+  falling leaves and sand in the wind.
+- **Living World**: every region and dungeon has something small of its own,
+  such as steam from drains, fireflies, embers, petals, pigeons or wandering
+  lights. Dungeons have mist on the floor and a mood of their own.
+- **Motion Blur**: Off, Low, Medium or High. People stay sharp.
+
+### New
+
+- Picking up and throwing an enemy: hints show "Pick Up", "Throw" and "Put
+  Down" with their buttons.
+
+### Changed
+
+- Graphics settings that are not proven everywhere yet are marked experimental,
+  here and in the game: Native Renderer and all it adds, Sharp Letters, and
+  Occlusion on High. Each can be turned off.
+- **Play Style** Classic turns every added effect off, the new ones too.
+- The mildest Effects Strength is now called Mild.
+- With Native Renderer and Texture Filter on, textures far away shimmer less.
+- With Native Renderer on, the processor has less to do for the same picture.
+
+### Fixed
+
+- With "Sword into Gun" on, the throw button pressed right after lifting an
+  enemy no longer fires the gun and drops it.
+- A rare freeze: after many trips between places the sound could get stuck, and
+  the game with it.
+- The first start after an install or update no longer stops for a moment while
+  the picture's parts are made ready.
+- The Pause screen shows the button of your own controller.
+- The ship on Juraika's maps is as clean as on the other planets' maps.
+- The Teleport map no longer shows an orange orb for someone who is not there.
+- Shadows of leaves no longer lie as dark, hard patches on faces and clothes.
+- Going from Mariglenn's castle to the plaza no longer leaves the hall's shadows
+  on the plaza.
+- At 60 FPS, the cursor over a target and the frame that closes on a locked
+  enemy no longer move twice as fast.
+
+### Known issues
+
+- The new effects have been tried in many places, but not in every one, and not
+  on an AMD card. If something looks wrong, turn that row off, and please
+  report it.
+- With everything on High at 5x resolution, a laptop with an RTX 3050 runs at 48
+  to 60 FPS, depending on the place. Turning Surface Detail off helps most.
+- The stop after loading was fixed on NVIDIA and Intel graphics in 0.7.1. It
+  hasn't been tried on an AMD card. If the game still freezes there, please send
+  the file from System > Report a Problem.
+- Factory at 60 FPS: a full production run hasn't been tested. Turn it off if
+  something goes wrong there.
+- With Native Renderer off, Occlusion can leave dark smears on some special
+  moves.
+- Kisala's mouth sometimes stays still for a few seconds during a cutscene
+  line.
+
 ## 0.7.1 (beta)
 
 A fix for the long stop after loading a save, steadier light and water, and

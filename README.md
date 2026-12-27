@@ -2,27 +2,46 @@
 
 <p align="center"><a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
 
-# Dorgenark
+<h1 align="center">Dorgenark</h1>
+
+<p align="center"><b>Rogue Galaxy, remastered to play like a modern game. Runs natively on Windows, without an emulator.</b></p>
+
+<p align="center">
+<a href="https://github.com/DahSidiAbdallah/dorgenark/releases"><b>Download</b></a> |
+<a href="https://github.com/DahSidiAbdallah/dorgenark/discussions"><b>Discussions</b></a> |
+<a href="#features">Features</a> |
+<a href="#install-windows">Install and play</a> |
+<a href="#controls">Controls</a> |
+<a href="docs/OPTIONS.md">Options</a> |
+<a href="#known-issues">Help</a> |
+<a href="#contributing">Contributing</a> |
+<a href="#credits">License + Credits</a>
+</p>
 
 Dorgenark is an unofficial remaster of **Rogue Galaxy**, the PlayStation 2 RPG
-by Level-5, for Windows. The story, the characters and the dialogue are the ones
-you remember. What changes is how it plays: smoother movement, a camera you
-control, quicker battles, clearer maps and much less time lost in menus.
+by Level-5. The story, the characters and the dialogue are the ones you
+remember. What changes is how it plays: smoother movement, a camera you control,
+quicker battles, clearer maps and much less time lost in menus. New effects can
+make its worlds feel fuller too.
 
-It's a static recompilation, so the game runs natively without an emulator.
+It's a static recompilation: the game's own code is turned into a Windows
+program, **on your PC, from your own copy of the game**.
 
-Prefer it the old way? Set **Play Style** to Classic and the maps, camera,
-controls and battles go back to the PS2 game's. You can also turn each change
-on or off by itself.
+**Prefer the original?** Set **Play Style** to Classic. The maps, camera,
+controls and battles go back to the PS2 game's, and every added effect is off.
+You can also turn each change on or off by itself.
 
-It is based on
+Dorgenark is based on
 [Rogue Galaxy Recompiled](https://github.com/victor-takai/rogue-galaxy-recomp)
 by victor-takai.
 
-**This project does not include any game files.** You need your own copy of
-the USA version (SCUS-97490) to play.
+> [!IMPORTANT]
+> This project **does not include any game files**, and it does not explain how
+> to get them. You need your own copy of the USA version (SCUS-97490).
 
-> **This is a beta.** Performance still needs work and you may run into bugs.
+> [!NOTE]
+> This is a beta. Performance still needs work and you may run into bugs.
+> Settings marked experimental are new and can be turned off.
 
 ## Features
 
@@ -58,8 +77,15 @@ the USA version (SCUS-97490) to play.
 
 **Graphics**
 - Real sun shadows from people, monsters, buildings and trees, and light shafts
-  (turn on Native Renderer)
-- Reflections in water and on metal, soft shade and light, smooth edges and sharpening
+  (experimental; turn on Native Renderer)
+- Reflections in water and on metal, and soft light (experimental, Native Renderer too)
+- Soft shade in corners, smooth edges and sharpening
+- A fuller world (experimental, Native Renderer too): grass and ivy that move,
+  depth in stone and wood, rounder people and things, finer water, drifting
+  clouds, and lamps and fires that light whoever stands near
+- Something small of its own in every region and dungeon, such as steam,
+  fireflies, embers or petals (experimental, Native Renderer too)
+- Motion blur, from low to high or off (experimental, Native Renderer too)
 - Quality presets for slower and faster PCs
 
 **Comfort**
@@ -99,8 +125,9 @@ the [full list of options](docs/OPTIONS.md).
   resolution helps.
 - The game hasn't been tested from start to finish yet. Save often and use
   more than one slot.
-- Native Renderer is new and off by default. Dungeons and story scenes
-  have had little testing with it.
+- Native Renderer is experimental and off by default, and so is every light
+  effect that needs it. Settings marked experimental in Settings > Graphics
+  can be switched off one by one.
 - Roaming Battles and the French, German, Spanish and Italian texts are
   experimental.
 
