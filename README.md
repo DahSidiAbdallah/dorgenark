@@ -1,6 +1,8 @@
 <p align="center"><img src="docs/logo.png" width="420" alt="Dorgenark"></p>
 
-<p align="center"><a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
+<p align="center"><a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+&nbsp;
+<a href="https://quiverlauncher.com/apps/rogue-galaxy-dorgenark"><img alt="Available on Quiver" src="https://quiverlauncher.com/badges/available-on-quiver.png" height="48"></a></p>
 
 <h1 align="center">Dorgenark</h1>
 
