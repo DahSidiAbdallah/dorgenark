@@ -1,0 +1,90 @@
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+index 9c7669f..224e0d7 100644
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -242,7 +242,11 @@ static inline uint64_t Ps2FastRead64(const uint8_t *rdram, uint32_t addr)
+ 
+ static inline __m128i Ps2FastRead128(const uint8_t *rdram, uint32_t addr)
+ {
+-    const uint32_t offset = addr & PS2_RAM_MASK;
++    // EE LQ ignores the low 4 bits of the effective address (16-byte
++    // alignment is forced, not faulted). Gen code for LQ lands here, so an
++    // unaligned guest LQ must read the aligned quadword below — Sony's libc
++    // memcpy relies on it (LQ at src+0x00/0x10/0x20/0x30 + QFSRV repair).
++    const uint32_t offset = (addr & ~0xFu) & PS2_RAM_MASK;
+     if (!Ps2FastRangeIsContiguous(offset, sizeof(__m128i)))
+     {
+         alignas(16) uint8_t wrapped[sizeof(__m128i)];
+@@ -315,7 +319,9 @@ static inline void Ps2FastWrite64(uint8_t *rdram, uint32_t addr, uint64_t value)
+ 
+ static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
+ {
+-    const uint32_t offset = addr & PS2_RAM_MASK;
++    // EE SQ ignores the low 4 bits of the effective address — same as
++    // Ps2FastRead128 above.
++    const uint32_t offset = (addr & ~0xFu) & PS2_RAM_MASK;
+     if (!Ps2FastRangeIsContiguous(offset, sizeof(__m128i)))
+     {
+         alignas(16) uint8_t wrapped[sizeof(__m128i)];
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index d12b296..b714140 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -2519,6 +2519,8 @@ void EeScheduler::makeDormant(GuestThread &item)
+     removeReady(item);
+     removeFromWaitObject(item);
+     item.status = EeThreadStatus::Dormant;
++    // The EE kernel drops a ChangeThreadPriority when the thread exits or is terminated.
++    item.currentPriority = item.initialPriority;
+     item.wait = {};
+     item.resumeCompletion = {};
+     item.suspendCount = 0;
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
+index 4fbee0a..e0ada5a 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
+@@ -855,7 +855,7 @@ namespace ps2_stubs
+     void fseek(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         uint32_t file_handle = getRegU32(ctx, 4); // $a0
+-        long offset = (long)getRegU32(ctx, 5);    // $a1 (Note: might need 64-bit for large files?)
++        const long offset = static_cast<int32_t>(getRegU32(ctx, 5)); // $a1 is a signed 32-bit guest long
+         int whence = (int)getRegU32(ctx, 6);      // $a2 (SEEK_SET, SEEK_CUR, SEEK_END)
+         int ret = -1;                             // Default error
+ 
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index b4d4bb7..9bf45be 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -1054,10 +1054,13 @@ uint64_t PS2Memory::read64(uint32_t address)
+ 
+ __m128i PS2Memory::read128(uint32_t address)
+ {
+-    if (address & 15)
+-    {
+-        throw std::runtime_error("Unaligned 128-bit read at address: 0x" + std::to_string(address));
+-    }
++    // EE LQ ignores the low 4 bits of the effective address (16-byte alignment
++    // is forced, not faulted). Sony's libc memcpy exploits this: it loads an
++    // unaligned source with LQ at src+0x00/0x10/0x20/0x30 and repairs the
++    // lanes with QFSRV. Throwing here corrupted every such copy by the
++    // misalignment (MOH:Vanguard stream-manager reload copied its BRGR blob
++    // 8 bytes late, underflowing the reload size to -1784).
++    address &= ~0xFu;
+ 
+     const bool scratch = isScratchpad(address);
+     uint32_t physAddr = translateAddress(address);
+@@ -1284,10 +1287,9 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
+ 
+ void PS2Memory::write128(uint32_t address, __m128i value)
+ {
+-    if (address & 15)
+-    {
+-        throw std::runtime_error("Unaligned 128-bit write at address: 0x" + std::to_string(address));
+-    }
++    // EE SQ ignores the low 4 bits of the effective address — same semantics
++    // as read128 above (16-byte alignment is forced, not faulted).
++    address &= ~0xFu;
+ 
+     const bool scratch = isScratchpad(address);
+     uint32_t physAddr = translateAddress(address);
