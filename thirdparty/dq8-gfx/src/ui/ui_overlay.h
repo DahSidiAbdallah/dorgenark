@@ -321,6 +321,9 @@ public:
     // (Rogue Galaxy: added).
     bool capturingBinding() const { return m_capture.active; }
     void takeScreenshot(bool withMenu);
+    // The next `count` frames shown, right after each other, as one file
+    // "Burst_<tag>.raw" beside the screenshots, for tools/flicker (test aid).
+    void takeBurst(int count, const std::string &tag);
     std::string screenshotFolder() const;
 
 private:
@@ -605,6 +608,7 @@ private:
     std::mutex m_savedMutex;
     std::vector<std::pair<bool, std::string>> m_saved;
     std::vector<Saver> m_savers;
+    bool m_burst = false; // takeBurst's frames are still being taken
 };
 
 } // namespace dq8::ui

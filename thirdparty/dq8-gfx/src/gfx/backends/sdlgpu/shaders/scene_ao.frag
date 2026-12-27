@@ -14,12 +14,13 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 sizes;      // GS pixels a pixel here covers, the depth's pixels to a GS pixel, samples, strength
     vec4 bounds;     // the scene's rectangle in GS pixels: left, top, right, bottom
     vec4 axes[3];    // the view's right, down and ahead in the world (for the surface's normals)
-    vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before; y: the depth's pixels to a GS pixel, when it is scene_depth.frag's
+    vec4 surfaceOn;  // x: 1 with the surface pass's picture; 0: the normals from the depth, as before; y: the depth's pixels to a GS pixel, when it is scene_depth.frag's; z: how dark the wide shade is, 0 without
 } params;
 layout(location = 0) out vec4 outColor;
 
 const float DEPTH_RANGE = 4000.0;
 const float RADIUS = 18.0; // 0.9 m
+const float WIDE = 64.0;   // 3.2 m
 const float FADE_FROM = 900.0, FADE_TO = 1800.0;
 
 float distanceAt(vec2 gs) {
@@ -56,6 +57,15 @@ bool faintAt(vec2 gs) {
         return false;
     vec4 s = texelFetch(surface, ivec2(clamp(gs, params.bounds.xy + 0.5, params.bounds.zw - 0.5) * params.sizes.y), 0);
     return (uint(s.a * 255.0 + 0.5) & 8u) != 0u;
+}
+
+// Our own blades of grass (material_logic.h kKindBlade): thin and moving, what they hide of each
+// other changes from frame to frame; their own colour has the dark at the root.
+bool bladeAt(vec2 gs) {
+    if (params.surfaceOn.x < 0.5)
+        return false;
+    vec4 s = texelFetch(surface, ivec2(clamp(gs, params.bounds.xy + 0.5, params.bounds.zw - 0.5) * params.sizes.y), 0);
+    return ((uint(s.a * 255.0 + 0.5) >> 4u) & 15u) == 6u;
 }
 
 vec4 packed(float open, float w) {
@@ -107,7 +117,7 @@ void main() {
 
     vec2 gs = gl_FragCoord.xy * params.sizes.x;
     float w = distanceAt(gs);
-    if (w > FADE_TO || faintAt(gs)) {
+    if (w > FADE_TO || faintAt(gs) || bladeAt(gs)) {
         outColor = packed(1.0, w);
         return;
     }
@@ -140,5 +150,21 @@ void main() {
             closed += here * joined(gs, w, far, p.z + v.z);
     }
     float open = clamp(1.0 - params.sizes.w * closed / float(count), 0.5, 1.0);
+    // Once more, softer, over some 3 m: rooms, arches and what stands close together (High).
+    if (params.surfaceOn.z > 0.0) {
+        vec2 wide = min(WIDE * params.projection.zw / w, vec2(150.0));
+        float shut = 0.0, slack = 2.0 + w * 0.006;
+        for (int i = 0; i < 4; ++i) {
+            float along = (float(i) + 0.6 + turn * 0.8) / 5.0;
+            float angle = 6.2831853 * (turn + 0.37 + float(i) * 0.38196601);
+            vec2 far = gs + vec2(cos(angle), sin(angle)) * wide * sqrt(along);
+            vec3 v = place(far) - p;
+            float size = length(v), near = clamp(1.0 - size / WIDE, 0.0, 1.0);
+            float here = near * max((dot(v, normal) - slack) / (size + 1.0), 0.0);
+            if (here > 0.0)
+                shut += here * joined(gs, w, far, p.z + v.z);
+        }
+        open *= max(1.0 - params.surfaceOn.z * shut / 4.0, 0.55);
+    }
     outColor = packed(mix(open, 1.0, smoothstep(FADE_FROM, FADE_TO, w)), w);
 }

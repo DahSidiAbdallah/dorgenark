@@ -1,6 +1,7 @@
 #include "gfx/prepared.h"
 #include "gfx/native/native_pipeline.h"
 #include "gfx/native/scene_record.h"
+#include "gfx/native/mip_logic.h"
 
 #include "native_view.frag.spv.h"
 #include "native_view.vert.spv.h"
@@ -25,6 +26,7 @@ namespace dq8::gfx::native
 namespace
 {
 std::atomic<bool (*)()> g_outer{nullptr};
+std::atomic<bool> g_movedAsked{false};
 std::atomic<uint32_t> g_renderScale{1u};
 std::atomic<uint32_t> g_sampledFormats{0u};
 
@@ -416,9 +418,26 @@ bool readDepth(const DepthBlock &block, std::vector<float> &out)
     return true;
 }
 
+std::atomic<bool> g_movedReady{false}; // set by the renderer (native_meshes.cpp)
+
 void setOuterSwitch(bool (*outer)())
 {
     g_outer.store(outer, std::memory_order_release);
+}
+
+void askMoved()
+{
+    g_movedAsked.store(true, std::memory_order_release);
+}
+
+bool movedAsked()
+{
+    return g_movedAsked.load(std::memory_order_acquire);
+}
+
+bool movedReady()
+{
+    return g_movedReady.load(std::memory_order_acquire);
 }
 
 bool enabled()
@@ -650,9 +669,12 @@ void Renderer::apply(SDL_GPUDevice *device, Record &record, std::string &error)
                 // Known by the game's own bytes; a larger picture put in its place stays known.
                 bool highCloth = r.scale == 1u && r.format == PixelFormat::Index8 && r.width == 128u && r.height == 256u &&
                                  logic::pictureHash(r.texels->data(), size_t(bytes)) == logic::kHighCloth;
+                uint8_t kind = r.kind, glow = r.glow;
                 if (const auto old = m_images.find(r.id); old != m_images.end())
                 {
                     highCloth = highCloth || (r.scale > 1u && old->second.highCloth);
+                    kind = r.scale > 1u ? old->second.kind : kind;
+                    glow = r.scale > 1u ? old->second.glow : glow;
                     letGo(device, old);
                 }
                 const auto [least, most] =
@@ -660,7 +682,8 @@ void Renderer::apply(SDL_GPUDevice *device, Record &record, std::string &error)
                     : r.format == PixelFormat::Bc3 ? blockAlphas(*r.texels, bytes)
                                                    : std::pair<uint8_t, uint8_t>(uint8_t(0), uint8_t(255));
                 const Image &image = m_images[r.id] =
-                    Image{texture, r.format, r.width, r.height, r.palette, bytes, most, least, 0u, r.scale, highCloth};
+                    Image{texture, r.format, r.width, r.height, r.palette, bytes, most, least, 0u, r.scale, highCloth, kind, glow,
+                          r.scale == 1u ? r.texels : Bytes{}};
                 if (record::allowed())
                 {
                     RecordedTexels &kept = m_recordTextures[r.id];
@@ -686,10 +709,13 @@ void Renderer::apply(SDL_GPUDevice *device, Record &record, std::string &error)
                 if (!texture)
                     return;
                 if (const auto old = m_palettes.find(r.id); old != m_palettes.end())
+                {
                     SDL_ReleaseGPUTexture(device, old->second.texture);
+                    dropSmaller(device, 0u, r.id);
+                }
                 const auto [least, most] = texelAlphas(*r.colors, r.entries * 4u);
                 m_palettes[r.id] =
-                    Image{texture, PixelFormat::Rgba8, r.entries, 1u, 0u, r.entries * 4u, most, least};
+                    Image{texture, PixelFormat::Rgba8, r.entries, 1u, 0u, r.entries * 4u, most, least, 0u, 1u, false, 0u, 0u, r.colors};
                 if (record::allowed())
                 {
                     RecordedTexels &kept = m_recordPalettes[r.id];
@@ -810,7 +836,181 @@ void Renderer::letGo(SDL_GPUDevice *device, std::unordered_map<Id, Image>::itera
         held.order.erase(at);
     m_recent.erase(std::remove(m_recent.begin(), m_recent.end(), id), m_recent.end());
     SDL_ReleaseGPUTexture(device, image->second.texture);
+    if (image->second.scale == 1u)
+        dropSmaller(device, id, 0u);
     m_images.erase(image);
+}
+
+// The copies asked for by the last frame's draws, some at a time: the rest are drawn as before for
+// a frame more. Those of a place left behind go.
+void Renderer::makeSmaller(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands)
+{
+    const uint64_t now = m_meshCounts.frames;
+    if (!m_look.mipmaps && !m_smaller.empty())
+    {
+        dropSmaller(device, 0u, 0u);
+        m_smallerOf.clear();
+        m_smallerAsked.clear();
+        return;
+    }
+    if (now % 64u == 0u)
+        for (auto it = m_smaller.begin(); it != m_smaller.end();)
+        {
+            const uint64_t kept = m_smallerBytes > (256ull << 20) ? 60u : 1800u;
+            if (it->second.lastDrawn + kept >= now)
+            {
+                ++it;
+                continue;
+            }
+            m_smallerBytes -= it->second.bytes;
+            if (it->second.texture)
+                SDL_ReleaseGPUTexture(device, it->second.texture);
+            it = m_smaller.erase(it);
+        }
+    if (m_smallerAsked.empty())
+        return;
+    struct Made
+    {
+        Smaller *to;
+        SDL_GPUTexture *texture;
+        uint32_t width, height;
+        std::vector<std::vector<uint8_t>> levels;
+    };
+    std::vector<Made> made;
+    size_t texels = 0u, total = 0u, taken = 0u;
+    for (const uint64_t key : m_smallerAsked)
+    {
+        if (texels > 400000u)
+            break;
+        ++taken;
+        const auto entry = m_smaller.find(key);
+        if (entry == m_smaller.end() || entry->second.texture)
+            continue;
+        const auto image = m_images.find(Id(key >> 32));
+        const auto palette = m_palettes.find(Id(key & 0xFFFFFFFFu));
+        const bool index = image != m_images.end() && image->second.format == PixelFormat::Index8;
+        if (image == m_images.end() || !image->second.texels || (index && (palette == m_palettes.end() || !palette->second.texels)) ||
+            (!index && image->second.format != PixelFormat::Rgba8))
+        {
+            m_smaller.erase(entry);
+            continue;
+        }
+        const Image &from = image->second;
+        const size_t count = size_t(from.width) * from.height;
+        std::vector<uint8_t> whole = index ? logic::colouredIn(from.texels->data(), count, palette->second.texels->data(), palette->second.width)
+                                           : std::vector<uint8_t>(from.texels->begin(), from.texels->begin() + ptrdiff_t(count * 4u));
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = from.width;
+        info.height = from.height;
+        info.layer_count_or_depth = 1;
+        info.num_levels = logic::mipLevels(from.width, from.height);
+        SDL_GPUTexture *const texture = SDL_CreateGPUTexture(device, &info);
+        if (!texture)
+            break; // no room: drawn as before
+        ++m_smallerOf[image->first];
+        made.push_back({&entry->second, texture, from.width, from.height,
+                        logic::withSmaller(std::move(whole), from.width, from.height, entry->second.least,
+                                           index ? palette->second.maxAlpha : from.maxAlpha)});
+        texels += count;
+        for (const auto &level : made.back().levels)
+            total += uploadRoom(level.size());
+    }
+    m_smallerAsked.erase(m_smallerAsked.begin(), m_smallerAsked.begin() + ptrdiff_t(taken));
+    if (made.empty())
+        return;
+    SDL_GPUTransferBufferCreateInfo info{};
+    info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    info.size = uint32_t(total);
+    SDL_GPUTransferBuffer *const buffer = SDL_CreateGPUTransferBuffer(device, &info);
+    auto *const to = buffer ? static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(device, buffer, false)) : nullptr;
+    if (!to)
+    {
+        for (const Made &m : made)
+            SDL_ReleaseGPUTexture(device, m.texture);
+        if (buffer)
+            SDL_ReleaseGPUTransferBuffer(device, buffer);
+        return;
+    }
+    size_t at = 0u;
+    for (const Made &m : made)
+        for (const auto &level : m.levels)
+        {
+            std::memcpy(to + at, level.data(), level.size());
+            at += uploadRoom(level.size());
+        }
+    SDL_UnmapGPUTransferBuffer(device, buffer);
+    SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(commands);
+    at = 0u;
+    for (const Made &m : made)
+    {
+        for (uint32_t level = 0u; level < m.levels.size(); ++level)
+        {
+            SDL_GPUTextureTransferInfo source{};
+            source.transfer_buffer = buffer;
+            source.offset = uint32_t(at);
+            SDL_GPUTextureRegion region{};
+            region.texture = m.texture;
+            region.mip_level = level;
+            region.w = std::max(m.width >> level, 1u);
+            region.h = std::max(m.height >> level, 1u);
+            region.d = 1u;
+            SDL_UploadToGPUTexture(copy, &source, &region, false);
+            m.to->bytes += m.levels[level].size();
+            at += uploadRoom(m.levels[level].size());
+        }
+        m.to->texture = m.texture;
+        m_smallerBytes += m.to->bytes;
+    }
+    SDL_EndGPUCopyPass(copy);
+    SDL_ReleaseGPUTransferBuffer(device, buffer);
+}
+
+void Renderer::dropSmaller(SDL_GPUDevice *device, Id texture, Id palette)
+{
+    if (texture != 0u)
+        m_smallerOf.erase(texture);
+    for (auto it = m_smaller.begin(); it != m_smaller.end();)
+    {
+        if ((texture != 0u && Id(it->first >> 32) != texture) || (palette != 0u && Id(it->first & 0xFFFFFFFFu) != palette))
+        {
+            ++it;
+            continue;
+        }
+        m_smallerBytes -= it->second.bytes;
+        if (it->second.texture)
+            SDL_ReleaseGPUTexture(device, it->second.texture);
+        it = m_smaller.erase(it);
+    }
+}
+
+SDL_GPUSampler *Renderer::smallerSampler(SDL_GPUDevice *device, bool clampU, bool clampV, uint32_t taps)
+{
+    uint32_t level = 0u;
+    while (level < 4u && (2u << level) <= taps)
+        ++level;
+    SDL_GPUSampler *&sampler = m_smallerSamplers[(clampU ? 5u : 0u) + (clampV ? 10u : 0u) + level];
+    if (sampler)
+        return sampler;
+    SDL_GPUSamplerCreateInfo info{};
+    info.min_filter = info.mag_filter = SDL_GPU_FILTER_LINEAR;
+    info.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    info.address_mode_u = clampU ? SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE : SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    info.address_mode_v = clampV ? SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE : SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.max_lod = float(logic::kSmallerCopies);
+    info.enable_anisotropy = level > 0u;
+    info.max_anisotropy = float(1u << level);
+    // RG_MIP_BIAS: sharper below 0, softer above, to try others.
+    static const float bias = [] {
+        const char *value = std::getenv("RG_MIP_BIAS");
+        return value && *value ? std::strtof(value, nullptr) : -0.25f;
+    }();
+    info.mip_lod_bias = bias;
+    sampler = SDL_CreateGPUSampler(device, &info);
+    return sampler;
 }
 
 void Renderer::evict(SDL_GPUDevice *device)
@@ -1036,6 +1236,7 @@ bool Renderer::render(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, uin
         m_uploads.clear();
     }
     evict(device);
+    makeSmaller(device, commands);
     // The depth reads, from the last frame drawn (submitted ahead of this
     // one's draws).
     serveDepth(device);
@@ -1141,7 +1342,8 @@ std::string Renderer::statsLine()
     const auto d = [](uint64_t a, uint64_t b) { return std::to_string(a - b); };
     line += " | held: textures " + std::to_string(m_images.size()) + " (" + std::to_string(m_held[0].bytes >> 20) +
             " MiB, larger pictures " + std::to_string(m_held[1].bytes >> 20) + "), palettes " + std::to_string(m_palettes.size()) + ", evicted " + d(m_evicted, m_evictedReported) +
-            ", refused " + d(m_refused, m_refusedReported);
+            ", refused " + d(m_refused, m_refusedReported) + ", with smaller copies " + std::to_string(m_smaller.size()) + " (" +
+            std::to_string(m_smallerBytes >> 20) + " MiB)";
     {
         Queue &q = queue();
         size_t spare = 0u;
@@ -1165,8 +1367,9 @@ std::string Renderer::statsLine()
             d(now.materialKnown, was.materialKnown) + ", R5 normals " + d(now.normals, was.normals);
     const MeshCounts &mc = m_meshCounts, &mr = m_meshReported;
     line += " | meshes drawn " + d(mc.drawn, mr.drawn) + " (offscreen " + d(mc.offscreen, mr.offscreen) + ") over " +
-            d(mc.frames, mr.frames) + " frames in " + d(mc.passes, mr.passes) +
-            " passes; not drawn: target not declared " + d(mc.noTarget, mr.noTarget) + ", a depth buffer as color " +
+            d(mc.frames, mr.frames) + " frames in " + d(mc.passes, mr.passes) + " passes, " +
+            d(mc.calls, mr.calls) + " draw calls (" + d(mc.joined, mr.joined) + " more joined into them)" +
+            "; not drawn: target not declared " + d(mc.noTarget, mr.noTarget) + ", a depth buffer as color " +
             d(mc.depthAsColor, mr.depthAsColor) + ", no camera " + d(mc.noCamera, mr.noCamera) +
             ", texture not held " + d(mc.noTexture, mr.noTexture) + ", no pipeline " +
             d(mc.noPipeline, mr.noPipeline) + ", source target never drawn " +
@@ -1676,6 +1879,11 @@ void Renderer::release(SDL_GPUDevice *device)
         SDL_ReleaseGPUGraphicsPipeline(device, m_viewPipeline);
     if (m_viewSampler)
         SDL_ReleaseGPUSampler(device, m_viewSampler);
+    dropSmaller(device, 0u, 0u);
+    m_smallerAsked.clear();
+    for (SDL_GPUSampler *&sampler : m_smallerSamplers)
+        if (sampler)
+            SDL_ReleaseGPUSampler(device, std::exchange(sampler, nullptr));
     m_images.clear();
     m_palettes.clear();
     for (Held &held : m_held)

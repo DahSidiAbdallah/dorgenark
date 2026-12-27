@@ -4,6 +4,7 @@
 #include "play_style_logic.h"
 #include "settings_list.h"
 
+#include <algorithm>
 #include <cstring>
 #include <set>
 #include <string>
@@ -25,6 +26,43 @@ TEST(play_style_every_setting_has_a_row)
         CHECK(listed.count(setting.key) == 1u);
         CHECK(seen.insert(setting.key).second);
     }
+}
+
+TEST(settings_marked_experimental_fit_and_the_proven_are_not)
+{
+    std::set<std::string> marked;
+    int count = 0;
+    const rg::settingslist::Page *pages = rg::settingslist::pages(count);
+    for (int at = 0; at < count; ++at)
+        for (int row = 0; row < pages[at].count; ++row)
+        {
+            const rg::settingslist::Row &one = pages[at].rows[row];
+            if (!one.experimental)
+                continue;
+            marked.insert(one.key);
+            // The game's box holds about 43 letters.
+            CHECK(std::strlen(rg::settingslist::kExperimentalHint) + std::strlen(one.hint) <= 43u);
+        }
+    for (const char *key : {"native_renderer", "close_shadows", "surface_detail", "living_world", "motion_blur"})
+        CHECK(marked.count(key) == 1u);
+    for (const char *key : {"resolution", "smooth_edges", "texture_filtering", "brightness", "draw_distance"})
+        CHECK(marked.count(key) == 0u);
+}
+
+TEST(play_style_classic_has_none_of_the_added_effects)
+{
+    std::set<std::string> found;
+    for (const logic::Setting &setting : logic::kSettings)
+        for (const char *key : {"ambient_occlusion", "smooth_edges", "texture_filtering", "sharpening", "reflections",
+                                "close_shadows", "soft_light", "light_shafts", "surface_detail", "grass", "water_detail",
+                                "metal_shine", "fire_light", "sky_life", "rounder_shapes", "living_world", "motion_blur",
+                                "typeface_letters"})
+            if (std::string(key) == setting.key)
+            {
+                found.insert(key);
+                CHECK(logic::wanted(setting, logic::kClassic, {}) == 0);
+            }
+    CHECK_EQ(found.size(), size_t(18));
 }
 
 TEST(play_style_the_others_change_what_there_is)

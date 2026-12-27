@@ -50,6 +50,7 @@ struct Water
     float x0, z0, x1, z1, y, area;
 };
 
+constexpr uint32_t kFindBlockId = 0x001E39D0u; // MapFindBlockIdAtPos(map, place)
 uint32_t g_buffer = 0u;
 std::map<std::pair<int, int>, float> g_kinds; // RG_SURFACE_LOG: level ground by its kind and flags
 std::vector<Box> g_asked;         // still to ask for
@@ -530,10 +531,31 @@ void describe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, dq8::gfx::
             std::memcpy(where, rdram + party + 4u, sizeof(where));
         dq8::gfx::g_placeNow.store(uint32_t(uint16_t(where[0])) << 16 | uint16_t(where[1]), std::memory_order_relaxed);
     }
+    // And the block of the map, for what each region has of its own (living_logic.h): asked now and then.
+    // In a scene it goes by the camera: the leader may be left standing anywhere.
+    if (static int asked = 0; cut || ++asked >= 20)
+    {
+        asked = 0;
+        const uint32_t to = g_buffer + kMost * kTriBytes;
+        const bool led = there && !scenePlays;
+        const float at[4] = {led ? lead[0] : eye[0], led ? lead[1] + 10.0f : eye[1], led ? lead[2] : eye[2], 1.0f};
+        std::memcpy(rdram + (to & 0x1FFFFFFFu), at, sizeof(at));
+        if (const int32_t block = int32_t(callGame(rdram, ctx, runtime, kFindBlockId, {kMap, to})); block >= 0)
+            dq8::gfx::g_blockNow.store(block, std::memory_order_relaxed);
+    }
     // A transporter: the leader is elsewhere at once, and the camera glides after them over many
     // frames behind the black picture, so a near one was never a cut.
     static float stood[3] = {};
     const bool jumped = there && std::hypot(lead[0] - stood[0], lead[1] - stood[1], lead[2] - stood[2]) > 400.0f;
+    // And what was kept of the place left is let go.
+    static uint32_t who = 0u;
+    if (there && dq8::gfx::native::logic::leaderTrip(leader == who, std::hypot(lead[0] - stood[0], lead[1] - stood[1], lead[2] - stood[2])))
+    {
+        dq8::gfx::g_placeTrips.fetch_add(1u, std::memory_order_relaxed);
+        if (log)
+            std::fprintf(stderr, "[place] a trip to %.0f %.0f %.0f\n", lead[0], lead[1], lead[2]);
+    }
+    who = there ? leader : who;
     if (there)
         std::copy_n(lead, 3, stood);
     const bool settled = scanStep(rdram, ctx, runtime, lead, followed, scenePlays, cut || jumped), waits = g_arrival.waits();

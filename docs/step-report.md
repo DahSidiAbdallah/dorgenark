@@ -406,3 +406,203 @@ showsWater). With none left, the reflection is laid on as it is.
 Seen at Salgin's pier, five pictures laid over each other to still the waves: the outlines are there with
 the switch off and gone with it on. By turns at 5x: 59.5 frames a second with it, 59.1 without; the
 finish 5.77 and 5.72 ms. One unit test. Other waters were not looked at.
+
+## Surface Detail
+
+Written 2026-12-25, in the game since 2026-12-26.
+**Off:** Settings > Graphics > Surface Detail, `surface_detail = 0`; also off with `effects_surface_pass = 0`.
+
+**What it is.** Fine grain, and bumps read from a texture's own light and dark, on what a place is built
+of. The method follows rac-rs's detailfx (AsobiCodes, GPL-3.0); the code is our own.
+
+**Where.** In the surface pass, which already draws each solid draw again at an equal depth, so a pixel is
+worked out once whatever lies behind it. It writes one number a pixel into a second picture (R8, 128 is
+nothing changed). `scene_finish.frag` multiplies the surface by it under the game's fog, before the
+shadows. The scene's own draws are untouched. Off, the second picture is not made and the shaders are the
+old ones; compiled, the variants used before are the same to the byte.
+
+**On what.** `isScenery` (`vu1_native.h`): the game's programs with no bones and none of its moving lights.
+Not on what mirrors, on water, or on what glows near white. No bumps on textures with holes in them. A
+layer blended over the ground covers as much of the detail as of the colour.
+
+**How far.** The grain is some 4 cm wide on every surface, however large its texture lies there: by the
+texture's own size a path looked like sand and the floor beside it smooth. Grain from 10 m, gone at 30; bumps from 30 m, gone at 90; each also goes where it would
+shimmer. The bumps are lit by the sun, or from high on one side without one, turning slowly between.
+
+**Depth.** The first bumps were too weak to see: walls stayed flat. They are read twice now: next to the spot,
+for scratches and mortar, and three texels off out of the texture's smaller copy, for whole stones, frames and
+ledges. A groove is a little darker whichever way the sun is, and a wall in its own shade has bumps too. Steps
+as small as a texture's own noise count for nothing (`slopeKept`): in the desert town they stood as stripes
+along the walls. The wall's brightness on the whole stays within 1 in 100.
+
+**To look at it.** The effects view `detail`; `RG_SURFACE_LOG` counts the draws that have it. The script's
+`detailtune grain|bumps|cells|finest|wide|grooves <number>` tries other numbers in the running game.
+
+Seven unit tests for the sums. The shaders were compiled and the changed files checked by themselves.
+
+**Measured** at 5x on Dah's card: 0.9 to 2 ms of the graphics card a frame, the most in the desert town. Filmed by
+turns on and off, it blinks no more than the picture without it, standing and turning.
+
+**For Gemini review.** Smoke or a thin glow over a wall takes the wall's detail too. The bumps take eight reads
+of the texture a pixel.
+
+## Less for the processor to do (from Rogue Galaxy Recompiled)
+
+Written 2026-12-25. **Not built or seen in the game yet.** Taken from victor-takai's project (GPL-3.0),
+seven changes, joined with our sun shadows, the memory of a place, ceilings, metal, the water's mirror
+and Surface Detail.
+
+**What it is.** Draws alike in every way go as one call. Corners are read four at a time. Packets that only
+set registers go straight in. What a model is built of when it loads stays on the graphics card, and the
+card moves the people by their bones.
+
+**Off.** `RG_NATIVE_JOIN_DRAWS=0`, `RG_PIECES=0` and `RG_GPU_BONES=0`, for developers: the picture is meant to be
+the same, so there is no row in the settings.
+
+**What we changed.** Our passes read a draw's corners from two buffers now. While the sun or the mirror looks,
+each piece is a draw of its own, or the memory of a place would not know a wall again. The sun, the metal,
+the surface pass and the mirror each move people as the scene does. What stands still with its bones, a
+sign or a closed door, is moved by the processor as before, or its shadow would go when the camera turns.
+
+**Checked so far.** The changed files and shaders compile, and seven unit tests more pass (290 in all).
+
+**To check in the game.** `RG_SELFTEST=all`; `RG_PIECES=check` must say `differ 0`; shadows, the mirror and
+Surface Detail on people and walls against `RG_PIECES=0`; the time each saves.
+
+**For Gemini review.** A vertex moved in the surface pass must come out at the same depth to the bit as in the
+scene, or people lose their surface: both use one source with `invariant gl_Position`. The new setups are not
+in `mesh_setups.inc` yet, so the first people met may stop the picture for a moment until they are.
+
+## The new look: smaller texture copies, grass, water, metal, fires, sky
+
+Written and first run 2026-12-26. Each part has its own switch, and is off with Low
+and Classic. All but the smaller copies need the surface pass, and so the Native Renderer.
+
+**Which picture is what.** `src/texture_kinds.inc` lists 660 of the disc's textures by hash alone, looked at
+by eye: grass, leaves, water, metal, worn metal, mossy ground, sand, old walls. The surface pass keeps the kind in bits 4 to 7 of its flags,
+7 for people and what they carry. The effects view `kinds` shows it. A sword or a robot's plate is a stiff
+piece like a wall; one that keeps turning up beside where it was is taken as carried (`carried_logic.h`).
+A texture with leaves often has a wall or a lawn beside them, so each piece is looked at once: only one with
+holes where its own triangles read it is leaves and sways; the level parts of the others may grow grass.
+
+**Smaller copies** (`mip_logic.h`). A texture gets up to three, with its palette already in, so that far away
+one read does what up to 16 palette reads did. Leaves keep as much of themselves as the whole picture has. The
+script's `mipmaps on|off` compares.
+
+**Leaves** no longer get bumps from Surface Detail: their cut edges made them blink.
+
+**Grass** (`grass_logic.h`, `native_grass.cpp`). Clumps stand on level ground whose own texture is green there,
+in the ground's colour, not under water, on a path laid over it or close under a rock. They are made a few
+squares a frame and kept. A blade is never thinner than a pixel, takes the ground's colour far off, and shrinks
+into the ground at the edge. The nearest people bend it. A town's square holds thousands of triangles, so each
+is asked by small parts of itself, and only the squares in reach are gone through: Mariglenn's took 3 to 27 ms
+a frame before that and take under 0.1 ms now.
+
+**Water** has finer waves near by, which rest where a pixel holds more than one; glints; a line at the shore.
+**Metal** looks one way for what it mirrors. **Fires** (`src/scene_fires.cpp`) are the game's own list, flames and the
+swirls a bonfire is made of: at most
+four, by turns and never at once. The place already has their glow painted on, so they light only people, and
+people throw a shadow into it. Who stands near is handed over (`peopleByFires`), and a shadow is looked for only
+where someone stands between the spot and a fire: without that it cost 3.7 ms by a bonfire. **Sky**: one sheet of clouds is seen above and throws the shadows; none on a
+dark sky. Birds not in story scenes (`life_logic.h`).
+
+**A fuller world.** Each effect has four levels (OPTIONS.md); an older settings file's level is carried over
+(`detail_logic.h levelForOlder`). Mossy ground grows low plants where it is green. Leaves climb steep parts that
+are green, and on the walls marked as old also in patches where the stone is bare, in the light of the wall
+(`GrassGround::climbers`); none on a stair. Vines hang from some. A tile keeps at most 1500 of them.
+Seventeen textures taken for water by their colours were cliffs, a boat, ice and far scenery: looked at by eye.
+`RG_KIND_LOG` lists each texture's hash and how green it looks in the place.
+
+**The stop at the first start.** The surface pass made its setups when first drawn, up to 2.4 s in one frame.
+One background thread makes them from the start on now, and until one is ready its piece goes without. The
+longest frame of a cold start went from 2392 to 261 ms.
+
+**To try numbers.** `looktune <name> <number>` in the running game's script; `RG_GRASS_LOG`, `RG_FIRE_LOG`.
+
+**Which side a wall is seen from.** The game draws many walls from their front alone, and leaves on the back of
+one hung in the air. The strip's own facing test tells the front (`grass_logic.h frontOf`); `RG_GRASS_LOG` counts
+fronts right and wrong (22695 and 132 at the waterfall). Climbing leaves also shrink away within 5.5 m of the camera.
+
+**A trip within one area** (`place_logic.h leaderTrip`). Mariglenn's castle hall and its plaza are both area 600, so
+what was kept of the hall threw its shadows on the plaza. The leader standing elsewhere all at once now counts
+as a new place.
+
+**The mirror's setups** are made in the background too: the first water in view stopped a first start for 0.9 s.
+The longest frame of a cold start is 275 ms with that, while loading.
+
+**The sound's freeze**, found on the way: patch 0061 (`patches/README.md`).
+
+**Checked** on 2026-12-26 on an RTX 3050 laptop at 5x. 315 unit tests and `RG_SELFTEST=all` pass; `RG_PIECES=check`: 731,960
+pieces, 0 differ. 36 stops at High after the sound fix (31 places, five of them empty sky): 51 to 60 FPS, no sound
+timeout. The broad leaves were redrawn after that and seen at four places. Ultra: 47 to 60 before the last savings, 54 to 60
+at eight places after. Blinking, on against off, standing, turning and running: plants the same within the
+measure's spread. Two battles, four story scenes, saving, loading, maps, menus and the Factory opened as before.
+Not checked: night, the target cursor at 60, birds, butterflies and sparks close up, other graphics cards.
+
+**For Gemini review.** (Since changed: grass is drawn before the first light laid over the scene; next section.) Fire
+shadows are found in the picture: someone out of view throws none. Water that writes its own depth has no shore
+line. It is not known whether the game still gives a sun at night; the clouds go by how bright the sky is.
+
+## Depth and rounder shapes
+
+Written and run 2026-12-26, after the new look. Asked for: less flat, less blocky, without new textures or models.
+
+**Round Shapes** (`round_logic.h`, setting `rounder_shapes`). Each triangle whose corners face different ways is cut
+into smaller ones, and the new corners are moved out onto the curve those ways describe. A straight edge's new corners are
+exact copies of the nearest old one, and a flat triangle is drawn as it was, to the bit: other layers lie on it at the
+same depth. An open end stays straight. Scenery runs that really bend and are wholly before the camera are cut on the
+GPU's copy; the rest is left alone. Every corner also gets the surface's smooth way, kept in the detail picture's green and blue.
+
+**Light by the way a thing faces** (`scene_finish.frag form()`, level of Surface Detail). The game lights places by painted
+corner colours, mostly alike all round. Level ground keeps that light; what faces the sun gets more, what faces away a
+little less, edges catch light and corners lose some. The sun is always taken from a middling height, or a noon sun would
+darken every wall. Dark places are hardly touched. Leaves are cards, so theirs goes by depth: what is behind its
+neighbours is darker. With Occlusion on High there is a second, wide shade (3.2 m). Fires light walls and gear by the way they face.
+
+**People in leaf shade.** Sun Shadows drew hard dark patches on faces; on people the shade is soft now (`shadedPerson`).
+
+**Grass** is drawn before the first light laid over the scene, so a transporter's beams are no longer cut out by blades.
+**Ivy** has the outline of a leaf, veins, and a green of its own in the wall's light: on bare bark it was grey and hard.
+
+**Checked** on an RTX 3050 laptop at 5x, High: 325 unit tests, `RG_SELFTEST=all`; `RG_PIECES=check` 798,103 pieces, 0 differ (before
+the ivy and the last strength); a tour of 36 places on against off (before the last tuning). Speed with everything of this section on / off:
+51.5 / 55.3, 55.0 / 58.8 and 59.2 / 59.9 FPS at three places, measured before the last strength, which changes numbers only.
+Blinking at three places, on against off: the same within the measure's spread.
+
+**For Gemini review.** People drawn by another program than the usual two, or in their first two frames, are not rounded.
+(A column in one piece with open ends is round since; next section.) The light by facing uses one sun way for indoors too.
+The strengths (`kForm`) were judged by eye at a handful of places.
+
+## Living world, lamps and motion blur
+
+Written and run 2026-12-26 and 27. Asked for: something small of its own in every region and dungeon, lamps that light
+people, motion blur, and the small faults seen on the way.
+
+**Living World** (`living_logic.h`, `native_living.cpp`, setting `living_world`). A table goes from the map's block to what
+the place has: motes, spores, embers, petals, dust, drips, steam, paper, animals, wandering lights, and a tint and mist of
+its own. Each is worked out from the clock and its number, so nothing is kept from frame to frame. Steam rises from
+grates the game draws, drips fall by water, lights and lamps light people as fires do. Animals keep out of story scenes. The tint and the
+mist are part of the last step (`scene_finish.frag misted()`).
+
+**Lamps** (`src/scene_fires.cpp`, `src/texture_glows.inc`, level of Fire and Lamps): spots the game marks and glows it paints.
+
+**Motion Blur** (`scene_blur.frag`, `blur_logic.h`, setting `motion_blur`): the way each pixel came since the last frame, from
+depth and the camera alone. People stay sharp. A cut or a jump has none, and a camera at rest costs nothing.
+
+**Round Shapes** also rounds pillars in one piece and small balls (a sphere is fitted to their corners; one side may be
+missing). A corner that is not a number had made it write past its own memory: a rare crash, fixed, with a test.
+
+**Also**: broad plants are no longer flat stars; our plants follow the map's light at night; ivy leaves no leaf alone;
+the Pause screen shows the controller's own button (`src/prompt_regions.cpp`).
+
+**Speed.** The rounded edges' light skips spots that face the same way, the mist its finer banks where thin, and a wandering light
+looks for no shadows. On / off for this section, High at 5x, a hot laptop RTX 3050: 59.9 / 60.0 (labyrinth), 58.8 / 59.5
+(castle), 50.9 / 52.6 (jungle), 51.9 / 54.7 (Vedan). Five more places before the last saving: 1 to 2.2 FPS less with it on.
+
+**Checked**: 336 unit tests, `RG_SELFTEST=all`; `RG_PIECES=check` 539,055 pieces, 0 differ (before the last speed changes); 41 places on
+against off, before the last strengths, and twelve again after; two story scenes and a battle. A cold start's longest
+frame is 294 ms. Blinking, on against off: one of 48 measures was higher at first (the castle, standing: 0.03% of
+the picture), the rest alike.
+
+**For Gemini review.** Not seen in the game: lizards, rats, bats, dragonflies and moths where they live (the log places them), and
+a real night. Motion blur over a cut was not looked at, only unit-tested (`a_cut_is_no_motion`). The tints were judged by eye.

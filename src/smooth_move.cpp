@@ -181,7 +181,14 @@ void playMotion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const uint32_t at = getRegU32(ctx, 6) & 0x1FFFFFFFu;
         if (at != 0u && at + sizeof(name) < PS2_RAM_SIZE)
             std::memcpy(name, rdram + at, sizeof(name) - 1);
-        std::fprintf(stderr, "[motion] ra %06X %s blend %.3f\n", ra, name, static_cast<double>(ctx->f[12]));
+        // The action it plays for (+0xA0C, the act.cfg's name) too.
+        char action[40] = {};
+        uint32_t words = 0u;
+        std::memcpy(&words, rdram + ((g_leader + 0xA0Cu) & 0x1FFFFFFFu), sizeof(words));
+        words &= 0x1FFFFFFFu;
+        if (words != 0u && words + sizeof(action) < PS2_RAM_SIZE)
+            std::memcpy(action, rdram + words, sizeof(action) - 1);
+        std::fprintf(stderr, "[motion] ra %06X %s blend %.3f action %s\n", ra, name, static_cast<double>(ctx->f[12]), action);
     }
     g_playMotion(rdram, ctx, runtime);
 }
@@ -223,17 +230,58 @@ void probe(const uint8_t *rdram)
         const float always = 1000.0f;
         if (unhurt)
             std::memcpy(const_cast<uint8_t *>(rdram) + (g_leader & 0x1FFFFFFFu) + 0xAE0u, &always, sizeof(always));
+        // RG_LIFT_NEAR=1: while Guard is held and nothing is carried, an enemy (ids 0x80 to 0x9B) is
+        // kept in front of the leader, to try lifting and throwing; the allies are kept far away.
+        static const bool liftNear = std::getenv("RG_LIFT_NEAR") != nullptr;
+        uint32_t doing = 0u, words = 0u; // the action's name: "#" and the kanji for holding
+        read(rdram, g_leader + 0xA0Cu, words);
+        read(rdram, words, doing);
+        const bool guard = (ps2_stubs::getPadDebugSnapshot().ports[0][0].lastData[3] & 0x08u) == 0u;
+        const bool place = liftNear && guard && (doing & 0xFFFFFFu) != 0x9D8E23u;
+        // One enemy after another, a new one each time Guard is pressed: some are too heavy.
+        static uint32_t turn = 0u, enemies = 1u;
+        static bool wasGuard = false;
+        turn += guard && !wasGuard ? 1u : 0u;
+        wasGuard = guard;
+        uint32_t nth = 0u;
+        // The leader's place in the battle's list (node: before, next, then the character).
+        uint32_t node = g_leader - 0x10u, before = 0u;
+        for (int i = 0; liftNear && i < 64 && read(rdram, node, before) && before != 0u; ++i)
+            node = before;
+        for (int i = 0; liftNear && i < 64 && node != 0u; ++i)
+        {
+            int16_t id = -1;
+            read(rdram, node + 0x10u + 0x424u, id);
+            if (id >= 0x80 && id < 0x9C)
+            {
+                const float there[3] = {pos[0] + 22.0f * std::sin(rot[1]), pos[1], pos[2] + 22.0f * std::cos(rot[1])};
+                if (place && nth++ == turn % enemies)
+                    std::memcpy(const_cast<uint8_t *>(rdram) + ((node + 0x10u + kPos) & 0x1FFFFFFFu), there, sizeof(there));
+            }
+            else if (id >= 0 && id < 12 && node + 0x10u != g_leader)
+            {
+                const float away[3] = {pos[0] + 3000.0f, pos[1], pos[2] + 3000.0f};
+                std::memcpy(const_cast<uint8_t *>(rdram) + ((node + 0x10u + kPos) & 0x1FFFFFFFu), away, sizeof(away));
+            }
+            if (!read(rdram, node + 4u, node))
+                break;
+        }
+        enemies = nth != 0u ? nth : enemies;
     }
     const auto &pad = ps2_stubs::getPadDebugSnapshot().ports[0][0].lastData;
     static const auto start = std::chrono::steady_clock::now();
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    uint64_t asked = 0u;   // the commands this frame (CharaSetFlags)
+    int16_t heldKind = -1; // what is carried: a target's kind, 2 an enemy, 8 a thing of the map
+    read(rdram, g_leader + 0x568u, asked);
+    read(rdram, g_leader + 0x9DCu, heldKind);
     // One line, for tools/feel/feel_report.py: host time, the pad's buttons (active low)
     // and left stick, then the leader.
     std::fprintf(stderr,
                  "[move] t %.4f btn %02X%02X lx %u ly %u | %u stick %.2f %.2f yaw %.3f pos %.1f %.1f %.1f speed %.2f "
-                 "motion %s %.3f mode %u lock %d\n",
+                 "motion %s %.3f mode %u lock %d asked %llX held %d\n",
                  t, pad[2], pad[3], pad[6], pad[7], frame, stick[0], stick[1], rot[1], pos[0], pos[1], pos[2], speed,
-                 motion, motionFrame, mode, locked);
+                 motion, motionFrame, mode, locked, static_cast<unsigned long long>(asked), heldKind);
 }
 
 void jumpFrame(uint8_t *rdram);

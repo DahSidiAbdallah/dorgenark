@@ -11,6 +11,7 @@
 #include "game_call.h"
 #include "gfx/backends/sdlgpu/sdlgpu_window.h"
 #include "ps2_runtime.h"
+#include "scene_fires.h"
 #include "scene_surfaces.h"
 #include "scene_timing.h"
 
@@ -105,6 +106,7 @@ void markSceneEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         std::fprintf(stderr, "[scene] a %.1f b %.1f focal %.1f %.1f centre %.1f %.1f\n", view.a, view.b, view.focalX,
                      view.focalY, view.centreX, view.centreY);
     rg::surfaces::describe(rdram, ctx, runtime, view);
+    rg::fires::describe(view);
     dq8::gfx::setSceneView(view);
     const uint32_t draw = callGame(rdram, ctx, runtime, 0x0015DE80u, {}); // GetDrawCtx
     if (draw == 0u)

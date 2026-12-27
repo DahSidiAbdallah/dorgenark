@@ -391,23 +391,24 @@ void writeLabel(uint8_t *rdram, const Screen &screen, int index, const Row &row)
 {
     const uint32_t string = g_text + static_cast<uint32_t>(index) * kTextBytes;
     char text[kTextBytes];
+    const char *mark = row.experimental ? rg::settingslist::kExperimentalStar : "";
     if (row.names && nameCount(row) == 2)
     {
         // The two names are on the buttons.
-        std::snprintf(text, sizeof(text), "%s", row.label);
+        std::snprintf(text, sizeof(text), "%s%s", row.label, mark);
     }
     else if (row.names)
     {
-        std::snprintf(text, sizeof(text), "%s <%s>", row.label, row.names[value(row)]);
+        std::snprintf(text, sizeof(text), "%s%s <%s>", row.label, mark, row.names[value(row)]);
     }
     else if (row.kind == Kind::Number)
     {
         // The buttons beside it lower and raise it, as the arrows say.
-        std::snprintf(text, sizeof(text), "%s <%d%s>", row.label, value(row), row.suffix);
+        std::snprintf(text, sizeof(text), "%s%s <%d%s>", row.label, mark, value(row), row.suffix);
     }
     else
     {
-        std::snprintf(text, sizeof(text), "%s", row.label);
+        std::snprintf(text, sizeof(text), "%s%s", row.label, mark);
     }
     writeString(rdram, string, text);
     writeGuest(rdram, screen.texts + static_cast<uint32_t>(index) * kTextStride + kTextString, string);
@@ -803,11 +804,12 @@ void keepCursorOnSlider(uint8_t *rdram)
 // and the second holding the text. No page of ours uses that row.
 void showDescription(uint8_t *rdram, const Screen &screen, int row)
 {
-    const char *line = nullptr;
+    const char *line = nullptr, *before = "";
     const Page &shown = pageAt(g_page);
     if (g_page != 0 && g_saved.valid && shown.rows != nullptr && row >= 0 && row < shown.count)
     {
         line = shown.rows[row].hint;
+        before = shown.rows[row].experimental ? rg::settingslist::kExperimentalHint : "";
     }
     if (g_page == 0)
     {
@@ -825,7 +827,7 @@ void showDescription(uint8_t *rdram, const Screen &screen, int row)
     const int which = std::min(shown.first + row, static_cast<int>(kMostRows) - 1);
     const uint32_t string = g_describeString + static_cast<uint32_t>(which) * kDescribeBytes;
     char text[kDescribeBytes] = {};
-    std::snprintf(text, sizeof(text), "%s", line);
+    std::snprintf(text, sizeof(text), "%s%s", before, line);
     std::memcpy(rdram + (string & 0x1FFFFFFFu), text, sizeof(text));
     clearWord(rdram, screen, kBoxChoice);
     clearWord(rdram, screen, kBoxTextChoice);

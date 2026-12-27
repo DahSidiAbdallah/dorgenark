@@ -1,4 +1,5 @@
 #include "battle_feel.h"
+#include "battle_feel_logic.h"
 
 
 #include <atomic>
@@ -37,6 +38,7 @@ constexpr uint32_t kSetActDirect = 0x0012BE90u;
 constexpr uint32_t kCancelMask = 0x00210B60u;
 constexpr uint32_t kCancelBits = 0x6u;
 constexpr uint8_t kButtonSquare = 0x80u;
+constexpr uint32_t kActionName = 0xA0Cu; // of a character: its running action's name
 
 // Hit-stop: when the leader's hit deals damage, or the leader takes some
 // (BattleUnitOnHit, 0x3B2210: a0 the one hit, a1 the hit, its dealer at +0 with +4
@@ -123,7 +125,9 @@ void cancelMask(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const bool held = (ps2_stubs::getPadDebugSnapshot().ports[0][0].lastData[3] & kButtonSquare) == 0u;
     const bool fresh = held && !wasHeld;
     wasHeld = held;
-    if (fresh)
+    uint32_t name = 0u;
+    char first = '\0';
+    if (fresh && read(rdram, chara + kActionName, name) && read(rdram, name, first) && logic::gunCutsInto(first))
     {
         setReturnS32(ctx, static_cast<int32_t>(getRegU32(ctx, 2) | kCancelBits));
     }

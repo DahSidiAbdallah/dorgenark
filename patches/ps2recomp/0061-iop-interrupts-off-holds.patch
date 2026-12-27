@@ -1,0 +1,292 @@
+diff --git a/ps2xIOP/src/lle/iop.cpp b/ps2xIOP/src/lle/iop.cpp
+index 065fd71..cf7736a 100644
+--- a/ps2xIOP/src/lle/iop.cpp
++++ b/ps2xIOP/src/lle/iop.cpp
+@@ -286,6 +286,10 @@ namespace ps2x::iop::lle
+             if (thread.wait == Wait::Delay && thread.wakeCycle <= m_cycle)
+                 makeReady(thread, 0u);
+ 
++        // Alarms and timers are interrupts: with interrupts off they wait for them to come on again. Their
++        // next time counts from when they came due, so the music keeps its pace.
++        const bool held = interruptsHolder() != nullptr;
++
+         // Alarms: the handler returns the next interval, or zero to stop.
+         for (auto it = m_alarms.begin(); it != m_alarms.end();)
+         {
+@@ -294,12 +298,20 @@ namespace ps2x::iop::lle
+                 ++it;
+                 continue;
+             }
++            if (held)
++            {
++                if (it->second.due == 0u)
++                    it->second.due = m_cycle;
++                ++it;
++                continue;
++            }
+             const Alarm alarm = it->second;
++            const uint64_t due = alarm.due != 0u ? alarm.due : m_cycle;
+             it = m_alarms.erase(it);
+             uint32_t next = 0;
+             call(alarm.handler, {alarm.argument}, &next, alarm.gp);
+             if (next != 0u)
+-                m_alarms.emplace(alarm.handler, Alarm{m_cycle + next, alarm.handler, alarm.argument, alarm.gp});
++                m_alarms.emplace(alarm.handler, Alarm{due + next, alarm.handler, alarm.argument, alarm.gp});
+             reschedule();
+         }
+ 
+@@ -308,6 +320,14 @@ namespace ps2x::iop::lle
+         {
+             if (!timer.running || timer.handler == 0u || timer.next > m_cycle)
+                 continue;
++            if (held)
++            {
++                if (timer.due == 0u)
++                    timer.due = m_cycle;
++                continue;
++            }
++            const uint64_t due = timer.due != 0u ? timer.due : m_cycle;
++            timer.due = 0u;
+             uint32_t compare = 0;
+             call(timer.handler, {timer.argument}, &compare, timer.gp);
+             if (compare == 0u)
+@@ -315,7 +335,7 @@ namespace ps2x::iop::lle
+             else
+             {
+                 timer.compare = compare;
+-                timer.next = m_cycle + static_cast<uint64_t>(compare) * timer.prescale;
++                timer.next = due + static_cast<uint64_t>(compare) * timer.prescale;
+             }
+             reschedule();
+         }
+@@ -335,6 +355,20 @@ namespace ps2x::iop::lle
+         return best;
+     }
+ 
++    // The thread that turned interrupts off, if it can go on. Nothing else runs until it turns them on
++    // again: a thread switch is an interrupt's doing on the IOP. The next slice, or the next command
++    // from the EE, used to pick the most urgent thread anyway: one that started a note while the
++    // synthesizer went through its list of notes left the list open, and the synthesizer going round in
++    // it for good, with interrupts off and every sound command timing out (Rogue Galaxy, 2026-12-26).
++    Iop::Thread *Iop::interruptsHolder()
++    {
++        if (m_intrSuspend == 0 || m_suspendedBy == 0)
++            return nullptr;
++        const auto found = m_threads.find(m_suspendedBy);
++        return found != m_threads.end() && !found->second.dormant && found->second.wait == Wait::None ? &found->second
++                                                                                                      : nullptr;
++    }
++
+     void Iop::makeReady(Thread &thread, uint32_t result)
+     {
+         thread.wait = Wait::None;
+@@ -367,7 +401,9 @@ namespace ps2x::iop::lle
+         while (clock < end)
+         {
+             serviceInterrupts();
+-            Thread *thread = m_intrSuspend > 0 && current() && current()->wait == Wait::None ? current() : pickThread();
++            Thread *thread = interruptsHolder();
++            if (!thread)
++                thread = m_intrSuspend > 0 && current() && current()->wait == Wait::None ? current() : pickThread();
+             if (!thread)
+                 break;
+             m_current = thread->id;
+diff --git a/ps2xIOP/src/lle/iop.h b/ps2xIOP/src/lle/iop.h
+index 30b84ad..48b0f7a 100644
+--- a/ps2xIOP/src/lle/iop.h
++++ b/ps2xIOP/src/lle/iop.h
+@@ -131,6 +131,7 @@ namespace ps2x::iop::lle
+         {
+             uint64_t cycle = 0;
+             uint32_t handler = 0, argument = 0, gp = 0;
++            uint64_t due = 0; // as HardTimer's
+         };
+ 
+         struct HardTimer
+@@ -138,6 +139,7 @@ namespace ps2x::iop::lle
+             bool allocated = false, running = false;
+             uint32_t source = 0, prescale = 1, compare = 0, handler = 0, argument = 0, gp = 0;
+             uint64_t start = 0, next = 0;
++            uint64_t due = 0; // when it came due with interrupts off, held back until they are on; 0 not
+         };
+ 
+         struct Interrupt
+@@ -178,6 +180,7 @@ namespace ps2x::iop::lle
+         void block(Wait wait, int32_t id);
+         void reschedule() { m_reschedule = true; }
+         Thread *pickThread();
++        Thread *interruptsHolder();
+         void deliverRequests();
+         void finishRequest(Thread &thread, uint32_t resultAddress);
+         void raiseInterrupt(uint32_t line);
+@@ -228,6 +231,7 @@ namespace ps2x::iop::lle
+         bool m_reschedule = false;
+         bool m_inInterrupt = false;
+         int32_t m_intrSuspend = 0;
++        int32_t m_suspendedBy = 0; // the thread that turned interrupts off, while they are
+         uint32_t m_ctypeTable = 0;
+         uint32_t m_returnTrap = 0;
+         uint32_t m_rpcTrap = 0;
+diff --git a/ps2xIOP/src/lle/kernel.cpp b/ps2xIOP/src/lle/kernel.cpp
+index 0ff8fa1..f2e6eed 100644
+--- a/ps2xIOP/src/lle/kernel.cpp
++++ b/ps2xIOP/src/lle/kernel.cpp
+@@ -226,6 +226,8 @@ namespace ps2x::iop::lle
+     {
+         if (arg(c, 0) != 0u)
+             m_bus.write32(arg(c, 0), m_intrSuspend > 0 ? 0u : 1u);
++        if (m_intrSuspend == 0)
++            m_suspendedBy = m_inInterrupt ? 0 : m_current;
+         ++m_intrSuspend;
+         ret(c, m_intrSuspend > 1 ? static_cast<uint32_t>(-102) : 0u); // KE_CPUDI when already off
+     }
+@@ -236,6 +238,11 @@ namespace ps2x::iop::lle
+             m_intrSuspend = 0;
+         else if (m_intrSuspend > 0)
+             --m_intrSuspend;
++        if (m_intrSuspend == 0 && m_suspendedBy != 0)
++        {
++            m_suspendedBy = 0;
++            reschedule(); // what waited for it goes first
++        }
+         ret(c, 0);
+     }
+ 
+@@ -990,6 +997,7 @@ namespace ps2x::iop::lle
+         {
+             HardTimer &timer = m_timers[index];
+             timer.running = true;
++            timer.due = 0u;
+             timer.start = m_cycle;
+             timer.next = m_cycle + static_cast<uint64_t>(std::max<uint32_t>(timer.compare, 1u)) * timer.prescale;
+         }
+diff --git a/ps2xTest/src/ps2_native_iop_tests.cpp b/ps2xTest/src/ps2_native_iop_tests.cpp
+index 4bd0e19..4684543 100644
+--- a/ps2xTest/src/ps2_native_iop_tests.cpp
++++ b/ps2xTest/src/ps2_native_iop_tests.cpp
+@@ -305,6 +305,87 @@ namespace
+         return report.size() == 1u ? report[0].second : NativeLoops::Counts{};
+     }
+ 
++    // ---- interrupts off
++
++    // Where the kernel's services are called in the program below: a trap for each, written by the test.
++    uint32_t service(const char *name)
++    {
++        static const std::vector<std::string> names = {
++#define PS2X_IOP_HANDLER(name) #name,
++#include "../../ps2xIOP/src/lle/kernel_handlers.inc"
++#undef PS2X_IOP_HANDLER
++        };
++        for (size_t index = 0; index < names.size(); ++index)
++            if (names[index] == name)
++                return static_cast<uint32_t>(index);
++        return 0u;
++    }
++    constexpr uint32_t kTraps = 0x1F1000u, kParams = 0x1F2000u;
++    // At 0x1F0000: a thread is at work with interrupts off; the state CpuSuspendIntr gave; the urgent
++    // thread's turns, and those that cut in; the timer's, and those that cut in.
++    constexpr uint32_t kBusy = 0u, kState = 4u, kTurns = 8u, kTurnsCut = 12u, kTicks = 16u, kTicksCut = 20u;
++    constexpr uint32_t kTickCycles = 18'432u; // half a millisecond
++
++    struct HoldProgram
++    {
++        std::vector<uint32_t> words{0u, 0u}; // a branch to the start, last
++        uint32_t urgent = 0u, worker = 0u, tick = 0u;
++
++        void put(std::initializer_list<uint32_t> more) { words.insert(words.end(), more); }
++        uint32_t here() const { return 0x10000u + static_cast<uint32_t>(words.size()) * 4u; }
++        void call(const char *name) { put({3u << 26 | (kTraps + service(name) * 4u) >> 2, 0u}); }
++        void count(uint32_t at) { put({lw(kT3, at, kT2), 0u, addiu(kT3, kT3, 1u), sw(kT3, at, kT2)}); }
++        // Counts a turn, and one that cut in when somebody is at work with interrupts off.
++        void turn(uint32_t all, uint32_t cut)
++        {
++            put({lui(kT2, 0x1Fu), lw(kT3, kBusy, kT2), 0u, beq(kT3, kZero, 5), 0u});
++            count(cut);
++            count(all);
++        }
++        void wait(uint32_t passes) { put({addiu(kT3, kZero, passes), addiu(kT3, kT3, 0xFFFFu), bgtz(kT3, -2), 0u}); }
++        void again(uint32_t from) { put({beq(kZero, kZero, -static_cast<int32_t>((here() - from) / 4u) - 1), 0u}); }
++
++        HoldProgram()
++        {
++            constexpr uint32_t kS0 = 16u, kS1 = 17u, kA3 = 7u;
++            urgent = here(); // sleeps 100 us a turn
++            put({addiu(kA0, kZero, 100u)});
++            call("delayThread");
++            turn(kTurns, kTurnsCut);
++            again(urgent);
++            worker = here(); // about 9000 cycles with interrupts off, 1500 with them on
++            put({lui(kA0, 0x1Fu), addiu(kA0, kA0, kState)});
++            call("cpuSuspendIntr");
++            put({lui(kT2, 0x1Fu), addiu(kT3, kZero, 1u), sw(kT3, kBusy, kT2)});
++            wait(3000u);
++            put({lui(kT2, 0x1Fu), sw(kZero, kBusy, kT2), lw(kA0, kState, kT2), 0u});
++            call("cpuResumeIntr");
++            wait(500u);
++            again(worker);
++            tick = here();
++            turn(kTicks, kTicksCut);
++            put({jr(kRa), addiu(kV0, kZero, kTickCycles)});
++            words[0] = beq(kZero, kZero, static_cast<int32_t>(words.size()) - 1);
++            put({addu(kS0, kRa, kZero)});
++            for (uint32_t thread = 0u; thread < 2u; ++thread)
++            {
++                put({lui(kA0, kParams >> 16), addiu(kA0, kA0, (kParams & 0xFFFFu) + thread * 32u)});
++                call("createThread");
++                put({addu(kA0, kV0, kZero), addiu(kA1, kZero, 0u)});
++                call("startThread");
++            }
++            call("allocHardTimer");
++            put({addu(kS1, kV0, kZero), addu(kA0, kV0, kZero), addiu(kA1, kZero, kTickCycles), lui(kA2, tick >> 16),
++                 addiu(kA2, kA2, tick & 0xFFFFu), addiu(kA3, kZero, 0u)});
++            call("setTimerHandler");
++            put({addu(kA0, kS1, kZero), addiu(kA1, kZero, 1u), addiu(kA2, kZero, 0u), addiu(kA3, kZero, 1u)});
++            call("setupHardTimer");
++            put({addu(kA0, kS1, kZero)});
++            call("startHardTimer");
++            put({jr(kS0), addu(kV0, kZero, kZero)});
++        }
++    };
++
+     // A minimal IRX: the .iopmod segment and one load segment holding code.
+     std::vector<uint8_t> makeIrx(const std::string &name, const std::vector<uint32_t> &code)
+     {
+@@ -604,5 +685,37 @@ void register_ps2_native_iop_tests()
+             t.Equals(sums[0], 10045u, "the sum, in C++");
+             t.Equals(sums[1], 10045u, "the sum, interpreted");
+         });
++
++        tc.Run("nothing cuts in on a thread with interrupts off, and the timer keeps its pace", [](TestCase &t)
++        {
++            LogEe ee;
++            Iop iop(ee);
++            const HoldProgram program;
++            for (uint32_t index = 0; index < 256u; ++index)
++            {
++                const uint32_t trap = kSyscall | index << 6;
++                iop.writeMemory(kTraps + index * 4u, &trap, 4u);
++            }
++            // The urgent one, then the worker: attributes, option, entry, stack, priority.
++            const uint32_t threads[2][5] = {{0x02000000u, 0u, program.urgent, 0x800u, 10u},
++                                            {0x02000000u, 0u, program.worker, 0x800u, 20u}};
++            for (uint32_t index = 0; index < 2u; ++index)
++                iop.writeMemory(kParams + index * 32u, threads[index], sizeof(threads[index]));
++            t.IsTrue(iop.loadModule(makeIrx("holdmod", program.words), "host:holdmod.irx", {}) > 0, "the module loads");
++            t.IsTrue(logged(ee.lines, "started holdmod at 0x00010000"), "where the program is written for");
++            for (uint32_t sample = 0; sample < 4800u; ++sample) // a tenth of a second
++            {
++                int16_t left = 0, right = 0;
++                iop.step(left, right);
++                if (sample % 7u == 0u)
++                    iop.settle(); // as a command from the EE does, at any moment
++            }
++            uint32_t seen[6] = {};
++            iop.readMemory(0x1F0000u, seen, sizeof(seen));
++            t.IsTrue(seen[kTurns / 4u] > 200u, "the urgent thread has its turns");
++            t.Equals(seen[kTurnsCut / 4u], 0u, "none while interrupts are off");
++            t.Equals(seen[kTicksCut / 4u], 0u, "the timer neither");
++            t.IsTrue(seen[kTicks / 4u] >= 190u && seen[kTicks / 4u] <= 200u, "and it keeps its pace");
++        });
+     });
+ }

@@ -109,6 +109,14 @@ TEST(control_guide_saving_note_follows_exploring_guide)
     CHECK(!logic::noteUnderGuide(logic::Switches{true, true}, Mode::Other));
 }
 
+TEST(control_guide_tells_a_carried_thing)
+{
+    CHECK(logic::carrying("#\x8E\x9D\x82\xBF"));
+    CHECK(!logic::carrying("#1\x83"));
+    CHECK(!logic::carrying("\x8F" "e"));
+    CHECK(!logic::carrying(""));
+}
+
 TEST(control_guide_keys_are_two_settings_file_keys)
 {
     CHECK(fileKey(logic::kFieldKey));

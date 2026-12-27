@@ -10,6 +10,7 @@
 #include "scene_light.frag.spv.h"
 #include "scene_depth.frag.spv.h"
 #include "scene_finish.frag.spv.h"
+#include "scene_blur.frag.spv.h"
 #ifdef DQ8_GFX_HAS_MSL
 #include "gs_display.frag.msl.h"
 #include "gs_reinterpret.vert.msl.h"
@@ -370,6 +371,7 @@ bool SdlGpuDevice::drawFsr(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *targe
 
 SDL_GPUGraphicsPipeline *SdlGpuDevice::createScenePipeline(ScenePass kind, std::string &error, bool ahead) {
     const bool light = kind == ScenePass::Light, depthOnly = kind == ScenePass::Depth;
+    const bool blur = kind == ScenePass::Blur; // Motion Blur: into the picture, as the finish
     const bool occlusion = kind == ScenePass::Occlusion || light || depthOnly;
     SDL_GPUShaderCreateInfo vertexInfo{};
     vertexInfo.code = reinterpret_cast<const uint8_t *>(kGsReinterpretVertSpirv);
@@ -378,13 +380,13 @@ SDL_GPUGraphicsPipeline *SdlGpuDevice::createScenePipeline(ScenePass kind, std::
     vertexInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
     vertexInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
     SDL_GPUShaderCreateInfo fragmentInfo{};
-    fragmentInfo.code = reinterpret_cast<const uint8_t *>(depthOnly ? kSceneDepthFragSpirv : light ? kSceneLightFragSpirv : occlusion ? kSceneAoFragSpirv : kSceneFinishFragSpirv);
-    fragmentInfo.code_size = depthOnly ? sizeof(kSceneDepthFragSpirv) : light ? sizeof(kSceneLightFragSpirv) : occlusion ? sizeof(kSceneAoFragSpirv) : sizeof(kSceneFinishFragSpirv);
+    fragmentInfo.code = reinterpret_cast<const uint8_t *>(depthOnly ? kSceneDepthFragSpirv : blur ? kSceneBlurFragSpirv : light ? kSceneLightFragSpirv : occlusion ? kSceneAoFragSpirv : kSceneFinishFragSpirv);
+    fragmentInfo.code_size = depthOnly ? sizeof(kSceneDepthFragSpirv) : blur ? sizeof(kSceneBlurFragSpirv) : light ? sizeof(kSceneLightFragSpirv) : occlusion ? sizeof(kSceneAoFragSpirv) : sizeof(kSceneFinishFragSpirv);
     fragmentInfo.entrypoint = "main";
     fragmentInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
     fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
     // With the surface pass's picture (native_meshes.cpp drawSurface) before the sun's map.
-    fragmentInfo.num_samplers = depthOnly ? 1u : light ? 5u : occlusion ? 2u : 10u;
+    fragmentInfo.num_samplers = depthOnly ? 1u : blur ? 3u : light ? 5u : occlusion ? 2u : 11u;
     fragmentInfo.num_uniform_buffers = 1u;
     SDL_GPUShader *vertex = prepared::shader(m_device, &vertexInfo);
     SDL_GPUShader *fragment = vertex ? prepared::shader(m_device, &fragmentInfo) : nullptr;
@@ -432,6 +434,7 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
                                  SDL_GPUTexture *const *sources, uint32_t sourceCount, std::span<const float> uniforms,
                                  std::string &error) {
     const bool light = kind == ScenePass::Light, depthOnly = kind == ScenePass::Depth;
+    const bool blur = kind == ScenePass::Blur; // Motion Blur: into the picture, as the finish
     const bool occlusion = kind == ScenePass::Occlusion || light || depthOnly;
     SDL_GPUGraphicsPipeline *pipeline = m_scenePipelines.get(
         int(kind), [&](const int &, bool ahead) { return createScenePipeline(kind, error, ahead); });
@@ -452,7 +455,7 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
         }
     }
     // The sun's map comes last, read by comparing. Without one, a texel of depth stands in.
-    const bool sun = light || !occlusion;
+    const bool sun = light || (!occlusion && !blur);
     if (sun && !m_sunSampler) {
         SDL_GPUSamplerCreateInfo samplerInfo{};
         samplerInfo.min_filter = samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -487,8 +490,8 @@ bool SdlGpuDevice::drawScenePass(SDL_GPUCommandBuffer *commands, ScenePass kind,
     const SDL_GPUViewport viewport{0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
     SDL_SetGPUViewport(pass, &viewport);
     SDL_SetGPUScissor(pass, &scissor);
-    SDL_GPUTextureSamplerBinding bindings[10] = {};
-    if (sourceCount > 10u) {
+    SDL_GPUTextureSamplerBinding bindings[11] = {};
+    if (sourceCount > 11u) {
         error = "scene pass: too many sources";
         SDL_EndGPURenderPass(pass);
         return false;

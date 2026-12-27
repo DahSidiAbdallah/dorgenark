@@ -85,7 +85,16 @@ void Overlay::runScript() {
                     continue;
                 for (std::string word; words >> word;)
                     step.arguments.push_back(word);
-                runStep(step, m_host.guestFrame ? m_host.guestFrame() : m_presents);
+                const uint64_t frame = m_host.guestFrame ? m_host.guestFrame() : m_presents;
+                // "after 20 ...": so many frames of the game from now, to the frame.
+                if (step.command == "after" && step.arguments.size() > 1u) {
+                    step.frame = frame + std::strtoull(step.arguments[0].c_str(), nullptr, 10);
+                    step.command = step.arguments[1];
+                    step.arguments.erase(step.arguments.begin(), step.arguments.begin() + 2);
+                    m_script.push_back(std::move(step));
+                    continue;
+                }
+                runStep(step, frame);
             }
         }
     }
@@ -100,6 +109,8 @@ void Overlay::runScript() {
         step.done = true;
         runStep(step, frame);
     }
+    if (live)
+        std::erase_if(m_script, [](const ScriptStep &step) { return step.done; });
 }
 
 void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
@@ -179,6 +190,20 @@ void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
     } else if (command == "wateredges") { // effects_water_edges
         m_settings.display.waterEdges = on;
         m_backend.setDisplayOptions(m_settings.display);
+    } else if (command == "detailtune" && step.arguments.size() > 1) {
+        // Surface Detail's numbers (g_detailTune), tried in the running game: "detailtune bumps 2.5".
+        static constexpr const char *kNumbers[] = {"grain", "bumps", "cells", "finest", "wide", "grooves"};
+        for (size_t i = 0; i < std::size(kNumbers); ++i)
+            if (first == kNumbers[i])
+                gfx::g_detailTune[i].store(std::strtof(step.arguments[1].c_str(), nullptr), std::memory_order_relaxed);
+    } else if (command == "looktune" && step.arguments.size() > 1) {
+        // The new look's numbers (g_lookTune), the same way: "looktune grassheight 9".
+        for (int i = 0; i < int(gfx::LookTune::Count); ++i)
+            if (first == gfx::lookTuneName(i))
+                gfx::g_lookTune[i].store(std::strtof(step.arguments[1].c_str(), nullptr), std::memory_order_relaxed);
+    } else if (command == "mipmaps") { // effects_mipmaps
+        m_settings.display.mipmaps = on;
+        m_backend.setDisplayOptions(m_settings.display);
     } else if (command == "highcloths") { // effects_cloth_shadow
         m_settings.display.highCloths = on;
         m_backend.setDisplayOptions(m_settings.display);
@@ -244,6 +269,9 @@ void Overlay::runStep(const ScriptStep &step, uint64_t frame) {
                 gfx::g_effectsView.store(i, std::memory_order_relaxed);
     } else if (command == "screenshot") {
         takeScreenshot(first == "menu");
+    } else if (command == "burst" && step.arguments.size() > 1) {
+        // "burst 60 run": the next 60 frames in a row, as Burst_run.raw (tools/flicker).
+        takeBurst(std::atoi(first.c_str()), step.arguments[1]);
     } else if (command == "notify") {
         notify(joined(step.arguments));
     } else if (command == "quit") {

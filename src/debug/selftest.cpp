@@ -10,11 +10,14 @@
 #if defined(RG_HAS_SDLGPU)
 #include "gfx/gs/gs_vram.h"
 #endif
+#include "native_2d.h"
 #include "native_producer.h"
 #if defined(RG_HAS_SDLGPU)
 #include "native_wholes.h"
 #endif
 #include "runtime/gs/ps2_gs_memory.h"
+#include "static_pieces.h"
+#include "vu1_native.h"
 
 namespace rg::debug
 {
@@ -210,6 +213,26 @@ bool runSelfTestIfRequested(int &status)
     if (std::string(which) == "texreuse" || std::string(which) == "all")
     {
         ok = rg::nativeproducer::selfTestTextureReuse() && ok;
+    }
+    if (std::string(which) == "vertices" || std::string(which) == "all")
+    {
+        ok = rg::nativeproducer::selfTestVertices() && ok;
+    }
+    if (std::string(which) == "triangles" || std::string(which) == "all")
+    {
+        ok = rg::nativeproducer::selfTestTriangles() && ok;
+    }
+    if (std::string(which) == "registers" || std::string(which) == "all")
+    {
+        ok = rg::native2d::selfTestRegisters() && ok;
+    }
+    if (std::string(which) == "pieces" || std::string(which) == "all")
+    {
+        ok = rg::pieces::selfTest() && ok;
+    }
+    if (std::string(which) == "vu1simd" || std::string(which) == "all")
+    {
+        ok = rg::vu1native::selfTestSimd() && ok;
     }
     status = ok ? 0 : 1;
     return true;

@@ -584,13 +584,16 @@ int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32
     static const bool log = std::getenv("RG_PROMPT_LOG") != nullptr;
     if (log)
     {
-        static int shown = 0;
-        if (shown < 40)
+        // Each region once, with its palette.
+        static std::mutex mutex;
+        static std::set<std::pair<uint64_t, uint64_t>> asked;
+        std::lock_guard<std::mutex> lock(mutex);
+        if (asked.size() < 4000u && asked.insert({request.texels, request.clut}).second)
         {
-            ++shown;
-            std::printf("[prompts] asked %016llX %ux%u whole %d scale %u\n",
-                        static_cast<unsigned long long>(request.texels), request.width, request.height,
-                        request.whole ? 1 : 0, request.scale);
+            std::printf("[prompts] asked %016llX_%016llX %ux%u whole %d border %d shadow %d scale %u\n",
+                        static_cast<unsigned long long>(request.texels), static_cast<unsigned long long>(request.clut),
+                        request.width, request.height, request.whole ? 1 : 0, request.border ? 1 : 0,
+                        request.shadow ? 1 : 0, request.scale);
         }
     }
     if (request.whole || request.border || request.shadow || request.scale < 2u)
@@ -735,6 +738,12 @@ int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32
     width = w * scale;
     height = h * scale;
     return dq8::gfx::kRegionReady;
+}
+
+int buttonLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
+                 std::vector<uint8_t> &rgba)
+{
+    return find(request) ? regionLookup(request, width, height, rgba) : dq8::gfx::kRegionNone;
 }
 
 void setMemory(const uint8_t *rdram)

@@ -2,10 +2,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
-struct GSNativeMesh;
+#include "gfx/native/native_records.h"
+#include "runtime/gs/gs_types.h"
+
 struct GSDrawState;
 struct GSNativeEffect;
 
@@ -16,6 +19,11 @@ struct GSNativeEffect;
 // (this file does: the layouts the game uploads in); the renderer may not.
 //
 // Every function is a no-op unless the native pipeline is on.
+namespace dq8::gfx::native
+{
+struct KeptVertices;
+}
+
 namespace rg::nativeproducer
 {
 // Whether the native pipeline is on (for the game's other switches that
@@ -55,6 +63,14 @@ void touched(const uint8_t *at, size_t bytes);
 // RG_SELFTEST=texreuse: step B1's cache against full hashes; false on a
 // failure (logged).
 bool selfTestTextureReuse();
+// RG_SELFTEST=vertices: a mesh draw's vertex copy (written once, in the
+// GPU's layout) against the copy before it, frozen; false on a failure
+// (logged).
+bool selfTestVertices();
+// RG_SELFTEST=triangles: the triangles a mesh draw keeps, skips and cuts
+// (judged four at a time) against the copy before it, frozen; false on a
+// failure (logged).
+bool selfTestTriangles();
 
 // A palette as the node uploads it (game thread): 256 entries (a 16x16
 // image, CSM1's order) or 16 (8x2), CT32 or CT16, to the GS block `cbp`.
@@ -78,7 +94,37 @@ uint32_t targetAt(uint32_t base);
 // (src/draw_state_mirror.h); null when it has none (the mesh is counted, not
 // made). `source` names what drew it, for profiles. True when the record
 // was made: the mesh is then not sent to the GS (step 4c).
-bool mesh(const GSNativeMesh &mesh, const GSDrawState *state, const uint8_t *vu1Data, uint32_t source, bool shiny = false);
+bool mesh(const GSNativeMesh &mesh, const GSDrawState *state, const uint8_t *vu1Data, uint32_t source, bool shiny = false,
+          bool scenery = false);
+
+// The pieces of a model decoded once (src/static_pieces.h), and their
+// vertices as the renderer takes them, all in a row. keptTogether: how many
+// of them from `first` on have one range of alpha, by which the renderer
+// chooses how a draw is blended. keptMesh draws `count` of those as `mesh`
+// would each: one draw, or one a piece where a draw may read what the last
+// one left. checkKept compares its draw with what `mesh` makes.
+std::shared_ptr<const dq8::gfx::native::KeptVertices>
+keepVertices(const std::vector<std::vector<GSNativeMesh::Vertex>> &pieces, const float colorMax[4],
+             const std::vector<std::vector<dq8::gfx::native::VertexBones>> &bones = {});
+// Whether no point is past a plane of slot E.
+bool insideClip(const uint8_t *vu1Data, const std::vector<GSNativeMesh::Vertex> &points);
+// What the GPU does to a kept run's vertices (RG_GPU_BONES): MeshDraw's palette, sphere, sphereRows and color.
+struct KeptMove
+{
+    std::shared_ptr<const dq8::gfx::native::BonePalette> palette;
+    bool sphere = false;
+    float rows[2][4] = {};
+    float color[4] = {};
+    bool any() const { return sphere || palette; }
+};
+size_t keptTogether(const dq8::gfx::native::KeptVertices &kept, size_t first);
+bool keptMesh(const GSNativeMesh::Header &header, const std::vector<std::vector<GSNativeMesh::Vertex>> &pieces,
+              size_t first, size_t count, const std::shared_ptr<const dq8::gfx::native::KeptVertices> &kept,
+              const GSDrawState *state, const uint8_t *vu1Data, bool shiny = false, bool scenery = false,
+              const KeptMove &move = {});
+bool checkKept(const GSNativeMesh::Header &header, const std::vector<std::vector<GSNativeMesh::Vertex>> &pieces,
+               size_t first, size_t count, const std::shared_ptr<const dq8::gfx::native::KeptVertices> &kept,
+               const uint8_t *vu1Data);
 
 // Step 5a's survey (counts only): an effect on its way to be drawn (by
 // command; a sprite effect's ops by what they draw into and from).

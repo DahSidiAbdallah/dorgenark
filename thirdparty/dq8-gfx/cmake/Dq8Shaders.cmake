@@ -87,7 +87,7 @@ endfunction()
 # generated header, which <target> can then #include. Embedding rather than
 # loading at runtime keeps a backend a single self-contained object.
 function(dq8_add_shader TARGET)
-    cmake_parse_arguments(ARG "FRAMEBUFFER_FETCH;DESTINATION_COPY;DUAL_SOURCE;MAP_RELIEF;SOLID;SURFACE;MIRROR;MSL_DECORATION_BINDING" "SOURCE;STAGE;SYMBOL;READS" ""
+    cmake_parse_arguments(ARG "FRAMEBUFFER_FETCH;DESTINATION_COPY;DUAL_SOURCE;MAP_RELIEF;SOLID;SURFACE;DETAIL;MIRROR;BONES;SPHERE;MSL_DECORATION_BINDING" "SOURCE;STAGE;SYMBOL;READS" ""
                           ${ARGN})
     if(NOT ARG_SOURCE OR NOT ARG_STAGE OR NOT ARG_SYMBOL)
         message(FATAL_ERROR "dq8_add_shader: SOURCE, STAGE and SYMBOL are required")
@@ -140,10 +140,24 @@ function(dq8_add_shader TARGET)
         string(APPEND STEM ".surface")
         list(APPEND SHADER_DEFINES -DDQ8_SURFACE=1)
     endif()
+    # The surface pass's with Surface Detail as a second output (Rogue Galaxy: added).
+    if(ARG_DETAIL)
+        string(APPEND STEM ".detail")
+        list(APPEND SHADER_DEFINES -DDQ8_DETAIL=1)
+    endif()
     # The water's mirror's: the scene's own colour, only of what stands over the water.
     if(ARG_MIRROR)
         string(APPEND STEM ".mirror")
         list(APPEND SHADER_DEFINES -DDQ8_MIRROR=1)
+    endif()
+    # The vertex moved by its bones, and its uvs from its normal (Rogue Galaxy: added).
+    if(ARG_BONES)
+        string(APPEND STEM ".bones")
+        list(APPEND SHADER_DEFINES -DDQ8_BONES=1)
+    endif()
+    if(ARG_SPHERE)
+        string(APPEND STEM ".sphere")
+        list(APPEND SHADER_DEFINES -DDQ8_SPHERE=1)
     endif()
     # What the draw reads, known (Rogue Galaxy: added).
     if(DEFINED ARG_READS)

@@ -10,6 +10,7 @@
 // belongs to (dq8_gfx_native), must not include anything of the GS: the
 // library does not link the runtime, so a GS header does not compile here.
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <variant>
@@ -64,6 +65,8 @@ struct Texture
     // A larger picture of one of the game's textures: its texels to each of
     // the game's, a side. UVs, wrapping and regions count the game's.
     uint8_t scale = 1;
+    uint8_t kind = 0; // what it is made of (material_logic.h; Rogue Galaxy: added)
+    uint8_t glow = 0; // whether it has a lamp or a grate on it (living_logic.h GlowKind; Rogue Galaxy: added)
     Id palette = 0; // an Index8 texture's own palette, when the producer knows it
     Bytes texels;   // mip 0 first, rows in order
 };
@@ -239,15 +242,59 @@ struct Rect
     int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0; // in the target's game pixels, x1 and y1 exclusive
 };
 
+// Laid out as the mesh shader takes it (native_meshes.cpp), so a draw's
+// vertices go to the GPU in one copy.
 struct Vertex
 {
     float position[3] = {}; // object space
     float uv[2] = {};
     float color[4] = {};    // 0-255, before any clamp
-    float normal[3] = {};   // when MeshDraw::hasNormals
     // A window-space draw's fog factor, per vertex (255 none, toward
     // fogColor as it falls); a draw with a model has MeshDraw::fog instead.
     float fog = 255.0f;
+};
+static_assert(sizeof(Vertex) == 40u, "tightly packed, the mesh shader's input");
+
+// The bones a kept vertex moves with: where each one's rows start in the
+// draw's palette, and its weight; and its normal, for a shine.
+struct VertexBones
+{
+    uint8_t at[4] = {};
+    float weight[4] = {};
+    float normal[3] = {};
+};
+static_assert(sizeof(VertexBones) == 32u, "tightly packed, the skinned mesh shader's input");
+
+// An object's bones: rows of row-vector matrices (x, y, z; w unused).
+struct BonePalette
+{
+    float rows[256][4];
+};
+
+// Vertices the producer draws again and again (a piece of a model built at
+// load): the renderer keeps them on the GPU, by `id`, from the first draw.
+struct KeptVertices
+{
+    uint64_t id = 0;
+    std::vector<Vertex> vertices;
+    std::vector<VertexBones> bones; // one a vertex, or none: without bones or normals
+    // Its pieces in order, each with the range of its vertices' alpha.
+    struct Piece
+    {
+        uint32_t first = 0;
+        float minAlpha = 255.0f, maxAlpha = 0.0f;
+    };
+    std::vector<Piece> pieces;
+    // Set by the renderer once Rounder Shapes has bent an edge of it: such a run is left whole at
+    // the picture's edge. (Any other is cut there as ever, alike with what lies on it.)
+    struct Bends
+    {
+        std::atomic<bool> is{false};
+        Bends() = default;
+        Bends(const Bends &other) : is(other.is.load(std::memory_order_relaxed)) {}
+        Bends &operator=(const Bends &other) { is.store(other.is.load(std::memory_order_relaxed), std::memory_order_relaxed); return *this; }
+    };
+    mutable Bends bends;
 };
 
 // With hasModel, vertices are in object space, through the model and the
@@ -275,7 +322,28 @@ struct MeshDraw
     // of them), and how many of `indices`, from the start, draw what was cut. The same from
     // every side, so what stands still is known again (place_logic.h; Rogue Galaxy: added).
     uint32_t whole = 0u, cutIndices = 0u;
-    bool hasNormals = false;
+    std::shared_ptr<const KeptVertices> kept; // when set, what the indices name; `vertices` is empty
+    // Kept vertices the GPU moves by their bones (palette), or gives uvs from
+    // their normals (sphere: u and v, (row . normal + 1) / 2); either way
+    // the color is this one, not theirs.
+    std::shared_ptr<const BonePalette> palette;
+    bool sphere = false;
+    float sphereRows[2][4] = {};
+    float color[4] = {};
+    float keptMinAlpha = 255.0f, keptMaxAlpha = 0.0f; // of the kept vertices it draws
+    // Its own vertices in vertexList(): the kept ones hold the whole model's, and the indices name
+    // them from the model's first (Rogue Galaxy: added).
+    uint32_t ownFirst = 0u;
+    const Vertex *own() const { return vertexList().data() + ownFirst; }
+    size_t ownCount() const { return kept ? whole : vertices.size(); }
+    // Copied out of a kept run because the camera's edge cuts it: the run, where in it the first of
+    // the copied vertices stands, how many they are, and for each corner cut after them the last
+    // vertex of the triangle it lies in (round_logic.h ways; Rogue Galaxy: added).
+    std::shared_ptr<const KeptVertices> cutFrom;
+    uint32_t cutFirst = 0u, cutCopied = 0u;
+    std::vector<uint32_t> cutOf;
+    const std::vector<Vertex> &vertexList() const { return kept ? kept->vertices : vertices; }
+    bool hasNormals = false; // the readiness counter R5; no producer has normals yet, nor a vertex room for them
     bool floatDepth = false; // depth written as float (linear or reversed), not the game's integers
     // With material.fog: the fog factor F = clamp(fog[0] + fog[3] * w, at
     // most fog[1], at least fog[2]), w the clip-space w; 255 is no fog,
@@ -285,6 +353,14 @@ struct MeshDraw
     uint32_t pass = 0;   // the game's pass, for grouping
     uint32_t source = 0; // what made it (a VU1 program, a hook), for profiles
     bool shiny = false;  // metal or glass by the game: it mirrors what is around it (Rogue Galaxy: added)
+    // Of the place itself, its light painted into its corners: no bones, and none of the game's
+    // moving lights on it, as people and monsters have (Rogue Galaxy: added).
+    bool scenery = false;
+    // The program leaves out what faces away from the camera: the sign of its first test, 0 when it
+    // does not; and whether the corners are a strip, tested the other way by turns (grass_logic.h
+    // frontOf; Rogue Galaxy: added).
+    int8_t facesBy = 0;
+    bool strip = false;
     // With hasModel: the program's window depth is the camera's, times
     // depthScale, capped at depthMax per vertex (Z = min(Zwin * depthScale,
     // depthMax), the game's integer Z). The game draws decals (lights on

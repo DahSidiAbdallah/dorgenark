@@ -107,6 +107,7 @@
 
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
 #include "gfx/native/native_pipeline.h"
+#include "static_pieces.h"
 #include "ps2_host_present.h"
 #include "runtime/ee_scheduler.h"
 #include "runtime/ps2_native_iop.h"
@@ -1616,7 +1617,7 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
             const rg::settingslist::Row &from = list[at].rows[row];
             dq8::ui::MenuRow to;
             to.key = from.key;
-            to.label = from.label;
+            to.label = std::string(from.label) + (from.experimental ? rg::settingslist::kExperimental : "");
             to.hint = from.hint;
             to.number = from.kind == rg::settingslist::Kind::Number;
             to.opens = from.kind == rg::settingslist::Kind::Open;
@@ -1879,6 +1880,7 @@ Setup::Setup(PS2Runtime &runtime)
                                                       : rg::letters::regionLookup(request, width, height, rgba);
             },
             [](uint64_t clut) { return rg::prompts::wantsPalette(clut) || rg::letters::wantsPalette(clut); });
+        rg::texturePack::addFirstSource(&rg::prompts::buttonLookup, &rg::prompts::wantsPalette);
         rg::typeface::installRenderer(*sdl);
         rg::teamCommand::installRenderer();
         sdl->setSideImageLoader(&loadBorderImage);
@@ -1950,6 +1952,8 @@ void Setup::install(PS2Runtime &runtime)
     // use, after the menu's settings (docs/NATIVE-PIPELINE.md).
     if (m_window)
     {
+        if (rg::pieces::gpuBones())
+            dq8::gfx::native::askMoved();
         // A GPU that cannot run the pipeline would leave the screen black:
         // asked here, while the GS can still be chosen.
         const bool pipeline = env("RG_NATIVE_PIPELINE", "1").compare(0, 1, "0") != 0;

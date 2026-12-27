@@ -70,6 +70,17 @@ TEST(place_kept_over_a_camera_cut)
 }
 
 // Walking over the line into the next area keeps the shadows behind; a door there does not.
+// Mariglenn's castle hall threw its shadows into the plaza: one area to the game, and the camera
+// only glides there.
+TEST(place_a_trip_is_the_leader_elsewhere_at_once)
+{
+    CHECK(!anotherPlace(kSalgin, kSalgin, 520.0f)); // the camera on its way
+    CHECK(leaderTrip(true, 4360.0f));
+    CHECK(!leaderTrip(true, 12.0f));  // a sprint
+    CHECK(!leaderTrip(false, 900.0f)); // another of the party taken over
+    CHECK(leaderTrip(false, 4360.0f));
+}
+
 TEST(place_changes_with_the_planet_or_a_jump)
 {
     CHECK(!anotherPlace(kSalgin, kSalginNext, 5.0f));

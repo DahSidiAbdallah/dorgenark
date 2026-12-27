@@ -1080,3 +1080,12 @@ TEST(minimap_owned_reward_shared_blueprint_is_each_ones_own_hint)
     setSaveFlag(balmon, 1426);
     CHECK_EQ(logic::orbsOnMaps(balmon.data(), balmon.data() + kPerson, none), 0x1);
 }
+
+TEST(minimap_an_orb_person_of_the_last_district_is_not_on_this_one)
+{
+    CHECK(logic::orbStillHere(0.0, 330, 330));
+    CHECK(logic::orbStillHere(2.9, 330, 330));
+    CHECK(logic::orbStillHere(-0.5, 330, 330)); // drawn after the map's last pass in the field
+    CHECK(!logic::orbStillHere(3.1, 330, 330)); // walked away from, then the menu opened
+    CHECK(!logic::orbStillHere(1.0, 110, 330)); // Pedock of Salgin, teleported away from
+}

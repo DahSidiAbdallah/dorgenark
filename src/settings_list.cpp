@@ -37,6 +37,13 @@ constexpr Row choice(const char *key, const char *label, const char *const (&nam
 {
     return {key, label, Kind::Number, "", hint, names, static_cast<int>(Count), restart};
 }
+// What works in the places seen, on the cards tried, and is not certain beyond them: all that the
+// Native Renderer draws, and Sharp Letters. Taken off a row once it is proven.
+constexpr Row experimental(Row row)
+{
+    row.experimental = true;
+    return row;
+}
 constexpr Row open(const char *key, const char *label, const char *hint)
 {
     return {key, label, Kind::Open, "", hint};
@@ -94,26 +101,37 @@ constexpr const char *kOcclusion[] = {"Off", "On", "High"};
 constexpr const char *kTextures[] = {"Off", "2x", "4x", "8x", "16x"};
 constexpr const char *kEffects[] = {"Low", "Medium", "High"};
 constexpr const char *kSharpen[] = {"Off", "Low", "High"};
-constexpr const char *kStrength[] = {"Natural", "Rich", "Bold"};
+constexpr const char *kLevels[] = {"Off", "Low", "Medium", "High", "Ultra"}; // of each effect of the new look
+constexpr const char *kBlur[] = {"Off", "Low", "Medium", "High"};
+constexpr const char *kStrength[] = {"Mild", "Rich", "Bold"};
 constexpr Row kGraphics[] = {
-    choice("graphics_quality", "Quality", kQuality, "Sets the next ten rows. Low suits older PCs."),
+    choice("graphics_quality", "Quality", kQuality, "Sets the next 18 rows. Low suits older PCs."),
     number("resolution", "Resolution", "x", "Sharper picture; high needs a strong PC."),
-    choice("ambient_occlusion", "Occlusion", kOcclusion, "Ambient occlusion: soft shade in corners."),
+    choice("ambient_occlusion", "Occlusion", kOcclusion, "Soft shade in corners; High: experimental."),
     toggle("smooth_edges", "Smooth Edges", "Softens jagged outlines. Costs little."),
     choice("texture_filtering", "Texture Filter", kTextures, "Keeps floors and walls sharp at a slant."),
     choice("effects_quality", "Effects", kEffects, "How fine glows and spell effects are."),
     choice("sharpening", "Sharpening", kSharpen, "Crisper textures and edges. Costs little."),
-    toggle("reflections", "Reflections", "Water and metal mirror what is around."),
-    toggle("close_shadows", "Sun Shadows", "People and buildings cast real shadows."),
-    toggle("soft_light", "Soft Light", "Bright places light up what is beside them."),
-    toggle("light_shafts", "Light Shafts", "Sunlight shows in the air past walls and trees."),
-    choice("effects_strength", "Effects Strength", kStrength, "How strong shine, shadows and light are."),
+    experimental(toggle("reflections", "Reflections", "Water and metal mirror.")),
+    experimental(toggle("close_shadows", "Sun Shadows", "Real shadows from the sun.")),
+    experimental(toggle("soft_light", "Soft Light", "Bright places light others.")),
+    experimental(toggle("light_shafts", "Light Shafts", "Sunlight shows in the air.")),
+    experimental(choice("surface_detail", "Surface Detail", kLevels, "Depth for walls and ground.")),
+    experimental(choice("grass", "Plants", kLevels, "Grass, ferns, ivy and vines.")),
+    experimental(choice("water_detail", "Water", kLevels, "Finer waves and a soft shore.")),
+    experimental(choice("metal_shine", "Metal Shine", kLevels, "Metal mirrors a little.")),
+    experimental(choice("fire_light", "Fire and Lamps", kLevels, "Fires and lamps light people.")),
+    experimental(choice("sky_life", "Sky and Air", kLevels, "Clouds, birds, blown leaves.")),
+    experimental(choice("rounder_shapes", "Round Shapes", kLevels, "People look less blocky.")),
+    experimental(choice("living_world", "Living World", kLevels, "Small life in every region.")),
+    experimental(choice("effects_strength", "Effects Strength", kStrength, "How strong these effects are.")),
     number("draw_distance", "Draw Distance", "%", "How far away things are drawn."),
+    experimental(choice("motion_blur", "Motion Blur", kBlur, "Smears as the view turns.")),
     toggle("distance_blur", "Distance Blur", "Blurs what is far away, as the game did."),
     toggle("color_boost", "Color Boost", "Brighter, richer colors."),
     number("brightness", "Brightness", "%", "Lighter or darker picture, menus too."),
-    toggle("native_renderer", "Native Renderer", "Smoother at high resolutions. Next start.", true),
-    toggle("typeface_letters", "Sharp Letters", "Text drawn sharp above 1x, from fonts."),
+    experimental(toggle("native_renderer", "Native Renderer", "Smoother, from next start.", true)),
+    experimental(toggle("typeface_letters", "Sharp Letters", "Text drawn sharp, from fonts.")),
 };
 constexpr Row kView[] = {
     number("field_of_view", "Field of View", "", "How wide the camera sees."),

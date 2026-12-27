@@ -717,6 +717,14 @@ inline bool keptForOtherMaps(int32_t flags, int32_t kind, bool here, bool seen)
     return (flags & kOrbBits) || ((here || seen) && (kind & 6) && (flags & 1));
 }
 
+// Whether an orb person the world drew is still on the party's map: seen a moment ago, `since`
+// seconds before now in the field or before the field was left for a menu, and in the area the
+// party is in.
+inline bool orbStillHere(double since, int32_t area, int32_t partyArea)
+{
+    return since <= 3.0 && area == partyArea;
+}
+
 // A person, chest or quarry's circle of a district, kept for the maps it is drawn on.
 constexpr uint32_t kMarkBytes = 0x58u;   // a person's record; a chest's is shorter
 constexpr uint32_t kMapNameBytes = 0x22u; // of a minimap entry's name, at its +0x54

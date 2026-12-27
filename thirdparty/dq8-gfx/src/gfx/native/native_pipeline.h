@@ -12,7 +12,12 @@
 
 #include "gfx/prepared_store.h"
 #include "gfx/native/native_records.h"
+#include "gfx/native/carried_logic.h"
+#include "gfx/native/grass_logic.h"
+#include "gfx/native/living_logic.h"
+#include "gfx/native/material_logic.h"
 #include "gfx/native/place_logic.h"
+#include "gfx/native/round_logic.h"
 
 #include <atomic>
 #include <SDL3/SDL_gpu.h>
@@ -21,6 +26,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -36,6 +42,14 @@ namespace dq8::gfx::native
 // settings read by then); false until then.
 void setOuterSwitch(bool (*outer)());
 bool enabled();
+
+// Vertices moved by the GPU (MeshDraw::palette, sphere): asked for before the
+// renderer has its device, and ready once it has made what they take, a
+// pipeline of each kind included. Never ready on a GPU that refuses one: the
+// producer moves them itself. Any thread.
+void askMoved();
+bool movedAsked();
+bool movedReady();
 
 // Any thread. Dropped when the pipeline is off.
 void push(Record &&record);
@@ -122,6 +136,9 @@ void setProducerStats(std::function<std::string()> line);
 // Whether the producers keep what faces away from the camera (MeshDraw::away),
 // for the sun's shadows (Rogue Galaxy: added).
 inline std::atomic<bool> g_keepAway{false};
+// "rounder_shapes" as the frames are drawn, 0 off (round_logic.h; Rogue Galaxy: added): with it the
+// producers leave people at the picture's edge whole, for the GPU to cut.
+inline std::atomic<int> g_rounder{0};
 
 // Where the sun looks from: a map of depths along its way, in two boxes side
 // by side in one texture, a fine one near the camera and a wide one.
@@ -160,6 +177,8 @@ struct SceneEnd
     // What each pixel's own triangle is (surface_logic.h), the color's size; none: the
     // finishing takes its normals from the depth, as before.
     SDL_GPUTexture *surface = nullptr;
+    // What Surface Detail makes of each pixel (detail_logic.h), beside it; none: it is off.
+    SDL_GPUTexture *detail = nullptr;
     // The scene as the water throws it back, over the same area at its own size, its alpha how much
     // it covers; none: no water seen, or effects_water_mirror = 0.
     SDL_GPUTexture *mirror = nullptr;
@@ -181,8 +200,24 @@ struct Look
     float badgeFloor = 0.0f, badgeRadius = 0.0f;
     bool smoothTextures = false; // every texture of the scene filtered, whatever the game asks
     uint32_t anisotropicTaps = 0;
+    bool mipmaps = false; // smaller copies of the textures for what is far (mip_logic.h)
     bool shine = false; // the finishing wants to know what mirrors
     bool surface = false; // and what each pixel's triangle is (effects_surface_pass)
+    int detail = 0;       // Surface Detail, with `surface` (detail_logic.h)
+    bool birds = false, life = false; // birds; what else flies and drifts (life_logic.h)
+    float lifeMany = 1.0f; // times how many
+    float sparks[4][4] = {}; // the fires sparks rise from: where; how many
+    int sparkFires = 0;
+    // The living world (living_logic.h), 0 off to 4: which block of the map, what hour it is there,
+    // the party's feet, what burns near by, the water, and the wisps.
+    int living = 0, block = -1;
+    logic::Hour hour;
+    float feet[3] = {};
+    std::vector<logic::Glow> glows;
+    std::vector<logic::Pool> pools;
+    std::vector<logic::Wisp> wisps;
+    int rounder = 0;      // Rounder Shapes, 0 off to 4 Ultra (round_logic.h)
+    int grass = 0;        // with `surface`: 1 few to 4 thick and far (grass_logic.h); any: leaves sway
     std::function<void(const SceneEnd &)> finishScene; // none: nothing to finish
     // Fills where the sun looks from, given the scene's world to view; false: no sun.
     std::function<bool(const float view[16], SunView &)> sunView;
@@ -253,6 +288,9 @@ private:
         uint64_t lastDrawn = 0u; // the frame (MeshCounts::frames) that last drew it
         uint32_t scale = 1u;     // Texture::scale
         bool highCloth = false;  // place_logic.h kHighCloth
+        uint8_t kind = 0u;       // material_logic.h
+        uint8_t glow = 0u;       // living_logic.h GlowKind
+        Bytes texels;            // the game's own, for its smaller copies (mip_logic.h); a palette's colours
     };
     struct PendingUpload
     {
@@ -278,6 +316,24 @@ private:
     SDL_GPUTexture *createTexture(SDL_GPUDevice *device, SDL_GPUTextureFormat format, uint32_t width,
                                   uint32_t height, std::string &error);
     bool upload(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, std::string &error);
+    // effects_mipmaps (mip_logic.h): a texture under one palette, its colours looked up, with its
+    // smaller copies. Asked for by a draw, made before the next frame's.
+    struct Smaller
+    {
+        SDL_GPUTexture *texture = nullptr; // none yet: asked for
+        uint32_t least = 0u;               // the alpha its draw's test lets through
+        uint64_t bytes = 0u;
+        uint64_t lastDrawn = 0u;
+    };
+    std::unordered_map<uint64_t, Smaller> m_smaller; // by texture and palette
+    std::unordered_map<Id, uint32_t> m_smallerOf;    // how many a texture had made
+    std::vector<uint64_t> m_smallerAsked;
+    uint64_t m_smallerBytes = 0u;
+    SDL_GPUSampler *m_smallerSamplers[4 * 5] = {}; // [clamped u, v][taps]
+    static uint64_t smallerKey(Id texture, Id palette) { return uint64_t(texture) << 32 | uint64_t(palette); }
+    void makeSmaller(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands);
+    void dropSmaller(SDL_GPUDevice *device, Id texture, Id palette); // of either, 0: any
+    SDL_GPUSampler *smallerSampler(SDL_GPUDevice *device, bool clampU, bool clampV, uint32_t taps);
     bool send(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const PendingUpload *uploads, size_t count,
               std::string &error);
     bool ensureView(SDL_GPUDevice *device, std::string &error);
@@ -302,7 +358,7 @@ private:
     // what each pixel's triangle is (surface_logic.h). False: nothing drawn, or it failed.
     bool drawSurface(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget,
                      SDL_GPUTexture *depth, uint32_t width, uint32_t height, float targetW, float targetH,
-                     uint32_t scale);
+                     uint32_t scale, const SunView *sun);
     bool drawFrame(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, uint32_t scale, std::string &error);
     void drawMeshes(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, size_t first,
                     size_t last, Id target, bool depthAttached, float targetW, float targetH, uint32_t scale,
@@ -333,6 +389,7 @@ private:
         uint64_t overOne = 0, overOneClamped = 0; // blends weighted past 0x80: exact, and clamped
         uint64_t solid = 0, opaque = 0; // drawn with no discard; blends by an alpha of 0x80 all over, not made
         uint64_t alphaMixed = 0; // alphas that should have been stored, or read by a blend, whole (m_wholeAlpha)
+        uint64_t calls = 0, joined = 0; // draw calls sent, and those drawn by the call before (RG_NATIVE_JOIN_DRAWS)
     };
     struct GpuTarget
     {
@@ -383,12 +440,16 @@ private:
     bool m_frameReady = false;
     bool m_dumpTargets = false; // the triggered dump: write the targets out
     SDL_GPUShader *m_meshVertex = nullptr;
+    bool makeMoved(SDL_GPUDevice *device);
+    bool m_moved = false; // movedReady, this renderer's
+    SDL_GPUShader *m_movedVertex[4] = {}; // by bones (1) and sphere (2); [0] unused
     // By what a draw needs: [the blend's factor in a second output][no
     // discard][reads a texture, nothing, a target].
     SDL_GPUShader *m_meshFragments[2][2][3]{};
     // The maps' look (gs_draw.frag's map code): made when a map is first
     // drawn. [the blend's factor in a second output].
     SDL_GPUGraphicsPipeline *m_sunPipeline = nullptr;
+    SDL_GPUGraphicsPipeline *m_sunMoved = nullptr; // by bones
     // What stands still, kept for the sun when the camera turns from it: the game then
     // draws it no more, and its shadow would go out with it. By its model and first corners.
     struct Standing
@@ -398,7 +459,8 @@ private:
         float middle[3] = {}, radius = 0.0f;
         bool needed = false; // its shadow can fall into the picture
         uint32_t firstIndex = 0, indices = 0, vertices = 0;
-        int32_t vertexOffset = 0;
+        uint32_t firstVertex = 0; // where its vertices are in the store
+        int32_t vertexOffset = 0; // added to its indices, which name the buffer they came from
         uint32_t seenFor = 0; // frames on end
         uint64_t lastSeen = 0;
         uint64_t object = 0; // the game's object it was drawn for; 0 unknown
@@ -420,6 +482,91 @@ private:
     // effects_place_memory: the store full, what is far off makes room for what is near.
     void packStanding(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const float eye[3]);
     uint32_t m_sunPlace = 0;
+    uint32_t m_sunTrips = 0, m_ceilingTrips = 0, m_grassTrips = 0, m_lifeTrips = 0; // g_placeTrips each has heard of
+    // The grass (native_grass.cpp).
+    struct GrassTile
+    {
+        uint32_t slot = 0u, count = 0u;
+        float low = 0.0f, high = 0.0f;
+        float spot[3] = {}; // its tallest clump, for a butterfly
+        uint8_t colour[3] = {};   // and that one's
+        bool butterflies = false; // it has one
+        uint64_t last = 0u;
+    };
+    struct GrassDraw
+    {
+        uint32_t first, clumps, vertices;
+    };
+    logic::GrassGround m_grassGround;
+    logic::CeilingMemory m_grassSeen; // which pieces have been looked at
+    std::unordered_map<uint64_t, std::array<float, 3>> m_grassLight; // four corners' colours of each piece of ground times its picture's, as it was looked at
+    // A ground's picture as a whole, by its texels and palette (kept, so that neither's place is used again).
+    struct GroundMean
+    {
+        logic::GroundPicture picture;
+        std::array<float, 3> colour;
+    };
+    std::map<std::pair<const void *, const void *>, GroundMean> m_groundMeans;
+    std::array<float, 3> groundMean(const Image &img, const Material &m);
+    std::unordered_map<uint64_t, GrassTile> m_grassTiles;
+    std::vector<logic::GroundCorner> m_grassCorners;
+    std::vector<logic::Standing> m_grassStanding;
+    std::vector<GrassDraw> m_grassDrawn; // this frame's, for the surface pass
+    std::vector<uint8_t> m_grassUniforms;
+    float m_grassTint[3] = {1.0f, 1.0f, 1.0f}, m_grassFog[4] = {}, m_grassFogColour[3] = {}, m_grassEye[3] = {};
+    bool m_grassFogged = false, m_grassFailed = false;
+    uint32_t m_grassPlace = 0u;
+    float m_leafClock = 0.0f;
+    // Swords, guns and plates among the draws of the place (carried_logic.h).
+    void tellCarried(size_t last, Id depthTarget);
+    // What a piece with leaves in its texture is: such a texture often has a wall or a lawn beside them.
+    enum LeafPiece : uint8_t { kLeafCards = 1, kLeafLawn = 2 };
+    uint8_t leafPiece(const MeshDraw &d, const Image &image);
+    bool groundPicture(const Image &image, const Material &material, logic::GroundPicture &picture) const;
+    std::unordered_map<uint64_t, uint8_t> m_leafPieces;
+    logic::Carried m_carriedShapes;
+    std::vector<uint8_t> m_carried; // of each of the frame's draws
+    SDL_GPUGraphicsPipeline *m_grassPipelines[3] = {}; // the scene, the surface pass, with Surface Detail
+    SDL_GPUBuffer *m_grassClumps = nullptr;
+    SDL_GPUTransferBuffer *m_grassTransfer = nullptr;
+    void gatherGrass(size_t last, Id depthTarget, const float eye[3]);
+    uint32_t m_grassFronts[2] = {}; // walls the camera saw from behind and from the front, by frontOf()
+    void whoStands(size_t last, Id depthTarget, const float eye[3]);
+    void peopleByFires(size_t last, Id depthTarget);
+    bool grassReady(SDL_GPUDevice *device);
+    void growGrass(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const float eye[3], float reach);
+    bool drawGrass(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget, SDL_GPUTexture *color,
+                   SDL_GPUTexture *depth, float targetW, float targetH, uint32_t scale);
+    void grassInto(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, int which);
+    void forgetGrass();
+    void releaseGrass(SDL_GPUDevice *device);
+    // The world straight to clip space and to the reversed depth, as clipAndDepth has a model's.
+    static void worldPlacing(const Camera &camera, float clip[16], float depthRow[4]);
+    // Birds, butterflies and motes (native_life.cpp).
+    bool lifeReady(SDL_GPUDevice *device);
+    void drawLife(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, size_t last, Id depthTarget, SDL_GPUTexture *color,
+                  SDL_GPUTexture *depth, float targetW, float targetH, uint32_t scale);
+    void releaseLife(SDL_GPUDevice *device);
+    SDL_GPUGraphicsPipeline *m_lifePipeline = nullptr;
+    SDL_GPUBuffer *m_lifeFlyers = nullptr;
+    SDL_GPUTransferBuffer *m_lifeTransfer = nullptr;
+    SDL_GPUSampler *m_lifeSampler = nullptr;
+    // Each region's own (native_living.cpp).
+    void gatherGlows(size_t last, Id depthTarget, const float eye[3]);
+    void forgetGlows();
+    void placeLight(size_t last, Id depthTarget);
+    void livingFlyers(const float eye[3], double seconds, std::vector<logic::Flyer> &all);
+    std::vector<logic::Spot> m_lamps, m_grates;
+    logic::CeilingMemory m_glowSeen;
+    float m_touchShare[32] = {}; // how much of each living_logic.h Touch is there
+    float m_airLight[3] = {1.0f, 1.0f, 1.0f};
+    bool m_airLightKnown = false;
+    bool m_airKnown = false; // what the wind carries here (native_life.cpp)
+    uint32_t m_airPlace = 0u;
+    float m_airLeaves = 0.0f, m_airSand = 0.0f;
+    bool m_lifeFailed = false, m_lifeKnown = false;
+    uint32_t m_lifePlace = 0u;
+    float m_lifeEye[3] = {}, m_lifeBase = 0.0f;
     // effects_roof_sticks: the solid ceilings seen in this place, kept also where no sun is.
     void rememberCeilings(size_t last, Id depthTarget, const float eye[3]);
     logic::CeilingMemory m_ceilings;
@@ -441,7 +588,14 @@ private:
                     const MirrorView &water, const SunView *sun, float targetW, float targetH, uint32_t scale);
     SDL_GPUTexture *m_mirror = nullptr, *m_mirrorDepth = nullptr;
     uint32_t m_mirrorW = 0, m_mirrorH = 0;
-    SDL_GPUGraphicsPipeline *m_mirrorPipelines[2] = {}; // solid, blended
+    SDL_GPUGraphicsPipeline *m_mirrorPipelines[2] = {}; // solid, blended; m_mirrorSetups' own, as the next
+    SDL_GPUGraphicsPipeline *m_mirrorMoved[2][4]{};     // the same [as m_movedVertex]
+    prepared::Store<uint32_t, SDL_GPUGraphicsPipeline> m_mirrorSetups{true}; // by moved * 2 + blended
+    std::atomic<uint32_t> m_mirrorRefused{0u};                               // a bit for each key
+    bool m_mirrorReady = false;                                              // all there or refused
+    SDL_GPUGraphicsPipeline *makeMirrorPipeline(SDL_GPUDevice *device, uint32_t key, bool ahead);
+    void prepareMirror(SDL_GPUDevice *device);
+    bool mirrorReady(SDL_GPUDevice *device);
     SDL_GPUSampler *m_mirrorSun = nullptr;
     bool m_mirrorFailed = false;
     SDL_GPUTexture *m_shine = nullptr;
@@ -457,6 +611,9 @@ private:
         float targetW = 0.0f, targetH = 0.0f;
         SDL_Rect scissor{};
         SDL_GPUTextureSamplerBinding bindings[3]{};
+        // Drawn with its smaller copies: what it would be drawn with without (keepStanding keeps that).
+        SDL_GPUSampler *plainSampler = nullptr;
+        uint32_t plainMode[2] = {}, plainTaps = 0u;
         std::array<uint8_t, 256> draw{};     // DrawUniforms, as pushed
         std::array<uint8_t, 160> material{}; // MaterialUniforms, as pushed
         float world[16] = {};                // the draw's model to the world, from its camera's eye
@@ -466,12 +623,19 @@ private:
     bool m_recordSurface = false; // this frame's draws are recorded
     SDL_GPUTexture *m_surface = nullptr;
     uint32_t m_surfaceW = 0, m_surfaceH = 0;
-    SDL_GPUShader *m_surfaceVertex = nullptr;
-    SDL_GPUGraphicsPipeline *m_surfacePipelines[2][3]{}; // [solid][reads]
+    SDL_GPUShader *m_surfaceVertex[4] = {}; // plain, then as m_movedVertex
+    prepared::Store<uint32_t, SDL_GPUGraphicsPipeline> m_surfacePipelines{true}; // by surfaceKey (native_meshes.cpp)
+    std::atomic<uint32_t> m_surfaceRefused{0u};                                  // a bit for each key
+    SDL_GPUGraphicsPipeline *makeSurfacePipeline(SDL_GPUDevice *device, uint32_t key, bool ahead);
+    void prepareSurface(SDL_GPUDevice *device);
     bool m_surfaceFailed = false;
+    SDL_GPUTexture *m_detail = nullptr; // the surface pass's second picture, the first one's size
+    bool m_detailFailed = false;
+    float m_detailLight[3] = {0.0f, 1.0f, 0.0f}; // the way the bumps' light comes from, eased
+    bool m_detailLit = false;                    // it is known
     bool m_surfaceFogKnown = false; // drawSurface's fogged draws agreed on one colour
     float m_surfaceFog[3] = {0.0f, 0.0f, 0.0f};
-    SDL_GPUGraphicsPipeline *m_shinePipeline = nullptr;
+    SDL_GPUGraphicsPipeline *m_shinePipelines[4] = {}; // plain, then as m_movedVertex
     bool m_shineFailed = false;
     bool m_sunFailed = false;
     SDL_GPUShader *m_mapVertex = nullptr;
@@ -503,10 +667,39 @@ private:
     SDL_GPUBuffer *m_vertexBuffer = nullptr;
     SDL_GPUBuffer *m_indexBuffer = nullptr;
     uint32_t m_vertexCapacity = 0, m_indexCapacity = 0;
+    // The kept vertices (KeptVertices): filled from the start on, by id, and
+    // started over when full.
+    SDL_GPUBuffer *m_keptBuffer = nullptr;
+    uint32_t m_keptCapacity = 0, m_keptUsed = 0; // in vertices
+    std::unordered_map<uint64_t, uint32_t> m_keptAt;
+    SDL_GPUBuffer *m_keptBones = nullptr; // beside m_keptBuffer, vertex by vertex
+    uint32_t m_keptBonesCapacity = 0;     // in bytes
+    SDL_GPUBuffer *m_paletteBuffer = nullptr;
+    uint32_t m_paletteCapacity = 0;
+    std::vector<uint32_t> m_paletteAt; // per frame mesh: its palette's first row
+    std::vector<uint32_t> m_keptBase; // per frame mesh: its first kept vertex
+    std::vector<const KeptVertices *> m_keptNew; // this frame's, to upload
+    // Rounder Shapes: into how many parts the edges of each kept run are cut (1: left as it is),
+    // the new corners standing right behind the run's own in the buffer.
+    std::unordered_map<uint64_t, int> m_keptParts;
+    std::unordered_map<uint64_t, std::vector<uint32_t>> m_keptWays; // and its own corners' smooth ways
+    int m_roundedAt = 0; // the levels they were made at
+    int partsOf(const MeshDraw &d) const;
+    void roundNew(std::vector<logic::Rounded> &out);
+    // Per frame mesh, what every pass draws of it: `count` indices from `first`, and with those left
+    // out for facing away `all`.
+    struct Drawn
+    {
+        uint32_t first = 0u, count = 0u, all = 0u;
+    };
+    std::vector<Drawn> m_drawn;
     SDL_GPUTransferBuffer *m_meshTransfer = nullptr;
     uint32_t m_transferCapacity = 0;
-    std::vector<uint32_t> m_firstIndex; // per frame mesh, into the index buffer
-    std::vector<int32_t> m_vertexOffset;
+    std::vector<uint32_t> m_firstIndex; // per frame mesh, into the index buffer (indices into the whole vertex buffer)
+    std::vector<uint32_t> m_firstVertex; // per frame mesh, its first vertex in its vertex buffer
+    SDL_GPUBuffer *vertexBufferOf(const MeshDraw &d) const;
+    void bindVertices(SDL_GPURenderPass *pass, const MeshDraw &d, SDL_GPUBuffer *&bound) const;
+    void bindMoved(SDL_GPURenderPass *pass, const MeshDraw &d, bool &bound) const;
     std::vector<uint8_t> m_maxAlpha, m_minAlpha; // per frame mesh: its vertices' largest and smallest alpha
     MeshCounts m_meshCounts, m_meshReported;
     // Step 7b's depth reads in flight (one copy at a time).

@@ -21,6 +21,7 @@
 #include "return_hook.h"
 #include "scene_timing.h"
 #include "scene_blur.h"
+#include "smooth_move.h"
 #include "square_minimap.h"
 #include "lock_on.h"
 #include "combo_routes.h"
@@ -368,7 +369,11 @@ constexpr const char *kBattleGuide[] = {"(X): Attack", "(#): Sub Weapon", "(O): 
 // While Guard is held: what each button orders, the order in force in yellow. The first four
 // are in the Tactics menu's order.
 constexpr const char *kOrderGuide[] = {"[ar-l]: Fight Separate", "[ar-r]: Same Target", "[ar-u]: Go All-Out",
-                                       "[ar-d]: Step Back", "[r2]: Heal Up"};
+                                       "[ar-d]: Step Back", "[r2]: Heal Up", "(X): Pick Up"};
+constexpr int kHealLine = 4;
+// While an enemy or a thing is carried.
+constexpr const char *kCarryGuide[] = {"(#): Throw", "(O): Put Down"};
+constexpr uint32_t kActionName = 0xA0Cu; // of a character: its running action's name
 constexpr int kGuideLine = 18;
 constexpr int kGuideShadow = 2;
 // From the right edge, at the top: the compass, the minimap and the party's bars are
@@ -447,12 +452,17 @@ void guide(uint8_t *rdram, const View &view, uint32_t mode)
         return;
     }
     const bool battle = mode == kModeBattle;
-    const bool ordering = battle && rg::partytactics::ordering();
-    const char *const *lines = ordering ? kOrderGuide : battle ? kBattleGuide : kFieldGuide;
-    const int count =
-        static_cast<int>(ordering ? std::size(kOrderGuide) : battle ? std::size(kBattleGuide) : std::size(kFieldGuide));
+    uint32_t actionName = 0u;
+    char action[4] = {};
+    const bool carrying = battle && read(rdram, rg::smoothmove::leader() + kActionName, actionName) &&
+                          read(rdram, actionName, action) && guidelogic::carrying(action);
+    const bool ordering = battle && !carrying && rg::partytactics::ordering();
+    const char *const *lines = carrying ? kCarryGuide : ordering ? kOrderGuide : battle ? kBattleGuide : kFieldGuide;
+    const int count = static_cast<int>(carrying   ? std::size(kCarryGuide)
+                                       : ordering ? std::size(kOrderGuide)
+                                       : battle   ? std::size(kBattleGuide)
+                                                  : std::size(kFieldGuide));
     const int inForce = ordering ? rg::partytactics::order(rdram) : -1;
-    const int healLine = static_cast<int>(std::size(kOrderGuide)) - 1;
     const int x = static_cast<int>(view.sizeX) - (battle ? kBattleGuideFromRight : kFieldGuideFromRight);
     const int top = battle ? kBattleGuideY : kFieldGuideY;
     for (const int layer : {0, 1})
@@ -471,7 +481,7 @@ void guide(uint8_t *rdram, const View &view, uint32_t mode)
             draw.y = top + row++ * kGuideLine + shadow;
             draw.r = shade;
             const bool lit = layer == 1 && ordering &&
-                             (line == inForce || (line == healLine && rg::partytactics::healingUp()));
+                             (line == inForce || (line == kHealLine && rg::partytactics::healingUp()));
             draw.g = lit ? uint8_t(0xD0u) : shade;
             draw.b = lit ? uint8_t(0x40u) : shade;
             char text[kTextBytes] = {};

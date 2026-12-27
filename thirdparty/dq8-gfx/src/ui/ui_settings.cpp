@@ -1,5 +1,7 @@
 #include "ui/ui_settings.h"
 
+#include "gfx/native/detail_logic.h"
+
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -8,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 namespace dq8::ui {
@@ -129,6 +132,16 @@ void apply(Settings &s, const std::string &section, const std::string &key, cons
         else if (key == "close_shadows") parseBool(value, s.display.closeShadows);
         else if (key == "soft_light") parseBool(value, s.display.softLight);
         else if (key == "light_shafts") parseBool(value, s.display.lightShafts);
+        else if (key == "surface_detail") parseNumber(value, s.display.surfaceDetail, 0, 4);
+        else if (key == "grass") parseNumber(value, s.display.grass, 0, 4);
+        else if (key == "water_detail") parseNumber(value, s.display.waterDetail, 0, 4);
+        else if (key == "metal_shine") parseNumber(value, s.display.metalShine, 0, 4);
+        else if (key == "fire_light") parseNumber(value, s.display.fireLight, 0, 4);
+        else if (key == "sky_life") parseNumber(value, s.display.skyLife, 0, 4);
+        else if (key == "rounder_shapes") parseNumber(value, s.display.rounderShapes, 0, 4);
+        else if (key == "living_world") parseNumber(value, s.display.livingWorld, 0, 4);
+        else if (key == "motion_blur") parseNumber(value, s.display.motionBlur, 0, 3);
+        else if (key == "effects_mipmaps") parseBool(value, s.display.mipmaps);
         else if (key == "effects_strength") parseNumber(value, s.display.effectsStrength, 0, 2);
         else if (key == "effects_surface_pass") parseBool(value, s.display.surfacePass);
         else if (key == "effects_fog_undo") parseBool(value, s.display.fogUndo);
@@ -221,6 +234,16 @@ std::string serializeSettings(const Settings &s) {
         << "\nclose_shadows = " << flag(s.display.closeShadows)
         << "\nsoft_light = " << flag(s.display.softLight)
         << "\nlight_shafts = " << flag(s.display.lightShafts)
+        << "\nsurface_detail = " << s.display.surfaceDetail
+        << "\ngrass = " << s.display.grass
+        << "\nwater_detail = " << s.display.waterDetail
+        << "\nmetal_shine = " << s.display.metalShine
+        << "\nfire_light = " << s.display.fireLight
+        << "\nsky_life = " << s.display.skyLife
+        << "\nrounder_shapes = " << s.display.rounderShapes
+        << "\nliving_world = " << s.display.livingWorld
+        << "\nmotion_blur = " << s.display.motionBlur
+        << "\neffects_mipmaps = " << flag(s.display.mipmaps)
         << "\neffects_strength = " << s.display.effectsStrength
         << "\neffects_surface_pass = " << flag(s.display.surfacePass)
         << "\neffects_fog_undo = " << flag(s.display.fogUndo)
@@ -273,6 +296,8 @@ std::string serializeSettings(const Settings &s) {
 void parseSettings(const std::string &text, Settings &settings) {
     std::istringstream in(text);
     std::string section;
+    bool detailRead = false;
+    std::set<std::string> lookRead;
     // No inline comments: key names such as ";" are valid binding values.
     for (std::string line; std::getline(in, line);) {
         line = trim(line);
@@ -283,9 +308,38 @@ void parseSettings(const std::string &text, Settings &settings) {
             continue;
         }
         const auto equals = line.find('=');
-        if (equals != std::string::npos)
-            apply(settings, section, trim(line.substr(0, equals)), trim(line.substr(equals + 1u)));
+        if (equals == std::string::npos)
+            continue;
+        detailRead = detailRead || (section == "display" && trim(line.substr(0, equals)) == "surface_detail");
+        if (section == "display")
+            lookRead.insert(trim(line.substr(0, equals)));
+        apply(settings, section, trim(line.substr(0, equals)), trim(line.substr(equals + 1u)));
     }
+    // A file from before Surface Detail: what goes with the look it has.
+    if (!detailRead)
+        settings.display.surfaceDetail = gfx::native::logic::levelForOlder(
+            settings.resolutionScale, settings.display.ambientOcclusion, settings.display.reflections, settings.display.closeShadows);
+    // The rest of the new look the same way, one by one: what an older file does not name goes with
+    // what it has.
+    const int look = gfx::native::logic::levelForOlder(settings.resolutionScale, settings.display.ambientOcclusion,
+                                                       settings.display.reflections, settings.display.closeShadows);
+    const auto older = [&](const char *key) { return !lookRead.empty() && lookRead.count(key) == 0u; };
+    if (older("grass"))
+        settings.display.grass = look;
+    if (older("water_detail"))
+        settings.display.waterDetail = look;
+    if (older("metal_shine"))
+        settings.display.metalShine = look;
+    if (older("fire_light"))
+        settings.display.fireLight = look;
+    if (older("sky_life"))
+        settings.display.skyLife = look;
+    if (older("rounder_shapes"))
+        settings.display.rounderShapes = look;
+    if (older("living_world"))
+        settings.display.livingWorld = look;
+    if (older("motion_blur"))
+        settings.display.motionBlur = look >= 2 ? 1 : 0;
 }
 
 std::string defaultSettingsPath() {

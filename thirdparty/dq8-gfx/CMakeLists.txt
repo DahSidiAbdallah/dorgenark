@@ -57,6 +57,9 @@ target_link_libraries(dq8_gfx_gs PUBLIC dq8_host_simd ps2_runtime)
 # not on its include path. Keep it that way; that is the guarantee.
 add_library(dq8_gfx_native STATIC
     src/gfx/native/native_pipeline.cpp
+    src/gfx/native/native_grass.cpp
+    src/gfx/native/native_life.cpp
+    src/gfx/native/native_living.cpp
     src/gfx/native/native_meshes.cpp
     src/gfx/native/scene_record.cpp
 )
@@ -69,7 +72,11 @@ foreach(shader IN ITEMS
         "native_map.vert;vert;kNativeMapVertSpirv"
         "sun_shadow.vert;vert;kSunShadowVertSpirv"
         "sun_shadow.frag;frag;kSunShadowFragSpirv"
-        "shine.frag;frag;kShineFragSpirv")
+        "shine.frag;frag;kShineFragSpirv"
+        "grass.vert;vert;kGrassVertSpirv"
+        "grass.frag;frag;kGrassFragSpirv"
+        "life.vert;vert;kLifeVertSpirv"
+        "life.frag;frag;kLifeFragSpirv")
     list(GET shader 0 file)
     list(GET shader 1 stage)
     list(GET shader 2 symbol)
@@ -87,6 +94,26 @@ dq8_add_shader(dq8_gfx_native
 dq8_add_shader(dq8_gfx_native
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backends/sdlgpu/shaders/gs_draw.frag"
     STAGE frag SYMBOL kGsDrawMapDualFragSpirv DUAL_SOURCE MAP_RELIEF)
+# The mesh's vertex shader for vertices the GPU moves by their bones, or whose
+# uvs it makes from their normals.
+foreach(moved IN ITEMS "BONES" "SPHERE" "BONES;SPHERE")
+    string(REPLACE ";" "" name "${moved}")
+    dq8_add_shader(dq8_gfx_native
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.vert"
+        STAGE vert SYMBOL kNativeMesh${name}VertSpirv ${moved})
+    # The same for the surface pass and the water's mirror.
+    dq8_add_shader(dq8_gfx_native
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.vert"
+        STAGE vert SYMBOL kNativeMeshSurface${name}VertSpirv SURFACE ${moved})
+endforeach()
+# And for the sun's map, which wants their places alone.
+dq8_add_shader(dq8_gfx_native
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/sun_shadow.vert"
+    STAGE vert SYMBOL kSunShadowBonesVertSpirv BONES)
+# The grass in the surface pass.
+dq8_add_shader(dq8_gfx_native
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/grass.frag"
+    STAGE frag SYMBOL kGrassSurfaceFragSpirv SURFACE)
 # The mesh's pixel shader, by what a draw needs: "Dual" gives the blend its
 # source-alpha factor as a second output, so the target keeps the exact
 # alpha; "Solid" has no discard, for a draw that loses no pixel; "Reads0" and
@@ -112,7 +139,8 @@ foreach(dual IN ITEMS "" "Dual")
     endforeach()
 endforeach()
 # The surface pass (native_meshes.cpp drawSurface): the mesh shaders with DQ8_SURFACE, which
-# keeps every discard of the scene's and writes what each pixel's triangle is.
+# keeps every discard of the scene's and writes what each pixel's triangle is. "Detail": and
+# Surface Detail beside it (detail_logic.h).
 dq8_add_shader(dq8_gfx_native
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.vert"
     STAGE vert SYMBOL kNativeMeshSurfaceVertSpirv SURFACE)
@@ -120,19 +148,24 @@ dq8_add_shader(dq8_gfx_native
 dq8_add_shader(dq8_gfx_native
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.frag"
     STAGE frag SYMBOL kNativeMeshMirrorFragSpirv MIRROR)
-foreach(solid IN ITEMS "" "Solid")
-    foreach(reads IN ITEMS "" "Reads0" "Reads3")
-        set(options SURFACE)
-        if(solid)
-            list(APPEND options SOLID)
-        endif()
-        if(reads)
-            string(REPLACE "Reads" "" number "${reads}")
-            list(APPEND options READS ${number})
-        endif()
-        dq8_add_shader(dq8_gfx_native
-            SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.frag"
-            STAGE frag SYMBOL kNativeMeshSurface${solid}${reads}FragSpirv ${options})
+foreach(detail IN ITEMS "" "Detail")
+    foreach(solid IN ITEMS "" "Solid")
+        foreach(reads IN ITEMS "" "Reads0" "Reads3")
+            set(options SURFACE)
+            if(detail)
+                list(APPEND options DETAIL)
+            endif()
+            if(solid)
+                list(APPEND options SOLID)
+            endif()
+            if(reads)
+                string(REPLACE "Reads" "" number "${reads}")
+                list(APPEND options READS ${number})
+            endif()
+            dq8_add_shader(dq8_gfx_native
+                SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/native/shaders/native_mesh.frag"
+                STAGE frag SYMBOL kNativeMeshSurface${detail}${solid}${reads}FragSpirv ${options})
+        endforeach()
     endforeach()
 endforeach()
 
@@ -161,7 +194,8 @@ foreach(shader IN ITEMS
         "scene_ao.frag;frag;kSceneAoFragSpirv"
         "scene_light.frag;frag;kSceneLightFragSpirv"
         "scene_depth.frag;frag;kSceneDepthFragSpirv"
-        "scene_finish.frag;frag;kSceneFinishFragSpirv")
+        "scene_finish.frag;frag;kSceneFinishFragSpirv"
+        "scene_blur.frag;frag;kSceneBlurFragSpirv")
     list(GET shader 0 file)
     list(GET shader 1 stage)
     list(GET shader 2 symbol)

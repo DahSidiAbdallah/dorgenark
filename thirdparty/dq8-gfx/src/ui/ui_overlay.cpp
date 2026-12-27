@@ -12,11 +12,14 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <memory>
 
 namespace dq8::ui {
 namespace {
@@ -1059,6 +1062,80 @@ void Overlay::takeScreenshot(bool withMenu) {
         });
         m_savers.push_back({std::move(saver), std::move(done)});
     });
+}
+
+// The file: a line "width height frames", a line with each frame's number in the game and its
+// time in milliseconds, then the frames, three bytes a pixel. Held in memory until the last one,
+// so that writing slows nothing in between, and under another name until it is whole.
+void Overlay::takeBurst(int count, const std::string &tag) {
+    struct Burst {
+        std::vector<std::vector<uint8_t>> frames;
+        std::string when;
+        uint32_t width = 0u, height = 0u;
+        int left = 0;
+        double start = 0.0;
+    };
+    constexpr int kMost = 120; // of 1920 by 1080: 750 MB
+    if (m_burst || tag.empty() ||
+        !std::all_of(tag.begin(), tag.end(), [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_'; })) {
+        std::fprintf(stderr, "[ui] burst: %s\n", m_burst ? "one is being taken" : "a name of letters and digits, please");
+        return;
+    }
+    m_burst = true;
+    auto burst = std::make_shared<Burst>();
+    burst->left = std::clamp(count, 3, kMost);
+    burst->start = now();
+    // The backend takes one request a frame, in order.
+    for (int i = burst->left; i > 0; --i)
+        m_backend.requestCapture(false, [this, burst, tag](gfx::SdlGpuCapture capture) {
+            if (burst->frames.empty()) {
+                burst->width = capture.width;
+                burst->height = capture.height;
+            }
+            const size_t pixels = size_t(capture.width) * capture.height;
+            // A frame that failed or has another size is left out; its number is missing then.
+            if (pixels != 0u && capture.rgba.size() >= pixels * 4u && capture.width == burst->width &&
+                capture.height == burst->height) {
+                std::vector<uint8_t> rgb(pixels * 3u);
+                for (size_t p = 0; p < pixels; ++p) {
+                    rgb[p * 3u] = capture.rgba[p * 4u];
+                    rgb[p * 3u + 1u] = capture.rgba[p * 4u + 1u];
+                    rgb[p * 3u + 2u] = capture.rgba[p * 4u + 2u];
+                }
+                burst->frames.push_back(std::move(rgb));
+                char one[64];
+                std::snprintf(one, sizeof(one), "%s%llu:%.1f", burst->when.empty() ? "" : " ",
+                              static_cast<unsigned long long>(m_host.guestFrame ? m_host.guestFrame() : m_presents),
+                              (now() - burst->start) * 1000.0);
+                burst->when += one;
+            }
+            if (--burst->left > 0)
+                return;
+            m_burst = false;
+            const std::string folder = screenshotFolder();
+            auto done = std::make_shared<std::atomic<bool>>(false);
+            std::thread saver([burst, folder, tag, done] {
+                std::error_code error;
+                std::filesystem::create_directories(folder, error);
+                const std::string path = folder + "/Burst_" + tag + ".raw";
+                bool saved = false;
+                if (std::ofstream file(path + ".part", std::ios::binary | std::ios::trunc); file) {
+                    file << burst->width << ' ' << burst->height << ' ' << burst->frames.size() << '\n' << burst->when << '\n';
+                    for (const auto &frame : burst->frames)
+                        file.write(reinterpret_cast<const char *>(frame.data()), static_cast<std::streamsize>(frame.size()));
+                    file.close();
+                    saved = file.good();
+                }
+                if (saved) {
+                    std::filesystem::rename(path + ".part", path, error);
+                    saved = !error;
+                }
+                std::fprintf(stderr, "[ui] burst %s: %zu frames %s\n", tag.c_str(), burst->frames.size(),
+                             saved ? "saved" : "could not be saved");
+                done->store(true, std::memory_order_release);
+            });
+            m_savers.push_back({std::move(saver), std::move(done)});
+        });
 }
 
 // The scene recording (scene_record.h): a red REC in the top left corner while one runs, and a

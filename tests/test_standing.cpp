@@ -107,3 +107,22 @@ TEST(standing_gone_count_starts_again)
     for (uint32_t frame = 0; frame < 2u * kGoneFrames; ++frame)
         CHECK(!letGo(count, partly));
 }
+
+// What the camera does not see still throws a shadow: the drawn and the left out together are
+// every triangle, once.
+TEST(standing_left_out_is_all_that_is_not_drawn)
+{
+    std::vector<uint32_t> out;
+    const uint32_t drawn[] = {1, 2, 3, 3, 4, 5}; // of a strip of 6: triangles 0..3, 1 and 3 drawn
+    leftOut(6u, false, drawn, 6u, out);
+    CHECK((out == std::vector<uint32_t>{0, 1, 2, 2, 3, 4}));
+    leftOut(6u, false, drawn, 0u, out); // none drawn
+    CHECK(out.size() == 12u);
+    leftOut(6u, true, drawn + 3, 3u, out); // a list: 0-2 left out, 3-5 drawn
+    CHECK((out == std::vector<uint32_t>{0, 1, 2}));
+    const uint32_t whole[] = {0, 1, 2};
+    leftOut(3u, false, whole, 3u, out);
+    CHECK(out.empty());
+    leftOut(2u, false, whole, 0u, out); // too few corners for a triangle
+    CHECK(out.empty());
+}

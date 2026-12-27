@@ -25,6 +25,7 @@ add_executable(rg_tests
     test_ally_orders.cpp
     test_ally_sense.cpp
     test_attack_momentum.cpp
+    test_battle_feel.cpp
     test_combo_routes.cpp
     test_keep_items.cpp
     test_lip_sync.cpp
@@ -34,16 +35,21 @@ add_executable(rg_tests
     test_play_style.cpp
     test_recomplauncher.cpp
     test_revelation_storage.cpp
+    test_round.cpp
     test_save_marks.cpp
     test_problem_report.cpp
     test_toady.cpp
     test_sun_way.cpp
     test_standing.cpp
+    test_still_pose.cpp
     test_place.cpp
     test_place_scan.cpp
     test_mirror.cpp
     test_prepared.cpp
     test_surface.cpp
+    test_detail.cpp
+    test_new_look.cpp
+    test_living.cpp
     test_shade.cpp
     test_sun_window.cpp
     test_scene_record.cpp

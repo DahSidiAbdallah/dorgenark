@@ -25,6 +25,15 @@ inline bool anotherPlace(uint32_t before, uint32_t now, float moved)
     return (before >> 16) != (now >> 16) || moved > kFarOff || (before != now && moved > 400.0f);
 }
 
+// A trip within one area: the leader stands elsewhere in one frame and the camera glides after them,
+// so no frame of the camera's looks like another place, and what was kept of the old one threw its
+// shadows into the new (Mariglenn's castle hall into its plaza, both area 600 to the game). `same`:
+// it is the leader who was one before; another of the party taken over may stand some way off.
+inline bool leaderTrip(bool same, float moved)
+{
+    return moved > (same ? 400.0f : 1500.0f);
+}
+
 // The ceilings and walls seen in this place: triangles in the world, by what they lie over. Only
 // of what is solid: a lattice or an awning with holes shades, but it is no roof.
 class CeilingMemory
@@ -43,7 +52,8 @@ public:
 
     // Whether a draw's triangles are wanted now: drawn alike for kSteady frames, and not taken
     // before. `key` is its shape and place.
-    bool wants(uint64_t key, uint64_t frame)
+    // `later`: not now, but it goes on being counted.
+    bool wants(uint64_t key, uint64_t frame, bool later = false)
     {
         Seen &s = m_seen[key];
         if (s.taken)
@@ -53,7 +63,7 @@ public:
         }
         s.frames = s.last + 1u >= frame ? s.frames + 1u : 1u;
         s.last = frame;
-        if (s.frames < kSteady)
+        if (s.frames < kSteady || later)
             return false;
         s.taken = true;
         return true;

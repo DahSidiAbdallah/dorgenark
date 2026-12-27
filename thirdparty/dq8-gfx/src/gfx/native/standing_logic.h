@@ -14,7 +14,9 @@
 // its vertices and texture without its place, stands in for it.
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace dq8::gfx::native::logic
 {
@@ -73,6 +75,28 @@ inline bool letGo(KeptCount &count, const KeptSight &s)
     count.moved = !s.drawnNow && s.centreInView && s.movedNear ? count.moved + 1u : 0u;
     count.gone = !s.drawnNow && s.wholeInView && s.distance < kNear ? count.gone + 1u : 0u;
     return count.moved >= kMovedFrames || count.gone >= kGoneFrames;
+}
+
+// The triangles of a strip (or a list) of `corners` that are not among those drawn, `drawn` of
+// `kept` indices: in order, three each, the last corner's number growing, as they were chosen.
+inline void leftOut(uint32_t corners, bool list, const uint32_t *drawn, size_t kept, std::vector<uint32_t> &out)
+{
+    out.clear();
+    const size_t all = corners < 3u ? 0u : list ? corners / 3u : corners - 2u;
+    if (all * 3u <= kept)
+        return;
+    out.reserve(all * 3u - kept);
+    size_t next = 0u;
+    for (uint32_t k = 2u; k < corners; k += list ? 3u : 1u)
+    {
+        if (next + 3u <= kept && drawn[next + 2u] == k)
+        {
+            next += 3u;
+            continue;
+        }
+        for (uint32_t i = k - 2u; i <= k; ++i)
+            out.push_back(i);
+    }
 }
 
 } // namespace dq8::gfx::native::logic

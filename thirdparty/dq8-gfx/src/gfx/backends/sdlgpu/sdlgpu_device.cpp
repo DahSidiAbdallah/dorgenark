@@ -404,7 +404,7 @@ void SdlGpuDevice::startWarmUp() {
             std::string error;
             return createScenePipeline(static_cast<ScenePass>(kind), error, ahead);
         },
-        {int(ScenePass::Smooth), int(ScenePass::Light), int(ScenePass::Occlusion), int(ScenePass::Depth), int(ScenePass::Multiply)}, 1u);
+        {int(ScenePass::Smooth), int(ScenePass::Light), int(ScenePass::Occlusion), int(ScenePass::Depth), int(ScenePass::Multiply), int(ScenePass::Blur)}, 1u);
     m_pipelines.start(
         [this](const GsPipelineKey &key, bool ahead) {
             std::string error;

@@ -64,6 +64,7 @@
 #include "help_sheets.h"
 #include "menu_rows.h"
 #include "roaming.h"
+#include "static_pieces.h"
 #include "button_glyphs.h"
 #include "camera_view.h"
 #include "mouse_camera.h"
@@ -90,6 +91,7 @@
 #include "modern_controls.h"
 #include "square_minimap.h"
 #include "scene_blur.h"
+#include "scene_fires.h"
 #include "scene_surfaces.h"
 #include "transporter_reward.h"
 #include "prompt_regions.h"
@@ -170,8 +172,8 @@ bool configureMemory(PS2Runtime &runtime)
 // sceSifFreeSysMemory (0x11EA40); recompiled as they are, their RPC never
 // reached the runtime's IOP heap, which filled up over a long session. They
 // go to the runtime's own versions, as the other sceSif calls do (from the
-// Deck Galaxy fork, 39edf83; config/.../main.toml lists them as stubs too,
-// for the next full recompile).
+// Deck Galaxy fork, 39edf83). Here and not as stubs in config/.../main.toml,
+// which would ask every player for a full recompile.
 namespace
 {
 void sifFreeIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -273,6 +275,7 @@ int run(int argc, char **argv)
     rg::squareminimap::install(runtime);
     rg::sceneblur::install(runtime);
     rg::surfaces::install(runtime);
+    rg::fires::install(runtime);
     rg::transporterreward::install(runtime);
     rg::prompts::setMemory(runtime.memory().getRDRAM());
     rg::hudsize::install(runtime);
@@ -314,6 +317,7 @@ int run(int argc, char **argv)
     rg::menurows::install(runtime);
     rg::insectteam::install(runtime);
     rg::roaming::install(runtime);
+    rg::pieces::install(runtime);
     rg::shopprices::install(runtime);
     rg::instanttext::install(runtime);
     rg::skipabilityscene::install(runtime);

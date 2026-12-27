@@ -52,4 +52,11 @@ constexpr bool noteUnderGuide(const Switches &on, Mode mode)
     return mode == Mode::Field && on.field;
 }
 
+// Whether an action, by its name in act.cfg (Shift-JIS), carries something lifted: "#" and the
+// word for holding. The buttons throw it or put it down then.
+constexpr bool carrying(const char *action)
+{
+    return action[0] == '#' && action[1] == '\x8E' && action[2] == '\x9D';
+}
+
 } // namespace rg::controlguide::logic

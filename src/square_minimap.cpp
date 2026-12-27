@@ -173,6 +173,8 @@ bool g_people = false;
 // Exploring now: only then do the orb people seen go stale (in a menu the world, and
 // so its orb icons, is not drawn).
 bool g_inField = true;
+// The last moment in the field (nextOrbPerson).
+std::chrono::steady_clock::time_point g_fieldAt{};
 void watchFieldFlags(const uint8_t *rdram, uint32_t mode);
 // The people pass is on a remembered copy (nextMark).
 bool g_passCopyShown = false;
@@ -395,6 +397,8 @@ void drawEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     // and the transporter's (its menu runs in another game mode).
     g_people = g_enabled.load(std::memory_order_relaxed) && mode != kModeBattle;
     g_inField = mode == kModeField;
+    if (g_inField)
+        g_fieldAt = std::chrono::steady_clock::now();
     watchFieldFlags(rdram, mode);
     if (g_active || g_plain)
     {
@@ -911,14 +915,15 @@ int32_t mapOrbs(const uint8_t *rdram, const uint8_t *person)
 // draws them as it draws its own, in the orb's colour, always, like a shop or a chest.
 constexpr uint32_t kNpcInfoGet = 0x0041C2A0u;
 constexpr uint32_t kOrbIconsLookupReturn = 0x002FBB8Cu;
-constexpr auto kOrbKeep = std::chrono::seconds(3);
 PS2Runtime::RecompiledFunction g_npcInfoGet = nullptr;
 struct OrbPerson
 {
     uint32_t record;
     int16_t id;                        // whose record it was: another district's may take its place
     std::chrono::steady_clock::time_point seen;
+    int32_t area;                      // the party's area then
 };
+int32_t partyArea(const uint8_t *rdram);
 std::vector<OrbPerson> g_orbPeople;    // the game thread's
 std::vector<uint32_t> g_passPeople;    // who this pass has drawn
 
@@ -958,27 +963,32 @@ void npcInfoGet(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             known.id = id;
             known.seen = now;
+            known.area = partyArea(rdram);
             return;
         }
     }
     if (g_orbPeople.size() < 64u)
     {
-        g_orbPeople.push_back({record, id, now});
+        g_orbPeople.push_back({record, id, now, partyArea(rdram)});
         return;
     }
     // Full: the one not seen for longest goes.
     *std::min_element(g_orbPeople.begin(), g_orbPeople.end(),
-                      [](const OrbPerson &a, const OrbPerson &b) { return a.seen < b.seen; }) = {record, id, now};
+                      [](const OrbPerson &a, const OrbPerson &b) { return a.seen < b.seen; }) = {record, id, now, partyArea(rdram)};
 }
 
-// The next orb person this pass has not drawn, or 0 (and the pass's list is cleared).
+// The next orb person this pass has not drawn, or 0 (and the pass's list is cleared). A menu's
+// map has those the field showed as it was left (logic::orbStillHere): their records stay in
+// memory after a teleport, and Salgin's Pedock was an orb on Juraika's Path to Burkaqua, on the
+// transporter's map alone (Dah, 2026-12-26).
 uint32_t nextOrbPerson(const uint8_t *rdram)
 {
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = g_inField ? std::chrono::steady_clock::now() : g_fieldAt;
+    const int32_t area = partyArea(rdram);
     for (const OrbPerson &orb : g_orbPeople)
     {
         const int32_t flags = mapOrbs(rdram, rdram + orb.record);
-        if ((g_inField && now - orb.seen > kOrbKeep) || (flags & 0x1E) == 0 || orb.id != personId(rdram, orb.record) ||
+        if (!logic::orbStillHere(std::chrono::duration<double>(now - orb.seen).count(), orb.area, area) || (flags & 0x1E) == 0 || orb.id != personId(rdram, orb.record) ||
             std::find(g_passPeople.begin(), g_passPeople.end(), orb.record) != g_passPeople.end())
         {
             continue;

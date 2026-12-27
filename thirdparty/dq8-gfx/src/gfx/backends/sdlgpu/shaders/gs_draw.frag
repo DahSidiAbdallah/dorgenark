@@ -523,8 +523,14 @@ bool mapInked(vec4 c) {
     return !mapIcon(c) && c.g > 0.72;
 }
 
+// The Dorgenark, orange on the port's maps: solid, or half see-through where paths run under
+// it (Juraika), whose hull was just at mapOther's limit and came out torn (Dah, 2026-12-26).
+bool mapShip(vec4 c) {
+    return !mapIcon(c) && c.a > 0.02 && c.r > 0.36 && c.g > 0.13 && c.b < 0.52 && c.r > c.b * 1.1;
+}
+
 bool mapOther(vec4 c) {
-    return !mapIcon(c) && !mapSolid(c) && (c.b > 0.26 || c.g > 0.24);
+    return !mapIcon(c) && !mapSolid(c) && !mapShip(c) && (c.b > 0.26 || c.g > 0.24);
 }
 
 float mapHash(vec2 p) {
@@ -777,6 +783,7 @@ vec4 mapRelief(vec2 t, bool panel) {
     const vec2 base = floor(t - 0.5) + 0.5;
     bool any = false, anyIcon = false;
     float room = 0.0, red = 0.0, total = 0.0, other = 0.0, lavender = 0.0, stairs = 0.0, stairsAcross = 0.0, wallNear = 0.0, wall = 0.0;
+    float ship = 0.0;
     for (int y = -1; y <= 2; ++y) {
         for (int x = -1; x <= 2; ++x) {
             const vec2 c = base + vec2(float(x), float(y));
@@ -797,21 +804,24 @@ vec4 mapRelief(vec2 t, bool panel) {
             }
             const bool isStairs = mapStairs(r);
             total += w;
-            // mapFloor, mapWall, mapLavender, mapMarker and mapOther, each told once.
+            // mapFloor, mapWall, mapLavender, mapMarker, mapShip and mapOther, each told once.
             const bool isLavender = mapLavender(r);
             const bool isMarker = mapMarker(r);
             const bool blue = !isLavender && !isMarker && r.b > 0.5;
             const bool isWall = blue && r.g >= 0.30;
             const bool solid = !isLavender && (r.b > 0.58 || r.g > 0.72);
+            const bool isShip = r.r > 0.36 && r.g > 0.13 && r.b < 0.52 && r.r > r.b * 1.1;
             room += blue && r.g < 0.30 ? w : 0.0;
             lavender += isLavender ? w : 0.0;
             stairs += isStairs ? w : 0.0;
             stairsAcross += isStairs && r.r > 0.85 ? w : 0.0;
             red += isMarker ? w : 0.0;
-            other += !solid && (r.b > 0.26 || r.g > 0.24) ? w : 0.0;
+            other += !solid && !isShip && (r.b > 0.26 || r.g > 0.24) ? w : 0.0;
             wall += isWall ? w : 0.0;
             const vec2 k2 = max(vec2(0.0), 1.0 - abs(c - t) / 2.0);
             wallNear += isWall ? k2.x * k2.y : 0.0;
+            // The ship is one big shape: a wider tent, for an even outline.
+            ship += isShip ? k2.x * k2.y : 0.0;
         }
     }
     if (!panel && !any && !anyIcon)
@@ -827,13 +837,14 @@ vec4 mapRelief(vec2 t, bool panel) {
     red /= total;
     lavender /= total;
     other /= total;
+    ship *= 0.25; // the wider tent's whole weight is 4
     // The other floors' faint lines, not this floor's walls' soft edge beside a wall.
     if (wallNear > 0.0)
         other = 0.0;
 
     vec3 rgb = vec3(0.66, 0.53, 0.34) * grain;
     float a = MAP_OPAQUE;
-    if (!panel && icons.a <= 0.0 && exact.a <= 0.1 && room <= 0.0 && other <= 0.0 && lavender <= 0.0 && red <= 0.0)
+    if (!panel && icons.a <= 0.0 && exact.a <= 0.1 && room <= 0.0 && other <= 0.0 && lavender <= 0.0 && red <= 0.0 && ship <= 0.0)
         return vec4(0.0);
     // On the see-through maps only what is drawn below shows: the art's wall texels
     // around the rooms, filled with parchment, made a blocky rim outside the ink once
@@ -846,6 +857,17 @@ vec4 mapRelief(vec2 t, bool panel) {
     const float texelPixels = 1.0 / max(length(dFdx(t)), 1.0e-4);
     const float oslope = max(length(vec2(dFdx(other), dFdy(other))), 1.0e-4);
     mapLayer(rgb, a, vec3(0.95, 0.89, 0.72) * grain, smoothstep(0.5 - max(oslope * 0.75, 0.04), 0.5 + max(oslope * 0.75, 0.04), other));
+
+    // The ship: one plain cream hull on every map, inked like the rooms.
+    if (ship > 0.0) {
+        const float hslope = max(length(vec2(dFdx(ship), dFdy(ship))), 1.0e-4);
+        const float haa = max(hslope * 0.75, 0.04);
+        // Cut a little low, which closes the last one-texel gaps where paths run under it.
+        const float hull = smoothstep(0.36 - haa, 0.36 + haa, ship);
+        mapLayer(rgb, a, vec3(0.95, 0.89, 0.72) * grain, hull);
+        const float hline = max(0.22 * texelPixels, 1.0);
+        mapLayer(rgb, a, MAP_INK, 1.0 - smoothstep(hline - 0.75, hline + 0.75, abs(ship - 0.36) / hslope));
+    }
 
     const float cut = 0.5;
     const float fill = smoothstep(cut - aa, cut + aa, room);

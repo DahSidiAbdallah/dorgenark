@@ -71,12 +71,13 @@ struct Quality {
     int textureFiltering, effects;
     int sharpening;
     bool reflections, closeShadows, softLight, lightShafts;
+    int surfaceDetail, grass, waterDetail, metalShine, fireLight, skyLife, rounderShapes, livingWorld; // 0 off, 1 Low to 4 Ultra
 };
 constexpr Quality kQualities[] = {
-    {2u, 0, false, 0, 0, 0, false, false, false, false}, // Low: at 1x the button list can not be read
-    {2u, 1, true, 2, 1, 1, true, true, true, true}, // Medium: how a new install starts
-    {4u, 1, true, 3, 1, 1, true, true, true, true}, // High
-    {6u, 2, true, 4, 2, 2, true, true, true, true}, // Ultra
+    {2u, 0, false, 0, 0, 0, false, false, false, false, 0, 0, 0, 0, 0, 0, 0, 0}, // Low: at 1x the button list can not be read
+    {2u, 1, true, 2, 1, 1, true, true, true, true, 2, 2, 2, 2, 2, 2, 2, 2}, // Medium: how a new install starts
+    {4u, 1, true, 3, 1, 1, true, true, true, true, 3, 3, 3, 3, 3, 3, 3, 3}, // High
+    {6u, 2, true, 4, 2, 2, true, true, true, true, 4, 4, 4, 4, 4, 4, 4, 4}, // Ultra
 };
 constexpr int kCustomQuality = 4;
 int qualityOf(const Settings &s) {
@@ -86,7 +87,11 @@ int qualityOf(const Settings &s) {
             s.display.smoothEdges == q.smoothEdges && s.display.textureFiltering == q.textureFiltering &&
             s.display.effects == q.effects && s.display.sharpening == q.sharpening &&
             s.display.reflections == q.reflections && s.display.closeShadows == q.closeShadows &&
-            s.display.softLight == q.softLight && s.display.lightShafts == q.lightShafts)
+            s.display.softLight == q.softLight && s.display.lightShafts == q.lightShafts &&
+            s.display.surfaceDetail == q.surfaceDetail && s.display.grass == q.grass &&
+            s.display.waterDetail == q.waterDetail && s.display.metalShine == q.metalShine &&
+            s.display.fireLight == q.fireLight && s.display.skyLife == q.skyLife &&
+            s.display.rounderShapes == q.rounderShapes && s.display.livingWorld == q.livingWorld)
             return at;
     }
     return kCustomQuality;
@@ -148,6 +153,15 @@ const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
         {"close_shadows", display(&Display::closeShadows)},
         {"soft_light", display(&Display::softLight)},
         {"light_shafts", display(&Display::lightShafts)},
+        {"surface_detail", upTo(display(&Display::surfaceDetail), 4)},
+        {"grass", upTo(display(&Display::grass), 4)},
+        {"water_detail", upTo(display(&Display::waterDetail), 4)},
+        {"metal_shine", upTo(display(&Display::metalShine), 4)},
+        {"fire_light", upTo(display(&Display::fireLight), 4)},
+        {"sky_life", upTo(display(&Display::skyLife), 4)},
+        {"rounder_shapes", upTo(display(&Display::rounderShapes), 4)},
+        {"living_world", upTo(display(&Display::livingWorld), 4)},
+        {"motion_blur", upTo(display(&Display::motionBlur), 3)},
         {"effects_strength", upTo(display(&Display::effectsStrength), 2)},
         {"graphics_quality", {0, kCustomQuality, 1, [](const Overlay &o) { return qualityOf(o.m_settings); },
                               [](Overlay &o, int value) {
@@ -164,6 +178,14 @@ const std::map<std::string, Overlay::OwnSetting> &Overlay::ownSettings() {
                                   o.m_settings.display.closeShadows = q.closeShadows;
                                   o.m_settings.display.softLight = q.softLight;
                                   o.m_settings.display.lightShafts = q.lightShafts;
+                                  o.m_settings.display.surfaceDetail = q.surfaceDetail;
+                                  o.m_settings.display.grass = q.grass;
+                                  o.m_settings.display.waterDetail = q.waterDetail;
+                                  o.m_settings.display.metalShine = q.metalShine;
+                                  o.m_settings.display.fireLight = q.fireLight;
+                                  o.m_settings.display.skyLife = q.skyLife;
+                                  o.m_settings.display.rounderShapes = q.rounderShapes;
+                                  o.m_settings.display.livingWorld = q.livingWorld;
                                   o.m_backend.setDisplayOptions(o.m_settings.display);
                                   o.requestScale(q.resolution);
                               }}},

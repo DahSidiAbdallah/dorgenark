@@ -3,6 +3,8 @@
 #pragma once
 
 #include <atomic>
+#include <mutex>
+#include <utility>
 #include <SDL3/SDL.h>
 
 #include <cstdint>
@@ -118,6 +120,35 @@ struct SdlGpuDisplayOptions {
     bool screenGate = false;
     // effects_cloth_shadow = 0: Salgin's torn cloths over the plaza cast no shadow.
     bool highCloths = true;
+    // Surface Detail (detail_logic.h): 0 off, 1 fine grain on what the place is built of, 2 and
+    // bumps from its textures, 3 and whole stones and grooves, 4 and their small shadows. With
+    // the native renderer and the surface pass.
+    int surfaceDetail = 2;
+    // The new look past it, all with the native renderer and the surface pass:
+    // Plants (grass_logic.h): 0 off, 1 few to 4 thick and far; and leaves that sway.
+    int grass = 2;
+    // What water shows (scene_finish.frag): 0 as before, 1 finer waves, 2 and a light shore, 3 and
+    // the sun's glints, 4 and its light on the bottom.
+    int waterDetail = 2;
+    // Plates and machines of the place itself mirror a little (material_logic.h).
+    // 0 off, 1 faint to 4, where rough metal mirrors softly.
+    int metalShine = 2;
+    // Fires light who stands by them (fire_logic.h): 0 off, 1 light, 2 and their shadows,
+    // 3 and sparks, 4 more of them.
+    int fireLight = 2;
+    // The sky (sky_logic.h): 0 as before, 1 drifting clouds, 2 and their shadows, 3 birds,
+    // butterflies, dust, falling leaves and blown sand too, 4 more of them.
+    int skyLife = 2;
+    // Rounder Shapes: 0 off; people and the world made of more, curved triangles (round_logic.h).
+    int rounderShapes = 2;
+    // The living world (living_logic.h): 0 off, 1 each region's own dust and light, 2 and its animals,
+    // steam and mist, 3 and the wisps' light, 4 more of all.
+    int livingWorld = 2;
+    // How far a moving camera smears the picture (scene_blur.frag): 0 off to 3.
+    int motionBlur = 1;
+    // effects_mipmaps = 0: what is far reads the whole textures, as before, and blinks
+    // (mip_logic.h). No row of its own: it is a mend, not a look.
+    bool mipmaps = true;
     // effects_water_mirror = 0: the water mirrors only what the picture itself shows, as before,
     // so what it mirrors goes as the camera tilts away from it (native_meshes.cpp drawMirror).
     bool waterMirror = true;
@@ -162,6 +193,15 @@ struct SdlGpuSceneView {
     static constexpr int kMostWaters = 8;
     Water waters[kMostWaters];
     int waterCount = 0;
+    // The fires that light who stands by them (src/scene_fires.cpp, fire_logic.h).
+    struct Fire {
+        float at[3] = {}, radius = 0.0f, bright = 0.0f;
+        float colour[3] = {1.0f, 0.60f, 0.26f};
+        int what = 0; // fire_logic.h LightKind
+    };
+    static constexpr int kMostFires = 4;
+    Fire fires[kMostFires];
+    int fireCount = 0;
     // The roof test's last whole round (scene_surfaces.cpp roofed), for the scene recording only:
     // how many of its nine places had something over them, had anything at all, were shaded toward
     // the sun; its answer; each place's height of collision and of drawn ceiling over it (0 none);
@@ -180,6 +220,22 @@ inline std::atomic<float> g_drawnOver[9];
 inline std::atomic<float> g_roofOver[9];
 inline std::atomic<bool> g_floorKnown{false}; // the ground below that place was drawn, and is remembered
 inline std::atomic<float> g_roofAt[3];
+// Who stands where, for the shadows by the fires: x, z, the feet and how wide, the nearest first.
+// Written as the scene ends and read right after, by the thread that draws.
+inline constexpr int kFirePeople = 8;
+inline float g_firePeople[kFirePeople][4]{};
+inline int g_firePeopleCount = 0;
+// The lamps of the place the renderer has found by their pictures (native_living.cpp), the nearest first.
+struct LampSeen {
+    float at[3], size, colour[3];
+};
+inline std::mutex g_lampsLock;
+inline std::vector<LampSeen> g_lampsSeen;
+// The living world's level as it is set, which block of the map the party is in (-1: not known), and
+// how bright the place is painted.
+inline std::atomic<int> g_livingWorld{0}, g_blockNow{-1};
+inline std::atomic<float> g_airLight[3]{1.0f, 1.0f, 1.0f};
+inline std::atomic<bool> g_firesWanted{false}; // fire_light is on: the game's list is read
 inline std::atomic<bool> g_roofKnown{false}, g_roofSticks{true}, g_placeMemory{true}, g_highCloths{true}, g_seeThrough{true}, g_placeScan{true}, g_openSky{true}, g_waterShade{true}, g_smallDepth{true}, g_waterEdges{true};
 // effects_open_sky: how many spots about the leader lie under the sky (place_logic.h RoofMap);
 // asked for while something hangs over them.
@@ -187,6 +243,14 @@ inline std::atomic<int> g_openSpots{0};
 inline std::atomic<bool> g_roofMapped{false};
 // How often the renderer has forgotten what it kept of a place, for coming to another.
 inline std::atomic<uint32_t> g_placeForgotten{0u};
+// How often the leader stood elsewhere all at once (place_logic.h leaderTrip): forget the last place.
+inline std::atomic<uint32_t> g_placeTrips{0u};
+// Whether the game has made a trip since `heard` was last asked (place_logic.h leaderTrip).
+inline bool tripMade(uint32_t &heard)
+{
+    const uint32_t now = g_placeTrips.load(std::memory_order_relaxed);
+    return std::exchange(heard, now) != now;
+}
 // RG_SUN_LOG: the processor's time for the ceilings and the kept casters, in microseconds.
 inline std::atomic<uint32_t> g_ceilingMicros{0u}, g_keepMicros{0u};
 // The water's mirror: the same time, and what it drew last, of the frame and of what is kept.
@@ -224,19 +288,63 @@ enum class EffectsView : int {
     NormalGap, // how far the surface pass's normal is from the depth's: black 0, mid grey 5 degrees, white 10+
     Fog,       // the surface pass's fog factor: white no fog, black all fog; red: none
     ShadeRatio, // what a shadow leaves of each colour here, from the game's light (step 4); grey: the fixed shade
+    Detail,     // Surface Detail alone: mid grey nothing, darker and lighter as it changes the picture
+    Kinds,      // what things are made of (material_logic.h): grass green, leaves dark green, water blue, metal white, worn grey, our blades yellow, people red
+    Form,       // the light and shade by the way each surface faces, alone: mid grey nothing
     Count,
 };
 inline std::atomic<int> g_effectsView{0};
 inline const char *effectsViewName(int view) {
     static const char *const names[] = {"off", "sun", "occlusion", "room", "shadow", "sunmap",
                                         "shafts", "bounce", "shine", "water", "gates",
-                                        "normals", "normalgap", "fog", "shaderatio"};
+                                        "normals", "normalgap", "fog", "shaderatio", "detail", "kinds", "form"};
     return view >= 0 && view < int(EffectsView::Count) ? names[view] : "off";
 }
 // The sun's casters at the last sun map (native_meshes.cpp): drawn by the game this frame,
 // kept from before, kept and drawn because their shadow meets the picture, and let go since
 // the place began, as moved or gone (standing_logic.h).
 inline std::atomic<uint32_t> g_castersDrawn{0u}, g_castersKept{0u}, g_castersNeeded{0u}, g_castersLetGo{0u};
+// Surface Detail's own numbers, for trying others in the game (the script's "detailtune"): how
+// strong the grain is, how deep the bumps, the grain's cells to a texel, and how many texels to a
+// pixel there must be for bumps (fewer: one texel is a blot on the screen); then how much whole
+// stones and frames count beside the scratches, and how dark the grooves between them are.
+inline std::atomic<float> g_detailTune[6]{0.10f, 3.0f, 4.0f, 0.015f, 0.9f, 0.25f};
+// The new look's numbers, for trying others in the game (the script's "looktune NAME value").
+enum class LookTune : int {
+    GrassHeight, // a blade's, in the game's units (20 to a metre)
+    GrassMany,   // times the clumps each level has
+    GrassFar,    // times how far they reach
+    GrassWind,   // times how far they lean
+    LeafSway,    // times how far leaves move
+    Waves,       // times how much finer waves break what water mirrors
+    Glints,      // the sun's sparks on water
+    Shore,       // the light line where water meets the land
+    Metal,       // times how much the place's metal mirrors
+    Fire,        // how bright a fire's light is on who stands by it
+    FireShade,   // how dark the shadows it throws are
+    Clouds,      // how far the clouds show
+    CloudShade,  // how dark their shadows are
+    Life,        // times how many birds, butterflies and motes
+    Form,        // times how much light and shade each surface takes by the way it faces
+    Wide,        // how dark the wide shade between big things is (scene_ao.frag)
+    Edge,        // how much its edges catch the light, and its corners the dark
+    Living,      // times how much each region has of its own
+    Mist,        // how thick the mist on a dungeon's floor is
+    Mood,        // how much of a place's own tint its light takes
+    Lamp,        // how bright a lamp's light is on who stands by it
+    Blur,        // times how far a moving camera smears the picture
+    Count,
+};
+inline std::atomic<float> g_lookTune[int(LookTune::Count)]{9.5f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+                                                           0.35f, 1.0f, 0.55f, 0.45f, 0.75f, 0.30f, 1.0f, 1.0f, 2.8f, 1.0f, 1.5f, 1.7f, 2.0f, 1.15f, 1.0f};
+inline float lookTune(LookTune which) { return g_lookTune[int(which)].load(std::memory_order_relaxed); }
+inline const char *lookTuneName(int which) {
+    static const char *const names[] = {"grassheight", "grassmany", "grassfar", "grasswind", "leafsway", "waves", "glints",
+                                        "shore", "metal", "fire", "fireshade", "clouds", "cloudshade", "life", "form", "wide", "edge",
+                                        "living", "mist", "mood", "lamp", "blur"};
+    static_assert(sizeof(names) / sizeof(names[0]) == size_t(LookTune::Count));
+    return which >= 0 && which < int(LookTune::Count) ? names[which] : "";
+}
 // The surface pass's draws at the last scene end (native_meshes.cpp drawSurface); -1: off or
 // failed, the depth's normals used.
 inline std::atomic<int> g_surfaceDraws{-1};

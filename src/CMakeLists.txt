@@ -87,6 +87,7 @@ add_executable(roguegalaxy
     graphics.cpp
     art_fixes.cpp
     battle_rates.cpp
+    static_pieces.cpp
     button_art.cpp
     button_glyphs.cpp
     camera_view.cpp
@@ -172,6 +173,7 @@ add_executable(roguegalaxy
     modern_controls.cpp
     square_minimap.cpp
     scene_blur.cpp
+    scene_fires.cpp
     scene_surfaces.cpp
     transporter_reward.cpp
     team_command.cpp
@@ -422,7 +424,8 @@ add_executable(rg_vu1_oracle EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/tools/vu1/oracle/native.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/vu1_native.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native_renderer.cpp")
-target_include_directories(rg_vu1_oracle PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/debug" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(rg_vu1_oracle PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/debug" "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/thirdparty/dq8-gfx/src")
 target_link_libraries(rg_vu1_oracle PRIVATE ps2_runtime)
 # tools/vu1/oracle/vu0_check.cpp: the native VU0 program against the VU0 on
 # synthetic inputs. cmake --build build/game --target rg_vu0_check

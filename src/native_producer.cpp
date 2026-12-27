@@ -14,7 +14,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "gfx/native/material_logic.h"
 #include "gfx/native/native_pipeline.h"
+#include "gfx/native/standing_logic.h"
 #include "runtime/gs/ps2_gs_psmct32.h"
 #include "runtime/gs/ps2_gs_psmt8.h"
 #include "runtime/gs/gs_types.h"
@@ -690,6 +692,126 @@ std::string holesText(const HoleCounts &n, const HoleCounts &r)
     return text;
 }
 
+// A mesh's vertices appended to its draw's: position and uv as they are, the
+// color capped at the program's colorMax and cut to whole numbers, as the GS
+// takes it, and no fog of its own (the default, 255). Each vertex is built
+// whole and appended: a resize would first fill the storage, cold from two
+// frames ago, with the defaults, then this would write it again.
+void appendVertices(std::vector<native::Vertex> &to, const std::vector<GSNativeMesh::Vertex> &corners, __m128 colorMax)
+{
+    static_assert(offsetof(GSNativeMesh::Vertex, x) == 0 && offsetof(GSNativeMesh::Vertex, u) == 12 &&
+                  offsetof(GSNativeMesh::Vertex, v) == 16 && offsetof(GSNativeMesh::Vertex, r) == 20 &&
+                  offsetof(GSNativeMesh::Vertex, a) == 32);
+    static_assert(offsetof(native::Vertex, position) == 0 && offsetof(native::Vertex, uv) == 12 &&
+                  offsetof(native::Vertex, color) == 20 && offsetof(native::Vertex, fog) == 36 &&
+                  sizeof(native::Vertex) == 40);
+    for (const GSNativeMesh::Vertex &in : corners)
+    {
+        native::Vertex out;
+        unsigned char *at = reinterpret_cast<unsigned char *>(&out);
+        const unsigned char *from = reinterpret_cast<const unsigned char *>(&in);
+        _mm_storeu_ps(reinterpret_cast<float *>(at), _mm_loadu_ps(reinterpret_cast<const float *>(from)));
+        std::memcpy(at + 16, from + 16, sizeof(float));
+        const __m128 color = _mm_min_ps(_mm_loadu_ps(reinterpret_cast<const float *>(from + 20)), colorMax);
+        _mm_storeu_ps(reinterpret_cast<float *>(at + 20), _mm_round_ps(color, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC));
+        to.push_back(out);
+    }
+}
+
+// RG_NATIVE_VERTEX_CHECK=1 and RG_SELFTEST=vertices: the record's vertex and
+// the copy into it as they were before the vertex was written once (a
+// normal, and the storage filled with the defaults first), frozen, to hold
+// appendVertices to.
+struct OldVertex
+{
+    float position[3] = {};
+    float uv[2] = {};
+    float color[4] = {};
+    float normal[3] = {};
+    float fog = 255.0f;
+};
+
+void oldTake(std::vector<OldVertex> &vertices, const std::vector<GSNativeMesh::Vertex> &corners, __m128 colorMax)
+{
+    const size_t first = vertices.size();
+    vertices.resize(first + corners.size());
+    OldVertex *out = vertices.data() + first;
+    for (const GSNativeMesh::Vertex &in : corners)
+    {
+        unsigned char *to = reinterpret_cast<unsigned char *>(out++);
+        const unsigned char *from = reinterpret_cast<const unsigned char *>(&in);
+        _mm_storeu_ps(reinterpret_cast<float *>(to), _mm_loadu_ps(reinterpret_cast<const float *>(from)));
+        std::memcpy(to + 16, from + 16, sizeof(float));
+        const __m128 color = _mm_min_ps(_mm_loadu_ps(reinterpret_cast<const float *>(from + 20)), colorMax);
+        _mm_storeu_ps(reinterpret_cast<float *>(to + 20), _mm_round_ps(color, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC));
+    }
+}
+
+// The first vertex whose bits differ in what the GPU takes (position, uv,
+// color, fog); past the shorter list's end when none does.
+size_t firstDifference(const std::vector<native::Vertex> &now, const std::vector<OldVertex> &old)
+{
+    const size_t n = std::min(now.size(), old.size());
+    for (size_t k = 0; k < n; ++k)
+    {
+        const native::Vertex &a = now[k];
+        const OldVertex &b = old[k];
+        if (std::memcmp(a.position, b.position, sizeof(a.position)) != 0 ||
+            std::memcmp(a.uv, b.uv, sizeof(a.uv)) != 0 || std::memcmp(a.color, b.color, sizeof(a.color)) != 0 ||
+            std::memcmp(&a.fog, &b.fog, sizeof(a.fog)) != 0)
+            return k;
+    }
+    return n;
+}
+
+bool vertexCheck()
+{
+    static const bool on = [] {
+        const char *v = std::getenv("RG_NATIVE_VERTEX_CHECK");
+        return v && std::strcmp(v, "0") != 0;
+    }();
+    return on;
+}
+
+std::atomic<uint64_t> g_vertexChecked{0}, g_trianglesChecked{0}, g_vertexDiffers{0};
+uint64_t g_vertexCheckedReported = 0, g_trianglesCheckedReported = 0;
+uint64_t g_vertexDiffersReported = 0; // all three under the state's lock
+
+// RG_NATIVE_VERTEX_CHECK: a mesh draw's vertices against the frozen copy.
+void checkVertices(const std::vector<native::Vertex> &now, const std::vector<GSNativeMesh::Vertex> &mesh,
+                   const std::vector<GSNativeMesh::Vertex> &cut, __m128 colorMax)
+{
+    thread_local std::vector<OldVertex> old;
+    old.clear();
+    oldTake(old, mesh, colorMax);
+    oldTake(old, cut, colorMax);
+    const size_t at = firstDifference(now, old);
+    g_vertexChecked.fetch_add(old.size(), std::memory_order_relaxed);
+    if (at == old.size() && now.size() == old.size())
+        return;
+    if (g_vertexDiffers.fetch_add(1u, std::memory_order_relaxed) < 8u)
+        std::fprintf(stderr, "[vertex-check] a draw's vertices differ from the old copy at %zu of %zu (%zu now)\n",
+                     at, old.size(), now.size());
+}
+
+// The check's part of the stats line, when it is on. Must be 0: draws that
+// differ.
+std::string vertexCheckText()
+{
+    if (!vertexCheck())
+        return {};
+    const uint64_t checked = g_vertexChecked.load(std::memory_order_relaxed);
+    const uint64_t triangles = g_trianglesChecked.load(std::memory_order_relaxed);
+    const uint64_t differ = g_vertexDiffers.load(std::memory_order_relaxed);
+    std::string text = " | vertex check: " + std::to_string(checked - g_vertexCheckedReported) +
+                       " vertices, " + std::to_string(triangles - g_trianglesCheckedReported) +
+                       " triangles, draws that differ " + std::to_string(differ - g_vertexDiffersReported);
+    g_vertexCheckedReported = checked;
+    g_trianglesCheckedReported = triangles;
+    g_vertexDiffersReported = differ;
+    return text;
+}
+
 std::string statsLine()
 {
     State &s = state();
@@ -777,7 +899,7 @@ std::string statsLine()
                        ", draws from them " + d(wholes.drawn, s.wholesReported.drawn) +
                        " | narrow views new " + d(n.viewsNew, r.viewsNew) + ", draws into them " +
                        d(n.viewWrites, r.viewWrites) + ", reads of them " + d(n.viewReads, r.viewReads) +
-                       holesText(n.holes, r.holes) + reuseText(n, r) +
+                       holesText(n.holes, r.holes) + reuseText(n, r) + vertexCheckText() +
                        " | depth reads (all so far) " +
                        std::to_string(s.depthReads) + ": answered " + std::to_string(s.depthAnswered) +
                        ", no depth target there " + std::to_string(s.depthNoTarget);
@@ -906,6 +1028,14 @@ const std::vector<uint32_t> &unswizzle(const TextureLevel &l)
 }
 } // namespace
 
+// What a texture is made of, by its bytes' hash (material_logic.h).
+constexpr native::logic::KnownKind kKinds[] = {
+#include "texture_kinds.inc"
+};
+constexpr native::logic::KnownKind kGlows[] = {
+#include "texture_glows.inc"
+};
+
 uint32_t texture(const TextureLevel &l)
 {
     if (!native::enabled())
@@ -1026,7 +1156,11 @@ uint32_t texture(const TextureLevel &l)
         for (size_t i = 0; i < texels; ++i)
             (*out)[i] = (l.ram[i / 2u] >> ((i & 1u) * 4u)) & 0x0Fu;
     }
+    record.kind = native::logic::kindOf(kKinds, std::size(kKinds), hash);
+    record.glow = native::logic::kindOf(kGlows, std::size(kGlows), hash);
     record.id = s.nextTexture++;
+    if (static const bool told = std::getenv("RG_KIND_LOG") != nullptr; told)
+        std::fprintf(stderr, "[kind] texture %u hash %016llx kind %u\n", unsigned(record.id), static_cast<unsigned long long>(hash), record.kind);
     if (dumpingTextures())
         s.keptTextures[record.id] = {out, record.width, record.height,
                                      record.format == native::PixelFormat::Index8};
@@ -1292,6 +1426,80 @@ bool selfTestTextureReuse()
     if (ok)
         std::printf("[selftest] texture reuse: hashes, slices, edits, gaps, touches, shapes and alternations hold\n");
     return ok;
+}
+
+bool selfTestVertices()
+{
+    // Random lists, a mesh's and what slot E cut, of values the VU1 can hand
+    // over and some it should not (NaN, infinities, signed zeros, tiny and
+    // huge numbers, colors just under and over a whole number), under caps
+    // of each kind, against the frozen copy (oldTake) bit for bit.
+    uint64_t seed = 0x9E3779B97F4A7C15ull;
+    const auto next = [&seed] {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return seed;
+    };
+    const auto bits = [](uint32_t b) {
+        float f;
+        std::memcpy(&f, &b, sizeof(f));
+        return f;
+    };
+    const float odd[] = {0.0f,       -0.0f,      1.0f,       -1.0f,      127.5f,     128.0f,  254.99998f,
+                         255.0f,     255.00002f, 256.0f,     0.49999997f, 0.5f,       1e-40f, -1e-40f,
+                         3.4e38f,    -3.4e38f,   bits(0x7F800000u), bits(0xFF800000u), bits(0x7FC00000u),
+                         bits(0xFFC00001u), bits(0x7F800001u)};
+    const auto value = [&]() -> float {
+        switch (next() % 4u)
+        {
+        case 0:
+            return odd[next() % std::size(odd)];
+        case 1:
+            return bits(static_cast<uint32_t>(next())); // any bits
+        case 2:
+            return static_cast<float>(static_cast<int64_t>(next() % 600001u) - 100000) / 256.0f;
+        default:
+            return static_cast<float>(next() % 4096u) / 8.0f - 64.0f;
+        }
+    };
+    const auto corners = [&](std::vector<GSNativeMesh::Vertex> &list, uint32_t most) {
+        list.resize(next() % (most + 1u));
+        for (GSNativeMesh::Vertex &v : list)
+            for (float *f : {&v.x, &v.y, &v.z, &v.u, &v.v, &v.r, &v.g, &v.b, &v.a, &v.depth})
+                *f = value();
+    };
+    std::vector<GSNativeMesh::Vertex> mesh, cut;
+    std::vector<native::Vertex> now;
+    std::vector<OldVertex> old;
+    uint64_t vertices = 0u;
+    for (int round = 0; round < 20000; ++round)
+    {
+        corners(mesh, 80u);
+        corners(cut, 12u);
+        float caps[4];
+        for (float &c : caps)
+            c = next() % 3u == 0u ? value() : next() % 2u ? 255.0f : 128.0f;
+        const __m128 colorMax = _mm_loadu_ps(caps);
+        now.clear();
+        now.reserve(mesh.size() + cut.size());
+        appendVertices(now, mesh, colorMax);
+        appendVertices(now, cut, colorMax);
+        old.clear();
+        oldTake(old, mesh, colorMax);
+        oldTake(old, cut, colorMax);
+        const size_t at = firstDifference(now, old);
+        if (now.size() != old.size() || at != old.size())
+        {
+            std::fprintf(stderr, "[selftest] vertices: round %d differs at %zu of %zu (%zu now)\n", round, at,
+                         old.size(), now.size());
+            return false;
+        }
+        vertices += now.size();
+    }
+    std::printf("[selftest] vertices: %llu vertices in 20000 draws match the old copy bit for bit\n",
+                static_cast<unsigned long long>(vertices));
+    return true;
 }
 
 namespace
@@ -2222,36 +2430,337 @@ void clipTriangle(std::vector<ClipCorner> &corners, std::vector<ClipCorner> &spa
         }
     }
 }
-} // namespace
 
-bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t *vu1Data, uint32_t source, bool shiny)
+// A mesh draw's triangles: what the program culls left out, and what its
+// slot E cuts (clipTriangle) as new corners past the mesh's own.
+struct MeshTriangles
 {
-    if (!native::enabled() || !vu1Data)
+    std::vector<uint32_t> indices;
+    std::vector<GSNativeMesh::Vertex> cut;
+    std::vector<uint32_t> cutOf; // for each of `cut`, its triangle's last vertex (Rogue Galaxy: added)
+    uint64_t skipped = 0u, clipped = 0u;
+    uint32_t cutIndices = 0u; // how many of `indices`, from the start, draw what was cut (Rogue Galaxy: added)
+};
+
+// Slot E's clip space: quads 72-75, x and y times 0.999 (quad 105).
+struct ClipSpace
+{
+    __m128 x, y, z, w;
+
+    explicit ClipSpace(const uint8_t *vu1Data)
+    {
+        float m[16];
+        quadsMatrix(vu1Data, 72u, m);
+        x = _mm_loadu_ps(m);
+        y = _mm_loadu_ps(m + 4);
+        z = _mm_loadu_ps(m + 8);
+        w = _mm_loadu_ps(m + 12);
+    }
+
+    __m128 at(const GSNativeMesh::Vertex &v) const
+    {
+        const __m128 xy = _mm_add_ps(_mm_mul_ps(_mm_set1_ps(v.x), x), _mm_mul_ps(_mm_set1_ps(v.y), y));
+        const __m128 xyz = _mm_add_ps(xy, _mm_mul_ps(_mm_set1_ps(v.z), z));
+        return _mm_mul_ps(_mm_add_ps(xyz, w), _mm_setr_ps(0.999f, 0.999f, 1.0f, 1.0f));
+    }
+};
+
+// Four vertices' positions, a lane each; past the last vertex, the last again.
+struct FourPositions
+{
+    __m128 x, y, z;
+
+    FourPositions(const GSNativeMesh::Vertex *v, uint32_t k, uint32_t last)
+    {
+        static_assert(offsetof(GSNativeMesh::Vertex, x) == 0 && sizeof(GSNativeMesh::Vertex) >= 16);
+        x = _mm_loadu_ps(&v[k].x);
+        y = _mm_loadu_ps(&v[std::min(k + 1u, last)].x);
+        z = _mm_loadu_ps(&v[std::min(k + 2u, last)].x);
+        __m128 u = _mm_loadu_ps(&v[std::min(k + 3u, last)].x);
+        _MM_TRANSPOSE4_PS(x, y, z, u);
+    }
+
+    // x * a + y * b + z * c + d, in the VU1's order.
+    __m128 through(const __m128 (&m)[4]) const
+    {
+        const __m128 xy = _mm_add_ps(_mm_mul_ps(x, m[0]), _mm_mul_ps(y, m[1]));
+        return _mm_add_ps(_mm_add_ps(xy, _mm_mul_ps(z, m[2])), m[3]);
+    }
+};
+
+// The lanes one vertex back: the last of `before`, the first three of `now`.
+__m128 oneBack(__m128 now, __m128 before)
+{
+    return _mm_castsi128_ps(_mm_alignr_epi8(_mm_castps_si128(now), _mm_castps_si128(before), 12));
+}
+
+// gsNativeMeshSkips for the triangle ending at each vertex from the third
+// on, four at a time by the same operations as gsNativeMeshPoint and it: a
+// bit a vertex, four a byte. The first two vertices' and those past the
+// last are nobody's.
+void meshSkips(const GSNativeMesh::Header &h, const GSNativeMesh::Vertex *v, uint32_t count, uint8_t *skips)
+{
+#if defined(__clang__)
+#pragma clang fp contract(off) // rounded as the VU1's separate multiply and add
+#endif
+    __m128 column[4][4]; // clip x, y, z and w
+    for (int i = 0; i < 4; ++i)
+        for (int row = 0; row < 4; ++row)
+            column[i][row] = _mm_set1_ps(h.matrix[row][i]);
+    __m128 scale[3], offset[3];
+    for (int i = 0; i < 3; ++i)
+    {
+        scale[i] = _mm_set1_ps(h.bandScale[i]);
+        offset[i] = _mm_set1_ps(h.bandOffset[i] * h.bandScale[i]);
+    }
+    // The sign flips from a strip's triangle to the next, the second
+    // vertex's the header's; a list judged by facing keeps the third's.
+    const float odd = h.triangleList ? -h.winding : h.winding;
+    const __m128 winding = _mm_setr_ps(-h.winding, odd, -h.winding, odd);
+    const __m128 zero = _mm_setzero_ps(), one = _mm_set1_ps(1.0f), sign = _mm_set1_ps(-0.0f);
+    const __m128 most = _mm_set1_ps(std::numeric_limits<float>::max());
+    __m128 xBefore = zero, yBefore = zero, dxBefore = zero, dyBefore = zero, outsideBefore = zero;
+    for (uint32_t k = 0; k < count; k += 4u)
+    {
+        const FourPositions at(v, k, count - 1u);
+        const __m128 w = at.through(column[3]);
+        // gsNativeReciprocal: at 0 the most float, with its sign.
+        const __m128 q = _mm_blendv_ps(_mm_div_ps(one, w), _mm_or_ps(most, _mm_and_ps(w, sign)),
+                                       _mm_cmpeq_ps(w, zero));
+        const __m128 x = _mm_mul_ps(at.through(column[0]), q), y = _mm_mul_ps(at.through(column[1]), q);
+        __m128 skip = zero;
+        if (h.guardBand)
+        {
+            const __m128 projected[3] = {x, y, _mm_mul_ps(at.through(column[2]), q)};
+            __m128 outside = zero;
+            for (int i = 0; i < 3; ++i)
+            {
+                const __m128 g = _mm_add_ps(_mm_mul_ps(projected[i], scale[i]), offset[i]);
+                outside = _mm_or_ps(outside, _mm_or_ps(_mm_cmpgt_ps(g, one), _mm_cmplt_ps(g, _mm_set1_ps(-1.0f))));
+            }
+            const __m128i now = _mm_castps_si128(outside), before = _mm_castps_si128(outsideBefore);
+            skip = _mm_or_ps(outside, _mm_castsi128_ps(_mm_or_si128(_mm_alignr_epi8(now, before, 12),
+                                                                    _mm_alignr_epi8(now, before, 8))));
+            outsideBefore = outside;
+        }
+        if (h.backface)
+        {
+            const __m128 dx = _mm_sub_ps(x, oneBack(x, xBefore)), dy = _mm_sub_ps(y, oneBack(y, yBefore));
+            const __m128 cross = _mm_sub_ps(_mm_mul_ps(dx, oneBack(dy, dyBefore)),
+                                            _mm_mul_ps(oneBack(dx, dxBefore), dy));
+            skip = _mm_or_ps(skip, _mm_cmplt_ps(_mm_mul_ps(cross, winding), zero));
+            xBefore = x;
+            yBefore = y;
+            dxBefore = dx;
+            dyBefore = dy;
+        }
+        *skips++ = static_cast<uint8_t>(_mm_movemask_ps(skip));
+    }
+}
+
+// clipCodes of each vertex in slot E's clip space, four at a time (up to
+// three past the last written); the planes some corner is past.
+uint32_t meshClipCodes(const ClipSpace &space, const GSNativeMesh::Vertex *v, uint32_t count, uint8_t *codes)
+{
+    float rows[4][4];
+    _mm_storeu_ps(rows[0], space.x);
+    _mm_storeu_ps(rows[1], space.y);
+    _mm_storeu_ps(rows[2], space.z);
+    _mm_storeu_ps(rows[3], space.w);
+    __m128 column[4][4];
+    for (int i = 0; i < 4; ++i)
+        for (int row = 0; row < 4; ++row)
+            column[i][row] = _mm_set1_ps(rows[row][i]);
+    const __m128 sign = _mm_set1_ps(-0.0f), narrowed = _mm_set1_ps(0.999f);
+    __m128i crossed = _mm_setzero_si128();
+    for (uint32_t k = 0; k < count; k += 4u)
+    {
+        const FourPositions at(v, k, count - 1u);
+        const __m128 c[3] = {_mm_mul_ps(at.through(column[0]), narrowed),
+                             _mm_mul_ps(at.through(column[1]), narrowed), at.through(column[2])};
+        const __m128 w = _mm_andnot_ps(sign, at.through(column[3])), minusW = _mm_or_ps(w, sign);
+        __m128i code = _mm_setzero_si128();
+        for (int i = 0; i < 3; ++i)
+        {
+            const __m128i above = _mm_castps_si128(_mm_cmpgt_ps(c[i], w));
+            const __m128i below = _mm_castps_si128(_mm_cmplt_ps(c[i], minusW));
+            code = _mm_or_si128(code, _mm_and_si128(above, _mm_set1_epi32(1 << (2 * i))));
+            code = _mm_or_si128(code, _mm_and_si128(below, _mm_set1_epi32(2 << (2 * i))));
+        }
+        crossed = _mm_or_si128(crossed, code);
+        const __m128i words = _mm_packs_epi32(code, code);
+        const int bytes = _mm_cvtsi128_si32(_mm_packus_epi16(words, words));
+        std::memcpy(codes + k, &bytes, sizeof(bytes));
+    }
+    alignas(16) uint32_t planes[4];
+    _mm_store_si128(reinterpret_cast<__m128i *>(planes), crossed);
+    return planes[0] | planes[1] | planes[2] | planes[3];
+}
+
+// The triangle ending at vertex k, which crosses a plane of slot E, cut:
+// its corners to `cut` and their fan to `cutIndices`; false when nothing of
+// it is left or, with cutBackface, what is left faces away.
+bool cutTriangle(const GSNativeMesh::Header &h, const ClipSpace &space, bool cutBackface,
+                 const std::vector<GSNativeMesh::Vertex> &vertices, uint32_t k, std::vector<GSNativeMesh::Vertex> &cut,
+                 std::vector<uint32_t> &cutIndices)
+{
+    thread_local std::vector<ClipCorner> corners, spare;
+    corners.clear();
+    for (uint32_t i = k - 2u; i <= k; ++i)
+    {
+        ClipCorner &corner = corners.emplace_back();
+        corner.v = vertices[i];
+        corner.v.r = std::fmin(corner.v.r, h.colorMax[0]);
+        corner.v.g = std::fmin(corner.v.g, h.colorMax[1]);
+        corner.v.b = std::fmin(corner.v.b, h.colorMax[2]);
+        corner.v.a = std::fmin(corner.v.a, h.colorMax[3]);
+        _mm_storeu_ps(corner.clip, space.at(vertices[i]));
+    }
+    clipTriangle(corners, spare);
+    if (corners.empty())
         return false;
-    // A chunk the program clips (h.clips, its slot E) keeps the triangles
-    // crossing the guard band, cut here as the program cuts them
-    // (clipTriangle). Skipping them left holes in floors near the camera.
-    // RG_NATIVE_GUARD_CLIPPED=1 skips them (for comparing).
-    static const bool guardClipped = [] {
-        const char *v = std::getenv("RG_NATIVE_GUARD_CLIPPED");
-        return v && std::strcmp(v, "0") != 0;
-    }();
-    GSNativeMesh::Header h = mesh.header;
-    if (h.clips && !guardClipped)
-        h.guardBand = 0u;
-    const uint32_t count = static_cast<uint32_t>(mesh.vertices.size());
+    if (cutBackface)
+    {
+        // Its facing is the cut polygon's, by its first corners; a strip's
+        // alternates from its first triangle.
+        const float winding = h.triangleList != 0u || k % 2u == 0u ? -h.winding : h.winding;
+        GSNativeMeshPoint first[3];
+        for (int i = 0; i < 3; ++i)
+            first[i] = gsNativeMeshPoint(h, corners[i].v);
+        GSNativeMesh::Header facing = h;
+        facing.guardBand = 0u;
+        facing.backface = 1u;
+        if (gsNativeMeshSkips(facing, first, 2u, winding))
+            return false;
+    }
+    const uint32_t base = static_cast<uint32_t>(vertices.size() + cut.size());
+    for (const ClipCorner &corner : corners)
+        cut.push_back(corner.v);
+    for (uint32_t i = 2u; i < corners.size(); ++i)
+        for (const uint32_t at : {0u, i - 1u, i})
+            cutIndices.push_back(base + at);
+    return true;
+}
 
-    // At most a triangle a vertex from the third on (a list's every third).
-    const size_t mostIndices = h.triangleList ? count / 3u * 3u : count >= 2u ? (count - 2u) * 3u : 0u;
-    native::MeshDraw draw;
-    native::takeStorage(draw.vertices, draw.indices, count, mostIndices);
-    draw.source = source;
-    draw.shiny = shiny;
-    // The program scales its window depth and caps it (VU quad 87.z, quad
-    // 1.y): decals at 1.01 and 1.02 sit in front of their surfaces.
-    draw.depthScale = mesh.header.depthScale;
-    draw.depthMax = mesh.header.depthMax;
+// The triangles the program draws: a strip's every vertex from the third
+// on, a list's every third, less those the program culls (the GS front
+// end's rule for this mesh, gsNativeMeshSkips). With `clips`, those that
+// cross a plane of slot E's are cut.
+void meshTriangles(const GSNativeMesh::Header &h, bool clips, const std::vector<GSNativeMesh::Vertex> &vertices,
+                   const uint8_t *vu1Data, MeshTriangles &out)
+{
+    out.indices.clear();
+    out.cut.clear();
+    out.cutOf.clear();
+    out.skipped = out.clipped = 0u;
+    out.cutIndices = 0u;
+    const uint32_t count = static_cast<uint32_t>(vertices.size());
+    if (count < 3u)
+        return;
+    const bool lists = h.triangleList != 0u;
+    const uint32_t step = lists ? 3u : 1u;
+    thread_local std::vector<uint8_t> skips, codes;
+    skips.resize(count / 4u + 1u);
+    if (h.guardBand || h.backface)
+        meshSkips(h, vertices.data(), count, skips.data());
+    else
+        std::fill(skips.begin(), skips.end(), uint8_t(0));
 
+    // Kept triangles, written past the kept ones and passed only if kept;
+    // a store writes one index too many.
+    thread_local std::vector<uint32_t> kept;
+    if (kept.size() < size_t(count) * 3u + 4u)
+        kept.resize(size_t(count) * 3u + 4u);
+    uint32_t *to = kept.data();
+    const auto keep = [&to](uint32_t k, uint32_t skip) {
+        const __m128i at = _mm_add_epi32(_mm_set1_epi32(static_cast<int>(k)), _mm_setr_epi32(-2, -1, 0, 0));
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(to), at);
+        to += skip ? 0 : 3;
+    };
+    const auto culled = [](uint32_t k) { return (uint32_t(skips[k / 4u]) >> (k % 4u)) & 1u; };
+
+    uint32_t crossed = 0u; // the planes some corner is past: with none, no triangle is cut
+    if (clips)
+    {
+        const ClipSpace space(vu1Data);
+        codes.resize(size_t(count) + 3u);
+        crossed = meshClipCodes(space, vertices.data(), count, codes.data());
+        if (crossed != 0u)
+        {
+            // Slot E has a backface test of its own for what it cuts.
+            uint32_t flags;
+            std::memcpy(&flags, vu1Data + 87u * 16u + 4u, sizeof(flags));
+            for (uint32_t k = 2u; k < count; k += step)
+            {
+                const uint32_t a = codes[k - 2u], b = codes[k - 1u], c = codes[k];
+                uint32_t skip = culled(k);
+                if ((a & b & c) != 0u || (h.clips == rg::vu1native::kClipsNotFar && ((a | b | c) & kPastFar) != 0u))
+                    skip = 1u;
+                else if ((a | b | c) != 0u)
+                {
+                    skip = 1u; // as it is; drawn cut, if it is drawn
+                    if (cutTriangle(h, space, (flags & 0x40u) != 0u, vertices, k, out.cut, out.indices))
+                    {
+                        out.cutOf.resize(out.cut.size(), k);
+                        ++out.clipped;
+                        --out.skipped; // counted below with the rest
+                    }
+                }
+                keep(k, skip);
+            }
+        }
+    }
+    if (crossed == 0u)
+    {
+        if (lists)
+            for (uint32_t k = 2u; k < count; k += 3u)
+                keep(k, culled(k));
+        else
+        {
+            keep(2u, culled(2u));
+            if (count > 3u)
+                keep(3u, culled(3u));
+            uint32_t k = 4u;
+            for (; k + 4u <= count; k += 4u)
+            {
+                const uint32_t skip = skips[k / 4u];
+                if (skip == 0xFu)
+                    continue;
+                if (skip != 0u)
+                {
+                    keep(k, skip & 1u);
+                    keep(k + 1u, skip & 2u);
+                    keep(k + 2u, skip & 4u);
+                    keep(k + 3u, skip & 8u);
+                    continue;
+                }
+                const __m128i at = _mm_set1_epi32(static_cast<int>(k));
+                __m128i *four = reinterpret_cast<__m128i *>(to);
+                _mm_storeu_si128(four, _mm_add_epi32(at, _mm_setr_epi32(-2, -1, 0, -1)));
+                _mm_storeu_si128(four + 1, _mm_add_epi32(at, _mm_setr_epi32(0, 1, 0, 1)));
+                _mm_storeu_si128(four + 2, _mm_add_epi32(at, _mm_setr_epi32(2, 1, 2, 3)));
+                to += 12;
+            }
+            for (; k < count; ++k)
+                keep(k, culled(k));
+        }
+    }
+    const uint32_t drawn = lists ? count / 3u : count - 2u;
+    out.skipped += drawn - static_cast<uint64_t>(to - kept.data()) / 3u;
+    // The program runs slot E first: what it cut is drawn before the rest.
+    out.cutIndices = static_cast<uint32_t>(out.indices.size());
+    out.indices.insert(out.indices.end(), kept.data(), to);
+}
+
+// RG_NATIVE_VERTEX_CHECK=1 and RG_SELFTEST=triangles: the triangles as they
+// were chosen one at a time, frozen, to hold meshTriangles to.
+void oldTriangles(const GSNativeMesh::Header &h, bool clips, const std::vector<GSNativeMesh::Vertex> &vertices,
+                  const uint8_t *vu1Data, MeshTriangles &out)
+{
+    std::vector<uint32_t> &indices = out.indices;
+    std::vector<GSNativeMesh::Vertex> &cut = out.cut;
+    uint64_t &skipped = out.skipped, &clipped = out.clipped;
+    const uint32_t count = static_cast<uint32_t>(vertices.size());
     // The triangles the program draws: a strip's every vertex from the
     // third on, a list's every third, less those the program culls (the
     // GS front end's rule for this mesh, gsNativeMeshSkips).
@@ -2268,7 +2777,7 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
 #if defined(__clang__)
 #pragma clang fp contract(off) // rounded as the VU1's separate multiply and add
 #endif
-            const GSNativeMesh::Vertex &v = mesh.vertices[k];
+            const GSNativeMesh::Vertex &v = vertices[k];
             float clip[4];
             for (int i = 0; i < 4; ++i)
                 clip[i] = v.x * m[0][i] + v.y * m[1][i] + v.z * m[2][i] + m[3][i];
@@ -2292,13 +2801,12 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
     // has a backface test of its own for what it cuts (quad 87.y & 0x40).
     thread_local std::vector<std::array<float, 4>> clipAt;
     thread_local std::vector<uint8_t> codes;
-    thread_local std::vector<GSNativeMesh::Vertex> cut;
     thread_local std::vector<uint32_t> cutIndices;
     cut.clear();
     cutIndices.clear();
     bool cutBackface = false;
     uint32_t crossed = 0u; // the planes some corner is past: with none, no triangle is cut
-    if (h.clips && !guardClipped)
+    if (clips)
     {
         float m[16];
         quadsMatrix(vu1Data, 72u, m);
@@ -2309,7 +2817,7 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
         codes.resize(count);
         const __m128 mx = _mm_loadu_ps(m), my = _mm_loadu_ps(m + 4), mz = _mm_loadu_ps(m + 8);
         const __m128 mw = _mm_loadu_ps(m + 12), narrowed = _mm_setr_ps(0.999f, 0.999f, 1.0f, 1.0f);
-        const GSNativeMesh::Vertex *from = mesh.vertices.data();
+        const GSNativeMesh::Vertex *from = vertices.data();
         std::array<float, 4> *to = clipAt.data();
         uint8_t *code = codes.data();
         for (uint32_t k = 0; k < count; ++k)
@@ -2326,11 +2834,8 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
     const bool lists = h.triangleList != 0u;
     const bool listCull = lists && h.backface;
     float winding = listCull ? -h.winding : h.winding;
-    uint64_t skipped = 0u, clipped = 0u;
-    draw.indices.reserve(mostIndices);
-    // All that is left out: what faces away, and what the camera cannot see. The sun can.
-    const bool keepAway = drawState && drawState->context.zbuf.zmask == 0u &&
-                          native::g_keepAway.load(std::memory_order_relaxed);
+    skipped = clipped = 0u;
+    indices.clear();
     for (uint32_t k = 1; k < count; ++k)
     {
         const bool judged = !listCull || k % 3u == 2u;
@@ -2350,7 +2855,7 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
                 for (uint32_t i = k - 2u; i <= k; ++i)
                 {
                     ClipCorner &corner = corners.emplace_back();
-                    corner.v = mesh.vertices[i];
+                    corner.v = vertices[i];
                     corner.v.r = std::fmin(corner.v.r, h.colorMax[0]);
                     corner.v.g = std::fmin(corner.v.g, h.colorMax[1]);
                     corner.v.b = std::fmin(corner.v.b, h.colorMax[2]);
@@ -2390,51 +2895,186 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
             continue;
         if (skip)
         {
-            if (keepAway && draw.away.empty())
-                draw.away.reserve(mostIndices);
-            if (keepAway)
-                for (uint32_t i = k - 2u; i <= k; ++i)
-                    draw.away.push_back(i);
             ++(drawnCut ? clipped : skipped);
             continue;
         }
-        draw.indices.push_back(k - 2u);
-        draw.indices.push_back(k - 1u);
-        draw.indices.push_back(k);
+        indices.push_back(k - 2u);
+        indices.push_back(k - 1u);
+        indices.push_back(k);
     }
 
     // The program runs slot E first: what it cut is drawn before the rest.
-    draw.indices.insert(draw.indices.begin(), cutIndices.begin(), cutIndices.end());
-    draw.whole = count;
-    draw.cutIndices = static_cast<uint32_t>(cutIndices.size());
+    indices.insert(indices.begin(), cutIndices.begin(), cutIndices.end());
+}
 
-    // Each vertex its color whole, as the program hands it to the GS; no
-    // normal, no fog of its own (the resize's). Position and uv are the
-    // input's first five floats, its color the next four: a vertex is three
-    // stores.
-    static_assert(offsetof(GSNativeMesh::Vertex, x) == 0 && offsetof(GSNativeMesh::Vertex, u) == 12 &&
-                  offsetof(GSNativeMesh::Vertex, v) == 16 && offsetof(GSNativeMesh::Vertex, r) == 20 &&
-                  offsetof(GSNativeMesh::Vertex, a) == 32);
-    static_assert(offsetof(native::Vertex, position) == 0 && offsetof(native::Vertex, uv) == 12 &&
-                  offsetof(native::Vertex, color) == 20 && sizeof(native::Vertex) == 52);
-    const __m128 colorMax = _mm_loadu_ps(h.colorMax);
-    draw.vertices.reserve(count + cut.size());
-    const auto take = [&draw, colorMax](const std::vector<GSNativeMesh::Vertex> &corners) {
-        const size_t first = draw.vertices.size();
-        draw.vertices.resize(first + corners.size());
-        native::Vertex *out = draw.vertices.data() + first;
-        for (const GSNativeMesh::Vertex &in : corners)
-        {
-            unsigned char *to = reinterpret_cast<unsigned char *>(out++);
-            const unsigned char *from = reinterpret_cast<const unsigned char *>(&in);
-            _mm_storeu_ps(reinterpret_cast<float *>(to), _mm_loadu_ps(reinterpret_cast<const float *>(from)));
-            std::memcpy(to + 16, from + 16, sizeof(float));
-            const __m128 color = _mm_min_ps(_mm_loadu_ps(reinterpret_cast<const float *>(from + 20)), colorMax);
-            _mm_storeu_ps(reinterpret_cast<float *>(to + 20), _mm_round_ps(color, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC));
-        }
+// Whether two choices of a draw's triangles are the same: the indices, the
+// counts and the cut corners bit for bit (a NaN for any NaN: which of two an
+// operation returns follows the compiler's order of its operands).
+bool sameTriangles(const MeshTriangles &a, const MeshTriangles &b)
+{
+    if (a.indices != b.indices || a.skipped != b.skipped || a.clipped != b.clipped || a.cut.size() != b.cut.size())
+        return false;
+    constexpr size_t kFloats = sizeof(GSNativeMesh::Vertex) / sizeof(float);
+    for (size_t k = 0; k < a.cut.size(); ++k)
+    {
+        float x[kFloats], y[kFloats];
+        std::memcpy(x, &a.cut[k], sizeof(x));
+        std::memcpy(y, &b.cut[k], sizeof(y));
+        for (size_t i = 0; i < kFloats; ++i)
+            if (std::memcmp(&x[i], &y[i], sizeof(float)) != 0 && !(std::isnan(x[i]) && std::isnan(y[i])))
+                return false;
+    }
+    return true;
+}
+
+// RG_NATIVE_VERTEX_CHECK: a mesh draw's triangles against the frozen copy.
+void checkTriangles(const GSNativeMesh::Header &h, bool clips, const std::vector<GSNativeMesh::Vertex> &vertices,
+                    const uint8_t *vu1Data, const MeshTriangles &now)
+{
+    thread_local MeshTriangles old;
+    oldTriangles(h, clips, vertices, vu1Data, old);
+    g_trianglesChecked.fetch_add(old.indices.size() / 3u + old.skipped, std::memory_order_relaxed);
+    if (sameTriangles(now, old))
+        return;
+    if (g_vertexDiffers.fetch_add(1u, std::memory_order_relaxed) < 8u)
+        std::fprintf(stderr,
+                     "[vertex-check] a draw's triangles differ from the old copy: %zu indices and %zu cut corners, "
+                     "%zu and %zu now\n",
+                     old.indices.size(), old.cut.size(), now.indices.size(), now.cut.size());
+}
+} // namespace
+
+bool selfTestTriangles()
+{
+    // Random strips and lists through random matrices, near enough to the
+    // screen that some triangles are kept, culled, past a plane and cut,
+    // with some values of any bits, under every mix of the header's flags.
+    uint64_t seed = 0x9E3779B97F4A7C15ull;
+    const auto next = [&seed] {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return seed;
     };
-    take(mesh.vertices);
-    take(cut);
+    const auto within = [&next](float most) {
+        return (static_cast<float>(next() % 2000001u) / 1000000.0f - 1.0f) * most;
+    };
+    const auto any = [&next] {
+        const uint32_t odd[] = {0u, 0x80000000u, 0x7F800000u, 0xFF800000u, 0x7FC00000u, 0x00000001u, 0x7F7FFFFFu,
+                                static_cast<uint32_t>(next())};
+        float f;
+        std::memcpy(&f, &odd[next() % std::size(odd)], sizeof(f));
+        return f;
+    };
+    std::vector<uint8_t> vu1(16384u);
+    std::vector<GSNativeMesh::Vertex> vertices;
+    MeshTriangles now, old;
+    uint64_t kept = 0u, skipped = 0u, clipped = 0u, edges = 0u;
+    for (int round = 0; round < 200000; ++round)
+    {
+        const bool strange = next() % 8u == 0u; // values of any bits among the rest
+        const auto value = [&](float most) { return strange && next() % 16u == 0u ? any() : within(most); };
+        GSNativeMesh::Header h;
+        float clip[16];
+        for (int row = 0; row < 4; ++row)
+            for (int i = 0; i < 4; ++i)
+            {
+                h.matrix[row][i] = value(row == 3 ? 4.0f : 1.0f);
+                clip[row * 4 + i] = value(1.0f);
+            }
+        if (next() % 4u != 0u) // mostly in front of the eye
+        {
+            h.matrix[3][3] = 4.0f + within(2.0f);
+            clip[15] = 1.5f + within(1.0f);
+        }
+        if (next() % 16u == 0u) // w 0 at every vertex, of either sign
+            for (int row = 0; row < 4; ++row)
+                h.matrix[row][3] = next() % 2u ? 0.0f : -0.0f;
+        std::memcpy(vu1.data() + 72u * 16u, clip, sizeof(clip));
+        const uint32_t flags = next() % 2u ? 0x40u : 0u;
+        std::memcpy(vu1.data() + 87u * 16u + 4u, &flags, sizeof(flags));
+        for (int i = 0; i < 4; ++i)
+        {
+            h.bandScale[i] = value(1.5f);
+            h.bandOffset[i] = value(1.0f);
+            h.colorMax[i] = next() % 2u ? 255.0f : 128.0f;
+        }
+        h.winding = next() % 16u == 0u ? value(1.0f) : next() % 2u ? 1.0f : -1.0f;
+        h.guardBand = next() % 2u;
+        h.backface = next() % 2u;
+        h.triangleList = next() % 4u == 0u;
+        h.clips = static_cast<uint32_t>(next() % 3u);
+        const bool clips = h.clips != 0u && next() % 8u != 0u;
+        const uint32_t count = static_cast<uint32_t>(next() % 84u);
+        vertices.resize(count);
+        const float spread = next() % 2u ? 1.0f : 0.25f;
+        for (GSNativeMesh::Vertex &v : vertices)
+        {
+            for (float *f : {&v.x, &v.y, &v.z})
+                *f = value(spread);
+            for (float *f : {&v.u, &v.v})
+                *f = value(2.0f);
+            for (float *f : {&v.r, &v.g, &v.b, &v.a})
+                *f = value(300.0f);
+            // Doubled corners, as strips are joined: no facing at all.
+            if (&v != vertices.data() && next() % 16u == 0u)
+                std::memcpy(&v, &v - 1, sizeof(v));
+        }
+        meshTriangles(h, clips, vertices, vu1.data(), now);
+        oldTriangles(h, clips, vertices, vu1.data(), old);
+        if (!sameTriangles(now, old))
+        {
+            std::fprintf(stderr,
+                         "[selftest] triangles: round %d (%u vertices, list %u, guard band %u, backface %u, clips %u) "
+                         "differs: %zu indices, %zu cut corners, %llu skipped, %llu cut; %zu, %zu, %llu, %llu now\n",
+                         round, count, h.triangleList, h.guardBand, h.backface, clips ? h.clips : 0u,
+                         old.indices.size(), old.cut.size(), static_cast<unsigned long long>(old.skipped),
+                         static_cast<unsigned long long>(old.clipped), now.indices.size(), now.cut.size(),
+                         static_cast<unsigned long long>(now.skipped), static_cast<unsigned long long>(now.clipped));
+            return false;
+        }
+        const uint64_t drawn = count < 3u ? 0u : h.triangleList ? count / 3u : count - 2u;
+        kept += drawn - old.skipped - old.clipped;
+        skipped += old.skipped;
+        clipped += old.clipped;
+        edges += count % 4u != 0u;
+    }
+    if (kept == 0u || skipped == 0u || clipped == 0u || edges == 0u)
+    {
+        std::fprintf(stderr, "[selftest] triangles: a kind of triangle never came up\n");
+        return false;
+    }
+    std::printf("[selftest] triangles: %llu kept, %llu skipped and %llu cut in 200000 draws, as the old copy's\n",
+                static_cast<unsigned long long>(kept), static_cast<unsigned long long>(skipped),
+                static_cast<unsigned long long>(clipped));
+    return true;
+}
+
+namespace
+{
+// RG_NATIVE_GUARD_CLIPPED=1: the triangles slot E would cut are skipped (for
+// comparing).
+bool guardClipped()
+{
+    static const bool on = [] {
+        const char *v = std::getenv("RG_NATIVE_GUARD_CLIPPED");
+        return v && std::strcmp(v, "0") != 0;
+    }();
+    return on;
+}
+
+// Whether all that is left out is kept too: what faces away, and what the camera cannot see. The
+// sun can.
+bool keepsAway(const GSDrawState *drawState)
+{
+    return drawState && drawState->context.zbuf.zmask == 0u && native::g_keepAway.load(std::memory_order_relaxed);
+}
+
+// A mesh draw with its triangles made, under its state and camera: the rest
+// of `mesh`.
+bool finishMesh(native::MeshDraw &draw, const GSNativeMesh::Header &h, const GSDrawState *drawState,
+                const uint8_t *vu1Data, uint64_t skipped, uint64_t clipped)
+{
     std::memcpy(draw.fog, h.fog, sizeof(draw.fog));
 
     // The camera and the model, as the game keeps them in VU1 data memory.
@@ -2548,6 +3188,305 @@ bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t 
     }
     native::push(std::move(draw));
     return true;
+}
+} // namespace
+
+bool mesh(const GSNativeMesh &mesh, const GSDrawState *drawState, const uint8_t *vu1Data, uint32_t source, bool shiny,
+          bool scenery)
+{
+    if (!native::enabled() || !vu1Data)
+        return false;
+    // A chunk the program clips (h.clips, its slot E) keeps the triangles
+    // crossing the guard band, cut here as the program cuts them
+    // (clipTriangle). Skipping them left holes in floors near the camera.
+    GSNativeMesh::Header h = mesh.header;
+    if (h.clips && !guardClipped())
+        h.guardBand = 0u;
+    const uint32_t count = static_cast<uint32_t>(mesh.vertices.size());
+
+    // At most a triangle a vertex from the third on (a list's every third).
+    const size_t mostIndices = h.triangleList ? count / 3u * 3u : count >= 2u ? (count - 2u) * 3u : 0u;
+    native::MeshDraw draw;
+    native::takeStorage(draw.vertices, draw.indices, count, mostIndices);
+    draw.source = source;
+    draw.shiny = shiny;
+    draw.scenery = scenery;
+    draw.facesBy = h.backface == 0u ? 0 : h.winding < 0.0f ? -1 : 1;
+    draw.strip = h.triangleList == 0u;
+    // The program scales its window depth and caps it (VU quad 87.z, quad
+    // 1.y): decals at 1.01 and 1.02 sit in front of their surfaces.
+    draw.depthScale = mesh.header.depthScale;
+    draw.depthMax = mesh.header.depthMax;
+
+    const bool clips = h.clips != 0u && !guardClipped();
+    thread_local MeshTriangles triangles;
+    meshTriangles(h, clips, mesh.vertices, vu1Data, triangles);
+    if (vertexCheck())
+        checkTriangles(h, clips, mesh.vertices, vu1Data, triangles);
+    const std::vector<GSNativeMesh::Vertex> &cut = triangles.cut;
+    draw.indices.reserve(std::max(mostIndices, triangles.indices.size()));
+    draw.indices.insert(draw.indices.end(), triangles.indices.begin(), triangles.indices.end());
+    draw.whole = count;
+    draw.cutIndices = triangles.cutIndices;
+    if (keepsAway(drawState))
+        native::logic::leftOut(count, h.triangleList != 0u, triangles.indices.data() + triangles.cutIndices,
+                               triangles.indices.size() - triangles.cutIndices, draw.away);
+
+    // Each vertex its color whole, as the program hands it to the GS
+    // (appendVertices), in the GPU's layout: the renderer copies the list
+    // as it is.
+    const __m128 colorMax = _mm_loadu_ps(h.colorMax);
+    draw.vertices.reserve(count + cut.size());
+    appendVertices(draw.vertices, mesh.vertices, colorMax);
+    appendVertices(draw.vertices, cut, colorMax);
+    if (vertexCheck())
+        checkVertices(draw.vertices, mesh.vertices, cut, colorMax);
+    return finishMesh(draw, h, drawState, vu1Data, triangles.skipped, triangles.clipped);
+}
+
+std::shared_ptr<const native::KeptVertices> keepVertices(const std::vector<std::vector<GSNativeMesh::Vertex>> &pieces,
+                                                         const float colorMax[4],
+                                                         const std::vector<std::vector<native::VertexBones>> &bones)
+{
+    static std::atomic<uint64_t> next{1u};
+    auto kept = std::make_shared<native::KeptVertices>();
+    kept->id = next.fetch_add(1u, std::memory_order_relaxed);
+    for (const auto &piece : pieces)
+    {
+        native::KeptVertices::Piece &own = kept->pieces.emplace_back();
+        own.first = static_cast<uint32_t>(kept->vertices.size());
+        appendVertices(kept->vertices, piece, _mm_loadu_ps(colorMax));
+        for (size_t v = own.first; v < kept->vertices.size(); ++v)
+        {
+            own.maxAlpha = std::max(own.maxAlpha, kept->vertices[v].color[3]);
+            own.minAlpha = std::min(own.minAlpha, kept->vertices[v].color[3]);
+        }
+    }
+    for (const auto &piece : bones)
+        kept->bones.insert(kept->bones.end(), piece.begin(), piece.end());
+    return kept;
+}
+
+bool insideClip(const uint8_t *vu1Data, const std::vector<GSNativeMesh::Vertex> &points)
+{
+    thread_local std::vector<uint8_t> codes;
+    codes.resize(points.size() + 3u);
+    return meshClipCodes(ClipSpace(vu1Data), points.data(), static_cast<uint32_t>(points.size()), codes.data()) == 0u;
+}
+
+size_t keptTogether(const native::KeptVertices &kept, size_t first)
+{
+    const auto &pieces = kept.pieces;
+    size_t last = first + 1u;
+    while (last < pieces.size() &&
+           std::memcmp(&pieces[first].minAlpha, &pieces[last].minAlpha, sizeof(float)) == 0 &&
+           std::memcmp(&pieces[first].maxAlpha, &pieces[last].maxAlpha, sizeof(float)) == 0)
+        ++last;
+    return last - first;
+}
+
+namespace
+{
+// `count` pieces of a kept run from `first` on, as one draw's lists: the
+// triangles `mesh` would make of each, in order, from the kept vertices. With corners slot E cuts, which belong to this draw
+// alone, the pieces' vertices are copied before them.
+void keptTriangles(native::MeshDraw &draw, const GSNativeMesh::Header &h, bool clips,
+                   const std::vector<std::vector<GSNativeMesh::Vertex>> &pieces, size_t first, size_t count,
+                   const std::shared_ptr<const native::KeptVertices> &kept, const uint8_t *vu1Data,
+                   uint64_t &skipped, uint64_t &clipped)
+{
+    const uint32_t firstVertex = kept->pieces[first].first;
+    draw.keptMinAlpha = kept->pieces[first].minAlpha;
+    draw.keptMaxAlpha = kept->pieces[first].maxAlpha;
+    uint32_t vertices = 0u;
+    for (size_t p = first; p < first + count; ++p)
+        vertices += static_cast<uint32_t>(pieces[p].size());
+    draw.whole = vertices;
+    draw.ownFirst = firstVertex;
+    draw.indices.reserve(size_t(vertices) * 3u);
+    thread_local MeshTriangles triangles;
+    thread_local std::vector<GSNativeMesh::Vertex> cut; // the corners slot E makes, all pieces'
+    cut.clear();
+    uint32_t base = firstVertex;
+    for (size_t p = first; p < first + count; ++p)
+    {
+        const uint32_t own = static_cast<uint32_t>(pieces[p].size());
+        meshTriangles(h, clips, pieces[p], vu1Data, triangles);
+        // A piece's indices past its own vertices name its cut corners.
+        const uint32_t past = firstVertex + vertices + static_cast<uint32_t>(cut.size()) - own;
+        const size_t at = draw.indices.size(), n = triangles.indices.size();
+        draw.indices.insert(draw.indices.end(), triangles.indices.begin(), triangles.indices.end());
+        uint32_t *to = draw.indices.data() + at;
+        if (triangles.cut.empty())
+            for (size_t i = 0u; i < n; ++i)
+                to[i] += base;
+        else
+            for (size_t i = 0u; i < n; ++i)
+                to[i] += to[i] < own ? base : past;
+        cut.insert(cut.end(), triangles.cut.begin(), triangles.cut.end());
+        for (const uint32_t k : triangles.cutOf)
+            draw.cutOf.push_back(base - firstVertex + k);
+        draw.cutIndices += triangles.cutIndices; // from the start only with one piece
+        skipped += triangles.skipped;
+        clipped += triangles.clipped;
+        base += own;
+    }
+    if (cut.empty())
+    {
+        draw.kept = kept;
+        return;
+    }
+    for (uint32_t &index : draw.indices)
+        index -= firstVertex;
+    draw.ownFirst = 0u;
+    if (count > 1u)
+        draw.whole = draw.cutIndices = 0u; // what is cut lies between the rest: not told apart
+    draw.vertices.reserve(vertices + cut.size());
+    const auto from = kept->vertices.begin() + firstVertex;
+    draw.vertices.insert(draw.vertices.end(), from, from + vertices);
+    draw.cutFrom = kept;
+    draw.cutFirst = firstVertex;
+    draw.cutCopied = vertices;
+    appendVertices(draw.vertices, cut, _mm_loadu_ps(h.colorMax));
+}
+
+// Whether a draw under this state may see what the one before it left in
+// its target, so that pieces drawn as one would read less than each did: the
+// target's alpha tested or blended by, or a target as the texture.
+bool readsTarget(const GSDrawState &state)
+{
+    const GSContext &c = state.context;
+    return ((c.test >> 14) & 1u) != 0u || (state.prim.abe && ((c.alpha >> 4) & 3u) == 1u) ||
+           (state.prim.tme && targetAt(c.tex0.tbp0) != 0u);
+}
+
+// A kept draw against what `mesh` makes of its pieces one by one: the
+// triangles, corner by corner, and the range of alpha its passes are
+// chosen by.
+bool keptAsEach(const GSNativeMesh::Header &h, bool clips, const std::vector<std::vector<GSNativeMesh::Vertex>> &pieces,
+                size_t first, size_t count, const std::shared_ptr<const native::KeptVertices> &kept,
+                const uint8_t *vu1Data)
+{
+    native::MeshDraw draw;
+    uint64_t skipped = 0u, clipped = 0u, eachSkipped = 0u, eachClipped = 0u;
+    keptTriangles(draw, h, clips, pieces, first, count, kept, vu1Data, skipped, clipped);
+    const std::vector<native::Vertex> &vertices = draw.vertexList();
+    MeshTriangles each;
+    std::vector<native::Vertex> own;
+    size_t at = 0u;
+    for (size_t p = first; p < first + count; ++p)
+    {
+        meshTriangles(h, clips, pieces[p], vu1Data, each);
+        own.clear();
+        appendVertices(own, pieces[p], _mm_loadu_ps(h.colorMax));
+        float least = 255.0f, most = 0.0f;
+        for (const native::Vertex &v : own)
+        {
+            most = std::max(most, v.color[3]);
+            least = std::min(least, v.color[3]);
+        }
+        if (std::memcmp(&least, &draw.keptMinAlpha, sizeof(least)) != 0 ||
+            std::memcmp(&most, &draw.keptMaxAlpha, sizeof(most)) != 0)
+            return false;
+        appendVertices(own, each.cut, _mm_loadu_ps(h.colorMax));
+        if (at + each.indices.size() > draw.indices.size())
+            return false;
+        for (const uint32_t index : each.indices)
+        {
+            const uint32_t now = draw.indices[at++];
+            if (now >= vertices.size() || std::memcmp(&vertices[now], &own[index], sizeof(native::Vertex)) != 0)
+                return false;
+        }
+        eachSkipped += each.skipped;
+        eachClipped += each.clipped;
+    }
+    return at == draw.indices.size() && skipped == eachSkipped && clipped == eachClipped;
+}
+} // namespace
+
+// Whether every vertex of these pieces is before the camera, by slot E's clip space.
+static bool inFront(const uint8_t *vu1Data, const std::vector<std::vector<GSNativeMesh::Vertex>> &pieces, size_t first, size_t count)
+{
+    const ClipSpace space(vu1Data);
+    float rows[4][4];
+    _mm_storeu_ps(rows[0], space.x);
+    _mm_storeu_ps(rows[1], space.y);
+    _mm_storeu_ps(rows[2], space.z);
+    _mm_storeu_ps(rows[3], space.w);
+    for (size_t p = first; p < first + count; ++p)
+        for (const GSNativeMesh::Vertex &v : pieces[p])
+            if (!(v.x * rows[0][3] + v.y * rows[1][3] + v.z * rows[2][3] + rows[3][3] > 4.0f))
+                return false;
+    return true;
+}
+
+bool keptMesh(const GSNativeMesh::Header &header, const std::vector<std::vector<GSNativeMesh::Vertex>> &pieces,
+              size_t first, size_t count, const std::shared_ptr<const native::KeptVertices> &kept,
+              const GSDrawState *drawState, const uint8_t *vu1Data, bool shiny, bool scenery, const KeptMove &move)
+{
+    if (!native::enabled() || !vu1Data || !drawState)
+        return false;
+    GSNativeMesh::Header h = header;
+    bool clips = h.clips != 0u && !guardClipped();
+    if (clips)
+        h.guardBand = 0u;
+    if (move.any())
+        clips = false; // its caller saw it inside
+    // Rounder Shapes: what is all in front of the camera is left whole for the GPU to cut, or a
+    // round pillar would turn flat-sided where the picture ends.
+    if (clips && scenery && native::g_rounder.load(std::memory_order_relaxed) > 0 && kept->bends.is.load(std::memory_order_relaxed) && inFront(vu1Data, pieces, first, count))
+        clips = false;
+    // A piece a draw also while the sun or the water looks at them: what stands still is known
+    // again by its piece, whichever way it is drawn (place_logic.h). The renderer joins the calls.
+    const bool away = keepsAway(drawState);
+    const size_t together = count > 1u && (away || readsTarget(*drawState)) ? 1u : count;
+    bool made = true;
+    for (const size_t end = first + count; first < end; first += together)
+    {
+        native::MeshDraw draw;
+        size_t vertices = 0u;
+        for (size_t p = first; p < first + together; ++p)
+            vertices += pieces[p].size();
+        native::takeStorage(draw.vertices, draw.indices, 0u, vertices * 3u);
+        draw.depthScale = header.depthScale;
+        draw.depthMax = header.depthMax;
+        draw.palette = move.palette;
+        draw.sphere = move.sphere;
+        std::memcpy(draw.sphereRows, move.rows, sizeof(draw.sphereRows));
+        std::memcpy(draw.color, move.color, sizeof(draw.color));
+        uint64_t skipped = 0u, clipped = 0u;
+        draw.shiny = shiny;
+        draw.scenery = scenery;
+        draw.facesBy = h.backface == 0u ? 0 : h.winding < 0.0f ? -1 : 1;
+        draw.strip = h.triangleList == 0u;
+        keptTriangles(draw, h, clips, pieces, first, together, kept, vu1Data, skipped, clipped);
+        if (away)
+        {
+            const uint32_t own = static_cast<uint32_t>(pieces[first].size());
+            thread_local std::vector<uint32_t> drawn; // its indices from its own first vertex
+            drawn.assign(draw.indices.begin() + draw.cutIndices, draw.indices.end());
+            for (uint32_t &index : drawn)
+                index -= draw.ownFirst;
+            native::logic::leftOut(own, h.triangleList != 0u, drawn.data(), drawn.size(), draw.away);
+            for (uint32_t &index : draw.away)
+                index += draw.ownFirst;
+        }
+        if (move.any())
+            draw.keptMinAlpha = draw.keptMaxAlpha = move.color[3];
+        made = finishMesh(draw, h, drawState, vu1Data, skipped, clipped) && made;
+    }
+    return made;
+}
+
+bool checkKept(const GSNativeMesh::Header &header, const std::vector<std::vector<GSNativeMesh::Vertex>> &pieces,
+               size_t first, size_t count, const std::shared_ptr<const native::KeptVertices> &kept,
+               const uint8_t *vu1Data)
+{
+    GSNativeMesh::Header h = header;
+    const bool clips = h.clips != 0u && !guardClipped();
+    if (clips)
+        h.guardBand = 0u;
+    return keptAsEach(h, clips, pieces, first, count, kept, vu1Data);
 }
 
 namespace
@@ -3935,7 +4874,14 @@ void noteContinuedInPacket() {}
 void noteHoles(const HoleCounts &) {}
 void touched(const uint8_t *, size_t) {}
 bool selfTestTextureReuse() { return true; }
-bool mesh(const GSNativeMesh &, const GSDrawState *, const uint8_t *, uint32_t) { return false; }
+bool selfTestVertices() { return true; }
+bool selfTestTriangles() { return true; }
+bool mesh(const GSNativeMesh &, const GSDrawState *, const uint8_t *, uint32_t, bool, bool) { return false; }
+std::shared_ptr<const dq8::gfx::native::KeptVertices> keepVertices(const std::vector<std::vector<GSNativeMesh::Vertex>> &, const float[4], const std::vector<std::vector<dq8::gfx::native::VertexBones>> &) { return {}; }
+bool insideClip(const uint8_t *, const std::vector<GSNativeMesh::Vertex> &) { return false; }
+size_t keptTogether(const dq8::gfx::native::KeptVertices &, size_t) { return 1u; }
+bool keptMesh(const GSNativeMesh::Header &, const std::vector<std::vector<GSNativeMesh::Vertex>> &, size_t, size_t, const std::shared_ptr<const dq8::gfx::native::KeptVertices> &, const GSDrawState *, const uint8_t *, bool, bool, const KeptMove &) { return false; }
+bool checkKept(const GSNativeMesh::Header &, const std::vector<std::vector<GSNativeMesh::Vertex>> &, size_t, size_t, const std::shared_ptr<const dq8::gfx::native::KeptVertices> &, const uint8_t *) { return true; }
 bool pipelineOn() { return false; }
 uint64_t uploadHash(const uint8_t *, size_t) { return 0u; }
 uint32_t captureTarget(uint32_t, bool &) { return 0u; }

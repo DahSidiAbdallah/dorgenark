@@ -13,7 +13,8 @@ layout(set = 2, binding = 5) uniform sampler2D shine; // how much a pixel mirror
 layout(set = 2, binding = 6) uniform sampler2D surface; // native_meshes.cpp drawSurface, with surfaceOn
 layout(set = 2, binding = 7) uniform sampler2D mirror; // native_meshes.cpp drawMirror, with mirrorAt
 layout(set = 2, binding = 8) uniform sampler2D roofs; // place_logic.h RoofMap, with mirrorAt.w
-layout(set = 2, binding = 9) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
+layout(set = 2, binding = 9) uniform sampler2D detail; // Surface Detail (detail_logic.h), with roofAt.w
+layout(set = 2, binding = 10) uniform sampler2DShadow sunMap; // native_meshes.cpp drawSun
 layout(set = 3, binding = 0) uniform SceneParams {
     vec4 projection; // as in scene_ao.frag
     vec4 centre;     // w: sharpening + 100 * scale
@@ -33,7 +34,21 @@ layout(set = 3, binding = 0) uniform SceneParams {
     vec4 sunLight;   // rgb: the game's sun colour on its characters (plan step 4), in the VU's units
     vec4 ambientLight; // rgb: its ambient, the same units; w: 1 to take the shadow's depth from them
     vec4 mirrorAt;   // x: 1 with the water's mirror; y: the level it is of; z: waters that take a fainter shadow; w: the sun's share under the open sky
-    vec4 roofAt;     // xy: the spot the roof map is about; z: 1 when only water tells the waves over a reflection
+    vec4 roofAt;     // xy: the spot the roof map is about; z: 1 when only water tells the waves over a reflection; w: 1 with `detail`
+    // The new look (Rogue Galaxy: added). All of it needs the surface pass, which has what a thing
+    // is made of (material_logic.h) over its four flags.
+    vec4 look;       // x: the water's level, 0 as before; y: how much the place's metal mirrors; z: fires; w: how far clouds show
+    vec4 water;      // x: how much finer waves break it; y: the sun's glints; z: the shore's light line; w: 1 when it mirrors
+    vec4 clouds;     // xy: how far they have drifted, in their cells; z: how dark their shadows are
+    vec4 fires[4];   // where; w: how far its light goes
+    vec4 fireLit;    // how bright each is now
+    vec4 fireLook;   // x: their light on people; y: the shadows people throw in the glow; z: how many people; w: 1 where metal mirrors two ways, as rough as it is
+    vec4 people[8];  // x, z, the feet, how wide
+    // The living world (living_logic.h; sdlgpu_backend.cpp placeMood).
+    vec4 fireColours[4]; // rgb: each one's light; w: 0 a fire, 1 a lamp, 2 a wisp
+    vec4 mist;       // x: how thick; y: the floor it lies on; z: how high; w: how far it has drifted, in cells
+    vec4 mistColour; // rgb
+    vec4 tint;       // rgb: what the place's light is times; w: 1 with the living world
 } params;
 layout(location = 0) out vec4 outColor;
 
@@ -131,6 +146,21 @@ vec4 lightAt(sampler2D light, float by, vec2 p) {
     return sum / total;
 }
 
+// The sun's shadow on somebody: what stands in it as a whole, from 16 spots about half a metre
+// round, and nothing they throw on themselves. A leaf's or a branch's shadow is as small as a face
+// and lay on it as dark patches with hard edges (Dah 2026-12-26).
+const float kPersonSoft = 10.0, kPersonApart = 30.0;
+float shadedPerson(vec2 uv, float far, float reach) {
+    float lit = 0.0;
+    for (int i = 0; i < 16; ++i) {
+        float a = float(i) * 2.399963, k = sqrt((float(i) + 0.5) / 16.0) * reach;
+        lit += textureLod(sunMap, vec3(uv + vec2(cos(a) * 0.5, sin(a)) * k, far), 0.0);
+    }
+    return lit / 16.0;
+}
+
+uint kindAt(vec2 p);
+bool smoothWay(vec2 p, out vec3 n);
 // The sun's shadow at a pixel: 1 all of it. `room`: scene_light.frag's.
 float shaded(vec2 p, float room) {
     float w = distanceOf(p);
@@ -142,6 +172,7 @@ float shaded(vec2 p, float room) {
     vec2 on = vec2(dot(params.sunAxes[0].xyz, at), dot(params.sunAxes[1].xyz, at));
     vec2 size = vec2(textureSize(sunMap, 0));
     float lit = 1.0;
+    bool person = kindAt(p) == 7u;
     for (int box = 0; box < 2; ++box) {
         vec2 c = (on - params.sunBoxes[box].xy) * params.sunBoxes[box].z;
         if (max(abs(c.x), abs(c.y)) > 0.98)
@@ -153,8 +184,14 @@ float shaded(vec2 p, float room) {
         float texel = 2.0 / (params.sunBoxes[box].z * float(size.y));
         float own = texel * (box == 0 ? 0.9 / 0.33203 : 3.0 / 1.95313);
         float apart = mix(params.last.w > 0.5 ? 60.0 : 9.0, own, smoothstep(0.45, 0.85, room)) + w * 0.0008;
+        apart = person ? max(apart, kPersonApart) : apart;
         float far = dot(params.sunAxes[2].xyz, at) + params.sunAxes[2].w - apart * length(params.sunAxes[2].xyz);
         vec2 uv = vec2((c.x * 0.5 + 0.5 + float(box)) * 0.5, c.y * 0.5 + 0.5);
+        if (person) {
+            // (The map holds its two boxes side by side, so across a spot is half as far as down.)
+            lit = shadedPerson(uv, far, kPersonSoft * params.sunBoxes[box].z * 0.5);
+            break;
+        }
         // The corners first: all alike, nearly every pixel, the rest would say the same.
         vec2 o = 1.1 / size;
         float corners = textureLod(sunMap, vec3(uv - o, far), 0.0) + textureLod(sunMap, vec3(uv + o, far), 0.0) +
@@ -215,6 +252,56 @@ float underSky(vec2 p) {
     }
     return open;
 }
+// What the surface pass says a pixel is made of (material_logic.h MaterialKind); 0 nothing known.
+uint kindAt(vec2 p) {
+    if (params.surfaceOn.x < 0.5)
+        return 0u;
+    uint flags = uint(texelFetch(surface, ivec2(clamp(p, params.bounds.xy + 0.5, params.bounds.zw - 0.5)), 0).a * 255.0 + 0.5);
+    return (flags & 1u) != 0u ? (flags >> 4u) & 15u : 0u;
+}
+
+vec3 worldAt(vec2 p, float w) {
+    vec3 v = vec3((p / params.extras.x - params.centre.xy) / params.projection.zw, 1.0) * w;
+    return vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w) + params.ways[0].xyz * v.x + params.ways[1].xyz * v.y +
+           params.ways[2].xyz * v.z;
+}
+
+// Clouds, seen from above as one sheet 200 m up: how thick over a spot of the world, 0 to 1. The
+// same sheet is seen in the sky and throws the shadows. Its pattern starts over every 256 cells.
+const float kCloudHigh = 4000.0, kCloudCell = 1500.0;
+float cloudNoise(vec2 at) {
+    vec2 whole = floor(at), f = at - whole;
+    f = f * f * (3.0 - 2.0 * f);
+    vec4 n;
+    for (int i = 0; i < 4; ++i) {
+        uvec2 c = uvec2((ivec2(whole) + ivec2(i & 1, i >> 1)) & 255);
+        uint h = c.x * 0x8da6b343u ^ c.y * 0xd8163841u;
+        h ^= h >> 15u;
+        h *= 0x2c1b3c6du;
+        h ^= h >> 13u;
+        n[i] = float(h & 0xFFFFu) / 65535.0;
+    }
+    return mix(mix(n.x, n.y, f.x), mix(n.z, n.w, f.x), f.y);
+}
+float cloudOver(vec2 world) {
+    vec2 at = world / kCloudCell + params.clouds.xy;
+    float n = 0.54 * cloudNoise(at) + 0.29 * cloudNoise(at * 2.0 + 37.3) + 0.17 * cloudNoise(at * 4.0 + 91.7);
+    return smoothstep(0.50, 0.76, n);
+}
+
+// The clouds before the sky's own picture, in its own colours: lighter where they are, never a
+// colour the place's sky has not. Not low down, where towers and hills are painted on it, and not
+// on a dark sky.
+vec3 clouded(vec2 p, vec3 color) {
+    vec3 way = normalize(worldAt(p, 1.0) - vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w));
+    float up = smoothstep(0.10, 0.34, way.y), day = smoothstep(0.38, 0.68, max(color.r, max(color.g, color.b)));
+    if (up * day <= 0.0)
+        return color;
+    float thick = cloudOver(vec2(params.ways[0].w, params.ways[2].w) + way.xz / way.y * kCloudHigh);
+    vec3 pale = mix(color / max(max(color.r, max(color.g, color.b)), 0.05), vec3(1.0), 0.68);
+    return mix(color, max(color, pale * (0.86 + 0.10 * thick)), thick * up * day * params.look.w);
+}
+
 // The sun's share at a pixel: the party's, or under the open sky its own.
 float sunAt(vec2 p) {
     float all = sunLeft();
@@ -262,6 +349,12 @@ vec3 inLight(vec2 p, vec3 color, float soft) {
         float dark = sun > 0.0 ? shaded(p, lit.a) : 0.0;
         if (own && dark > 0.0 && params.mirrorAt.z > 0.5)
             dark *= 1.0 - 0.75 * waterUnder(p, int(params.mirrorAt.z));
+        // A cloud before the sun: a soft part of that same shade, never more than all of it.
+        if (own && params.clouds.z > 0.0 && sun > 0.0) {
+            vec3 at = worldAt(p, distanceOf(p)), l = params.strength.yzw;
+            float under = params.clouds.z * cloudOver(at.xz + l.xz / max(l.y, 0.12) * max(kCloudHigh - at.y + params.ways[1].w, 0.0));
+            dark = max(dark, under * smoothstep(0.02, 0.40, lit.a));
+        }
         color *= mix(vec3(1.0), gameShade(p), sun * dark * smoothstep(0.06, 0.34, bright));
         // And what the sun reaches it lights, a little warm: the shade made deeper is given back
         // on the sunlit side, so the picture gains depth and not darkness. On the middle tones,
@@ -365,6 +458,72 @@ bool showsWater(vec2 p, float level) {
     return above < 2.0 + w * 0.004 && above > -120.0;
 }
 
+// Finer waves than those the mirror bends by, some 20 to 60 cm long: how they lean.
+vec2 fineLeaning(vec2 at) {
+    float t = params.clock.x;
+    vec2 lean = vec2(0.0);
+    const vec4 waves[4] = vec4[4](vec4(0.62, 0.78, 0.52, 2.6), vec4(-0.81, 0.58, 0.71, 3.1),
+                                  vec4(0.97, -0.24, 0.93, 3.7), vec4(-0.35, -0.94, 1.27, 4.4));
+    for (int i = 0; i < 4; ++i)
+        lean += waves[i].xy * cos(dot(waves[i].xy, at) * waves[i].z + t * waves[i].w + float(i) * 2.1 +
+                                  1.7 * sin(dot(at, vec2(waves[i].y, -waves[i].x)) * waves[i].z * 0.29 + t * 0.4));
+    return lean * 0.024;
+}
+
+bool showsWater(vec2 p, float level);
+// The water's own picture under finer waves: bent and lit by them, a light line where it meets
+// what stands in it, and the sun's glints. `place`: the spot of its surface, `w` away.
+vec3 watered(vec2 p, vec3 color, vec3 place, vec3 from, vec2 along, float w, float level, float seenAt) {
+    vec3 right = params.ways[0].xyz;
+    // How much of the water a pixel takes in, away from the eye: waves near that long are left to
+    // rest, or they blink.
+    float pixel = w / (params.projection.w * params.extras.x * max(-from.y, 0.02));
+    float near = (1.0 - smoothstep(0.7, 2.2, pixel)) * (1.0 - smoothstep(700.0, 1500.0, w)), much = params.water.x;
+    vec2 fine = near > 0.0 ? fineLeaning(place.xz) : vec2(0.0);
+    if (near > 0.0) {
+        vec2 slide = 14.0 * much * near * vec2(dot(fine, normalize(right.xz + vec2(1.0e-5))), -dot(fine, along) * -from.y);
+        vec2 q = p + slide / w * params.projection.zw * params.extras.x;
+        if (showsWater(q, level))
+            color += at(q) - at(p);
+        color = max(color * (1.0 + 1.9 * much * near * dot(fine, vec2(0.6, 0.8))), vec3(0.0));
+    }
+    // The shore: where little water lies over what is seen in it. (Water that leaves its own depth
+    // hides how deep it is; it has none.)
+    float deep = seenAt < 1.0e5 ? -from.y * (seenAt - w) * length(vec3((p / params.extras.x - params.centre.xy) / params.projection.zw, 1.0)) : 1.0e3;
+    if (params.water.z > 0.0 && deep > 0.4 && deep < 14.0 && w < 900.0 && kindAt(p) != 3u) {
+        float edge = 5.0 + 1.6 * sin(params.clock.x * 0.9 + dot(place.xz, vec2(0.05, 0.037))) + 30.0 * (fine.x + fine.y);
+        float line = smoothstep(0.4, 1.2, deep) * (1.0 - smoothstep(0.45 * edge, edge, deep)) * (1.0 - smoothstep(500.0, 900.0, w));
+        color += (1.0 - color) * params.water.z * line * (0.35 + 0.65 * smoothstep(0.05, 0.45, luma(color)));
+    }
+    vec3 sun = params.strength.yzw;
+    // The waves gather the sun into a net of light on a shallow bottom.
+    if (params.look.x > 3.5 && params.water.y > 0.0 && dot(sun, sun) > 0.5 && deep > 1.0 && deep < 70.0 && w < 1100.0 && kindAt(p) != 3u) {
+        vec2 bed = worldAt(p, seenAt).xz * 0.16;
+        float t = params.clock.x * 0.8;
+        vec2 bent = bed + vec2(sin(bed.y * 1.3 + t), cos(bed.x * 1.1 - 0.8 * t)) * 0.9;
+        float net = abs(sin(bent.x + 0.6 * sin(bent.y * 1.7 + 0.7 * t)) + sin(bent.y * 1.2 - 0.6 * t + 0.7 * sin(bent.x * 1.4)));
+        net = 1.0 - smoothstep(0.0, 0.55, net);
+        float strong = near * smoothstep(1.0, 8.0, deep) * (1.0 - smoothstep(35.0, 70.0, deep)) * (1.0 - smoothstep(700.0, 1100.0, w));
+        if (net * strong > 0.01)
+            color += (1.0 - color) * (color + 0.05) * 0.8 * net * strong * sunAt(p) * (1.0 - shaded(p, max(lightAt(light, params.clock.y, p).a, 0.5)));
+    }
+    if (params.water.y > 0.0 && dot(sun, sun) > 0.5) {
+        vec2 lean = leaning(place.xz, w) * 1.3 + fine * 1.4;
+        float mean = dot(reflect(from, vec3(0.0, 1.0, 0.0)), sun);
+        // Sparks where a wave throws the sun here; far off, where a pixel has many, their mean.
+        float spark = 0.0;
+        if (mean > 0.70)
+            spark = smoothstep(0.982, 0.997, dot(reflect(from, normalize(vec3(lean.x, 1.0, lean.y))), sun));
+        float glint = mix(0.16 * smoothstep(0.90, 0.995, mean), spark, near);
+        if (glint > 0.004) {
+            float room = lightAt(light, params.clock.y, p).a;
+            glint *= sunAt(p) * (1.0 - shaded(p, max(room, 0.5)));
+            color += (1.0 - color) * vec3(1.0, 0.96, 0.86) * min(0.75 * params.water.y * glint, 0.85);
+        }
+    }
+    return color;
+}
+
 // What the water shows of the scene above it. Four ways a little apart, as small waves
 // throw them: what is mirrored has soft, broken edges and not a cut-out's.
 vec3 reflected(vec2 p, vec3 color) {
@@ -393,6 +552,13 @@ vec3 reflected(vec2 p, vec3 color) {
         return color;
     vec3 place = eye + way * w, from = normalize(way), start = v * w;
     vec2 lean = leaning(place.xz, w), along = normalize(way.xz + vec2(1.0e-5));
+    if (params.look.x > 0.5) {
+        color = watered(p, color, place, from, along, w, level, seenAt);
+        if (params.water.w < 0.5) // no reflections wanted
+            return color;
+        float pixel = w / (params.projection.w * params.extras.x * max(-from.y, 0.02));
+        lean += 0.35 * params.water.x * (1.0 - smoothstep(0.7, 2.2, pixel)) * fineLeaning(place.xz);
+    }
     vec4 sum = vec4(0.0);
     // From 3x on a pixel of the screen is several here: two of the ways each, in turn.
     bool turns = params.extras.x > 2.5;
@@ -549,6 +715,204 @@ vec3 mirrored(vec2 p, vec3 color, float polish) {
     return result;
 }
 
+// The place's own metal: plates, pipes and machines, told by their textures (material_logic.h).
+// Much fainter than what the game marks as shining, worn hulls fainter still, and only what is
+// grey or golden in the picture: rust and paint do not shine. One way, by its triangle's lean.
+vec3 metalWall(vec2 p, vec3 color, float polish) {
+    float w = distanceOf(p);
+    vec3 normal;
+    if (w > 1600.0 || !surfaceNormal(p, normal))
+        return color;
+    vec3 here = vec3((p / params.extras.x - params.centre.xy) / params.projection.zw, 1.0) * w, from = normalize(here);
+    normal = dot(normal, here) > 0.0 ? -normal : normal;
+    float aslant = 1.0 - clamp(-dot(from, normal), 0.0, 1.0);
+    float much = polish * metalLook(color) * (0.10 + 0.60 * aslant * aslant) * smoothstep(0.02, 0.25, luma(color)) *
+                 (1.0 - smoothstep(1000.0, 1600.0, w));
+    if (much < 0.012)
+        return color;
+    vec4 other = met(here + normal * (0.5 + w * 0.004), reflect(from, normal), w);
+    if (params.fireLook.w > 0.5) {
+        // Brushed metal throws a view a little up and down as well.
+        vec3 lifted = normalize(normal + 0.07 * vec3(params.ways[0].y, params.ways[1].y, params.ways[2].y));
+        vec4 second = met(here + normal * (0.5 + w * 0.004), reflect(from, lifted), w);
+        other = 0.6 * other + 0.4 * second;
+    }
+    // The sun on it, outdoors: a wide soft sheen in the metal's own colour.
+    vec3 sun = params.strength.yzw;
+    if (dot(sun, sun) > 0.5) {
+        vec3 toSun = vec3(dot(sun, params.ways[0].xyz), dot(sun, params.ways[1].xyz), dot(sun, params.ways[2].xyz));
+        float sheen = pow(max(dot(reflect(from, normal), toSun), 0.0), 14.0) * polish * metalLook(color);
+        if (sheen > 0.01)
+            color += (1.0 - color) * color * 1.6 * sheen * sunAt(p) * (1.0 - shaded(p, max(lightAt(light, params.clock.y, p).a, 0.5)));
+    }
+    if (other.a <= 0.0)
+        return color;
+    vec3 tint = color / max(max(color.r, max(color.g, color.b)), 0.05);
+    return min(mix(color, other.rgb / other.a * mix(vec3(1.0), tint, 0.6), much * min(other.a, 1.0)), vec3(1.0));
+}
+
+// Whether a person stands between a spot and a fire: looking for one in the picture takes ten reads
+// a fire, on a floor that is nearly all of it lit.
+bool someoneBetween(vec3 place, vec3 fire) {
+    vec3 to = fire - place;
+    float far = length(to), level = length(to.xz), reach = clamp(far - 8.0, 0.0, 110.0) * level / max(far, 1.0);
+    vec2 way = to.xz / max(level, 1.0e-3);
+    for (int j = 0; j < int(params.fireLook.z); ++j) {
+        vec2 off = params.people[j].xy - place.xz;
+        if (length(off - way * clamp(dot(off, way), 0.0, reach)) < params.people[j].w + 14.0)
+            return true;
+    }
+    return false;
+}
+
+// The fires near by (fire_logic.h). The game has painted their glow on the place and left people
+// out of it: they are lit here, from the side the fire is on; and on the place itself they throw
+// their shadow into that glow, found by looking from the spot towards the fire for someone.
+vec3 byFire(vec2 p, vec3 color) {
+    float w = distanceOf(p);
+    vec4 s;
+    if (w > 1500.0 || !surfaceAt(p, s))
+        return color;
+    bool person = ((uint(s.a * 255.0 + 0.5) >> 4u) & 15u) == 7u;
+    if (!person && (params.fireLook.y <= 0.0 || params.fireLook.z <= 0.0 || luma(color) <= 0.05))
+        return color;
+    vec3 place = worldAt(p, w), eye = vec3(params.ways[0].w, params.ways[1].w, params.ways[2].w), n = vec3(0.0);
+    // Most of the picture is near no fire, or has nobody between it and one: seen first, cheaply.
+    int wanted = 0;
+    for (int i = 0; i < int(params.look.z); ++i)
+        if (length(params.fires[i].xyz - place) < params.fires[i].w)
+            wanted |= 1 << i;
+    if (wanted == 0)
+        return color;
+    vec3 seen;
+    if (surfaceNormal(p, seen)) {
+        n = params.ways[0].xyz * seen.x + params.ways[1].xyz * seen.y + params.ways[2].xyz * seen.z;
+        n = dot(n, place - eye) > 0.0 ? -n : n;
+    }
+    vec3 rounded;
+    if (params.roofAt.w > 0.5 && smoothWay(p, rounded))
+        n = rounded;
+    vec3 bright = vec3(0.0), wall = vec3(0.0);
+    float dark = 0.0;
+    for (int i = 0; i < int(params.look.z); ++i) {
+        vec3 to = params.fires[i].xyz - place;
+        float far = length(to), fall = clamp(1.0 - far / params.fires[i].w, 0.0, 1.0) * params.fireLit[i];
+        fall *= fall;
+        if (fall <= 0.002 || (wanted & (1 << i)) == 0)
+            continue;
+        to /= max(far, 1.0);
+        if (person) {
+            bright += fall * max((dot(n, to) + 0.30) / 1.30, 0.0) * params.fireColours[i].rgb;
+            continue;
+        }
+        // What is turned to it takes a little more than the glow painted there, what is turned away less.
+        wall += fall * (dot(n, to) - 0.25) * (params.fireColours[i].w < 0.5 ? vec3(1.0, 0.72, 0.42) : params.fireColours[i].w > 1.5 ? 2.2 * params.fireColours[i].rgb : 0.35 + 0.65 * params.fireColours[i].rgb);
+        // A wisp has no glow painted there for anyone to stand in.
+        if (params.fireColours[i].w > 1.5 || !someoneBetween(place, params.fires[i].xyz))
+            continue;
+        float hidden = 0.0, reach = min(far - 8.0, 110.0);
+        for (int k = 0; k < 7 && reach > 0.0; ++k) {
+            float on = reach * (float(k) + 0.6) / 7.0;
+            vec3 q = place + n * 1.5 + to * on - eye;
+            q = vec3(dot(q, params.ways[0].xyz), dot(q, params.ways[1].xyz), dot(q, params.ways[2].xyz));
+            if (q.z < 5.0)
+                break;
+            vec2 at = (q.xy * params.projection.zw / q.z + params.centre.xy) * params.extras.x;
+            if (any(lessThan(at, params.bounds.xy)) || any(greaterThan(at, params.bounds.zw)))
+                break;
+            float behind = q.z - distanceOf(at);
+            // Behind the front of someone, and not farther than a person is thick.
+            if (behind > 0.5 && behind < 16.0 && kindAt(at) == 7u)
+                hidden += 0.60 * (1.0 - 0.6 * on / 110.0);
+        }
+        dark += fall * min(hidden, 1.0);
+    }
+    if (person)
+        return min(color * (1.0 + params.fireLook.x * 2.2 * bright), max(color, vec3(0.96)));
+    // Leaves face anywhere, and what is bright already is lit.
+    uint kind = kindAt(p);
+    if (kind != 2u && kind != 3u && kind != 6u)
+        color *= 1.0 + params.fireLook.y * clamp(wall * 1.3, -0.35, 0.9) * (1.0 - smoothstep(0.35, 0.9, luma(color)));
+    // Out of the painted glow alone: what is dark already has none.
+    return color * (1.0 - params.fireLook.y * min(dark * 1.6, 1.0) * smoothstep(0.05, 0.28, luma(color)) * vec3(0.85, 0.95, 1.0));
+}
+
+// The surface's smooth way (native_mesh.frag, with Surface Detail); false: none known there.
+bool smoothWay(vec2 p, out vec3 n) {
+    vec2 s = texelFetch(detail, ivec2(clamp(p, params.bounds.xy + 0.5, params.bounds.zw - 0.5)), 0).gb;
+    if (s.x + s.y < 0.002)
+        return false;
+    vec2 e = s * 2.0 - 1.0;
+    n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0)
+        n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    n = normalize(n);
+    return true;
+}
+
+// The light a surface takes by the way it faces, times its colour (Surface Detail). The game lights
+// the place by its corners' painted colours alone, most of them alike all round, and a pillar is as
+// flat as its picture. 1 on level ground, which keeps the game's light: brighter towards the
+// sun, darker and a little cooler away from it, darkest what looks down. The edges that stand out
+// catch a little light, the corners a little dark. In the shade the sky's part is left.
+vec3 form(vec2 p) {
+    float much = floor(params.roofAt.w - 1.0 + 0.001) * 0.01, edge = (params.roofAt.w - 1.0 - floor(params.roofAt.w - 1.0 + 0.001)) * 4.0;
+    vec3 n;
+    uint kind = kindAt(p);
+    // Leaves are cards facing anywhere: what stands out of them takes light, what lies deeper less.
+    if (kind == 2u) {
+        float w = distanceOf(p), size = min(14.0 * params.projection.z * params.extras.x / w, 60.0);
+        float shows = much * smoothstep(3.0, 8.0, size) * (1.0 - smoothstep(1400.0, 2400.0, w));
+        if (shows <= 0.0)
+            return vec3(1.0);
+        float deep = 0.0, count = 0.0;
+        for (int i = 0; i < 6; ++i) {
+            float a = 2.3999632 * float(i) + 0.4;
+            vec2 at = p + vec2(cos(a), sin(a)) * size * sqrt((float(i) + 0.7) / 6.0);
+            if (kindAt(at) != 2u)
+                continue;
+            deep += clamp((w - distanceOf(at)) / 16.0, -1.0, 1.0);
+            count += 1.0;
+        }
+        deep /= max(count, 3.0);
+        return vec3(1.0) + shows * (deep > 0.0 ? -0.55 * deep * vec3(1.0, 0.92, 0.90) : -0.40 * deep * vec3(1.05, 1.0, 0.70));
+    }
+    // Water has its own light, and so have our blades.
+    if (kind == 3u || kind == 6u || !smoothWay(p, n))
+        return vec3(1.0);
+    float w = distanceOf(p);
+    vec3 l = dot(params.strength.yzw, params.strength.yzw) > 0.01 ? normalize(params.strength.yzw) : vec3(0.352, 0.854, 0.382);
+    // From a middling height always: a sun right overhead would leave every wall alike and dark.
+    float level = length(l.xz);
+    l = level > 0.05 ? vec3(l.xz / level * 0.835, 0.55).xzy : vec3(0.565, 0.55, 0.615);
+    float sun = dot(n, l) - l.y, sky = 0.5 * n.y - 0.5;
+    float lean = sun * (sun > 0.0 ? 0.55 : 0.20) + sky * 0.07;
+    if (kind == 7u)
+        lean *= 0.55; // people have the game's own light on them as well
+    vec3 lit = vec3(1.0) + much * lean * vec3(1.06, 1.0, 0.88);
+    // How the surface turns about here, on spots some 5 cm away: out is an edge, in a corner.
+    float reach = min(1.1 * params.projection.z * params.extras.x / w, 7.0);
+    float shows = edge * smoothstep(1.0, 2.5, reach) * (kind == 7u ? 0.4 : 1.0);
+    if (shows > 0.01) {
+        vec3 right = params.ways[0].xyz, down = params.ways[1].xyz;
+        float turn = 0.0;
+        vec2 mine = texelFetch(detail, ivec2(p), 0).gb;
+        for (int i = 0; i < 4; ++i) {
+            vec2 o = vec2((i & 1) == 0 ? 0.92 : -0.38, (i & 1) == 0 ? 0.38 : 0.92) * (i < 2 ? reach : -reach);
+            vec3 there;
+            // Most of the picture is flat: the same way there turns nothing, whatever lies between.
+            if (texelFetch(detail, ivec2(clamp(p + o, params.bounds.xy + 0.5, params.bounds.zw - 0.5)), 0).gb == mine)
+                continue;
+            if (abs(distanceOf(p + o) - w) > 2.5 + w * 0.006 || !smoothWay(p + o, there))
+                continue;
+            turn += dot(there - n, right * o.x + down * o.y) / reach;
+        }
+        turn = clamp(turn / 2.8, -1.0, 1.0);
+        lit *= 1.0 + shows * (turn > 0.0 ? 0.30 : 0.26) * turn;
+    }
+    return lit;
+}
+
 // Where a level of water lies under a pixel and shows (as reflected() finds it): 1, or 0.
 float waterUnder(vec2 p, int count) {
     vec2 gs = p / params.extras.x;
@@ -568,6 +932,18 @@ float waterUnder(vec2 p, int count) {
     if (w > 1.0e5 || seenAt < w - 1.5 - w * 0.004)
         return 0.0;
     return seenAt < 1.0e5 && -way.y * (seenAt - w) > 120.0 ? 0.0 : 1.0;
+}
+
+// What Surface Detail makes of a frame pixel: 1 nothing. Water has none: its waves are not the
+// picture of a hard surface.
+float detailAt(vec2 p) {
+    if (params.roofAt.w < 0.5)
+        return 1.0;
+    float factor = texelFetch(detail, ivec2(p), 0).r * (255.0 / 128.0);
+    int waters = int(max(params.extras.y, params.mirrorAt.z));
+    if (factor != 1.0 && waters > 0)
+        factor = mix(factor, 1.0, waterUnder(p, waters));
+    return factor;
 }
 
 // One effect by itself in place of the picture (sdlgpu_window.h EffectsView). `color`: the
@@ -633,9 +1009,46 @@ vec3 effectsView(int view, vec2 p, vec3 color) {
         vec4 s;
         return surfaceAt(p, s) ? vec3(s.b) : vec3(0.8, 0.1, 0.1);
     }
+    if (view == 15)
+        return vec3(0.5 * detailAt(p));
+    if (view == 16) {
+        const vec3 shown[11] = vec3[11](vec3(0.12), vec3(0.3, 0.9, 0.2), vec3(0.05, 0.45, 0.1), vec3(0.1, 0.4, 1.0),
+                                      vec3(1.0), vec3(0.55), vec3(1.0, 0.95, 0.2), vec3(1.0, 0.2, 0.15), vec3(0.6, 0.75, 0.1), vec3(1.0, 0.75, 0.35), vec3(0.8, 0.3, 1.0));
+        return shown[min(kindAt(p), 10u)] * (0.4 + 0.6 * luma(color));
+    }
+    if (view == 17)
+        return sky || params.roofAt.w <= 1.0 ? vec3(0.5) : 0.5 * form(p);
     if (view == 14)
         return params.ambientLight.w > 0.5 ? gameShade(p) : vec3(0.5);
     return color;
+}
+
+// The mist on a dungeon's floor: as much of it as the way from the eye goes through, thinner the
+// higher, in slow banks. It takes the light of what burns near.
+vec3 misted(vec2 p, vec3 color, float much) {
+    float w = distanceOf(p);
+    if (w > 1.0e5)
+        return color;
+    vec3 place = worldAt(p, w);
+    float high = params.mist.z, eye = max(params.ways[1].w - params.mist.y, 0.0), here = max(place.y - params.mist.y, -high);
+    float way = min(w, 450.0), climb = (here - eye) / high;
+    float through = abs(climb) < 0.01 ? exp(-eye / high) : (exp(-eye / high) - exp(-here / high)) / climb;
+    float amount = params.mist.x * through * way * 0.0220;
+    if (amount < 0.004)
+        return color;
+    vec2 at = place.xz / 95.0;
+    float banks = 0.6 * cloudNoise(at + params.mist.w * vec2(0.8, 0.6) + 40.0);
+    // (The finer banks where the mist is thick enough to see them in.)
+    banks += amount < 0.03 ? 0.2 : 0.4 * mix(0.5, cloudNoise(at * 2.3 - params.mist.w * vec2(0.5, 0.9) * 1.7 + 90.0), smoothstep(0.03, 0.08, amount));
+    amount = (1.0 - exp(-amount * (0.35 + 1.3 * smoothstep(0.25, 0.75, banks)))) * 0.62;
+    vec3 light = params.mistColour.rgb;
+    for (int i = 0; i < int(params.look.z); ++i) {
+        if (params.fireLit[i] <= 0.0)
+            continue;
+        float fall = clamp(1.0 - length(params.fires[i].xyz - place) / (1.15 * params.fires[i].w), 0.0, 1.0);
+        light += 0.42 * fall * fall * params.fireLit[i] * params.fireColours[i].rgb;
+    }
+    return mix(color, min(light, vec3(0.9)), amount * much);
 }
 
 void main() {
@@ -653,6 +1066,24 @@ void main() {
         float step = max(1.0, floor(scale * 0.8));
         if (sharpen > 0.5)
             color = sharpened(p, color, sharpen > 1.5 ? 1.6 : 0.9, step);
+        // Surface Detail on the surface alone, under the fog (detail_logic.h detailed), and not on
+        // what glows over it, as the occlusion below. After the smoothing, which would wipe it.
+        if (params.roofAt.w > 0.5 && much > 0.0) {
+            float glow = smoothstep(0.85, 1.0, max(color.r, max(color.g, color.b)));
+            float factor = mix(1.0, detailAt(p), much * (1.0 - glow));
+            vec3 fogOver = fogged < 0.999 ? (1.0 - fogged) * params.fog.rgb : vec3(0.0);
+            color = clamp(color + (factor - 1.0) * (color - fogOver), 0.0, 1.0);
+        }
+        if (params.roofAt.w > 1.0 && much > 0.0 && distanceOf(p) < 1.0e5) {
+            float glow = smoothstep(0.80, 1.0, max(color.r, max(color.g, color.b)));
+            vec3 fogOver = fogged < 0.999 ? (1.0 - fogged) * params.fog.rgb : vec3(0.0);
+            vec3 by = mix(vec3(1.0), form(p), much * (1.0 - 0.7 * glow)) - 1.0;
+            // What is dark already hardly gets darker, or a cellar would drown.
+            by = mix(max(by, 0.0), by, smoothstep(0.0, 0.22, luma(color)) * 0.75 + 0.25);
+            color = clamp(color + by * max(color - fogOver, 0.0), 0.0, 1.0);
+        }
+        if (params.look.w > 0.0 && much > 0.0 && distanceOf(p) > 1.0e5)
+            color = mix(color, clouded(p, color), much);
         most = max(color.r, max(color.g, color.b));
         if (params.extras.z + params.extras.w > 0.5 && much > 0.0) {
             own = true;
@@ -667,6 +1098,13 @@ void main() {
             }
         }
         own = false;
+        if (params.look.z > 0.5 && much > 0.0)
+            color += fogged * much * (byFire(p, color) - color);
+        if (params.look.y > 0.0 && much > 0.0) {
+            uint kind = kindAt(p);
+            if (kind == 4u || kind == 5u)
+                color += fogged * much * (metalWall(p, color, (kind == 4u ? 0.55 : 0.22) * params.look.y) - color);
+        }
         if (params.extras.y > 0.5 && much > 0.0)
             color = mix(color, reflected(p, color), much);
         if (params.last.z > 0.5 && much > 0.0) {
@@ -694,6 +1132,11 @@ void main() {
         float k = params.sizes.w > 0.5 ? shade : mix(shade, 1.0, smoothstep(0.7, 0.95, light));
         // On the surface alone, under the fog (surface_logic.h darkenedUnderFog).
         color = fogged < 0.999 && params.sizes.w < 0.5 ? color * k + (1.0 - fogged) * params.fog.rgb * (1.0 - k) : color * k;
+    }
+    if (params.tint.w > 0.5 && params.sizes.w < 0.5 && params.sizes.y > 0.5 && much > 0.0) {
+        color = mix(color, min(color * params.tint.rgb, vec3(1.0)), much);
+        if (params.mist.x > 0.002)
+            color = misted(p, color, much);
     }
     if (params.clock.w > 0.5)
         color = effectsView(int(params.clock.w + 0.5), p, color);

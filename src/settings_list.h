@@ -37,7 +37,13 @@ struct Row
     int nameCount = 0;
     // Changed, it waits for the next start.
     bool restart = false;
+    // Not proven yet on every place and graphics card: shown with kExperimental after its name in
+    // the launcher; the game's own Settings has room for a star there and says it before the hint.
+    bool experimental = false;
 };
+inline constexpr const char kExperimental[] = " (Experimental)";
+inline constexpr const char kExperimentalStar[] = "*";
+inline constexpr const char kExperimentalHint[] = "Experimental: ";
 
 struct Page
 {

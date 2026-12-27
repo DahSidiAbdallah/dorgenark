@@ -26,6 +26,11 @@ namespace rg::prompts
 // The renderer's question about a region, before Sharp letters'.
 int regionLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
                  std::vector<uint8_t> &rgba);
+// The buttons' pictures alone, asked before the texture packs: a pack that
+// redraws the game's words "START button" would keep them beside the player's
+// own buttons. Shown as the PlayStation's, they are the pack's.
+int buttonLookup(const dq8::gfx::RegionRequest &request, uint32_t &width, uint32_t &height,
+                 std::vector<uint8_t> &rgba);
 bool wantsPalette(uint64_t clut);
 
 // The game's memory, for knowing when a battle is on.

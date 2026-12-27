@@ -75,6 +75,13 @@ game built them. Every reference is an id (`native_records.h`):
   of that moment (`src/draw_state_mirror.h`: it follows every packet the
   VIF1 thread sends, and reads the registers back after a libgraph stub
   writes them, patch 0031). A mesh made a draw no longer goes to the GS.
+- **Model pieces kept** (`src/static_pieces.cpp`): the pieces a model's
+  meshes are built of when it loads are left out of the copied list, decoded
+  once for each set of constants, and drawn from vertices that stay on the
+  GPU (`MeshDraw::kept`). Which triangles are drawn is still judged each
+  frame on the CPU. `RG_PIECES` in DEVELOPMENT.md turns it off or checks it.
+  The characters' pieces too: the vertex shader moves them by their bones and
+  makes a shine's texture coordinates (`RG_GPU_BONES=0` leaves that to the CPU).
 - **Present**: the flip pushes a `Present` of the scene target.
 - **Effects as sprite draws** (step 5, `src/native_effects.h`): hooks note
   which packet memory each effect function wrote (glare, plane shadow,

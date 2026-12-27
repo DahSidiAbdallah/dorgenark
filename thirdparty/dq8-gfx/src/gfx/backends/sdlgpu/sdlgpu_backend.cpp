@@ -1,6 +1,9 @@
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
 
 #include "gfx/native/native_pipeline.h"
+#include "gfx/native/blur_logic.h"
+#include "gfx/native/fire_logic.h"
+#include "gfx/native/living_logic.h"
 #include "gfx/native/scene_record.h"
 #include "gfx/native/mirror_logic.h"
 #include "gfx/native/scene_record_logic.h"
@@ -1603,6 +1606,9 @@ struct SdlGpuBackend::Impl {
     std::atomic<bool> reflections{true}, closeShadows{true}, softLight{true}, lightShafts{true};
     std::atomic<int> effectsStrength{1}; // 0 Natural, 1 Rich, 2 Bold
     std::atomic<bool> surfacePass{true}; // effects_surface_pass: the scene's own triangles' normals
+    std::atomic<int> surfaceDetail{2};   // surface_detail: SdlGpuDisplayOptions
+    std::atomic<int> grass{2}, waterDetail{2}, metalShine{2}, fireLight{2}, skyLife{2}, rounderShapes{2}, livingWorld{2}, motionBlur{0}; // the new look (SdlGpuDisplayOptions)
+    std::atomic<bool> mipmaps{true};
     std::atomic<bool> fogUndo{true};     // effects_fog_undo: the effects under the fog, not over it
     std::atomic<bool> lightShadow{true}; // effects_light_shadow: the shadow's depth from the game's light
     std::atomic<bool> oldGates{false};   // effects_old_gates: plan step 5 undone, the sun map as before
@@ -1650,6 +1656,19 @@ struct SdlGpuBackend::Impl {
     bool newLight() const {
         return reflections.load(std::memory_order_relaxed) || closeShadows.load(std::memory_order_relaxed) ||
                softLight.load(std::memory_order_relaxed) || lightShafts.load(std::memory_order_relaxed);
+    }
+    // Surface Detail, which the surface pass makes.
+    int detailWanted() const {
+        return surfacePass.load(std::memory_order_relaxed) ? surfaceDetail.load(std::memory_order_relaxed) : 0;
+    }
+    // The new look's parts laid on in the finishing, which tell things apart by the surface pass.
+    // The finish's uniforms: up to the people by the fires, then the living world's.
+    static constexpr int kFinishLiving = 164 + 4 * kFirePeople, kFinishSize = kFinishLiving + 28;
+    bool lookWanted() const {
+        return surfacePass.load(std::memory_order_relaxed) &&
+               (waterDetail.load(std::memory_order_relaxed) > 0 || metalShine.load(std::memory_order_relaxed) > 0 ||
+                fireLight.load(std::memory_order_relaxed) > 0 || skyLife.load(std::memory_order_relaxed) > 0 ||
+                grass.load(std::memory_order_relaxed) > 0 || livingWorld.load(std::memory_order_relaxed) > 0 || motionBlur.load(std::memory_order_relaxed) > 0);
     }
     bool sunWanted() const {
         return closeShadows.load(std::memory_order_relaxed) || lightShafts.load(std::memory_order_relaxed);
@@ -1791,7 +1810,8 @@ struct SdlGpuBackend::Impl {
                       int sharpen, SDL_GPUTexture *sunMap = nullptr, const native::SunView &sunFrom = {},
                       SDL_GPUTexture *shine = nullptr, SDL_GPUTexture *surface = nullptr,
                       const float *fogColour = nullptr, SDL_GPUTexture *mirror = nullptr, float mirrorLevel = 0.0f,
-                      SDL_GPUTexture *roofs = nullptr, const float *roofCentre = nullptr) {
+                      SDL_GPUTexture *roofs = nullptr, const float *roofCentre = nullptr,
+                      SDL_GPUTexture *detail = nullptr) {
         takeRecorded();
         // RG_RECORD: each pass's uniforms as drawn, for the recording's line (0s: not drawn).
         float recordAo[32] = {}, recordLight[68] = {}, recordShaft[68] = {};
@@ -1800,6 +1820,8 @@ struct SdlGpuBackend::Impl {
         // each pixel's normal from its own triangle; without it, from the depth, as before.
         const bool surfaced = surface != nullptr && surfacePass.load(std::memory_order_relaxed);
         SDL_GPUTexture *const surfaceOr = surfaced ? surface : dummyTexture;
+        if (!surfaced || detailWanted() <= 0)
+            detail = nullptr;
         // The view's right, down and ahead in the world, for the surface's normals (in the
         // AO's and the light's uniforms after their own; the finish has them in its ways).
         const auto putAxes = [&](float *to) {
@@ -1807,7 +1829,7 @@ struct SdlGpuBackend::Impl {
                 std::copy_n(view.axes + axis * 3, 3, to + axis * 4);
             to[12] = surfaced ? 1.0f : 0.0f;
         };
-        const bool redraw = smooth || sharpen > 0 || newLight();
+        const bool redraw = smooth || sharpen > 0 || newLight() || detail || (surfaced && lookWanted());
         std::string error;
         const auto failed = [&] {
             std::fprintf(stderr, "[gfx] ambient occlusion and smooth edges are off: %s\n", error.c_str());
@@ -1849,12 +1871,13 @@ struct SdlGpuBackend::Impl {
                 if (!ensureScratch(scratch, width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
                     return failed();
             float uniforms[32] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, 0.0f,
-                                  1.0f / float(openScale), float(scale), occlusion > 1 ? 16.0f : 9.0f, 2.2f,
+                                  1.0f / float(openScale), float(scale), occlusion > 1 ? 10.0f : 9.0f, 2.2f,
                                   float(area.x0), float(area.y0), float(area.x1), float(area.y1)};
             putAxes(uniforms + 16);
             if (!smaller(depthScratch[0], openScale, near, nearScale))
                 return failed();
             uniforms[29] = nearScale;
+            uniforms[30] = occlusion > 1 ? lookTune(LookTune::Wide) : 0.0f;
             if (record::on())
                 std::copy_n(uniforms, 32, recordAo);
             const SDL_Rect box = boxAt(openScale);
@@ -1979,12 +2002,14 @@ struct SdlGpuBackend::Impl {
         static const bool shadeAlone = std::getenv("DQ8_GFX_SHOW_SHADE") != nullptr;
         // centre.w: the sharpening and the scale times 100.
         const float extras = float(sharpen) + 100.0f * float(scale);
-        float uniforms[128] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
+        float uniforms[kFinishSize] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, extras,
                                     float(openScale) / float(scale), smooth ? 2.0f : redraw ? 1.0f : 0.0f, shade ? 1.0f : 0.0f, shadeAlone ? 1.0f : 0.0f,
                                     float(area.x0 * scale), float(area.y0 * scale), float(area.x1 * scale),
                                     float(area.y1 * scale)};
         uniforms[16] = float(scale);
-        uniforms[17] = viewed && reflections.load(std::memory_order_relaxed) ? float(view.waterCount) : 0.0f;
+        const int waves = viewed && surfaced ? waterDetail.load(std::memory_order_relaxed) : 0;
+        const bool mirrors = viewed && reflections.load(std::memory_order_relaxed);
+        uniforms[17] = mirrors || waves > 0 ? float(view.waterCount) : 0.0f;
         uniforms[18] = shadows ? 1.0f : 0.0f;
         uniforms[19] = bounce ? 1.0f : 0.0f;
         for (int axis = 0; axis < 3; ++axis) {
@@ -2056,16 +2081,58 @@ struct SdlGpuBackend::Impl {
         uniforms[121] = mirrorLevel;
         uniforms[122] = shadows && g_waterShade.load(std::memory_order_relaxed) ? float(view.waterCount) : 0.0f;
         uniforms[126] = g_waterEdges.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
+        // Over 1: how much each surface is lit by the way it faces, and past the point its edges
+        // (scene_finish.frag form()): whole thousands apart.
+        static constexpr float kForm[] = {0.0f, 0.8f, 1.4f, 2.1f, 3.0f};
+        const float form = kForm[std::clamp(detailWanted(), 0, 4)];
+        uniforms[127] = !detail ? 0.0f
+                                : 1.0f + std::floor(std::clamp(form * lookTune(LookTune::Form), 0.0f, 3.0f) * 100.0f) +
+                                      std::clamp(form * lookTune(LookTune::Edge), 0.0f, 3.0f) * 0.25f;
         if (roofs && roofCentre) {
             uniforms[123] = view.skyShare;
             std::copy_n(roofCentre, 2, uniforms + 124);
         }
-        SDL_GPUTexture *const sources[10] = {copy, open, depth, lit, beams, shine ? shine : dummyTexture, surfaceOr, mirror ? mirror : dummyTexture, roofs ? roofs : dummyTexture,
-                                            shadows ? sunMap : nullptr};
+        // The new look (scene_finish.frag's last blocks).
+        uniforms[128] = float(waves);
+        const int metal = viewed && surfaced ? std::clamp(metalShine.load(std::memory_order_relaxed), 0, 4) : 0;
+        static constexpr float kMetal[5] = {0.0f, 0.6f, 1.0f, 1.45f, 1.9f};
+        uniforms[129] = kMetal[metal] * lookTune(LookTune::Metal);
+        uniforms[163] = metal >= 4 ? 1.0f : 0.0f; // rough: two ways a pixel
+        const int fires = viewed && surfaced ? fireLight.load(std::memory_order_relaxed) : 0;
+        uniforms[130] = fires > 0 ? float(view.fireCount) : 0.0f;
+        // Clouds only where the map has a sky and the sun is up; their shadows by the sun's share.
+        const bool clouds = viewed && view.sky && sunny && view.sun[1] > 0.12f && skyLife.load(std::memory_order_relaxed) > 0;
+        uniforms[131] = clouds ? lookTune(LookTune::Clouds) : 0.0f;
+        static constexpr float kWaves[5] = {0.0f, 0.75f, 1.0f, 1.15f, 1.3f};
+        uniforms[132] = kWaves[std::clamp(waves, 0, 4)] * lookTune(LookTune::Waves);
+        uniforms[133] = waves > 2 && sunny ? lookTune(LookTune::Glints) : 0.0f;
+        uniforms[134] = waves > 1 ? lookTune(LookTune::Shore) : 0.0f;
+        uniforms[135] = mirrors ? 1.0f : 0.0f;
+        const double drift = double(SDL_GetTicks()) * 0.001 * 0.022; // in the clouds' own cells, which start over at 256
+        uniforms[136] = float(std::fmod(drift * 0.8, 256.0));
+        uniforms[137] = float(std::fmod(drift * 0.6, 256.0));
+        uniforms[138] = clouds && shadows && skyLife.load(std::memory_order_relaxed) > 1 ? lookTune(LookTune::CloudShade) : 0.0f;
+        for (int i = 0; i < view.fireCount; ++i) {
+            std::copy_n(view.fires[i].at, 3, uniforms + 140 + i * 4);
+            uniforms[143 + i * 4] = view.fires[i].radius;
+            uniforms[156 + i] = view.fires[i].bright;
+            std::copy_n(view.fires[i].colour, 3, uniforms + kFinishLiving + i * 4);
+            uniforms[kFinishLiving + 3 + i * 4] = float(view.fires[i].what);
+        }
+        uniforms[160] = lookTune(LookTune::Fire);
+        uniforms[161] = fires > 1 ? lookTune(LookTune::FireShade) : 0.0f;
+        uniforms[162] = view.fireCount > 0 ? float(g_firePeopleCount) : 0.0f;
+        std::copy_n(&g_firePeople[0][0], 4 * kFirePeople, uniforms + 164);
+        if (viewed && surfaced)
+            placeMood(view, uniforms + kFinishLiving + 16);
+        SDL_GPUTexture *const sources[11] = {copy, open, depth, lit, beams, shine ? shine : dummyTexture, surfaceOr, mirror ? mirror : dummyTexture, roofs ? roofs : dummyTexture,
+                                            detail ? detail : dummyTexture, shadows ? sunMap : nullptr};
         if (!device.drawScenePass(commands, redraw ? SdlGpuDevice::ScenePass::Smooth : SdlGpuDevice::ScenePass::Multiply,
-                                  color, colorWidth, colorHeight, boxAt(scale), sources, 10u,
+                                  color, colorWidth, colorHeight, boxAt(scale), sources, 11u,
                                   uniforms, error))
             return failed();
+        if (viewed && surfaced)
+            blurMoving(commands, color, copy, depth, surface, colorWidth, colorHeight, scale, boxAt(scale), view, highest);
         if (record::on()) {
             const bool flags[11] = {shade, shadows, bounce, shafts, surfaced, redraw, viewed, sunny, smooth,
                                     lit != dummyTexture, beams != dummyTexture};
@@ -2084,6 +2151,84 @@ struct SdlGpuBackend::Impl {
         }
         return true;
     }
+
+    // The light of a place and the mist on its floor (living_logic.h), going from one's to the next's
+    // as the party walks, and at once behind a trip's black picture.
+    void placeMood(const SdlGpuSceneView &view, float *to) {
+        const int level = livingWorld.load(std::memory_order_relaxed);
+        const native::logic::Mood &mood = native::logic::moodOf(level > 0 ? g_blockNow.load(std::memory_order_relaxed) : -1);
+        const bool jumped = tripMade(moodTrips) || std::hypot(view.eye[0] - moodEye[0], view.eye[1] - moodEye[1], view.eye[2] - moodEye[2]) > 1500.0f;
+        std::copy_n(view.eye, 3, moodEye);
+        const float by = jumped ? 1.0f : 0.02f, mist = native::logic::mistOf(mood, level);
+        const float tint = std::clamp(lookTune(LookTune::Mood), 0.0f, 3.0f);
+        // Its colour as the first of it comes in, not on the way from another's.
+        const float colourBy = moodMist < 0.01f ? 1.0f : by;
+        moodMist += (mist - moodMist) * by;
+        for (int i = 0; i < 3; ++i) {
+            if (mist > 0.0f)
+                moodMistColour[i] += (float(mood.mistColour[i]) / 255.0f - moodMistColour[i]) * colourBy;
+            moodTint[i] += (1.0f + (mood.tint[i] - 1.0f) * tint - moodTint[i]) * by;
+        }
+        // (Never above where it is looked from: a story scene's camera would stand in it.)
+        const float floor = std::min(livingFeet[1], view.eye[1] - 12.0f);
+        moodFloor += (floor - moodFloor) * (jumped || std::fabs(floor - moodFloor) > 160.0f ? 1.0f : 0.03f);
+        to[0] = moodMist * lookTune(LookTune::Mist);
+        to[1] = moodFloor;
+        to[2] = 15.0f; // how high it lies
+        to[3] = float(std::fmod(double(SDL_GetTicks()) * 0.001 * 0.11, 256.0));
+        for (int i = 0; i < 3; ++i) {
+            to[4 + i] = moodMistColour[i] * std::clamp(g_airLight[i].load(std::memory_order_relaxed), 0.15f, 1.0f);
+            to[8 + i] = moodTint[i];
+        }
+        to[11] = level > 0 ? 1.0f : 0.0f;
+    }
+    float moodMist = 0.0f, moodMistColour[3] = {0.5f, 0.5f, 0.5f}, moodTint[3] = {1.0f, 1.0f, 1.0f}, moodFloor = 0.0f, moodEye[3] = {}, livingFeet[3] = {};
+    uint32_t moodTrips = 0u;
+
+    // Motion Blur (blur_logic.h, scene_blur.frag): the finished picture smeared the way the camera
+    // turns and moves, before the 2D. People stay sharp.
+    void blurMoving(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *color, SDL_GPUTexture *copy, SDL_GPUTexture *depth, SDL_GPUTexture *surface,
+                    uint32_t width, uint32_t height, uint32_t scale, const SDL_Rect &box, const SdlGpuSceneView &view, float highest) {
+        const int level = std::clamp(motionBlur.load(std::memory_order_relaxed), 0, 3);
+        native::logic::Seen now{};
+        std::copy_n(view.axes, 9, now.axes);
+        std::copy_n(view.eye, 3, now.eye);
+        const float seconds = float(double(SDL_GetTicksNS()) * 1.0e-9 - blurAt);
+        blurAt = double(SDL_GetTicksNS()) * 1.0e-9;
+        const native::logic::Seen *const before = blurWay.step(now, seconds);
+        if (level <= 0 || blurFailed || !before || !(view.focalX > 0.0f) || !(view.focalY > 0.0f))
+            return;
+        static constexpr float kFar[4] = {0.0f, 0.6f, 1.0f, 1.6f};
+        const float much = kFar[level] * lookTune(LookTune::Blur) * blurWay.share();
+        if (native::logic::sweep(now, *before, view.focalX * float(scale)) * much < 1.0f)
+            return; // less than a pixel anywhere near
+        if (device.gpuTimes())
+            SDL_InsertGPUDebugLabel(commands, "native motion blur");
+        SDL_GPUCopyPass *const pass = SDL_BeginGPUCopyPass(commands);
+        SDL_GPUTextureLocation from{}, to{};
+        from.texture = color;
+        to.texture = copy;
+        SDL_CopyGPUTextureToTexture(pass, &from, &to, width, height, 1u, false);
+        SDL_EndGPUCopyPass(pass);
+        float all[40] = {view.a, view.b, view.focalX, view.focalY, view.centreX, view.centreY, highest, float(scale),
+                         float(box.x), float(box.y), float(box.x + box.w), float(box.y + box.h),
+                         much, 0.022f * float(box.w), 0.0f, 0.0f};
+        for (int axis = 0; axis < 3; ++axis) {
+            std::copy_n(now.axes + axis * 3, 3, all + 16 + axis * 4);
+            all[19 + axis * 4] = now.eye[axis];
+            std::copy_n(before->axes + axis * 3, 3, all + 28 + axis * 4);
+            all[31 + axis * 4] = before->eye[axis];
+        }
+        SDL_GPUTexture *const sources[3] = {copy, depth, surface};
+        std::string error;
+        if (!device.drawScenePass(commands, SdlGpuDevice::ScenePass::Blur, color, width, height, box, sources, 3u, all, error)) {
+            std::fprintf(stderr, "[gfx] no motion blur: %s\n", error.c_str());
+            blurFailed = true;
+        }
+    }
+    native::logic::BlurWay blurWay;
+    double blurAt = 0.0;
+    bool blurFailed = false;
 
     // The scene recording (scene_record.h): a buffer to copy and its name.
     struct RecordSource {
@@ -2150,6 +2295,7 @@ struct SdlGpuBackend::Impl {
                ",\"reflections\":" + std::to_string(int(reflections.load(std::memory_order_relaxed))) +
                ",\"closeShadows\":" + std::to_string(int(closeShadows.load(std::memory_order_relaxed))) +
                ",\"softLight\":" + std::to_string(int(softLight.load(std::memory_order_relaxed))) +
+               ",\"surfaceDetail\":" + std::to_string(detailWanted()) +
                ",\"lightShafts\":" + std::to_string(int(lightShafts.load(std::memory_order_relaxed))) +
                ",\"effectsView\":" + std::to_string(g_effectsView.load(std::memory_order_relaxed)) +
                "},\"gameLight\":";
@@ -2241,7 +2387,7 @@ struct SdlGpuBackend::Impl {
         const int sharpen = sharpening.load(std::memory_order_relaxed);
         SdlGpuSceneView view = sceneView();
         const bool shade = occlusion > 0 && view.b != 0.0f && view.focalX > 0.0f && view.focalY > 0.0f;
-        if (sceneFailed || !dummyTexture || (!shade && !smooth && sharpen <= 0 && !newLight()))
+        if (sceneFailed || !dummyTexture || (!shade && !smooth && sharpen <= 0 && !newLight() && detailWanted() <= 0 && !lookWanted()))
             return;
         // Its depth begins at depthBase, where the GS's begins at 0.
         view.a -= end.depthBase;
@@ -2249,7 +2395,7 @@ struct SdlGpuBackend::Impl {
         const GsRegion area{0u, 0u, static_cast<uint32_t>(end.area.x1), static_cast<uint32_t>(end.area.y1)};
         finishPasses(end.commands, end.color, end.copy, end.depth, end.width, end.height, end.scale, area, view,
                      end.depthRange, shade, smooth, sharpen, end.sun, end.sunView, end.shine, end.surface,
-                     end.fogKnown ? end.fogColour : nullptr, end.mirror, end.mirrorLevel, end.roofs, end.roofCentre);
+                     end.fogKnown ? end.fogColour : nullptr, end.mirror, end.mirrorLevel, end.roofs, end.roofCentre, end.detail);
     }
 
     // What the native renderer draws by the player's options this frame.
@@ -2269,13 +2415,19 @@ struct SdlGpuBackend::Impl {
         const int level = textureFiltering.load(std::memory_order_relaxed);
         look.anisotropicTaps = level <= 0 ? 0u : 1u << std::min(level, 4);
         if (ambientOcclusion.load(std::memory_order_relaxed) > 0 || smoothEdges.load(std::memory_order_relaxed) ||
-            sharpening.load(std::memory_order_relaxed) > 0 || newLight())
+            sharpening.load(std::memory_order_relaxed) > 0 || newLight() || detailWanted() > 0 || lookWanted())
             look.finishScene = [this](const native::SceneEnd &end) { finishNativeScene(end); };
         look.shine = reflections.load(std::memory_order_relaxed);
         // The surface pass, for the effects that take a surface's normal: the occlusion, the
         // sun's room, the soft light and the metal. effects_surface_pass = 0: none, as before.
         look.surface = surfacePass.load(std::memory_order_relaxed) &&
-                       (ambientOcclusion.load(std::memory_order_relaxed) > 0 || newLight());
+                       (ambientOcclusion.load(std::memory_order_relaxed) > 0 || newLight() || detailWanted() > 0 || lookWanted());
+        look.detail = detailWanted();
+        look.rounder = rounderShapes.load(std::memory_order_relaxed);
+        native::g_rounder.store(look.rounder, std::memory_order_relaxed);
+        look.grass = look.surface ? grass.load(std::memory_order_relaxed) : 0;
+        // (Not with Texture Filter off, as Classic has it: the textures as the PS2 game reads them.)
+        look.mipmaps = mipmaps.load(std::memory_order_relaxed) && look.smoothTextures && level > 0;
         if (sunWanted())
             look.sunView = [this](const float seen[16], native::SunView &out) { return sunView(seen, out); };
         const bool mirrors = look.surface && look.shine && waterMirror.load(std::memory_order_relaxed);
@@ -2284,6 +2436,47 @@ struct SdlGpuBackend::Impl {
         // Under a roof as well: its ceiling, seen from behind, is how it is known. And what the
         // water mirrors is seen from below.
         const SdlGpuSceneView now = sceneView();
+        // Life in the air where the party stands in daylight; the birds not in a story scene, whose
+        // cuts would show them now here, now there.
+        look.life = look.surface && skyLife.load(std::memory_order_relaxed) > 2 && now.sky && now.sun[1] > 0.12f && now.sunShare > 0.6f;
+        look.birds = look.life && !now.scene;
+        look.lifeMany = skyLife.load(std::memory_order_relaxed) > 3 ? 1.8f : 1.0f;
+        // Sparks rise from the fires.
+        const int fire = look.surface ? fireLight.load(std::memory_order_relaxed) : 0;
+        if (fire > 2)
+            for (int i = 0; i < now.fireCount && i < 4; ++i) {
+                if (now.fires[i].what != native::logic::kLightFire)
+                    continue;
+                std::copy_n(now.fires[i].at, 3, look.sparks[look.sparkFires]);
+                look.sparks[look.sparkFires++][3] = std::clamp(now.fires[i].radius / 200.0f, 0.6f, 1.8f) * now.fires[i].bright * (fire > 3 ? 1.8f : 1.0f);
+            }
+        // What each region has of its own (living_logic.h).
+        const int living = look.surface ? livingWorld.load(std::memory_order_relaxed) : 0;
+        g_livingWorld.store(living, std::memory_order_relaxed);
+        look.living = living;
+        look.block = g_blockNow.load(std::memory_order_relaxed);
+        look.hour.open = now.sky && now.sunShare > 0.6f;
+        look.hour.night = look.hour.open && !(now.sun[1] > 0.12f);
+        look.hour.scene = now.scene;
+        if (g_roofKnown.load(std::memory_order_relaxed)) {
+            for (int i = 0; i < 3; ++i)
+                livingFeet[i] = g_roofAt[i].load(std::memory_order_relaxed) - (i == 1 ? 40.0f : 0.0f);
+        } else if (std::hypot(livingFeet[0] - now.eye[0], livingFeet[1] - now.eye[1], livingFeet[2] - now.eye[2]) > 700.0f) {
+            for (int i = 0; i < 3; ++i)
+                livingFeet[i] = now.eye[i] - (i == 1 ? 30.0f : 0.0f);
+        }
+        std::copy_n(livingFeet, 3, look.feet);
+        if (living > 0) {
+            for (int i = 0; i < now.fireCount; ++i) {
+                const SdlGpuSceneView::Fire &f = now.fires[i];
+                if (f.what == native::logic::kLightWisp)
+                    look.wisps.push_back({{f.at[0], f.at[1], f.at[2]}, std::clamp(f.bright, 0.0f, 1.0f)});
+                // Moths go to lamps: a wisp and a fire light the steam alone.
+                look.glows.push_back({{f.at[0], f.at[1], f.at[2]}, f.radius, {f.colour[0] * f.bright, f.colour[1] * f.bright, f.colour[2] * f.bright}, f.what == native::logic::kLightLamp});
+            }
+            for (int i = 0; i < now.waterCount; ++i)
+                look.pools.push_back({now.waters[i].x0, now.waters[i].z0, now.waters[i].x1, now.waters[i].z1, now.waters[i].y});
+        }
         native::g_keepAway.store((sunWanted() && now.sky) || (mirrors && now.waterCount > 0), std::memory_order_relaxed);
         nativeRenderer.setLook(std::move(look));
     }
@@ -7520,6 +7713,17 @@ void SdlGpuBackend::setDisplayOptions(const SdlGpuDisplayOptions &options) {
     m_impl->lightShafts.store(options.lightShafts, std::memory_order_relaxed);
     m_impl->effectsStrength.store(options.effectsStrength, std::memory_order_relaxed);
     m_impl->surfacePass.store(options.surfacePass, std::memory_order_relaxed);
+    m_impl->surfaceDetail.store(options.surfaceDetail, std::memory_order_relaxed);
+    m_impl->grass.store(options.grass, std::memory_order_relaxed);
+    m_impl->waterDetail.store(options.waterDetail, std::memory_order_relaxed);
+    m_impl->metalShine.store(options.metalShine, std::memory_order_relaxed);
+    m_impl->fireLight.store(options.fireLight, std::memory_order_relaxed);
+    m_impl->skyLife.store(options.skyLife, std::memory_order_relaxed);
+    m_impl->rounderShapes.store(options.rounderShapes, std::memory_order_relaxed);
+    m_impl->livingWorld.store(options.livingWorld, std::memory_order_relaxed);
+    m_impl->motionBlur.store(options.motionBlur, std::memory_order_relaxed);
+    m_impl->mipmaps.store(options.mipmaps, std::memory_order_relaxed);
+    g_firesWanted.store(options.fireLight > 0 && options.surfacePass, std::memory_order_relaxed);
     m_impl->fogUndo.store(options.fogUndo, std::memory_order_relaxed);
     m_impl->lightShadow.store(options.lightShadow, std::memory_order_relaxed);
     m_impl->oldGates.store(options.oldGates, std::memory_order_relaxed);

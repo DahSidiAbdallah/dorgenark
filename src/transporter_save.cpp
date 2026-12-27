@@ -464,6 +464,23 @@ void fieldUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                     }
                     return;
                 }
+                // "hour N": the time of day (SceneSetTimeOfDay's own field).
+                float hour = -1.0f;
+                if (!scene)
+                    std::rewind(file);
+                if (!scene && std::fscanf(file, "hour %f", &hour) == 1)
+                {
+                    std::fclose(file);
+                    if (std::remove(testWarp) == 0)
+                    {
+                        const uint32_t at = callGame(rdram, ctx, runtime, 0x001F5BE0u, {}) + 0x4388u;
+                        float was = 0.0f;
+                        std::memcpy(&was, rdram + (at & 0x1FFFFFFFu), 4u);
+                        std::memcpy(rdram + (at & 0x1FFFFFFFu), &hour, 4u);
+                        std::fprintf(stderr, "[tour] hour %.2f, was %.2f\n", hour, was);
+                    }
+                    return;
+                }
                 if (!scene)
                     std::rewind(file);
                 const int read = scene ? 0 : std::fscanf(file, "%d %d %f %f %f", &first, &block, &place[0], &place[1], &place[2]);
