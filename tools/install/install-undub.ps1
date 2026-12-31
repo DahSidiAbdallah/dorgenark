@@ -23,6 +23,8 @@ $Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
 function Stop-Undub([string]$Text) {
     Write-Host ""
     Write-Host $Text -ForegroundColor Red
+    # The setup window (src/setup) reads the reason from this line.
+    if ($env:RG_SETUP_WINDOW) { Write-Host "!! $Text" }
     exit 1
 }
 

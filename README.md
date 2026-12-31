@@ -157,12 +157,13 @@ Then:
 1. Download `Dorgenark-<version>.zip` from the
    [releases page](https://github.com/DahSidiAbdallah/dorgenark/releases).
 2. Extract it to a short path, such as `C:\`.
-3. Run `Install.bat` and choose your `.iso`.
+3. Open `Install or Update.exe`, choose your `.iso` and press Install.
 4. Wait for it to finish. It can take from 20 minutes to an hour.
-5. Run `Dorgenark.exe` to play.
+5. Press Play, or run `Dorgenark.exe`.
 
-To update, run `Update.bat`. To copy the game to another PC, run
-`Make-Portable.bat`.
+The game tells you when a new version is out and can install it for you, in the
+same folder. `Install or Update.exe` does it too, and it can also copy the game
+to another PC.
 
 Or install it with [RecompLauncher](https://recomplauncher.com): it asks for
 your `.iso`, builds the game the same way, and keeps it up to date.

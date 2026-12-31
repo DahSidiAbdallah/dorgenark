@@ -1107,8 +1107,9 @@ bool pump(void *userData)
         if (const rg::updates::Release newer = rg::updates::newer(); !newer.version.empty())
         {
             releaseTold = true;
-            g_menu->notify("Version " + newer.version + " is out: see System > About in the settings (F1)", dq8::ui::Icon::Info,
-                           10.0);
+            g_menu->notify("Version " + newer.version + " is out: " + (rg::updates::canInstall() ? "install" : "see") +
+                               " it from System > About in the settings (F1)",
+                           dq8::ui::Icon::Info, 10.0);
         }
     }
     uint32_t held = 0u, pressed = 0u, sticks = 0u;
@@ -1680,6 +1681,10 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
         rg::updates::Release newer = rg::updates::newer();
         return std::make_pair(std::move(newer.version), std::move(newer.url));
     };
+    if (rg::updates::canInstall())
+    {
+        host.updateGame = &rg::updates::install;
+    }
     host.bestiary = [&runtime] {
         const rg::bestiary::Snapshot snap = rg::bestiary::read(runtime.memory().getRDRAM());
         dq8::ui::BestiaryData out;

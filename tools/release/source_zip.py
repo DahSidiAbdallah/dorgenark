@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The release's source archive: the repository and its submodules in one zip.
 
-    python tools/release/source_zip.py [--out build/release] [--ref REF | --worktree]
+    python tools/release/source_zip.py [--out build/release] [--ref REF | --worktree] [--setup EXE | --no-setup]
 
 GitHub's own "Source code" archives leave the submodules out
 (thirdparty/PS2Recomp, thirdparty/imgui), and Install.bat cannot build
@@ -11,7 +11,10 @@ files, each submodule at its recorded commit, and REVISION, the commit the
 About window names (no .git comes along). --ref archives another commit
 than HEAD (a release's tag, to make its archive again). With --worktree it takes the
 working tree's tracked and new files instead of the commit, to try an
-install before committing. Only source: never disc data or a build.
+install before committing. Only source, never disc data or a build, but for
+one program: "Install or Update.exe", the window that installs and updates
+the game, as a new player has nothing to build it with. Build it first, from
+the same files: cmake --build build/game --target rg_setup
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ FOLDER = "Dorgenark"
 # makes sure.
 NEVER = ("disc/", "build/", "mc0/", "mc1/", "textures/", "toolchain/")
 LARGEST = 20 << 20
+SETUP = "Install or Update.exe"
 
 
 def git(*args: str, cwd: Path = ROOT) -> bytes:
@@ -92,7 +96,18 @@ def main() -> int:
     ap.add_argument("--out", default=str(ROOT / "build" / "release"))
     ap.add_argument("--ref", default="HEAD", help="the commit to archive (default HEAD)")
     ap.add_argument("--worktree", action="store_true", help="the working tree's files instead of a commit's")
+    ap.add_argument("--setup", default=str(ROOT / "build" / "game" / "setup" / SETUP),
+                    help="the built setup window (default build/game/setup)")
+    ap.add_argument("--no-setup", action="store_true", help="leave the setup window out")
     args = ap.parse_args()
+    setup = Path(args.setup)
+    if not args.no_setup:
+        if not setup.is_file():
+            sys.exit(f"{setup} is not built: cmake --build build/game --target rg_setup (or --no-setup)")
+        sources = [*(ROOT / "src" / "setup").iterdir(), ROOT / "src" / "launcher" / "wordmark.png",
+                   ROOT / "src" / "menu_art.cpp", ROOT / "src" / "font_trace.cpp"]
+        if any(source.stat().st_mtime > setup.stat().st_mtime for source in sources):
+            sys.exit(f"{setup} is older than its sources: cmake --build build/game --target rg_setup")
     if args.worktree and args.ref != "HEAD":
         ap.error("--ref and --worktree exclude each other")
 
@@ -121,12 +136,18 @@ def main() -> int:
             for name in sorted(set(filter(None, listed)) - skip):
                 path = ROOT / name
                 if path.is_file():
-                    add(zf, name, path.read_bytes(), path.stat().st_mtime)
+                    data = path.read_bytes()
+                    if name.endswith(".patch"):  # as git holds them: see archive()
+                        data = data.replace(b"\r\n", b"\n")
+                    add(zf, name, data, path.stat().st_mtime)
                     count += 1
         else:
             count += add_archive(zf, archive(args.ref), "")
         for path, commit in links:
             count += add_archive(zf, archive(commit, ROOT / path), path + "/")
+        if not args.no_setup:
+            add(zf, SETUP, setup.read_bytes(), setup.stat().st_mtime)
+            count += 1
         add(zf, "REVISION", (revision + "\n").encode(), time.time())
         count += 1
 

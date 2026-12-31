@@ -56,12 +56,14 @@ add_executable(rg_tests
     test_square_minimap.cpp
     test_transporter_reward.cpp
     test_travel_talk.cpp
+    test_setup.cpp
     test_watchdog.cpp
     # The game's own pure code, built as it is.
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/bounty_text.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/settings_list.cpp
 )
-target_include_directories(rg_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_include_directories(rg_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/dq8-gfx/src)
 
 if (RG_TESTS_WERROR)
     rg_strict_warnings(rg_tests AS_ERRORS)

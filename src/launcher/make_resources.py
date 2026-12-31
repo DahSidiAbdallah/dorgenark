@@ -2,12 +2,15 @@
 
     python make_resources.py ICON.ico MANIFEST.manifest OUT.res   (the launcher)
     python make_resources.py MANIFEST.manifest OUT.res            (the game: no icon)
+    python make_resources.py ICON.ico MANIFEST.manifest PICTURE.png FONT.ttf OUT.res   (the setup window)
 
 The linker (lld) takes a .res as it is. It is written here rather than by the
 toolchain's resource compiler, windres: on the machine this was made on, the
 antivirus (Malwarebytes) quarantines llvm-mingw's windres the moment it runs.
 The icon is the first resource of its kind, so Explorer shows it; the manifest
 is resource 1 of type 24 (RT_MANIFEST), which Windows reads at start.
+The setup window's files are plain data (RT_RCDATA): 2 its picture, 3 the icon's
+largest image, a PNG in the .ico, 4 its font.
 """
 
 import struct
@@ -16,6 +19,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 RT_ICON = 3
+RT_RCDATA = 10
 RT_GROUP_ICON = 14
 RT_MANIFEST = 24
 LANGUAGE = 0x0409
@@ -51,10 +55,23 @@ def icon_resources(icon_path: Path) -> bytes:
     return out + resource(RT_GROUP_ICON, 1, group)
 
 
+def largest_image(icon_path: Path) -> bytes:
+    """The icon's largest image, which .ico files keep as a PNG."""
+    icon = icon_path.read_bytes()
+    count = struct.unpack_from("<H", icon, 4)[0]
+    entries = [struct.unpack_from("<BBBBHHII", icon, 6 + 16 * index) for index in range(count)]
+    *_, size, offset = max(entries, key=lambda entry: entry[0] or 256)
+    image = icon[offset : offset + size]
+    if not image.startswith(b"\x89PNG"):
+        sys.exit(f"{icon_path}: its largest image is not a PNG")
+    return image
+
+
 def main() -> None:
     args = [Path(arg) for arg in sys.argv[1:]]
-    if len(args) not in (2, 3):
+    if len(args) not in (2, 3, 5):
         sys.exit(__doc__)
+    picture, font = (args.pop(2), args.pop(2)) if len(args) == 5 else (None, None)
     *icon_path, manifest_path, out_path = args
     manifest = manifest_path.read_bytes()
     # A manifest Windows cannot read keeps the program from starting at all.
@@ -66,6 +83,10 @@ def main() -> None:
     out = struct.pack("<IIHHHHIHHII", 0, 32, 0xFFFF, 0, 0xFFFF, 0, 0, 0, 0, 0, 0)
     if icon_path:
         out += icon_resources(icon_path[0])
+    if picture and font:
+        out += resource(RT_RCDATA, 2, picture.read_bytes())
+        out += resource(RT_RCDATA, 3, largest_image(icon_path[0]))
+        out += resource(RT_RCDATA, 4, font.read_bytes())
     out += resource(RT_MANIFEST, 1, manifest)
     out_path.write_bytes(out)
 

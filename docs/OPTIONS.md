@@ -114,7 +114,7 @@ In these groups:
 | Item limit 99 | Every item that stacks can be carried up to 99 in the bag; the game holds some (healing items, boosts) to 20, 30 or 50. |
 | Seventh bag page | The bag holds 280 items instead of 240; the transporter's storage keeps its 320. A save made with it loads without it too, the seventh page's items kept out of sight until it is back on. From the next start. |
 | Fast transporters | Transporter warps play up to twice as fast. |
-| Check for Updates | At each start, asks GitHub for this project's releases and says when a newer one is out (System > About links to it). On by default. |
+| Check for Updates | At each start, asks GitHub for this project's releases and says when a newer one is out (System > About installs it, or links to it in a copy that is updated another way). On by default. |
 | Bug Watchdog | While you play, checks the bag and the storage (two items in one square, a count out of range), your Zehn, items Revelation Flow borrows from the storage, a person shown twice on the corner map, stutters in calm play, frame-rate dips (with what was on screen: a story scene, an ability, a battle, the field, a menu) and the game's log, and writes anything odd to `build\watchdog-report.txt` with where you were (the run before: `watchdog-report.prev.txt`). F5 adds a glitch mark with a screenshot. It only reads the game. On by default. |
 
 **Battles and rewards**
@@ -175,8 +175,8 @@ F1 > Settings > Language.
 
 | Option | |
 |---|---|
-| Text | English (the game's), Français, Deutsch, Español or Italiano: the menus, scenes and battles in that language of the European release, from your own European disc (SCES-54552). Needs that disc's texts in `disc/EU`: double-click `Install-European.bat` (after `Install.bat`) and pick your European disc image, or drop it onto the file; by hand, `python setup.py extract-european --iso "<your European disc>"`. A few lines the European disc has no words for stay English. Takes effect at the next start. |
-| Undub (Japanese voices) | The voices in scenes and the movies come from your own Japanese Director's Cut (SCPS-17013) instead of the English ones; the text stays as it is. Needs that disc's files in `disc/JA`: double-click `Install-Undub.bat` (after `Install.bat`) and pick your Japanese disc image, or drop it onto the file; by hand, `python setup.py extract-japanese --iso "<your Japanese disc>"`. A few lines (63) have no Japanese voice and play silent. Takes effect at the next start. |
+| Text | English (the game's), Français, Deutsch, Español or Italiano: the menus, scenes and battles in that language of the European release, from your own European disc (SCES-54552). Needs that disc's texts in `disc/EU`: add them in `Install or Update.exe` > Extras, or drop your European disc image onto `Install-European.bat`; by hand, `python setup.py extract-european --iso "<your European disc>"`. A few lines the European disc has no words for stay English. Takes effect at the next start. |
+| Undub (Japanese voices) | The voices in scenes and the movies come from your own Japanese Director's Cut (SCPS-17013) instead of the English ones; the text stays as it is. Needs that disc's files in `disc/JA`: add them in `Install or Update.exe` > Extras, or drop your Japanese disc image onto `Install-Undub.bat`; by hand, `python setup.py extract-japanese --iso "<your Japanese disc>"`. A few lines (63) have no Japanese voice and play silent. Takes effect at the next start. |
 
 ## In the game's own menu
 

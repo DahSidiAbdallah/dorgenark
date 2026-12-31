@@ -6,12 +6,14 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
+#include <filesystem>
 #include <mutex>
 #include <thread>
 #include <vector>
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <shellapi.h>
 #include <winhttp.h>
 #endif
 
@@ -209,5 +211,52 @@ Release newer()
     const std::lock_guard<std::mutex> lock(g_mutex);
     return g_newer;
 }
+
+#if defined(_WIN32)
+namespace
+{
+
+// The launcher starts the game in the install's folder.
+std::filesystem::path setupWindow()
+{
+    std::error_code failed;
+    const std::filesystem::path root = std::filesystem::current_path(failed);
+    const std::filesystem::path window = root / L"Install or Update.exe";
+    const bool ours = !failed && !rg::recomplauncher::started() && std::filesystem::is_regular_file(window, failed) &&
+                      !std::filesystem::exists(root / ".git", failed) && std::filesystem::exists(root / "tools" / "install" / "update.ps1", failed);
+    return ours ? window : std::filesystem::path();
+}
+
+} // namespace
+
+bool canInstall()
+{
+    static const bool can = !setupWindow().empty();
+    return can;
+}
+
+bool install()
+{
+    const std::filesystem::path window = setupWindow();
+    if (window.empty())
+    {
+        return false;
+    }
+    const auto started = reinterpret_cast<INT_PTR>(
+        ShellExecuteW(nullptr, L"open", window.c_str(), L"--update", window.parent_path().c_str(), SW_SHOWNORMAL));
+    std::fprintf(stderr, "[updates] the setup window: %s\n", started > 32 ? "opened" : "did not open");
+    return started > 32;
+}
+#else
+bool canInstall()
+{
+    return false;
+}
+
+bool install()
+{
+    return false;
+}
+#endif
 
 } // namespace rg::updates

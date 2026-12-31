@@ -1,5 +1,27 @@
 # Changelog
 
+## Not released yet
+
+### New
+
+- **Install or Update.exe**: one window installs the game, updates it, adds the
+  Japanese voices or the European texts, and copies the game to another PC. It
+  shows how far it is and says why if it stops. The `.bat` files still work.
+- The game can install a new version for you: when it says one is out, System >
+  About has the button. It downloads and updates in the same folder, and your
+  saves and settings stay as they are.
+
+### Fixed
+
+- An update that stopped halfway said there was nothing to update the next time.
+  Now it goes on from where it stopped.
+
+### Changed
+
+- The game folder can have spaces, accents and a long path, with `Install.bat`,
+  `Update.bat` and RecompLauncher (#51). OneDrive and network folders still
+  can't hold it.
+
 ## 0.8.1 (beta)
 
 Native Renderer is now on by default, so the game asks much less of the

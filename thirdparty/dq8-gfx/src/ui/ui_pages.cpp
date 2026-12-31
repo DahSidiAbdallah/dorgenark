@@ -1216,8 +1216,16 @@ void Overlay::drawAbout() {
     }
     mutedText("%s", "An unofficial PC port of Rogue Galaxy");
     const auto newer = m_host.newerRelease ? m_host.newerRelease() : std::pair<std::string, std::string>{};
-    if (!newer.first.empty())
+    if (!newer.first.empty()) {
         ImGui::TextColored(color(palette::kGold), "Version %s is out", newer.first.c_str());
+        // In sight at once, and chosen: Enter or A is enough.
+        if (m_host.updateGame) {
+            if (iconButton(("Update to " + newer.first).c_str(), Icon::Reset, true) && !m_host.updateGame())
+                SDL_OpenURL(newer.second.c_str());
+        } else if (iconButton(("Get version " + newer.first).c_str(), Icon::Link, true))
+            SDL_OpenURL(newer.second.c_str());
+        ImGui::SetItemDefaultFocus();
+    }
     // Started by RecompLauncher, which installs every release: the game's own check is off then.
     if (const char *launcher = std::getenv("RECOMPLAUNCHER"); launcher && std::strcmp(launcher, "1") == 0)
         mutedText("%s", "RecompLauncher keeps this up to date");
@@ -1247,11 +1255,6 @@ void Overlay::drawAbout() {
         endSettings();
     }
     ImGui::Dummy(ImVec2(0.0f, em(0.3f)));
-    if (!newer.first.empty()) {
-        if (iconButton(("Get version " + newer.first).c_str(), Icon::Link, true))
-            SDL_OpenURL(newer.second.c_str());
-        ImGui::SameLine();
-    }
     if (iconButton("Project page", Icon::Link, newer.first.empty()))
         SDL_OpenURL(kProjectUrl);
     ImGui::SameLine();

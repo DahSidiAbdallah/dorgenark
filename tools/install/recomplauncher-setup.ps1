@@ -61,7 +61,7 @@ function Main-Launcher {
     $problem = Get-PathProblem $Root
     if ($problem) {
         Stop-Install ("The game's folder cannot hold its build: $problem. " +
-            "In RecompLauncher, choose a library folder with a short path without spaces, such as C:\Games, and add the game again.")
+            "In RecompLauncher, choose a library folder on this PC's own drive, outside OneDrive, such as C:\Games, and add the game again.")
     }
 
     $hashes = Get-Content -LiteralPath (Join-Path $Root "config\SCUS_974.90\hashes.json") -Raw | ConvertFrom-Json
@@ -85,79 +85,91 @@ function Main-Launcher {
         Stop-Install "The drive has $freeGB GB free; building the game needs about $needGB GB. Free some space and try again."
     }
 
-    Write-LauncherProgress 0.02 "Getting the build tools"
-    New-Item -ItemType Directory -Force -Path $Downloads | Out-Null
-    $count = 0
-    foreach ($tool in $Tools) {
-        Write-LauncherProgress (0.02 + 0.08 * $count / $Tools.Count) "Getting $($tool.Label)"
-        Install-Tool $tool
-        $count++
+    # The build tools see the folder by a short name when its own is long or has
+    # spaces or letters of any language; removed when the build ends (exit runs
+    # the finally too).
+    $shortName = Enter-ShortName
+    if ($ShortNameProblem) {
+        Stop-Install ("The game's folder cannot hold its build: $ShortNameProblem. " +
+            "In RecompLauncher, choose a library folder with a short path without spaces, such as C:\Games, and add the game again.")
     }
-    Invoke-Patiently "delete $Downloads" { if (Test-Path -LiteralPath $Downloads) { Remove-Item -LiteralPath $Downloads -Recurse -Force } } -Optional
-    $python = Join-Path $ToolDir "python\python.exe"
-    Set-BuildEnvironment
-
-    if (-not (Test-Path -LiteralPath (Join-Path $Root "thirdparty\PS2Recomp\CMakeLists.txt")) -or
-        -not (Test-Path -LiteralPath (Join-Path $Root "thirdparty\imgui\imgui.h"))) {
-        if (-not (Test-Path -LiteralPath (Join-Path $Root ".git"))) {
-            Stop-Install "thirdparty\PS2Recomp or thirdparty\imgui is empty: the download is incomplete. Remove the game and add it again."
-        }
-        Write-LauncherProgress 0.1 "Getting the framework's source"
-        & git -C $Root submodule update --init --recursive
-        if ($LASTEXITCODE -ne 0) { Stop-Install "Fetching the git submodules failed." }
-    }
-
-    # Gone while the build runs: a stopped build never counts as done.
-    if (Test-Path -LiteralPath $StampFile) { Remove-Item -LiteralPath $StampFile -Force }
-
-    Write-LauncherProgress 0.1 "Building the game (20 minutes to an hour)"
-    $log = Join-Path $Root "install.log"
-    $arguments = @("-u", (Join-Path $Root "setup.py"), "install")
-    if ($LauncherIso -and -not $extracted) { $arguments += @("--iso", $LauncherIso) }
-    $writer = New-Object System.IO.StreamWriter($log, $false, (New-Object System.Text.UTF8Encoding($false)))
-    $writer.AutoFlush = $true
-    # setup.py's stage lines ("== ...") move the bar; the rest goes to install.log.
-    $stages = @(
-        @{ Match = "^== verify"; At = 0.12; Text = "Checking your disc image" },
-        @{ Match = "^== extract"; At = 0.15; Text = "Extracting your disc image" },
-        @{ Match = "^== (patches/ps2recomp|configure build/tools|build ps2_recomp)"; At = 0.25; Text = "Building the recompiler" },
-        @{ Match = "^== recompile"; At = 0.35; Text = "Translating the game's code" },
-        @{ Match = "^== (configure build/game|build the game)"; At = 0.6; Text = "Building the game" }
-    )
-    $last = 0.1
-    $ErrorActionPreference = "Continue"
-    Push-Location -LiteralPath $Root
     try {
-        & $python @arguments 2>&1 | ForEach-Object {
-            $line = "$_"
-            $writer.WriteLine($line)
-            foreach ($stage in $stages) {
-                if ($stage.At -gt $last -and $line -match $stage.Match) {
-                    $last = $stage.At
-                    Write-LauncherProgress $stage.At $stage.Text
-                    break
+        Write-LauncherProgress 0.02 "Getting the build tools"
+        New-Item -ItemType Directory -Force -Path $Downloads | Out-Null
+        $count = 0
+        foreach ($tool in $Tools) {
+            Write-LauncherProgress (0.02 + 0.08 * $count / $Tools.Count) "Getting $($tool.Label)"
+            Install-Tool $tool
+            $count++
+        }
+        Invoke-Patiently "delete $Downloads" { if (Test-Path -LiteralPath $Downloads) { Remove-Item -LiteralPath $Downloads -Recurse -Force } } -Optional
+        $python = Join-Path $ToolDir "python\python.exe"
+        Set-BuildEnvironment
+
+        if (-not (Test-Path -LiteralPath (Join-Path $Root "thirdparty\PS2Recomp\CMakeLists.txt")) -or
+            -not (Test-Path -LiteralPath (Join-Path $Root "thirdparty\imgui\imgui.h"))) {
+            if (-not (Test-Path -LiteralPath (Join-Path $Root ".git"))) {
+                Stop-Install "thirdparty\PS2Recomp or thirdparty\imgui is empty: the download is incomplete. Remove the game and add it again."
+            }
+            Write-LauncherProgress 0.1 "Getting the framework's source"
+            & git -C $BuildRoot submodule update --init --recursive
+            if ($LASTEXITCODE -ne 0) { Stop-Install "Fetching the git submodules failed." }
+        }
+
+        # Gone while the build runs: a stopped build never counts as done.
+        if (Test-Path -LiteralPath $StampFile) { Remove-Item -LiteralPath $StampFile -Force }
+
+        Write-LauncherProgress 0.1 "Building the game (20 minutes to an hour)"
+        $log = Join-Path $Root "install.log"
+        $arguments = @("-u", (Join-Path $BuildRoot "setup.py"), "install")
+        if ($LauncherIso -and -not $extracted) { $arguments += @("--iso", $LauncherIso) }
+        $writer = New-Object System.IO.StreamWriter($log, $false, (New-Object System.Text.UTF8Encoding($false)))
+        $writer.AutoFlush = $true
+        # setup.py's stage lines ("== ...") move the bar; the rest goes to install.log.
+        $stages = @(
+            @{ Match = "^== verify"; At = 0.12; Text = "Checking your disc image" },
+            @{ Match = "^== extract"; At = 0.15; Text = "Extracting your disc image" },
+            @{ Match = "^== (patches/ps2recomp|configure build/tools|build ps2_recomp)"; At = 0.25; Text = "Building the recompiler" },
+            @{ Match = "^== recompile"; At = 0.35; Text = "Translating the game's code" },
+            @{ Match = "^== (configure build/game|build the game)"; At = 0.6; Text = "Building the game" }
+        )
+        $last = 0.1
+        $ErrorActionPreference = "Continue"
+        Push-Location -LiteralPath $BuildRoot
+        try {
+            & $python @arguments 2>&1 | ForEach-Object {
+                $line = "$_"
+                $writer.WriteLine($line)
+                foreach ($stage in $stages) {
+                    if ($stage.At -gt $last -and $line -match $stage.Match) {
+                        $last = $stage.At
+                        Write-LauncherProgress $stage.At $stage.Text
+                        break
+                    }
                 }
             }
+            $code = $LASTEXITCODE
+        } finally {
+            Pop-Location
+            $writer.Close()
         }
-        $code = $LASTEXITCODE
-    } finally {
-        Pop-Location
-        $writer.Close()
-    }
-    $ErrorActionPreference = "Stop"
+        $ErrorActionPreference = "Stop"
 
-    if ($code -ne 0 -or -not (Test-Path -LiteralPath $game)) {
-        $lines = @(Get-Content -LiteralPath $log -Tail 8)
-        foreach ($line in $lines) { Write-Host $line }
-        $hint = ""
-        $text = Get-Content -LiteralPath $log -Raw
-        if ($text -match "No such file or directory|is not recognized|Access is denied") {
-            $hint = " A build tool went missing or was blocked: an antivirus may have quarantined it (restore it, or allow $ToolDir)."
+        if ($code -ne 0 -or -not (Test-Path -LiteralPath $game)) {
+            $lines = @(Get-Content -LiteralPath $log -Tail 8)
+            foreach ($line in $lines) { Write-Host $line }
+            $hint = ""
+            $text = Get-Content -LiteralPath $log -Raw
+            if ($text -match "No such file or directory|is not recognized|Access is denied") {
+                $hint = " A build tool went missing or was blocked: an antivirus may have quarantined it (restore it, or allow $ToolDir)."
+            }
+            if ($text -match "the dump is not the one this project supports") {
+                Stop-WrongDisc "This disc image is not the USA Rogue Galaxy disc (SCUS-97490) the game supports."
+            }
+            Stop-Install "The build stopped (code $code).$hint The full output is in $log. Run the setup again to continue from where it stopped."
         }
-        if ($text -match "the dump is not the one this project supports") {
-            Stop-WrongDisc "This disc image is not the USA Rogue Galaxy disc (SCUS-97490) the game supports."
-        }
-        Stop-Install "The build stopped (code $code).$hint The full output is in $log. Run the setup again to continue from where it stopped."
+    } finally {
+        Remove-ShortName $shortName
     }
 
     # Written only now, after the build: what was built ("local" for a clone).

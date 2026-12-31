@@ -26,4 +26,11 @@ void setEnabled(bool on);
 // The newer release found, once the check is done.
 Release newer();
 
+// Whether this folder has the window that installs a release in place
+// (src/setup): a player's install has, a copy of the source has not.
+bool canInstall();
+
+// Opens it. It waits for the game to be closed, so nothing unsaved is lost.
+bool install();
+
 } // namespace rg::updates

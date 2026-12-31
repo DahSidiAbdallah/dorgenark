@@ -25,25 +25,30 @@ Then:
 1. Download `Dorgenark-<version>.zip` from the
    [releases](https://github.com/DahSidiAbdallah/dorgenark/releases)
    page (not "Source code").
-2. Extract it to a short path, such as `C:\`. You get `C:\Dorgenark`,
-   your game folder.
-3. Double-click `Install.bat` and choose your disc image.
+2. Extract it where you like, such as `C:\` or `D:\Games`. You get a
+   `Dorgenark` folder, your game folder. Spaces and accents in its path are
+   fine; OneDrive and network folders are not.
+3. Open `Install or Update.exe`, choose your disc image (or drop it onto the
+   window) and press Install. Windows may say it does not know this program:
+   it is not signed. "More info", then "Run anyway" opens it. Or drop the
+   `.iso` onto `Install.bat`, which does the same in a text window.
 4. Wait about 20 minutes on a fast PC, up to an hour on a slower one. It
    downloads the build tools (about 300 MB) into the folder, extracts the
    disc and builds the game. Nothing is installed in Windows.
-5. Play with `Dorgenark.exe`.
+5. Press Play, or start `Dorgenark.exe`.
 
-If it stops, `install.log` says why; run `Install.bat` again to continue
-where it stopped. If an antivirus removes the compiler, restore it and run
-`Install.bat` again.
+If it stops, the window says why and Try Again continues where it stopped;
+`install.log` has the details. If an antivirus removes the compiler, restore it
+and try again.
 
 ## Undub (optional)
 
 The Japanese voices and movies. You need your own image of the Japanese
 Director's Cut (SCPS-17013).
 
-1. After installing, double-click `Install-Undub.bat` and choose that image
-   (or drop it onto the file). It copies about 3 GB of voices and movies
+1. After installing, open `Install or Update.exe`, go to Extras and add the
+   Japanese Voices from that image (or drop it onto `Install-Undub.bat`). It
+   copies about 3 GB of voices and movies
    into the folder.
 2. Turn the undub on in
    [F1 > Settings > Language](OPTIONS.md#language).
@@ -57,8 +62,9 @@ The text stays in its language: English, or one of the
 The text in French, German, Spanish or Italian. You need your own image of
 the European disc (SCES-54552).
 
-1. After installing, double-click `Install-European.bat` and choose that
-   image (or drop it onto the file). It builds the four languages' texts,
+1. After installing, open `Install or Update.exe`, go to Extras and add the
+   European Texts from that image (or drop it onto `Install-European.bat`). It
+   builds the four languages' texts,
    about 320 MB, into the folder in a minute.
 2. Pick the language in
    [F1 > Settings > Language > Text](OPTIONS.md#language).
@@ -82,11 +88,13 @@ The voices can stay English.
 
 ## Update
 
-The game tells you at start when a new version is out, and F1 > Rogue
-Galaxy > About links to it. Nothing updates by itself.
+The game tells you at start when a new version is out. In the game, F1 >
+System > About has the button that installs it: save, close the game, and the
+update does the rest in the same folder. Nothing updates without you asking.
 
-To update, double-click `Update.bat`. It downloads the newest release,
-replaces only the files that changed and rebuilds what depends on them.
+`Install or Update.exe` does the same outside the game and shows what is new.
+It downloads the newest release, replaces only the files that changed and
+rebuilds what depends on them.
 That takes a few minutes, or about as long as the first install when the
 new version changes how the game's code is translated. The build tools
 stay unless the new version needs newer ones.
@@ -94,7 +102,10 @@ stay unless the new version needs newer ones.
 What is kept: your disc, saves (`disc\mc0`), settings
 (`%APPDATA%\Dorgenark`), textures, the undub's files
 (`disc\JA`) and the European texts (`disc\EU`). `update.log` and
-`install.log` say what happened.
+`install.log` say what happened. An update that was stopped goes on the next time.
+
+Coming from 0.8.1 or older, update once with `Update.bat`: the window arrives
+with the new version.
 
 A zip downloaded by hand from the
 [releases](https://github.com/DahSidiAbdallah/dorgenark/releases)
@@ -109,7 +120,8 @@ from the old folder to keep your saves, `disc\JA` to keep the undub and
 
 ## A portable copy
 
-`Make-Portable.bat` copies the built game, with your disc's files, into a new
+"Copy for Another PC" in `Install or Update.exe` (Extras), or `Make-Portable.bat`,
+copies the built game, with your disc's files, into a new
 folder (`Dorgenark-Portable`, beside the game folder) that plays on another PC
 without installing. It needs about 7 GB. It holds the game's own files, so it
 is for you alone: do not share it.

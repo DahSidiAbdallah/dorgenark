@@ -523,4 +523,32 @@ if(WIN32)
     if(MINGW)
         target_link_options(rg_launcher PRIVATE -static)
     endif()
+
+    # "Install or Update.exe", the window that installs the game and brings it
+    # to the newest release (setup/setup.cpp). Only the release's zip needs it,
+    # built (tools/release/source_zip.py), so it is built when asked for:
+    #   cmake --build build/game --target rg_setup
+    if(Python3_Interpreter_FOUND)
+        set(rg_setup_font "${PROJECT_SOURCE_DIR}/thirdparty/fonts/rogue-letters/RogueLettersMenu-Regular.ttf")
+        set(rg_setup_resources "${CMAKE_CURRENT_BINARY_DIR}/setup_resources.res")
+        add_custom_command(OUTPUT "${rg_setup_resources}"
+            COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/launcher/make_resources.py"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/dorgenark.ico"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/setup/setup.manifest"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/launcher/wordmark.png"
+                    "${rg_setup_font}" "${rg_setup_resources}"
+            DEPENDS launcher/make_resources.py launcher/dorgenark.ico launcher/wordmark.png setup/setup.manifest
+                    "${rg_setup_font}"
+            VERBATIM)
+        set_source_files_properties("${rg_setup_resources}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+        add_executable(rg_setup WIN32 EXCLUDE_FROM_ALL
+            setup/setup.cpp setup/look.cpp setup/disc_look.cpp menu_art.cpp font_trace.cpp "${rg_setup_resources}")
+        set_target_properties(rg_setup PROPERTIES OUTPUT_NAME "Install or Update"
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/setup")
+        target_compile_definitions(rg_setup PRIVATE UNICODE _UNICODE WINVER=0x0A00 NOMINMAX)
+        target_link_libraries(rg_setup PRIVATE gdiplus winhttp ole32 uuid shell32 comdlg32)
+        if(MINGW)
+            target_link_options(rg_setup PRIVATE -static -s)
+        endif()
+    endif()
 endif()

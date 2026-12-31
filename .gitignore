@@ -22,6 +22,7 @@
 # The launcher the build puts in the repository's folder.
 Dorgenark.exe
 Rogue Galaxy.exe
+Install or Update.exe
 CMakeUserPresets.json
 
 # Python

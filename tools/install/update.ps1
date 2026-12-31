@@ -33,6 +33,10 @@ if ($env:RECOMPLAUNCHER -eq "1" -or (Test-Path -LiteralPath (Join-Path $Root "re
     Write-Host "RecompLauncher keeps this copy of the game up to date: update it there, not with Update.bat."
     exit 0
 }
+. (Join-Path $PSScriptRoot "short-name.ps1")
+# The folder the files are written through: $Root, or its short name while they
+# are replaced (Main; short-name.ps1), for the framework's deepest paths.
+$FileRoot = $Root
 $System32 = Join-Path $env:SystemRoot "System32"
 # Newest first, pre-releases included, as the game's own check does (0.1.0
 # is one, which /releases/latest leaves out).
@@ -58,6 +62,13 @@ $FrameworkFolder = "thirdparty\PS2Recomp\"
 $PatchFolder = "patches/ps2recomp/"
 # The patches the framework holds, one name a line (framework_patches.cmake).
 $PatchStamp = ".rg-patches-applied"
+# The setup window, which may be what runs this: Windows writes over no
+# running program, but lets it be moved, so it steps aside first.
+$SetupWindow = "Install or Update.exe"
+# Here from the first file written until the build is done (install.ps1 removes
+# it): without it an update stopped in between looked complete, as the
+# folder's REVISION is the new one by then, and was never built.
+$UnfinishedMark = "build\update\unfinished"
 
 function Write-Step([string]$Text) {
     Write-Host ""
@@ -67,6 +78,8 @@ function Write-Step([string]$Text) {
 function Stop-Update([string]$Text) {
     Write-Host ""
     Write-Host $Text -ForegroundColor Red
+    # The setup window (src/setup) reads the reason from this line.
+    if ($env:RG_SETUP_WINDOW) { Write-Host "!! $Text" }
     exit 1
 }
 
@@ -202,10 +215,16 @@ function Test-SameBytes([string]$Path, [byte[]]$Data) {
 # Writes $Data to $Relative under $Root unless the file there holds those
 # bytes already; true when it wrote.
 function Write-IfChanged([string]$Relative, [byte[]]$Data) {
-    $target = Join-Path $Root $Relative
+    $target = Join-Path $FileRoot $Relative
     if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Test-SameBytes $target $Data)) { return $false }
     $dir = Split-Path -Parent $target
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    if ($Relative -eq $SetupWindow -and (Test-Path -LiteralPath $target -PathType Leaf)) {
+        $aside = Join-Path $FileRoot "build\update"
+        New-Item -ItemType Directory -Force -Path $aside | Out-Null
+        Get-ChildItem -LiteralPath $aside -Filter "window-*.old" -File | Remove-Item -Force -ErrorAction SilentlyContinue
+        Move-Item -LiteralPath $target -Destination (Join-Path $aside ("window-" + [guid]::NewGuid().ToString("N") + ".old"))
+    }
     [System.IO.File]::WriteAllBytes($target, $Data)
     return $true
 }
@@ -234,7 +253,7 @@ function Get-PatchedFramework([System.IO.Compression.ZipArchive]$Archive) {
     $patchPrefix = $ZipFolder + $PatchFolder
     # Inside the folder, whose path Install.bat keeps short, for the
     # framework's deepest paths.
-    $stage = Join-Path $Root "build\update\framework"
+    $stage = Join-Path $FileRoot "build\update\framework"
     $tree = Join-Path $stage "PS2Recomp"
     $patchDir = Join-Path $stage "patches"
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
@@ -333,10 +352,10 @@ function Apply-Zip([string]$ZipPath) {
 function Remove-Stale([hashtable]$Delivered) {
     $removed = @()
     foreach ($folder in $CodeFolders) {
-        $dir = Join-Path $Root $folder
+        $dir = Join-Path $FileRoot $folder
         if (-not (Test-Path -LiteralPath $dir)) { continue }
         foreach ($file in @(Get-ChildItem -LiteralPath $dir -File -Recurse -Force)) {
-            $relative = $file.FullName.Substring($Root.Length + 1)
+            $relative = $file.FullName.Substring($FileRoot.Length + 1)
             if ($Delivered.ContainsKey($relative.ToLowerInvariant())) { continue }
             if ($relative -match "\\__pycache__\\|\.pyc$|\\\.rg-patches-applied$") { continue }
             Remove-Item -LiteralPath $file.FullName -Force
@@ -383,7 +402,9 @@ function Main {
     } else {
         $release = Get-NewestRelease
         Write-Host ("  {0}: {1} ({2:N1} MB)" -f $release.Tag, $release.Name, ($release.Size / 1MB))
-        if ((Compare-Versions $release.Tag $current) -le 0) {
+        $unfinished = Test-Path -LiteralPath (Join-Path $Root $UnfinishedMark)
+        if ($unfinished) { Write-Host "  the last update stopped before it was built: going on with it" }
+        if (-not $unfinished -and (Compare-Versions $release.Tag $current) -le 0) {
             Write-Host ""
             Write-Host "This folder is already at $current; nothing to update." -ForegroundColor Green
             exit 0
@@ -406,9 +427,26 @@ function Main {
     }
 
     Write-Step "Replacing what changed"
-    $result = Apply-Zip $zipPath
-    Write-Host "  $($result.Revision): $($result.Written) file(s) written"
-    $removed = @(Remove-Stale $result.Delivered)
+    $shortName = ""
+    if (Test-NeedsShortName $Root) {
+        $shortName = Use-ShortName $Root
+        if (-not $shortName) {
+            Stop-Update ("Windows did not let the update make $(Get-ShortName $Root), the short name the build tools see " +
+                "this folder by. Nothing was changed. Move this folder to a short path without spaces, such as C:\Dorgenark, and run Update.bat there.")
+        }
+        $script:FileRoot = $shortName
+    }
+    try {
+        $mark = Join-Path $Root $UnfinishedMark
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mark) | Out-Null
+        Set-Content -LiteralPath $mark -Value (Split-Path -Leaf $zipPath) -Encoding UTF8
+        $result = Apply-Zip $zipPath
+        Write-Host "  $($result.Revision): $($result.Written) file(s) written"
+        $removed = @(Remove-Stale $result.Delivered)
+    } finally {
+        $script:FileRoot = $Root
+        Remove-ShortName $shortName
+    }
     if ($removed.Count -gt 0) {
         Write-Host "  $($removed.Count) file(s) the new version no longer has, removed:"
         foreach ($name in $removed) { Write-Host "    $name" }
@@ -430,4 +468,10 @@ function Main {
 }
 
 # Dot-sourced (tests), only the functions.
-if ($MyInvocation.InvocationName -ne ".") { Main }
+if ($MyInvocation.InvocationName -ne ".") {
+    try { Main } catch {
+        # Anything not foreseen: the setup window (src/setup) shows this line.
+        if ($env:RG_SETUP_WINDOW) { Write-Host "!! $($_.Exception.Message)" }
+        throw
+    }
+}

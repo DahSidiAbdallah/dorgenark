@@ -50,9 +50,11 @@ $Tools = @(
        Sha256 = "b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35" }
 )
 
-# The deepest path the build writes is 185 characters below this folder
-# (in build\tools\_deps), and Windows tools stop at 259 in all.
-$MaxRootLength = 60
+# A folder with a long path, or one with spaces or letters of any language, is
+# built through a short name for it (short-name.ps1; from upstream).
+. (Join-Path $PSScriptRoot "short-name.ps1")
+# What the build sees: $Root, or its short name (Enter-ShortName sets it).
+$BuildRoot = $Root
 
 function Write-Step([string]$Text) {
     Write-Host ""
@@ -62,6 +64,8 @@ function Write-Step([string]$Text) {
 function Stop-Install([string]$Text) {
     Write-Host ""
     Write-Host $Text -ForegroundColor Red
+    # The setup window (src/setup) reads the reason from this line.
+    if ($env:RG_SETUP_WINDOW) { Write-Host "!! $Text" }
     exit 1
 }
 
@@ -79,13 +83,25 @@ function Get-PathProblem([string]$Path) {
             return "it is inside OneDrive, which would upload the 10 GB the build writes"
         }
     }
-    if ($Path.Length -gt $MaxRootLength) {
-        return "its path is too long for the build tools ($($Path.Length) characters; at most $MaxRootLength)"
-    }
-    if ($Path -match "[^A-Za-z0-9_.:\\-]") {
-        return "its path has spaces, accented letters or symbols, which the build tools mishandle"
-    }
     return ""
+}
+
+# Has the build tools see this folder by a short, plain name when its own is
+# long or has spaces or letters other than A-Z. Returns the name, for
+# Remove-ShortName after the build; "" when none is needed. $ShortNameProblem
+# says why it could not be made.
+$ShortNameProblem = ""
+function Enter-ShortName {
+    if (-not (Test-NeedsShortName $Root)) { return "" }
+    $name = Use-ShortName $Root
+    if (-not $name) {
+        $script:ShortNameProblem = "its path is long or has spaces, symbols or letters other than A-Z, and Windows did not let the installer make $(Get-ShortName $Root), the short name the build tools would see it by"
+        return ""
+    }
+    $script:BuildRoot = $name
+    $script:ToolDir = Join-Path $name "toolchain"
+    $script:Downloads = Join-Path $script:ToolDir "downloads"
+    return $name
 }
 
 function Get-Drive([string]$Path) {
@@ -96,6 +112,8 @@ function Get-Drive([string]$Path) {
 # Offers a copy of this folder at a short path and continues the install
 # there; returns only when the player says no.
 function Move-ToShortPath([string]$Problem) {
+    # The setup window belongs to the folder it is in: it asks the player to move that.
+    if ($env:RG_SETUP_WINDOW) { return }
     $drive = Get-Drive $Root
     if (-not $drive -or $Problem -match "OneDrive|network") { $drive = $env:SystemDrive }
     $target = "$drive\Dorgenark"
@@ -111,7 +129,9 @@ function Move-ToShortPath([string]$Problem) {
         }
         if (-not (Confirm-Step "Copy it to $target and install there?")) { return }
         Write-Step "Copying to $target"
-        & (Join-Path $System32 "robocopy.exe") $Root $target /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Host
+        # Without this folder's short name: the copy's path needs none.
+        & (Join-Path $System32 "robocopy.exe") $Root $target /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP `
+            /XF (Join-Path $Root $ShortNameRecord) | Out-Host
         if ($LASTEXITCODE -ge 8) { Stop-Install "Copying to $target failed (robocopy code $LASTEXITCODE)." }
         Write-Host "Copied. The game will live in $target; this folder can be deleted afterwards."
     }
@@ -282,7 +302,7 @@ function Main {
     $problem = Get-PathProblem $Root
     if ($problem) {
         Move-ToShortPath $problem
-        Stop-Install "Move this folder to a short path without spaces, such as C:\Dorgenark, and run Install.bat there."
+        Stop-Install "Move this folder out of OneDrive or the network, such as to C:\Dorgenark, and run Install.bat there."
     }
 
     $hashes = Get-Content -LiteralPath (Join-Path $Root "config\SCUS_974.90\hashes.json") -Raw | ConvertFrom-Json
@@ -318,75 +338,96 @@ function Main {
         Write-Host "  $Iso"
     }
 
-    Write-Step "Build tools"
-    if ($UseToolsOnPath) {
-        foreach ($name in @("git", "python", "cmake", "ninja", "clang", "clang++")) {
-            if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { Stop-Install "-UseToolsOnPath: $name is not on PATH." }
-        }
-        $python = (Get-Command python).Source
-        # Windows' own python.exe may be the Store's stand-in.
-        & $python -c "import sys; sys.exit(sys.version_info < (3, 11))"
-        if ($LASTEXITCODE -ne 0) { Stop-Install "-UseToolsOnPath: $python is not Python 3.11 or later." }
-        Write-Host "  using the tools on PATH"
-    } else {
-        Write-Host "Downloaded into $ToolDir; nothing is installed in Windows."
-        New-Item -ItemType Directory -Force -Path $Downloads | Out-Null
-        foreach ($tool in $Tools) { Install-Tool $tool }
-        Invoke-Patiently "delete $Downloads" { if (Test-Path -LiteralPath $Downloads) { Remove-Item -LiteralPath $Downloads -Recurse -Force } } -Optional
-        $python = Join-Path $ToolDir "python\python.exe"
+    # From here the build tools see the folder as $BuildRoot: its short name when
+    # it needs one, made now and removed when the build ends, however it ends
+    # (Stop-Install's exit runs the finally below too).
+    $shortName = Enter-ShortName
+    if ($ShortNameProblem) {
+        Move-ToShortPath $ShortNameProblem
+        Stop-Install "Move this folder to a short path without spaces, such as C:\Dorgenark, and run Install.bat there."
     }
-    Set-BuildEnvironment
-
-    if (-not (Test-Path -LiteralPath (Join-Path $Root "thirdparty\PS2Recomp\CMakeLists.txt")) -or
-        -not (Test-Path -LiteralPath (Join-Path $Root "thirdparty\imgui\imgui.h"))) {
-        if (-not (Test-Path -LiteralPath (Join-Path $Root ".git"))) {
-            Stop-Install ("thirdparty\PS2Recomp or thirdparty\imgui is empty. GitHub's ""Source code"" download leaves them out: " +
-                "download Dorgenark-$version.zip from the release page instead.")
-        }
-        Write-Step "The framework's source (git submodules)"
-        & git -C $Root submodule update --init --recursive
-        if ($LASTEXITCODE -ne 0) { Stop-Install "Fetching the git submodules failed." }
-    }
-
-    if ($Updating) {
-        Write-Step "Rebuilding what changed"
-        Write-Host "A few minutes when little changed; as long as the first install when the new version changed how the game's code is translated."
-    } else {
-        Write-Step "Building the game"
-        Write-Host "This takes about 20 minutes on a fast PC, up to an hour on a slower one; it can be left alone."
-    }
-    Write-Host "Clicking inside this window pauses it (the title then starts with ""Select""); press Esc to go on."
-    Write-Host "Everything shown here also goes to install.log."
-    $log = Join-Path $Root "install.log"
-    $arguments = @("-u", (Join-Path $Root "setup.py"), "install")
-    if ($Iso -and -not $extracted) { $arguments += @("--iso", $Iso) }
-    $writer = New-Object System.IO.StreamWriter($log, $false, (New-Object System.Text.UTF8Encoding($false)))
-    $writer.AutoFlush = $true
-    # Native programs' error output arrives as error records; with "Stop" the
-    # first of them would end the script.
-    $ErrorActionPreference = "Continue"
-    Push-Location -LiteralPath $Root
     try {
-        & $python @arguments 2>&1 | ForEach-Object {
-            $line = "$_"
-            $writer.WriteLine($line)
-            Write-Host $line
+        if ($shortName) {
+            Write-Host ""
+            Write-Host "The build tools see this folder by a short name while they run, ${shortName}:"
+            Write-Host "it leads to this folder, nothing is copied, and it is removed afterwards."
         }
-        $code = $LASTEXITCODE
+        Write-Step "Build tools"
+        if ($UseToolsOnPath) {
+            foreach ($name in @("git", "python", "cmake", "ninja", "clang", "clang++")) {
+                if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { Stop-Install "-UseToolsOnPath: $name is not on PATH." }
+            }
+            $python = (Get-Command python).Source
+            # Windows' own python.exe may be the Store's stand-in.
+            & $python -c "import sys; sys.exit(sys.version_info < (3, 11))"
+            if ($LASTEXITCODE -ne 0) { Stop-Install "-UseToolsOnPath: $python is not Python 3.11 or later." }
+            Write-Host "  using the tools on PATH"
+        } else {
+            Write-Host "Downloaded into this folder's toolchain\; nothing is installed in Windows."
+            New-Item -ItemType Directory -Force -Path $Downloads | Out-Null
+            foreach ($tool in $Tools) { Install-Tool $tool }
+            Invoke-Patiently "delete $Downloads" { if (Test-Path -LiteralPath $Downloads) { Remove-Item -LiteralPath $Downloads -Recurse -Force } } -Optional
+            $python = Join-Path $ToolDir "python\python.exe"
+        }
+        Set-BuildEnvironment
+
+        if (-not (Test-Path -LiteralPath (Join-Path $Root "thirdparty\PS2Recomp\CMakeLists.txt")) -or
+            -not (Test-Path -LiteralPath (Join-Path $Root "thirdparty\imgui\imgui.h"))) {
+            if (-not (Test-Path -LiteralPath (Join-Path $Root ".git"))) {
+                Stop-Install ("thirdparty\PS2Recomp or thirdparty\imgui is empty. GitHub's ""Source code"" download leaves them out: " +
+                    "download Dorgenark-$version.zip from the release page instead.")
+            }
+            Write-Step "The framework's source (git submodules)"
+            & git -C $BuildRoot submodule update --init --recursive
+            if ($LASTEXITCODE -ne 0) { Stop-Install "Fetching the git submodules failed." }
+        }
+
+        if ($Updating) {
+            Write-Step "Rebuilding what changed"
+            Write-Host "A few minutes when little changed; as long as the first install when the new version changed how the game's code is translated."
+        } else {
+            Write-Step "Building the game"
+            Write-Host "This takes about 20 minutes on a fast PC, up to an hour on a slower one; it can be left alone."
+        }
+        Write-Host "Clicking inside this window pauses it (the title then starts with ""Select""); press Esc to go on."
+        Write-Host "Everything shown here also goes to install.log."
+        $log = Join-Path $Root "install.log"
+        $arguments = @("-u", (Join-Path $BuildRoot "setup.py"), "install")
+        if ($Iso -and -not $extracted) { $arguments += @("--iso", $Iso) }
+        $writer = New-Object System.IO.StreamWriter($log, $false, (New-Object System.Text.UTF8Encoding($false)))
+        $writer.AutoFlush = $true
+        # Native programs' error output arrives as error records; with "Stop" the
+        # first of them would end the script.
+        $ErrorActionPreference = "Continue"
+        Push-Location -LiteralPath $BuildRoot
+        try {
+            & $python @arguments 2>&1 | ForEach-Object {
+                $line = "$_"
+                $writer.WriteLine($line)
+                Write-Host $line
+            }
+            $code = $LASTEXITCODE
+        } finally {
+            Pop-Location
+            $writer.Close()
+        }
+        $ErrorActionPreference = "Stop"
+        $game = Join-Path $Root "Dorgenark.exe"
+        if ($code -ne 0 -or -not (Test-Path -LiteralPath $game)) {
+            $hint = ""
+            $text = Get-Content -LiteralPath $log -Raw
+            if ($text -match "No such file or directory|is not recognized|Access is denied") {
+                $hint = " A build tool went missing or was blocked: an antivirus may have quarantined it (restore it, or allow $ToolDir)."
+            }
+            Stop-Install "The install stopped (code $code).$hint The full output is in $log. Run Install.bat again to continue from where it stopped."
+        }
     } finally {
-        Pop-Location
-        $writer.Close()
+        Remove-ShortName $shortName
     }
-    $ErrorActionPreference = "Stop"
-    $game = Join-Path $Root "Dorgenark.exe"
-    if ($code -ne 0 -or -not (Test-Path -LiteralPath $game)) {
-        $hint = ""
-        $text = Get-Content -LiteralPath $log -Raw
-        if ($text -match "No such file or directory|is not recognized|Access is denied") {
-            $hint = " A build tool went missing or was blocked: an antivirus may have quarantined it (restore it, or allow $ToolDir)."
-        }
-        Stop-Install "The install stopped (code $code).$hint The full output is in $log. Run Install.bat again to continue from where it stopped."
-    }
+
+    # An update that stopped before its build (update.ps1) is whole now.
+    $unfinished = Join-Path $Root "build\update\unfinished"
+    if (Test-Path -LiteralPath $unfinished) { Remove-Item -LiteralPath $unfinished -Force }
 
     Write-Step "Done"
     Write-Host "The game is $game"
@@ -403,4 +444,10 @@ function Main {
 }
 
 # Dot-sourced (tests), only the functions.
-if ($MyInvocation.InvocationName -ne ".") { Main }
+if ($MyInvocation.InvocationName -ne ".") {
+    try { Main } catch {
+        # Anything not foreseen: the setup window (src/setup) shows this line.
+        if ($env:RG_SETUP_WINDOW) { Write-Host "!! $($_.Exception.Message)" }
+        throw
+    }
+}

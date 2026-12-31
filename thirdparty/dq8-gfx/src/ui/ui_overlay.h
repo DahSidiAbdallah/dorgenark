@@ -251,6 +251,10 @@ struct HostServices {
     // A newer release than this build, its version and page, empty while
     // none is known: the About window says so (Rogue Galaxy: added).
     std::function<std::pair<std::string, std::string>()> newerRelease;
+    // Opens the window that installs that release in the game's folder; empty
+    // where there is none (a copy of the source, another launcher's): the About
+    // window links to the release's page then.
+    std::function<bool()> updateGame;
     // System > Report a Problem: writes the file to send and returns where (empty when it could not).
     std::function<std::string()> writeReport;
     // A Steam Deck, whose Steam button belongs to Steam: Back + Start is the
