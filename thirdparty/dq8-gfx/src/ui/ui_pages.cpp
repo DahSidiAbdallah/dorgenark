@@ -459,6 +459,9 @@ void Overlay::drawAchievementsPage() {
         ImGui::SetCursorScreenPos(after);
         ImGui::PopID();
     }
+    // An item after the last move of the cursor: without one ImGui put a
+    // message of its own over the page.
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
 }
 
 bool Overlay::drawModelIcon(const Canvas &c, const std::string &model, float x, float y, float size, ImU32 tint) {

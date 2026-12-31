@@ -45,6 +45,8 @@
 #include "keep_items.h"
 #include "field_pace.h"
 #include "smooth_move.h"
+#include "stutter_watch.h"
+#include "gfx/present_stages.h"
 #include "lock_on.h"
 #include "battle_feel.h"
 #include "combo_routes.h"
@@ -892,7 +894,10 @@ bool presentHook(void *userData, bool newTick)
     if (!dq8::gfx::native::enabled())
         return rg::graphics::showLateFlip(newTick);
     auto *backend = static_cast<dq8::gfx::SdlGpuBackend *>(userData);
-    backend->serveNativeReads();
+    {
+        const dq8::gfx::stages::Scope stage(dq8::gfx::stages::Stage::Reads);
+        backend->serveNativeReads();
+    }
     // A flip returns from its vsync wait at the same tick this thread sees,
     // so looking only at the tick loses the race about one frame in nine on
     // the Steam Deck: the flip lands a moment later, waits for the next tick
@@ -932,6 +937,11 @@ bool presentHook(void *userData, bool newTick)
 bool pump(void *userData)
 {
     auto *backend = static_cast<dq8::gfx::SdlGpuBackend *>(userData);
+    // Where this thread's time goes, for the [stutter] lines (stutter_watch.cpp).
+    dq8::gfx::stages::pass();
+    dq8::gfx::stages::testStall("away");
+    const dq8::gfx::stages::Scope ours(dq8::gfx::stages::Stage::Ours);
+    dq8::gfx::stages::testStall("ours");
     debug::notePresenterLoop();
     debug::renderdocTick();
     static const bool watching = SDL_AddEventWatch(&countMarkKeys, nullptr);
@@ -947,7 +957,13 @@ bool pump(void *userData)
         {
         }
     }
-    if (!backend->pumpEvents())
+    const auto events = [&]
+    {
+        const dq8::gfx::stages::Scope stage(dq8::gfx::stages::Stage::Events);
+        dq8::gfx::stages::testStall("events");
+        return backend->pumpEvents();
+    };
+    if (!events())
     {
         return false;
     }
@@ -1071,7 +1087,10 @@ bool pump(void *userData)
     followQuickScenes();
     // RetroAchievements: the achievements checked against the game's memory,
     // and what they have to say as toasts.
-    rg::achievements::frame(g_runtime->memory().getRDRAM(), g_runtime->eeScheduler().currentVSyncTick());
+    {
+        const dq8::gfx::stages::Scope stage(dq8::gfx::stages::Stage::Achievements);
+        rg::achievements::frame(g_runtime->memory().getRDRAM(), g_runtime->eeScheduler().currentVSyncTick());
+    }
     for (rg::achievements::Toast toast; g_menu && rg::achievements::takeToast(toast);)
     {
         std::string text = toast.text;
@@ -1850,7 +1869,20 @@ Setup::Setup(PS2Runtime &runtime)
         // The VIF1 thread's share of the wall on every stats line, beside the
         // worker's: an F9 mark then says which thread was saturated.
         dq8::gfx::setStatsExtraLine([] { return rg::vif1::busyReport() + mainStallReport(); });
-        dq8::gfx::setPresentObserver(&debug::noteFrameTime);
+        dq8::gfx::setPresentObserver(
+            [](double seconds)
+            {
+                rg::stutter::frame(seconds);
+                debug::noteFrameTime(seconds);
+            });
+        // Flicker seen in the pictures themselves goes into the watchdog's report.
+        dq8::gfx::setBlinkObserver(
+            [](const dq8::gfx::BlinkFinder::Found *found)
+            {
+                if (found)
+                    rg::watchdog::noteFlicker(found->across, found->down, found->times, found->change, found->whole);
+                return rg::watchdog::on();
+            });
         // Aspect ratio Auto follows the Widescreen option.
         sdl->setGameWidescreenQuery(
             []

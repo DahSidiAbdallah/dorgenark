@@ -1,4 +1,7 @@
 #include "watchdog.h"
+#include "gfx/backends/sdlgpu/sdlgpu_backend.h"
+#include "gfx/present_stages.h"
+#include "stutter_watch.h"
 
 #include <array>
 #include <atomic>
@@ -66,7 +69,7 @@ struct Counts
     int items = 0, money = 0, borrows = 0, mapMarks = 0, stutters = 0, logKinds = 0, logLines = 0;
     double worstStutter = 0.0;
     std::string worstStutterWhere;
-    int dips = 0, glitches = 0;
+    int dips = 0, glitches = 0, flickers = 0;
     double dipSeconds = 0.0;
     double slowestDip = 0.0; // the longest average frame of a dip, in ms
     std::string slowestDipText;
@@ -99,9 +102,16 @@ std::atomic<double> g_voiceAt{-100.0};
 // F5 presses waiting for the next frame (g_mutex).
 std::vector<GlitchMark> g_glitchMarks;
 std::atomic<bool> g_glitchWaiting{false};
+// Flicker found in the pictures, waiting for the game's thread to add the place (g_mutex).
+std::vector<std::pair<std::string, std::string>> g_flickers;
+std::atomic<bool> g_flickerWaiting{false};
 
 // ---- The writer thread's own ----
 
+// The game's log, opened once and kept: opened anew at each look, every two
+// seconds, an antivirus may read the whole of it each time (issue 53: a stop of
+// 40 ms about every two seconds on a player's PC, cause not proven).
+std::ifstream g_log;
 uint64_t g_logOffset = 0u;
 std::string g_logPending;
 std::map<std::string, int> g_logShapes;
@@ -118,8 +128,13 @@ void append(const std::string &text)
 // New lines of the game's log that say something failed, each kind told once.
 void scanLog()
 {
-    std::ifstream file(kLog, std::ios::binary);
-    if (!file)
+    std::ifstream &file = g_log;
+    if (!file.is_open())
+    {
+        file.open(kLog, std::ios::binary);
+    }
+    file.clear(); // the last look ended at the end of the file
+    if (!file.is_open())
     {
         return;
     }
@@ -210,6 +225,7 @@ void writerLoop()
             continue;
         }
         lock.unlock();
+        const dq8::gfx::stages::JobScope job(dq8::gfx::stages::Job::LogCheck);
         flushQueue();
         scanLog();
         lock.lock();
@@ -475,6 +491,38 @@ void tellDip(const logic::Dip &dip, double now)
     }
 }
 
+void tellFlickers(uint8_t *rdram, double now)
+{
+    if (!g_flickerWaiting.exchange(false, std::memory_order_relaxed))
+    {
+        return;
+    }
+    std::vector<std::pair<std::string, std::string>> found;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        found.swap(g_flickers);
+    }
+    const logic::Place here = logic::place(rdram);
+    const bool movie = g_game.scene == logic::kSceneMovie || rg::timing::moviePlaying();
+    for (const auto &[place, wrong] : found)
+    {
+        dq8::gfx::logLater("[flicker] " + place + ": " + wrong + (movie ? " (in a movie: may be its own flashes)" : ""));
+        if (movie)
+        {
+            continue; // a movie's lightning and quick cuts look the same
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (++g_counts.flickers > kMostGlitches)
+            {
+                continue;
+            }
+        }
+        tell("FLICKER: " + place, "a spot of the picture does not change for one frame and back, again and again", wrong,
+             "on screen: " + logic::sceneText(g_game.scene >= 0 ? g_game.scene : here.mode) + "; " + whereText(here, now));
+    }
+}
+
 void tellGlitches(uint8_t *rdram, double now)
 {
     if (!g_glitchWaiting.exchange(false, std::memory_order_relaxed))
@@ -627,6 +675,7 @@ void onFrame(uint8_t *rdram, PS2Runtime *runtime)
     }
     const double now = secondsSinceStart();
     checkFrame(rdram, runtime, now);
+    tellFlickers(rdram, now);
     tellGlitches(rdram, now);
     if (now >= g_game.nextCheck)
     {
@@ -665,6 +714,27 @@ void noteVoiceLine()
     if (g_enabled.load(std::memory_order_relaxed))
     {
         g_voiceAt.store(secondsSinceStart(), std::memory_order_relaxed);
+    }
+}
+
+bool on()
+{
+    return g_enabled.load(std::memory_order_relaxed) && g_running.load(std::memory_order_relaxed);
+}
+
+void noteFlicker(int across, int down, int times, int change, bool whole)
+{
+    constexpr const char *kAcross[] = {"far left", "left", "left", "middle", "middle", "right", "right", "far right"};
+    constexpr const char *kDown[] = {"top", "upper", "middle", "lower", "bottom"};
+    const std::string place = whole ? "most of the picture"
+                                    : std::string(kDown[std::clamp(down, 0, 4)]) + ", " + kAcross[std::clamp(across, 0, 7)];
+    const std::string wrong = "it changed for one frame and back " + std::to_string(times) +
+                              " times within two seconds, by up to " + std::to_string(change * 100 / 255) + "%";
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_flickers.size() < 8u)
+    {
+        g_flickers.push_back({place, wrong});
+        g_flickerWaiting.store(true, std::memory_order_relaxed);
     }
 }
 
@@ -743,6 +813,11 @@ void shutdown()
             summary += "; only the first " + std::to_string(kMostStutters) + " are written above";
         }
     }
+    // What held them, from the presenting thread's own clock (every long frame, in calm play or not).
+    if (const std::string held = rg::stutter::summary(); !held.empty())
+    {
+        summary += "\nLong frames on the screen, by what held them:\n" + held;
+    }
     summary += "\nLog problems: " + std::to_string(counts.logKinds) + " kinds in " +
                std::to_string(counts.logLines) + " lines\n";
     summary += "Frame-rate dips: " + std::to_string(counts.dips);
@@ -756,9 +831,10 @@ void shutdown()
             summary += "; only the first " + std::to_string(kMostDips) + " are written above";
         }
     }
+    summary += "\nFlicker found in the picture: " + std::to_string(counts.flickers);
     summary += "\nGlitch marks (F5): " + std::to_string(counts.glitches) + "\n";
     if (counts.items + counts.money + counts.borrows + counts.mapMarks + counts.stutters + counts.logKinds +
-            counts.dips ==
+            counts.dips + counts.flickers ==
         0)
     {
         summary += "Nothing odd was found.\n";

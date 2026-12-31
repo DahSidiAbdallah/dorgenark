@@ -15,12 +15,30 @@
 
 - An update that stopped halfway said there was nothing to update the next time.
   Now it goes on from where it stopped.
+- Three possible causes of a small, regular stutter (#53): while signed in to
+  RetroAchievements the game looked at every badge picture on the disk about
+  once a second, the Bug Watchdog opened the game's log again every two
+  seconds, and movies asked the graphics driver for new memory many times a
+  second. None of them happens any more. If you still see it, the log now notes
+  each long frame, so please send it.
+- Textures could flicker while the graphics memory was being tidied up. The
+  game no longer moves them about while they are in use. If you still see
+  flickering, please send the log.
+- A programmer's message covered the top of the Achievements page.
+- On Linux the new map icons and the added Help pages could be missing, because
+  the installer could not get Pillow, the tool that draws them.
 
 ### Changed
 
 - The game folder can have spaces, accents and a long path, with `Install.bat`,
   `Update.bat` and RecompLauncher (#51). OneDrive and network folders still
   can't hold it.
+- A download that breaks off during the install is tried again.
+- On Linux, RecompLauncher now sets the game up with Dorgenark's own Linux
+  installer instead of the Windows one, which could never finish there (#52).
+- The log names your graphics card and its driver, says what held up each long
+  frame, and the Bug Watchdog notes a spot of the picture that keeps
+  flickering.
 
 ## 0.8.1 (beta)
 

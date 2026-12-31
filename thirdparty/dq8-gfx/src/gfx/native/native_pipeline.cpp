@@ -774,6 +774,34 @@ bool Renderer::upload(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, std
     return sent;
 }
 
+// The buffer uploads go through, kept between frames: one made and freed for
+// each upload asked the driver for memory and gave it back at every frame of a
+// movie (issue 53). SDL hands out another copy of it while the GPU still reads
+// the last (cycle). Null for a large upload, which has a buffer of its own.
+SDL_GPUTransferBuffer *Renderer::keptUpload(SDL_GPUDevice *device, uint64_t bytes)
+{
+    constexpr uint64_t kLargest = 8u << 20;
+    if (bytes > kLargest)
+        return nullptr;
+    if (!m_upload || m_uploadBytes < bytes)
+    {
+        uint64_t room = 1u << 20;
+        while (room < bytes)
+            room *= 2u;
+        SDL_GPUTransferBufferCreateInfo info{};
+        info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        info.size = static_cast<uint32_t>(room);
+        SDL_GPUTransferBuffer *const larger = SDL_CreateGPUTransferBuffer(device, &info);
+        if (!larger)
+            return nullptr;
+        if (m_upload)
+            SDL_ReleaseGPUTransferBuffer(device, m_upload);
+        m_upload = larger;
+        m_uploadBytes = room;
+    }
+    return m_upload;
+}
+
 bool Renderer::send(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const PendingUpload *uploads,
                     size_t count, std::string &error)
 {
@@ -784,17 +812,19 @@ bool Renderer::send(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const
     SDL_GPUTransferBufferCreateInfo info{};
     info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     info.size = static_cast<uint32_t>(total);
-    SDL_GPUTransferBuffer *buffer = SDL_CreateGPUTransferBuffer(device, &info);
+    SDL_GPUTransferBuffer *const kept = keptUpload(device, total);
+    SDL_GPUTransferBuffer *buffer = kept ? kept : SDL_CreateGPUTransferBuffer(device, &info);
     if (!buffer)
     {
         error = std::string("SDL_CreateGPUTransferBuffer(native textures): ") + SDL_GetError();
         return false;
     }
-    auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(device, buffer, false));
+    auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(device, buffer, kept != nullptr));
     if (!mapped)
     {
         error = std::string("SDL_MapGPUTransferBuffer(native textures): ") + SDL_GetError();
-        SDL_ReleaseGPUTransferBuffer(device, buffer);
+        if (!kept)
+            SDL_ReleaseGPUTransferBuffer(device, buffer);
         return false;
     }
     uint32_t offset = 0u;
@@ -823,7 +853,8 @@ bool Renderer::send(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const
     }
     SDL_EndGPUCopyPass(copy);
     // Freed once the GPU is done with it.
-    SDL_ReleaseGPUTransferBuffer(device, buffer);
+    if (!kept)
+        SDL_ReleaseGPUTransferBuffer(device, buffer);
     return true;
 }
 
@@ -924,13 +955,14 @@ void Renderer::makeSmaller(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands
     SDL_GPUTransferBufferCreateInfo info{};
     info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     info.size = uint32_t(total);
-    SDL_GPUTransferBuffer *const buffer = SDL_CreateGPUTransferBuffer(device, &info);
-    auto *const to = buffer ? static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(device, buffer, false)) : nullptr;
+    SDL_GPUTransferBuffer *const kept = keptUpload(device, total);
+    SDL_GPUTransferBuffer *const buffer = kept ? kept : SDL_CreateGPUTransferBuffer(device, &info);
+    auto *const to = buffer ? static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(device, buffer, kept != nullptr)) : nullptr;
     if (!to)
     {
         for (const Made &m : made)
             SDL_ReleaseGPUTexture(device, m.texture);
-        if (buffer)
+        if (buffer && !kept)
             SDL_ReleaseGPUTransferBuffer(device, buffer);
         return;
     }
@@ -965,7 +997,8 @@ void Renderer::makeSmaller(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands
         m_smallerBytes += m.to->bytes;
     }
     SDL_EndGPUCopyPass(copy);
-    SDL_ReleaseGPUTransferBuffer(device, buffer);
+    if (!kept)
+        SDL_ReleaseGPUTransferBuffer(device, buffer);
 }
 
 void Renderer::dropSmaller(SDL_GPUDevice *device, Id texture, Id palette)
@@ -1867,6 +1900,10 @@ void Renderer::release(SDL_GPUDevice *device)
         return;
     releaseMeshes(device);
     releaseDepth(device);
+    if (m_upload)
+        SDL_ReleaseGPUTransferBuffer(device, m_upload);
+    m_upload = nullptr;
+    m_uploadBytes = 0u;
     m_meshes.clear();
     m_frameMeshes.clear();
     if (m_scene)

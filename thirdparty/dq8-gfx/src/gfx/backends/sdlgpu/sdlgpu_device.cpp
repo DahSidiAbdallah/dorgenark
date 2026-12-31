@@ -1,4 +1,5 @@
 #include "gfx/prepared.h"
+#include <SDL3/SDL_log.h>
 #include "gfx/backends/sdlgpu/sdlgpu_device.h"
 
 #include <cstdio>
@@ -190,7 +191,27 @@ bool SdlGpuDevice::create(std::string &error) {
 #ifdef DQ8_GFX_HAS_MSL
     formats |= SDL_GPU_SHADERFORMAT_MSL;
 #endif
-    m_device = SDL_CreateGPUDevice(formats, false, nullptr);
+    // DQ8_GFX_LOW_POWER=1: the processor's own graphics chip where there are two (Rogue
+    // Galaxy: added), to see whether a fault is one maker's. DQ8_GFX_DEBUG=1: with
+    // Vulkan's validation layer, where it is installed.
+    const auto on = [](const char *name) {
+        const char *value = std::getenv(name);
+        return value != nullptr && *value != '\0' && *value != '0';
+    };
+    const SDL_PropertiesID wanted = SDL_CreateProperties();
+    SDL_SetBooleanProperty(wanted, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+#ifdef DQ8_GFX_HAS_MSL
+    SDL_SetBooleanProperty(wanted, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
+#endif
+    SDL_SetBooleanProperty(wanted, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, on("DQ8_GFX_DEBUG"));
+    SDL_SetBooleanProperty(wanted, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, on("DQ8_GFX_LOW_POWER"));
+    // The chip's and the driver's names go into the log: a player's report of a graphics fault
+    // starts with them, and SDL tells them only at this level.
+    const SDL_LogPriority logged = SDL_GetLogPriority(SDL_LOG_CATEGORY_GPU);
+    SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_INFO);
+    m_device = SDL_CreateGPUDeviceWithProperties(wanted);
+    SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, logged);
+    SDL_DestroyProperties(wanted);
     if (!m_device) {
         error = std::string("SDL_CreateGPUDevice: ") + SDL_GetError();
         return false;

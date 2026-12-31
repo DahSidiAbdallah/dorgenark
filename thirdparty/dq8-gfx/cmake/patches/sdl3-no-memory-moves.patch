@@ -1,0 +1,16 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -2097,7 +2097,12 @@ static Uint8 VULKAN_INTERNAL_BindResourceMemory(
+         }
+ 
+         // No suitable free regions exist, allocate a new memory region
++        // Dorgenark: nothing is moved to tidy the memory. A move here loses what another
++        // command buffer uploads or draws meanwhile and leaves the old texture in a layout
++        // its readers do not expect (SDL b4b9a037b, a9469ec04 and 6a6c69d73, all after this
++        // release), and it copies up to a whole block between two frames.
+         if (
++            SDL_getenv("DQ8_GFX_TIDY_MEMORY") != NULL &&
+             renderer->allocationsToDefragCount == 0 &&
+             !renderer->defragInProgress) {
+             // Mark currently fragmented allocations for defrag

@@ -334,6 +334,7 @@ private:
     void makeSmaller(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands);
     void dropSmaller(SDL_GPUDevice *device, Id texture, Id palette); // of either, 0: any
     SDL_GPUSampler *smallerSampler(SDL_GPUDevice *device, bool clampU, bool clampV, uint32_t taps);
+    SDL_GPUTransferBuffer *keptUpload(SDL_GPUDevice *device, uint64_t bytes);
     bool send(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const PendingUpload *uploads, size_t count,
               std::string &error);
     bool ensureView(SDL_GPUDevice *device, std::string &error);
@@ -703,6 +704,8 @@ private:
     std::vector<uint8_t> m_maxAlpha, m_minAlpha; // per frame mesh: its vertices' largest and smallest alpha
     MeshCounts m_meshCounts, m_meshReported;
     // Step 7b's depth reads in flight (one copy at a time).
+    SDL_GPUTransferBuffer *m_upload = nullptr; // keptUpload
+    uint64_t m_uploadBytes = 0;
     SDL_GPUTransferBuffer *m_depthDownload = nullptr;
     uint32_t m_depthDownloadBytes = 0;
     SDL_GPUFence *m_depthFence = nullptr;

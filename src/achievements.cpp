@@ -11,6 +11,7 @@ extern "C"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cctype>
 #include <condition_variable>
 #include <cstdio>
@@ -382,6 +383,7 @@ std::mutex g_badgeMutex;
 std::condition_variable g_badgeWake;
 std::deque<BadgeJob> g_badgeJobs;
 std::set<std::string> g_badgeAsked;
+std::set<std::string> g_badgesHere; // the files known to be on disk
 bool g_badgeStarted = false;
 
 void badgeThread()
@@ -399,6 +401,19 @@ void badgeThread()
         // with no deprecated u8path conversion.
         std::filesystem::path partial = job.path;
         partial += ".part";
+        const auto here = [&job] {
+            std::lock_guard<std::mutex> lock(g_badgeMutex);
+            g_badgesHere.insert(job.path.string());
+        };
+        {
+            std::error_code ec;
+            if (std::filesystem::exists(job.path, ec))
+            {
+                here(); // from an earlier run
+                continue;
+            }
+            std::filesystem::create_directories(job.path.parent_path(), ec);
+        }
 #if defined(_WIN32)
         {
             std::string body;
@@ -411,6 +426,10 @@ void badgeThread()
                     out.write(body.data(), static_cast<std::streamsize>(body.size()));
                 }
                 std::filesystem::rename(partial, job.path, ec);
+                if (!ec)
+                {
+                    here();
+                }
             }
             continue;
         }
@@ -421,6 +440,10 @@ void badgeThread()
         if (std::system(command.c_str()) == 0)
         {
             std::filesystem::rename(partial, job.path, ec);
+            if (!ec)
+            {
+                here();
+            }
         }
         else
         {
@@ -429,8 +452,10 @@ void badgeThread()
     }
 }
 
-// The file a badge URL is kept in, asking for it when it is not there yet
-// (list() hands it out once it is).
+// The file a badge URL is kept in, asking for it the first time (list() hands
+// it out once it is there). The disk is left to the badges' own thread: a look
+// at each of the set's 130 files, once a second on the thread that draws, held
+// the picture up for 40 ms and more on a player's PC (issue 53).
 std::string badgeFile(const char *url)
 {
     if (!url || !*url || std::strchr(url, '\''))
@@ -440,15 +465,9 @@ std::string badgeFile(const char *url)
     const std::string text = url;
     const std::filesystem::path path =
         settingsDir() / "ra" / "badges" / text.substr(text.find_last_of('/') + 1);
-    std::error_code ec;
-    if (std::filesystem::exists(path, ec))
-    {
-        return path.string();
-    }
     std::lock_guard<std::mutex> lock(g_badgeMutex);
     if (g_badgeAsked.insert(text).second)
     {
-        std::filesystem::create_directories(path.parent_path(), ec);
         g_badgeJobs.push_back({text, path});
         if (!g_badgeStarted)
         {
@@ -545,6 +564,10 @@ void onEvent(const rc_client_event_t *event, rc_client_t *)
         break;
     }
 }
+
+// The page asked for the list (list()), and the pace it is copied at.
+std::atomic<bool> g_listWanted{false};
+logic::ListRefresh g_listRefresh;
 
 // The set as rc_client lists it, copied for the menu: RetroAchievements'
 // page shows the earned ones first, then the others, each in the set's order.
@@ -673,6 +696,12 @@ void start()
         rc_client_set_spectator_mode_enabled(g_client, 1);
         rc_client_set_encore_mode_enabled(g_client, 1);
         std::fprintf(stderr, "[ra] test mode: nothing is sent to RetroAchievements\n");
+        // RG_ACHIEVEMENTS_HOST=http://127.0.0.1:PORT, in the test mode only: a
+        // stand-in server on this PC in the place of the site.
+        if (const char *host = std::getenv("RG_ACHIEVEMENTS_HOST"); host && std::strncmp(host, "http://127.0.0.1:", 17) == 0)
+        {
+            rc_client_set_host(g_client, host);
+        }
     }
     g_state = State::LoggingIn;
     rc_client_begin_login_with_token(g_client, user.c_str(), token.c_str(), onLogin, nullptr);
@@ -893,32 +922,41 @@ void frame(const uint8_t *rdram, uint64_t vsync)
     if (g_state == State::Running && logic::takeNewFrame(lastVsync, vsync))
     {
         rc_client_do_frame(g_client);
-        // The counts ("3/9") change as the game is played: copy them about
-        // once a second, for the Achievements page.
-        static uint32_t frames = 0;
-        if (++frames % 60 == 0)
-        {
-            refreshList();
-        }
+        g_listRefresh.newFrame();
     }
     else
     {
         rc_client_idle(g_client);
     }
+    // The counts ("3/9") change as the game is played: copied about once a
+    // second while the Achievements page shows them, and only then.
+    if (g_state == State::Running && g_listRefresh.due(g_listWanted.load(std::memory_order_relaxed)))
+    {
+        g_listWanted.store(false, std::memory_order_relaxed);
+        const auto began = std::chrono::steady_clock::now();
+        refreshList();
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        if (static int told = 0; ms > 4.0 && told < 5)
+        {
+            ++told;
+            std::fprintf(stderr, "[ra] copying the list for its page took %.1f ms\n", ms);
+        }
+    }
 }
 
 std::vector<Row> list()
 {
+    g_listWanted.store(true, std::memory_order_relaxed);
     std::vector<Row> rows;
     {
         std::lock_guard<std::mutex> lock(g_listMutex);
         rows = g_list;
     }
     // A badge is handed out once it is on disk.
+    std::lock_guard<std::mutex> lock(g_badgeMutex);
     for (Row &row : rows)
     {
-        std::error_code ec;
-        if (!row.badge.empty() && !std::filesystem::exists(row.badge, ec))
+        if (!row.badge.empty() && g_badgesHere.count(row.badge) == 0)
         {
             row.badge.clear();
         }

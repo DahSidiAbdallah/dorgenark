@@ -20,7 +20,8 @@ set(SDL_RENDER_VULKAN OFF CACHE BOOL "" FORCE)
 # Patched (Rogue Galaxy: added): dual-source blend factors
 # (SDL_GPU_BLENDFACTOR_SRC1_ALPHA), so a source-alpha blend stores its exact
 # alpha in the same pass as its colour; and, with DQ8_GFX_GPU_TIMES=1, a GPU
-# timestamp at each debug label, the GPU's time logged by label
+# timestamp at each debug label, the GPU's time logged by label; and no texture
+# moved about to tidy the GPU's memory, which this release does unsafely
 # (cmake/patches). Its configure checks come answered ahead for the
 # installer's toolchain (Rogue Galaxy: added; cmake/Dq8Sdl3Preseed.cmake):
 # a new tag or patch needs them regenerated (tools/install/sdl3_preseed.py).
@@ -37,6 +38,9 @@ FetchContent_Declare(SDL3
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dq8ApplyPatch.cmake"
     COMMAND "${CMAKE_COMMAND}"
         -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/sdl3-gpu-timestamps.patch
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dq8ApplyPatch.cmake"
+    COMMAND "${CMAKE_COMMAND}"
+        -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/sdl3-no-memory-moves.patch
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dq8ApplyPatch.cmake")
 get_cmake_property(DQ8_CACHE_BEFORE_SDL3 CACHE_VARIABLES)
 FetchContent_MakeAvailable(SDL3)

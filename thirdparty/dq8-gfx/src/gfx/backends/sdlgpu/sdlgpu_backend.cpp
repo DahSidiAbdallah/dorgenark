@@ -1,3 +1,5 @@
+#include "gfx/present_stages.h"
+#include "gfx/blink_finder.h"
 #include "gfx/backends/sdlgpu/sdlgpu_backend.h"
 
 #include "gfx/native/native_pipeline.h"
@@ -104,6 +106,11 @@ std::function<void(double)> &presentObserver() {
     return observer;
 }
 
+std::function<bool(const BlinkFinder::Found *)> &blinkObserver() {
+    static std::function<bool(const BlinkFinder::Found *)> observer;
+    return observer;
+}
+
 uint32_t statsInterval() {
     static const uint32_t interval = [] {
         const char *value = std::getenv("DQ8_GFX_STATS_EVERY");
@@ -145,6 +152,7 @@ void statsPrintf(const char *format, ...) {
                     wake.wait(lock, [] { return !queue.empty(); });
                     batch.swap(queue);
                 }
+                const stages::JobScope job(stages::Job::LogWrite);
                 for (const std::string &line : batch)
                     std::fwrite(line.data(), 1u, line.size(), stderr);
                 std::fflush(stderr);
@@ -883,6 +891,14 @@ void setSceneView(const SdlGpuSceneView &view) {
     std::lock_guard lock(g_sceneViewMutex);
     g_sceneView = view;
 }
+void logLater(const std::string &line) {
+    statsPrintf("%s\n", line.c_str());
+}
+
+void setBlinkObserver(std::function<bool(const BlinkFinder::Found *)> observer) {
+    blinkObserver() = std::move(observer);
+}
+
 void setPresentObserver(std::function<void(double)> observer) {
     presentObserver() = std::move(observer);
 }
@@ -5482,8 +5498,12 @@ struct SdlGpuBackend::Impl {
                 const char *value = std::getenv("DQ8_GFX_HITCH_LOG");
                 return value != nullptr ? std::atof(value) : 0.0;
             }();
-            if (hitchMs > 0.0 && gap * 1e3 > hitchMs)
-                statsPrintf("[hitch] %.1f ms at present %llu (%llu into the interval)\n", gap * 1e3,
+            // At most 300 a run: on a slow PC every frame may be long.
+            static const Clock::time_point begun = Clock::now();
+            static unsigned hitches = 0u;
+            if (hitchMs > 0.0 && gap * 1e3 > hitchMs && hitches < 300u && ++hitches != 0u)
+                statsPrintf("[hitch] %.1f ms at %.2f s, present %llu (%llu into the interval)\n", gap * 1e3,
+                            std::chrono::duration<double>(presented - begun).count(),
                             static_cast<unsigned long long>(stats.presents),
                             static_cast<unsigned long long>(interval ? stats.presents % interval : 0u));
             if (const auto &observe = presentObserver())
@@ -5950,6 +5970,90 @@ struct SdlGpuBackend::Impl {
         return true;
     }
 
+    // The tiny copies the flicker catcher looks at (blink_finder.h): the game's
+    // picture halved down to 64 x 36 and read back some presents later, when
+    // the GPU has long made it, so nothing waits for it.
+    struct BlinkCopies {
+        static constexpr size_t kLater = 6u;
+        std::array<ScratchTexture, 4> halves;
+        std::array<SDL_GPUTransferBuffer *, kLater> back{};
+        std::array<int, kLater> apart{}; // ms from the present before
+        std::chrono::steady_clock::time_point last{};
+        uint64_t made = 0u;
+        BlinkFinder finder;
+    } blink;
+
+    void releaseBlink() {
+        for (ScratchTexture &half : blink.halves)
+            releaseScratch(half);
+        for (SDL_GPUTransferBuffer *&buffer : blink.back) {
+            if (buffer)
+                SDL_ReleaseGPUTransferBuffer(device.handle(), buffer);
+            buffer = nullptr;
+        }
+        blink.made = 0u;
+    }
+
+    void lookForBlinks(SDL_GPUCommandBuffer *commands, const PresentationSlot &slot) {
+        const auto &tell = blinkObserver();
+        if (!tell || !tell(nullptr)) {
+            if (blink.made != 0u)
+                releaseBlink();
+            return;
+        }
+        constexpr uint32_t kBytes = BlinkFinder::kWide * BlinkFinder::kHigh * 4u;
+        const size_t turn = blink.made % blink.back.size();
+        SDL_GPUTransferBuffer *&buffer = blink.back[turn];
+        if (buffer && blink.made >= blink.back.size()) {
+            if (const void *mapped = SDL_MapGPUTransferBuffer(device.handle(), buffer, false)) {
+                const BlinkFinder::Found found = blink.finder.push(static_cast<const uint8_t *>(mapped), blink.apart[turn]);
+                SDL_UnmapGPUTransferBuffer(device.handle(), buffer);
+                if (found.found)
+                    tell(&found);
+            }
+        }
+        if (!buffer) {
+            SDL_GPUTransferBufferCreateInfo info{};
+            info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+            info.size = kBytes;
+            buffer = SDL_CreateGPUTransferBuffer(device.handle(), &info);
+            if (!buffer)
+                return;
+        }
+        const auto shown = std::chrono::steady_clock::now();
+        const auto gap = std::chrono::duration_cast<std::chrono::milliseconds>(shown - blink.last).count();
+        blink.apart[turn] = static_cast<int>(std::min<int64_t>(gap, 1000));
+        blink.last = shown;
+        SDL_GPUTexture *from = slot.texture;
+        SdlGpuRect area = pictureRegion(slot);
+        for (size_t i = 0u; i < blink.halves.size(); ++i) {
+            const uint32_t w = BlinkFinder::kWide << (blink.halves.size() - 1u - i);
+            const uint32_t h = BlinkFinder::kHigh << (blink.halves.size() - 1u - i);
+            if (!ensureScratch(blink.halves[i], w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM))
+                return;
+            blitRegion(commands, from, area, blink.halves[i].texture, {0u, 0u, w, h}, SDL_GPU_FILTER_LINEAR,
+                       SDL_GPU_LOADOP_DONT_CARE);
+            // RG_TEST_BLINK=1: a spot goes flat for one frame in thirty, to see that it is found.
+            static const bool test = std::getenv("RG_TEST_BLINK") != nullptr;
+            if (test && i == 0u && blink.made % 30u == 7u)
+                blitRegion(commands, slot.texture, {area.x, area.y, 1u, 1u}, blink.halves[0].texture,
+                           {w / 4u, h / 4u, w / 8u, h / 4u}, SDL_GPU_FILTER_NEAREST, SDL_GPU_LOADOP_LOAD);
+            from = blink.halves[i].texture;
+            area = {0u, 0u, w, h};
+        }
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
+        SDL_GPUTextureRegion region{};
+        region.texture = from;
+        region.w = BlinkFinder::kWide;
+        region.h = BlinkFinder::kHigh;
+        region.d = 1u;
+        SDL_GPUTextureTransferInfo to{};
+        to.transfer_buffer = buffer;
+        SDL_DownloadFromGPUTexture(copy, &region, &to);
+        SDL_EndGPUCopyPass(copy);
+        ++blink.made;
+    }
+
     void releaseScratch(ScratchTexture &scratch) {
         if (scratch.texture)
             SDL_ReleaseGPUTexture(device.handle(), scratch.texture);
@@ -6213,6 +6317,8 @@ struct SdlGpuBackend::Impl {
     // after the pending commands (Rogue Galaxy: added).
     template <typename Submission>
     auto submitAfterPending(Submission submission) {
+        const stages::Scope stage(stages::Stage::HandOver);
+        stages::testStall("handover");
         std::lock_guard lock(mutex);
         std::string error;
         if (!device.submitPending(error))
@@ -6227,6 +6333,7 @@ struct SdlGpuBackend::Impl {
     // waits for the display, and holding the lock across that wait blocks
     // every Submit and transfer the EE thread makes for the whole frame.
     bool showInWindow(PresentationSlot *slot, std::string &error, PresentTimes *times = nullptr) {
+        const stages::Scope drawing(stages::Stage::Draw);
         if (!window || (slot && !slot->texture))
             return true;
         const auto fail = [&](const char *context) {
@@ -6235,6 +6342,7 @@ struct SdlGpuBackend::Impl {
         };
         if (slot && slot->displayed) {
             const auto waitStart = std::chrono::steady_clock::now();
+            const stages::Scope stage(stages::Stage::Card);
             if (!SDL_WaitForGPUFences(device.handle(), true, &slot->displayed, 1))
                 return fail("SDL_WaitForGPUFences(previous display): ");
             SDL_ReleaseGPUFence(device.handle(), slot->displayed);
@@ -6254,8 +6362,13 @@ struct SdlGpuBackend::Impl {
         uint32_t swapchainWidth = 0u;
         uint32_t swapchainHeight = 0u;
         const auto acquireStart = std::chrono::steady_clock::now();
-        if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchain,
-                                                   &swapchainWidth, &swapchainHeight)) {
+        const auto acquired = [&] {
+            const stages::Scope stage(stages::Stage::Screen);
+            stages::testStall("screen");
+            return SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchain, &swapchainWidth,
+                                                         &swapchainHeight);
+        };
+        if (!acquired()) {
             SDL_CancelGPUCommandBuffer(commands);
             return fail("SDL_WaitAndAcquireGPUSwapchainTexture: ");
         }
@@ -6342,6 +6455,8 @@ struct SdlGpuBackend::Impl {
             clearTarget(commands, target);
         }
         lastRect = rect;
+        if (slot)
+            lookForBlinks(commands, *slot);
 
         SdlGpuRect captured{};
         const auto copyOut = [&](SdlGpuRect from) {
@@ -6361,8 +6476,10 @@ struct SdlGpuBackend::Impl {
                 blitRegion(commands, slot->texture, pictureRegion(*slot), preview, {0u, 0u, w, h},
                            SDL_GPU_FILTER_LINEAR, SDL_GPU_LOADOP_DONT_CARE);
         }
-        if (overlay)
+        if (overlay) {
+            const stages::Scope stage(stages::Stage::Overlay);
             overlay->render(commands, target, swapchainWidth, swapchainHeight);
+        }
         if (capture && capture->withOverlay)
             copyOut(whole);
         if (target != swapchain)
@@ -7097,6 +7214,7 @@ SdlGpuBackend::~SdlGpuBackend() {
             SDL_ReleaseGPUTransferBuffer(m_impl->device.handle(), m_impl->feedbackUpload);
         if (m_impl->presentUpload)
             SDL_ReleaseGPUTexture(m_impl->device.handle(), m_impl->presentUpload);
+        m_impl->releaseBlink();
         for (auto *scratch : {&m_impl->hiddenTexture, &m_impl->sharpTexture, &m_impl->compositeTexture, &m_impl->captureTexture,
                               &m_impl->fsrTexture, &m_impl->roundTrip.copy})
             m_impl->releaseScratch(*scratch);
@@ -7439,14 +7557,23 @@ void SdlGpuBackend::serveNativeReads() {
 
 // Null `request`: the native pipeline's present, not the GS's.
 GSPresentationTicket SdlGpuBackend::prepare(const GSPresentationRequest *request) {
+    const stages::Scope drawing(stages::Stage::Draw);
     auto prepared = m_impl->leasePresentation();
     prepared->sourceVsyncTick = request ? request->vsyncTick : 0u;
     auto &slot = prepared->pool->slots[prepared->slot];
     Impl::PresentStage stage;
     {
-        std::lock_guard lock(m_impl->mutex);
+        std::unique_lock lock(m_impl->mutex, std::defer_lock);
+        {
+            const stages::Scope stage(stages::Stage::Lock);
+            lock.lock();
+        }
         Impl::ScopedTimer timer(m_impl->backendNanos);
-        m_impl->retirePresentationFences(slot);
+        {
+            const stages::Scope stage(stages::Stage::Card);
+            stages::testStall("card");
+            m_impl->retirePresentationFences(slot);
+        }
         m_impl->preparingSlot = &slot;
         struct ClearPreparingSlot {
             Impl &impl;
@@ -7455,7 +7582,10 @@ GSPresentationTicket SdlGpuBackend::prepare(const GSPresentationRequest *request
         m_impl->presentSource = slot.texture;
         m_impl->presentSourceWidth = slot.width;
         m_impl->presentSourceHeight = slot.height;
-        m_impl->reportStats();
+        {
+            const stages::Scope stage(stages::Stage::Report);
+            m_impl->reportStats();
+        }
         m_impl->lastError.clear();
         m_impl->applyRequestedScale();
         m_impl->applyEffectsLevel();
@@ -7518,8 +7648,11 @@ PresentationFrame SdlGpuBackend::DisplayPreparedPresentation(const GSPresentatio
                         ? &prepared->pool->slots[before].prepared
                         : nullptr;
         }
-        if (drawn && *drawn && !SDL_WaitForGPUFences(m_impl->device.handle(), true, drawn, 1))
-            throw std::runtime_error(std::string("SDL_WaitForGPUFences(snapshot): ") + SDL_GetError());
+        {
+            const stages::Scope stage(stages::Stage::Card);
+            if (drawn && *drawn && !SDL_WaitForGPUFences(m_impl->device.handle(), true, drawn, 1))
+                throw std::runtime_error(std::string("SDL_WaitForGPUFences(snapshot): ") + SDL_GetError());
+        }
         times.fence = std::chrono::steady_clock::now() - times.begin;
         std::string error;
         if (!m_impl->showInWindow(&slot, error, m_impl->presentLog.file ? &times : nullptr))

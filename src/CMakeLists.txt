@@ -167,6 +167,7 @@ add_executable(roguegalaxy
     shop_prices.cpp
     factory_sixty.cpp
     step_fixes.cpp
+    stutter_watch.cpp
     stick_response.cpp
     texture_pack.cpp
     prompt_regions.cpp

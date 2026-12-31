@@ -1,5 +1,9 @@
 #version 450
 
+// One surface drawn in several pipelines must land on bit-identical depth, on
+// every maker's driver (as native_mesh.vert).
+invariant gl_Position;
+
 // A strip a VU1 program would have drawn, from the program's own inputs
 // (GSNativeMesh, Rogue Galaxy: added): the program's transform, done here, to
 // the GS window pixels, depth, Q, S/T, color and fog gs_draw.vert passes on,

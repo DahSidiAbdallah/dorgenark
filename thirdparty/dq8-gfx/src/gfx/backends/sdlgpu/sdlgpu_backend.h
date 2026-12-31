@@ -5,6 +5,7 @@
 // backing store rather than the drawing destination.
 #pragma once
 
+#include "gfx/blink_finder.h"
 #include "runtime/gs/gs_backend.h"
 #include "gfx/backends/sdlgpu/sdlgpu_regions.h"
 #include "gfx/backends/sdlgpu/sdlgpu_window.h"
@@ -26,6 +27,12 @@ void setStatsExtraLine(std::function<std::string()> provider);
 // thread that prepares presentations (the GS worker behind the threaded
 // backend), e.g. to notice a hitch as it happens (Rogue Galaxy: added).
 void setPresentObserver(std::function<void(double)> observer);
+// A line for the log, written on the stats lines' own thread, so the one that
+// asks never waits for the disk.
+void logLater(const std::string &line);
+// Told of a spot that keeps blinking (blink_finder.h). Called with null for
+// each picture: false when nobody wants to know, and then nothing is looked at.
+void setBlinkObserver(std::function<bool(const BlinkFinder::Found *)> observer);
 
 
 class SdlPadInput;

@@ -25,4 +25,31 @@ inline bool takeNewFrame(uint64_t &last, uint64_t now)
     return true;
 }
 
+// When the list of achievements is copied for its page: only when the page asked
+// for it, and at most once in kEvery frames. The first time it asks, at once.
+class ListRefresh
+{
+public:
+    static constexpr uint32_t kEvery = 60;
+    void newFrame()
+    {
+        if (m_frames < kEvery)
+        {
+            ++m_frames;
+        }
+    }
+    bool due(bool wanted)
+    {
+        if (!wanted || m_frames < kEvery)
+        {
+            return false;
+        }
+        m_frames = 0;
+        return true;
+    }
+
+private:
+    uint32_t m_frames = kEvery;
+};
+
 } // namespace rg::achievements::logic

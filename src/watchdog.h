@@ -58,6 +58,11 @@ void noteVoiceLine();
 // F5 was pressed (graphics.cpp, the window's thread): a glitch mark at the next frame.
 // False while the watchdog is off (nothing is marked then).
 bool markGlitch(bool screenshot);
+// Whether it is running and turned on.
+bool on();
+// A spot of the picture that keeps changing for one frame and back (gfx/blink_finder.h): which
+// of the 8 x 5 places from the top left, how often within two seconds, the largest change of 255.
+void noteFlicker(int across, int down, int times, int change, bool whole);
 
 // After PS2Runtime::run() returns: the summary at the end of the report.
 void shutdown();
