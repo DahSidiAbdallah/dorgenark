@@ -889,6 +889,11 @@ void writeNativeScreenshot(const PresentationFrame &frame)
 // reads, which wait on the game's thread beside it. Without a flip for
 // 200 ms (the game is not drawing frames of its own) the last frame is shown
 // at every vsync, so the window and the menu keep up.
+// The game's frames that reached the screen: what the frame-rate counter counts.
+// The game may make more (guestFlips) than a busy graphics card can show, and
+// the counter then said 60 while 42 were seen (2026-12-31).
+std::atomic<uint64_t> g_shownFlips{0u};
+
 bool presentHook(void *userData, bool newTick)
 {
     if (!dq8::gfx::native::enabled())
@@ -926,6 +931,8 @@ bool presentHook(void *userData, bool newTick)
     else if (!newTick || now - flipAt < std::chrono::milliseconds(200))
         return true;
     const PresentationFrame frame = backend->presentNativeFrame();
+    if (flipAt == now)
+        g_shownFlips.fetch_add(1u, std::memory_order_relaxed);
     if (frame.mode == GSPresentationMode::HostPixels)
         writeNativeScreenshot(frame);
     return true;
@@ -1296,7 +1303,9 @@ std::unique_ptr<dq8::ui::Overlay> createMenu(PS2Runtime &runtime, dq8::gfx::SdlG
     }
     // The game's flips: frames it finished, not presents, which go on while
     // it is paused.
-    host.completedRenders = [] { return guestFlips(); };
+    host.completedRenders = [] {
+        return dq8::gfx::native::enabled() ? g_shownFlips.load(std::memory_order_relaxed) : guestFlips();
+    };
     host.guestFrame = [] { return ps2PadCurrentGuestFrame(); };
     // The game's own switches, on the menu's Game page, in its sections.
     // Numbers against the game's own (100) show as multipliers, 1.0x.
