@@ -14,14 +14,14 @@
     }
   ],
   "prepare": {
-    "program": ["tools/install/recomplauncher-setup.bat"],
+    "program": ["tools/install/recomplauncher-setup.bat", "tools/install/recomplauncher-setup.sh"],
     "args": ["--iso={input:game}"],
     "label": "Building the game from your disc (20 minutes to an hour, once)",
-    "done": ["{install}/Dorgenark.exe", "{install}/build/recomplauncher-build.txt"],
+    "done": ["{install}/build/recomplauncher-build.txt"],
     "keeps_copy": true
   },
   "start": {
-    "program": ["Dorgenark.exe"],
+    "program": ["Dorgenark.exe", "rogue-galaxy.sh"],
     "env": { "RG_SETTINGS_FILE": "{data}/settings.ini" }
   },
   "config": [

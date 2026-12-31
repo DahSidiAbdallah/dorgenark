@@ -276,7 +276,17 @@ def font(size):
             return ImageFont.truetype(str(Path('C:/Windows/Fonts') / name), size)
         except OSError:
             continue
-    return ImageFont.load_default()
+    # Linux: the fonts as wide as Arial first, so the words fit as they do there.
+    for name in ('LiberationSans-Bold.ttf', 'Arimo-Bold.ttf', 'NimbusSans-Bold.otf', 'FreeSansBold.ttf',
+                 'NotoSans-Bold.ttf', 'DejaVuSans-Bold.ttf'):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    try:
+        return ImageFont.load_default(size)
+    except TypeError:  # a Pillow from before 10.1: its own size alone
+        return ImageFont.load_default()
 
 
 def fill_rows(img, x0, x1, y0, y1, sample_x):

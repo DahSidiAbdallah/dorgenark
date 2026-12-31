@@ -120,12 +120,16 @@ What each step keeps:
 
 The game builds on Linux too, but it is less tested than on Windows: it was
 built and played on Arch Linux, with clang 23 and GNU ld (pull request #2).
-The steps are the ones above, with these differences:
+`sh install.sh --iso=/path/to/game.iso` does all of it: with the tools it
+finds, or else in an Ubuntu container of its own through distrobox. By hand,
+the steps are the ones above, with these differences:
 
 - clang is required: `setup.py` configures with `clang` and `clang++`.
 - FFmpeg comes from the system, through pkg-config. Install pkg-config and
   the development packages of libavcodec, libavformat, libavutil,
   libswresample and libswscale.
+- The map icons and the Help pages are drawn with Pillow (`python3-pil`).
+  Without it `setup.py` puts one in `build/python`.
 - There is no `Dorgenark.exe`. Run the game from the repository's folder:
   `build/game/src/roguegalaxy disc/SCUS_974.90`.
 - Some diagnosis tools do nothing there: the profiler (`RG_PROFILE`), the

@@ -127,8 +127,9 @@ note_beside() {
 # runs the first script it finds, this one, with no terminal and no
 # arguments; so does a file manager): nowhere to show the build or ask for
 # the disc image. With arguments (a script, a test) it runs where it is, as
-# Install.bat does on Windows.
-if [ -z "$RG_OWN_WINDOW" ] && [ -z "$others" ] && ! [ -t 0 ] && ! [ -t 1 ] \
+# Install.bat does on Windows. RG_NO_WINDOW: a launcher that shows the output
+# itself (tools/install/recomplauncher-setup.sh).
+if [ -z "$RG_OWN_WINDOW" ] && [ -z "$RG_NO_WINDOW" ] && [ -z "$others" ] && ! [ -t 0 ] && ! [ -t 1 ] \
     && { [ -n "$DISPLAY" ] || [ -n "$WAYLAND_DISPLAY" ]; }; then
     ready && exec sh ./rogue-galaxy.sh
     if busy; then
@@ -315,7 +316,7 @@ if [ "$mode" = auto ]; then
         mode=container
     else
         die "Missing build tools:$missing
-Install them (Debian/Ubuntu: clang lld cmake ninja-build python3 git make nasm
+Install them (Debian/Ubuntu: clang lld cmake ninja-build python3 python3-pil git make nasm
 xz-utils pkg-config glslc, plus the X11, Wayland, Vulkan, udev, GL and audio
 development packages; docs/BUILDING.md lists them) and run this again."
     fi
@@ -335,7 +336,7 @@ else
     # Run the whole list again every time: apt skips what is there already.
     distrobox enter rg-build -- sh -c '
         sudo apt-get update -qq &&
-        sudo apt-get install -y -qq clang lld cmake ninja-build git python3 \
+        sudo apt-get install -y -qq clang lld cmake ninja-build git python3 python3-pil fonts-liberation \
             pkg-config glslc make nasm xz-utils \
             libvulkan-dev mesa-vulkan-drivers vulkan-tools libgl-dev libegl-dev \
             libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev \

@@ -875,10 +875,19 @@ GAME_EXE = "roguegalaxy.exe" if os.name == "nt" else "roguegalaxy"
 GAME_PYTHON = ["-DPython3_FIND_REGISTRY=LAST"] if os.name == "nt" else []
 
 
-def run_step(what: str, command: list[str]) -> None:
+# downloads: the step fetches source archives, and a connection that breaks off
+# (GitHub's did in a test install, 2026-12-30) is worth another try: what
+# arrived whole is kept.
+def run_step(what: str, command: list[str], downloads: bool = False) -> None:
     print(f"== {what}", flush=True)
     try:
         rc = subprocess.run(command, cwd=ROOT).returncode
+        for _ in range(2 if downloads else 0):
+            if rc == 0:
+                break
+            print(f"   {what} stopped, maybe on a download; trying again", flush=True)
+            time.sleep(10)
+            rc = subprocess.run(command, cwd=ROOT).returncode
     except OSError as e:  # the tool is missing (an antivirus took it, say)
         sys.exit(f"failed: {what}: cannot run {command[0]}: {e}")
     if rc:
@@ -930,7 +939,7 @@ def cmd_tools(args: argparse.Namespace) -> int:
     if not configured(TOOLS_BUILD):
         run_step("configure build/tools", [
             "cmake", "-S", str(FRAMEWORK), "-B", str(TOOLS_BUILD), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-            "-DPS2X_BUILD_RUNTIME=OFF", "-DPS2X_BUILD_TEST=OFF", "-DPS2X_BUILD_STUDIO=OFF", *COMPILERS])
+            "-DPS2X_BUILD_RUNTIME=OFF", "-DPS2X_BUILD_TEST=OFF", "-DPS2X_BUILD_STUDIO=OFF", *COMPILERS], downloads=True)
     run_step("build ps2_recomp and ps2_analyzer",
              ["cmake", "--build", str(TOOLS_BUILD), "--target", "ps2_recomp", "ps2_analyzer"])
     return 0
@@ -941,12 +950,32 @@ def cmd_build(args: argparse.Namespace) -> int:
     if not configured(GAME_BUILD):
         run_step("configure build/game", [
             "cmake", "-S", str(ROOT), "-B", str(GAME_BUILD), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *COMPILERS,
-            *GAME_PYTHON])
+            *GAME_PYTHON], downloads=True)
     run_step("build the game", ["cmake", "--build", str(GAME_BUILD)])
     make_map_icons()  # first: the Help sheets' legend shows them
     make_help_sheets()
     print(f"built {GAME_BUILD / 'src' / 'roguegalaxy.exe'}; start it with \"Dorgenark.exe\"")
     return 0
+
+
+def python_with_pillow() -> str | None:
+    """A Python that has Pillow, for the tools that draw: this one, with Pillow installed when
+    it takes it. A Linux system's own Python often has no pip or refuses it, so there one of our
+    own in build/python. None when neither works."""
+    has = lambda python: subprocess.run([python, "-c", "import PIL"], stderr=subprocess.DEVNULL).returncode == 0
+    own = ROOT / "build" / "python" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    for python in (sys.executable, str(own)):
+        if Path(python).is_file() and has(python):
+            return python
+    print("== Pillow, for the port's map icons and Help sheets", flush=True)
+    pip = ["-m", "pip", "install", "--quiet", "pillow"]
+    if subprocess.run([sys.executable, *pip], stderr=subprocess.DEVNULL).returncode == 0 and has(sys.executable):
+        return sys.executable
+    if subprocess.run([sys.executable, "-m", "venv", str(own.parents[1])], stdout=subprocess.DEVNULL).returncode == 0 \
+            and subprocess.run([str(own), *pip]).returncode == 0 and has(str(own)):
+        return str(own)
+    print("   could not install Pillow (on Debian and Ubuntu: sudo apt install python3-pil)")
+    return None
 
 
 def make_map_icons() -> None:
@@ -958,14 +987,12 @@ def make_map_icons() -> None:
     first = out / "sheets.json"
     if first.is_file() and first.stat().st_mtime >= tool.stat().st_mtime:
         return
-    try:
-        import PIL  # noqa: F401
-    except ImportError:
-        if subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "pillow"]).returncode != 0:
-            print("   could not install Pillow: the maps keep the game's icons")
-            return
+    python = python_with_pillow()
+    if not python:
+        print("   the maps keep the game's icons")
+        return
     print("== the port's map icons", flush=True)
-    if subprocess.run([sys.executable, str(tool), str(out)]).returncode != 0:
+    if subprocess.run([python, str(tool), str(out)]).returncode != 0:
         print("   the map icons could not be made: the maps keep the game's icons")
 
 
@@ -980,15 +1007,12 @@ def make_help_sheets() -> None:
         return
     if first.is_file() and first.stat().st_mtime >= tool.stat().st_mtime:
         return
-    try:
-        import PIL  # noqa: F401
-    except ImportError:
-        print("== the Help sheets need Pillow; installing it for this Python", flush=True)
-        if subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "pillow"]).returncode != 0:
-            print("   could not install Pillow: the port's Help sheets are left out")
-            return
+    python = python_with_pillow()
+    if not python:
+        print("   the port's Help sheets are left out")
+        return
     print("== the port's Help sheets, from the disc", flush=True)
-    if subprocess.run([sys.executable, str(tool), str(disc)]).returncode != 0:
+    if subprocess.run([python, str(tool), str(disc)]).returncode != 0:
         first.unlink(missing_ok=True)  # so the next build tries again
         print("   the Help sheets could not be made: the Help menu keeps the game's sheets alone")
 
