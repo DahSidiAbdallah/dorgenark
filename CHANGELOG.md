@@ -1,6 +1,31 @@
 # Changelog
 
-## Not released yet
+## 0.8.2 (beta)
+
+One window now installs and updates the game. This version also goes after the
+stutter and the flickering textures some of you reported, and works better on
+Linux.
+
+You need Windows 10 or 11 (64-bit), about 16 GB of free space and your own
+`.iso` of Rogue Galaxy (USA, SCUS-97490). No game files are included.
+
+### Install
+
+1. Download **Dorgenark-0.8.2.zip** below (not "Source code").
+2. Extract it where you like, but not in OneDrive or on a network drive.
+3. Open `Install or Update.exe`, choose your `.iso` and press Install. Windows
+   may say it does not know this program, as it is not signed: "More info",
+   then "Run anyway" opens it.
+4. Wait for it to finish. It can take from 20 minutes to an hour.
+5. Press Play, or run `Dorgenark.exe`.
+
+### Update
+
+From 0.5.2 or later, double-click `Update.bat` in your game folder one last
+time: it downloads this release, and the new window comes with it. From 0.5.0 or
+0.5.1, download **Dorgenark-0.8.2.zip** below and drop it onto `Update.bat`.
+Your saves and settings stay. With [RecompLauncher](https://recomplauncher.com),
+the launcher updates it.
 
 ### New
 
@@ -24,6 +49,8 @@
 - Textures could flicker while the graphics memory was being tidied up. The
   game no longer moves them about while they are in use. If you still see
   flickering, please send the log.
+- The frame rate counter could say 60 when you were seeing fewer. It counted the
+  frames the game made; now it counts the ones that reach your screen.
 - A programmer's message covered the top of the Achievements page.
 - On Linux the new map icons and the added Help pages could be missing, because
   the installer could not get Pillow, the tool that draws them.
@@ -39,6 +66,15 @@
 - The log names your graphics card and its driver, says what held up each long
   frame, and the Bug Watchdog notes a spot of the picture that keeps
   flickering.
+
+### Known issues
+
+- The stutter and the flickering were never seen on our own PC the way they were
+  reported, so please say if they are gone for you, above all on an AMD card.
+- Installing on Linux was tried on Ubuntu only, not on a Steam Deck, and not
+  through RecompLauncher itself.
+- If a very high Internal Resolution doesn't stay at 60, try one step lower.
+- The other known issues of 0.8.1 are still there.
 
 ## 0.8.1 (beta)
 
